@@ -1,0 +1,11 @@
+# Castlevania: Lords of Shadow - Mirror of Fate (USA)
+title_id	0004000000096600
+product_code	CTR-P-ACFE
+name	Castlevania: Lords of Shadow - Mirror of Fate
+region	USA
+res_scale	3
+swap_screen	false
+delay_render_us	3000
+shaders_accurate_mul	true
+linear_filter	true
+status	verified
