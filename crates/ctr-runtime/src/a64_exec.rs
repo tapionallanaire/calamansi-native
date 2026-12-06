@@ -235,19 +235,21 @@ mod tests {
     #[test]
     fn aot_executes_arm32_and_vfpv2_bit_exact() {
         // ARM32 + VFPv2 test program:
-        //   0x100000: BL 0x100010              (0xEB000002)
+        //   0x100000: BL 0x100014              (0xEB000003)
         //   0x100004: VMOV s0, r0              (0xEE000A10)
         //   0x100008: VCVT.F32.S32 s0, s0      (0xEEB80AC0)
         //   0x10000C: VADD.F32 s2, s0, s0      (0xEE301A00)
-        //   0x100010: ADD r0, r0, r1           (0xE0800001)
-        //   0x100014: SUBS r1, r1, #1          (0xE2511001)
-        //   0x100018: BNE 0x100010             (0x1AFFFFFC)
-        //   0x10001C: BX lr                    (0xE12FFF1E)
-        let insns: [u32; 8] = [
-            0xEB00_0002,
+        //   0x100010: SVC #0                   (0xEF000000) -> exits AOT cleanly
+        //   0x100014: ADD r0, r0, r1           (0xE0800001)
+        //   0x100018: SUBS r1, r1, #1          (0xE2511001)
+        //   0x10001C: BNE 0x100014             (0x1AFFFFFC)
+        //   0x100020: BX lr                    (0xE12FFF1E)
+        let insns: [u32; 9] = [
+            0xEB00_0003,
             0xEE00_0A10,
             0xEEB8_0AC0,
             0xEE30_1A00,
+            0xEF00_0000,
             0xE080_0001,
             0xE251_1001,
             0x1AFF_FFFC,
@@ -260,6 +262,7 @@ mod tests {
         let art = compile_text_aot(&text, CODE_BASE);
         assert_eq!(art.stats.lifted_arm_insns, 8);
         assert_eq!(art.stats.lifted_vfp_insns, 3);
+        assert_eq!(art.stats.fallback_insns, 1);
 
         #[cfg(target_arch = "aarch64")]
         {
@@ -277,6 +280,7 @@ mod tests {
 
             let ran = img.run_slice(&mut cpu_aot, &mut mem, 1000);
             assert!(ran > 300, "expected entire BL + 100-iter loop + BX lr + VFPv2 in 1 AOT slice, got {ran}");
+            assert_eq!(cpu_aot.r[15], CODE_BASE + 0x10);
 
             while cpu_ref.r[15] != CODE_BASE + 0x10 {
                 cpu_ref.step(&mut mem);
@@ -284,6 +288,7 @@ mod tests {
             assert_eq!(cpu_aot.r[0], 5050);
             assert_eq!(f32::from_bits(cpu_aot.vfp_s[2]), 10100.0);
             assert_eq!(cpu_aot.r, cpu_ref.r);
+            assert_eq!(cpu_aot.cpsr, cpu_ref.cpsr);
             assert_eq!(cpu_aot.vfp_s, cpu_ref.vfp_s);
         }
     }

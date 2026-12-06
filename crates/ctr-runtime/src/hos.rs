@@ -3556,9 +3556,17 @@ fn load_and_relocate_shared_font(user_dir: &Path, dst: &mut [u8], target_vaddr: 
     dst.fill(0);
     let candidates = [
         user_dir.join("sysdata").join("cbf_std.bcfnt"),
+        std::path::PathBuf::from("/sdcard/calamansi-native/sysdata/cbf_std.bcfnt"),
         std::path::PathBuf::from("/sdcard/calamansi/sysdata/cbf_std.bcfnt"),
+        std::path::PathBuf::from("/sdcard/citra-emu/sysdata/cbf_std.bcfnt"),
+        std::path::PathBuf::from("/storage/emulated/0/citra-emu/sysdata/cbf_std.bcfnt"),
+        std::path::PathBuf::from("/sdcard/azahar/sysdata/cbf_std.bcfnt"),
+        std::path::PathBuf::from("/sdcard/lime3ds/sysdata/cbf_std.bcfnt"),
         user_dir.join("sysdata").join("shared_font.bin"),
+        std::path::PathBuf::from("/sdcard/calamansi-native/sysdata/shared_font.bin"),
         std::path::PathBuf::from("/sdcard/calamansi/sysdata/shared_font.bin"),
+        std::path::PathBuf::from("/sdcard/citra-emu/sysdata/shared_font.bin"),
+        std::path::PathBuf::from("/storage/emulated/0/citra-emu/sysdata/shared_font.bin"),
     ];
     for path in candidates {
         if let Ok(bytes) = std::fs::read(&path) {

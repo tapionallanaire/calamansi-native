@@ -109,6 +109,7 @@ const VK_FORMAT_B8G8R8A8_UNORM: u32 = 44;
 
 // Formats
 const VK_FORMAT_R8G8B8A8_UNORM: u32 = 37;
+const VK_FORMAT_R32G32_SFLOAT: u32 = 103;
 const VK_FORMAT_R32G32B32A32_SFLOAT: u32 = 109;
 const VK_FORMAT_D32_SFLOAT: u32 = 126;
 
@@ -147,6 +148,7 @@ const VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT: u32 = 0x0001;
 const VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT: u32 = 0x0080;
 const VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT: u32 = 0x0400;
 const VK_PIPELINE_STAGE_TRANSFER_BIT: u32 = 0x1000;
+const VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT: u32 = 0x2000;
 const VK_PIPELINE_STAGE_HOST_BIT: u32 = 0x4000;
 const VK_PIPELINE_STAGE_ALL_COMMANDS_BIT: u32 = 0x10000;
 
@@ -515,6 +517,17 @@ struct VkSubpassDescription {
 }
 
 #[repr(C)]
+struct VkSubpassDependency {
+    srcSubpass: u32,
+    dstSubpass: u32,
+    srcStageMask: VkFlags,
+    dstStageMask: VkFlags,
+    srcAccessMask: VkFlags,
+    dstAccessMask: VkFlags,
+    dependencyFlags: VkFlags,
+}
+
+#[repr(C)]
 struct VkRenderPassCreateInfo {
     sType: u32,
     pNext: *const c_void,
@@ -524,7 +537,7 @@ struct VkRenderPassCreateInfo {
     subpassCount: u32,
     pSubpasses: *const VkSubpassDescription,
     dependencyCount: u32,
-    pDependencies: *const c_void,
+    pDependencies: *const VkSubpassDependency,
 }
 
 #[repr(C)]
@@ -762,7 +775,6 @@ struct VkImageSubresourceLayers {
 }
 
 #[repr(C)]
-#[repr(C)]
 struct VkPipelineCacheCreateInfo {
     sType: u32,
     pNext: *const c_void,
@@ -865,6 +877,7 @@ struct PresentPushConstants {
     pad: [u32; 3],
 }
 
+#[repr(C)]
 struct VkBufferImageCopy {
     bufferOffset: VkDeviceSize,
     bufferRowLength: u32,
@@ -1200,6 +1213,9 @@ struct VkDisplaySwapchain {
     cmd_buf: VkCommandBuffer,
     desc_pool: VkDescriptorPool,
     desc_set: VkDescriptorSet,
+    vtx_buf: VkBuffer,
+    vtx_mem: VkDeviceMemory,
+    vtx_ptr: *mut u8,
     needs_recreate: bool,
 }
 
@@ -1791,19 +1807,14 @@ impl VulkanPicaBackend {
         if unsafe { (fns.create_descriptor_set_layout)(device, &p_dsl_ci, ptr::null(), &mut present_desc_layout) } != VK_SUCCESS {
             return Err("vkCreateDescriptorSetLayout (present) failed".to_owned());
         }
-        let pc_range = VkPushConstantRange {
-            stageFlags: 0x01 | 0x10, // VERTEX | FRAGMENT
-            offset: 0,
-            size: std::mem::size_of::<PresentPushConstants>() as u32,
-        };
         let p_pl_ci = VkPipelineLayoutCreateInfo {
             sType: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             pNext: ptr::null(),
             flags: 0,
             setLayoutCount: 1,
             pSetLayouts: &present_desc_layout,
-            pushConstantRangeCount: 1,
-            pPushConstantRanges: &pc_range,
+            pushConstantRangeCount: 0,
+            pPushConstantRanges: ptr::null(),
         };
         let mut present_pipe_layout = VK_NULL_HANDLE;
         if unsafe { (fns.create_pipeline_layout)(device, &p_pl_ci, ptr::null(), &mut present_pipe_layout) } != VK_SUCCESS {
@@ -3081,6 +3092,11 @@ impl VulkanPicaBackend {
             if sc.desc_pool != VK_NULL_HANDLE {
                 (self.fns.destroy_descriptor_pool)(self.device, sc.desc_pool, ptr::null());
             }
+            if sc.vtx_mem != VK_NULL_HANDLE {
+                (self.fns.unmap_memory)(self.device, sc.vtx_mem);
+                (self.fns.destroy_buffer)(self.device, sc.vtx_buf, ptr::null());
+                (self.fns.free_memory)(self.device, sc.vtx_mem, ptr::null());
+            }
             if let Some(f) = self.fns.destroy_swapchain_khr {
                 if sc.swapchain != VK_NULL_HANDLE {
                     f(self.device, sc.swapchain, ptr::null());
@@ -3148,13 +3164,15 @@ impl VulkanPicaBackend {
             .or_else(|| fmts.iter().copied().find(|f| f.format == VK_FORMAT_B8G8R8A8_UNORM))
             .unwrap_or(VkSurfaceFormatKHR { format: VK_FORMAT_R8G8B8A8_UNORM, colorSpace: 0 });
 
-        let extent = if caps.currentExtent[0] != u32::MAX && caps.currentExtent[0] > 0 && caps.currentExtent[1] > 0 {
-            caps.currentExtent
-        } else {
+        let extent = if req_w > 0 && req_h > 0 {
             [
                 req_w.clamp(caps.minImageExtent[0].max(1), caps.maxImageExtent[0].max(1)),
                 req_h.clamp(caps.minImageExtent[1].max(1), caps.maxImageExtent[1].max(1)),
             ]
+        } else if caps.currentExtent[0] != u32::MAX && caps.currentExtent[0] > 0 && caps.currentExtent[1] > 0 {
+            caps.currentExtent
+        } else {
+            [1280, 720]
         };
         let mut img_count = caps.minImageCount.max(3);
         if caps.maxImageCount > 0 && img_count > caps.maxImageCount {
@@ -3162,8 +3180,10 @@ impl VulkanPicaBackend {
         }
         let comp_alpha = if (caps.supportedCompositeAlpha & 1) != 0 {
             1 // OPAQUE
+        } else if (caps.supportedCompositeAlpha & 8) != 0 {
+            8 // INHERIT
         } else {
-            4 // INHERIT
+            1
         };
         let sc_ci = VkSwapchainCreateInfoKHR {
             sType: VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -3179,7 +3199,7 @@ impl VulkanPicaBackend {
             imageSharingMode: 0,
             queueFamilyIndexCount: 0,
             pQueueFamilyIndices: ptr::null(),
-            preTransform: if caps.currentTransform != 0 { caps.currentTransform } else { 1 },
+            preTransform: 1, // VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR (let SurfaceFlinger rotate cleanly!)
             compositeAlpha: comp_alpha,
             presentMode: 2, // VK_PRESENT_MODE_FIFO_KHR (smooth tear-free vsync)
             clipped: 1,
@@ -3221,6 +3241,26 @@ impl VulkanPicaBackend {
             preserveAttachmentCount: 0,
             pPreserveAttachments: ptr::null(),
         };
+        let deps = [
+            VkSubpassDependency {
+                srcSubpass: !0u32, // VK_SUBPASS_EXTERNAL
+                dstSubpass: 0,
+                srcStageMask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                dstStageMask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                srcAccessMask: 0,
+                dstAccessMask: VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                dependencyFlags: 0,
+            },
+            VkSubpassDependency {
+                srcSubpass: 0,
+                dstSubpass: !0u32, // VK_SUBPASS_EXTERNAL
+                srcStageMask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                dstStageMask: VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                srcAccessMask: VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                dstAccessMask: 0,
+                dependencyFlags: 0,
+            },
+        ];
         let rp_ci = VkRenderPassCreateInfo {
             sType: VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
             pNext: ptr::null(),
@@ -3229,8 +3269,8 @@ impl VulkanPicaBackend {
             pAttachments: &att,
             subpassCount: 1,
             pSubpasses: &subpass,
-            dependencyCount: 0,
-            pDependencies: ptr::null(),
+            dependencyCount: deps.len() as u32,
+            pDependencies: deps.as_ptr(),
         };
         let mut render_pass = VK_NULL_HANDLE;
         if unsafe { (self.fns.create_render_pass)(self.device, &rp_ci, ptr::null(), &mut render_pass) } != VK_SUCCESS {
@@ -3259,20 +3299,29 @@ impl VulkanPicaBackend {
                 pSpecializationInfo: ptr::null(),
             },
         ];
+        let vtx_binding = VkVertexInputBindingDescription {
+            binding: 0,
+            stride: 16, // [f32; 4] = (x, y, u, v)
+            inputRate: 0,
+        };
+        let vtx_attrs = [
+            VkVertexInputAttributeDescription { location: 0, binding: 0, format: VK_FORMAT_R32G32_SFLOAT, offset: 0 },
+            VkVertexInputAttributeDescription { location: 1, binding: 0, format: VK_FORMAT_R32G32_SFLOAT, offset: 8 },
+        ];
         let vi = VkPipelineVertexInputStateCreateInfo {
             sType: VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
             pNext: ptr::null(),
             flags: 0,
-            vertexBindingDescriptionCount: 0,
-            pVertexBindingDescriptions: ptr::null(),
-            vertexAttributeDescriptionCount: 0,
-            pVertexAttributeDescriptions: ptr::null(),
+            vertexBindingDescriptionCount: 1,
+            pVertexBindingDescriptions: &vtx_binding,
+            vertexAttributeDescriptionCount: vtx_attrs.len() as u32,
+            pVertexAttributeDescriptions: vtx_attrs.as_ptr(),
         };
         let ia = VkPipelineInputAssemblyStateCreateInfo {
             sType: VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
             pNext: ptr::null(),
             flags: 0,
-            topology: 4, // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
+            topology: 3, // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST (matches proven draw_batch!)
             primitiveRestartEnable: 0,
         };
         let vp_state = VkPipelineViewportStateCreateInfo {
@@ -3338,6 +3387,20 @@ impl VulkanPicaBackend {
             dynamicStateCount: 2,
             pDynamicStates: dyn_states.as_ptr(),
         };
+        let ds_state = VkPipelineDepthStencilStateCreateInfo {
+            sType: VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            pNext: ptr::null(),
+            flags: 0,
+            depthTestEnable: 0,
+            depthWriteEnable: 0,
+            depthCompareOp: 7,
+            depthBoundsTestEnable: 0,
+            stencilTestEnable: 0,
+            front: unsafe { std::mem::zeroed() },
+            back: unsafe { std::mem::zeroed() },
+            minDepthBounds: 0.0,
+            maxDepthBounds: 1.0,
+        };
         let gp_ci = VkGraphicsPipelineCreateInfo {
             sType: VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             pNext: ptr::null(),
@@ -3350,7 +3413,7 @@ impl VulkanPicaBackend {
             pViewportState: &vp_state,
             pRasterizationState: &rast,
             pMultisampleState: &ms,
-            pDepthStencilState: ptr::null(),
+            pDepthStencilState: &ds_state,
             pColorBlendState: &cb,
             pDynamicState: &dyn_ci,
             layout: self.present_pipe_layout,
@@ -3450,6 +3513,14 @@ impl VulkanPicaBackend {
             return Err("vkAllocateDescriptorSets (swapchain) failed".to_owned());
         }
 
+        let (vtx_buf, vtx_mem, vtx_ptr) = create_host_buffer(
+            &self.fns,
+            self.device,
+            &self.mem_props,
+            256,
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        )?;
+
         Ok(VkDisplaySwapchain {
             native_window,
             surface,
@@ -3467,6 +3538,9 @@ impl VulkanPicaBackend {
             cmd_buf,
             desc_pool,
             desc_set,
+            vtx_buf,
+            vtx_mem,
+            vtx_ptr,
             needs_recreate: false,
         })
     }
@@ -3548,17 +3622,37 @@ impl VulkanPicaBackend {
             } else {
                 (1.0f32, dst_aspect / src_aspect)
             };
-            let pc = PresentPushConstants {
-                dst_rect: [-sx, -sy, sx, sy],
-                flags: u32::from(from_gpu_rt) | (u32::from(flip_v) << 1),
-                pad: [0; 3],
+            // Write 6-vertex TRIANGLE_LIST quad directly into per-swapchain vertex buffer (zero push constants!)
+            let map_uv = |ou: f32, ov: f32| -> [f32; 2] {
+                if from_gpu_rt {
+                    let ru = 1.0 - ov;
+                    let rv = if flip_v { 1.0 - ou } else { ou };
+                    [ru, rv]
+                } else {
+                    [ou, ov]
+                }
             };
+            let uv_tl = map_uv(0.0, 0.0);
+            let uv_tr = map_uv(1.0, 0.0);
+            let uv_bl = map_uv(0.0, 1.0);
+            let uv_br = map_uv(1.0, 1.0);
+            let quad: [[f32; 4]; 6] = [
+                [-sx, -sy, uv_tl[0], uv_tl[1]],
+                [ sx, -sy, uv_tr[0], uv_tr[1]],
+                [-sx,  sy, uv_bl[0], uv_bl[1]],
+                [ sx, -sy, uv_tr[0], uv_tr[1]],
+                [ sx,  sy, uv_br[0], uv_br[1]],
+                [-sx,  sy, uv_bl[0], uv_bl[1]],
+            ];
+            unsafe {
+                ptr::copy_nonoverlapping(quad.as_ptr() as *const u8, sc.vtx_ptr, std::mem::size_of_val(&quad));
+            }
 
             let cb = sc.cmd_buf;
             unsafe {
-                (self.fns.reset_command_buffer)(cb, 0);
+                let _ = (self.fns.reset_command_buffer)(cb, 0);
                 let bi = VkCommandBufferBeginInfo { sType: VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, pNext: ptr::null(), flags: 0x01, pInheritanceInfo: ptr::null() };
-                (self.fns.begin_command_buffer)(cb, &bi);
+                let _ = (self.fns.begin_command_buffer)(cb, &bi);
                 let clear_col = [0.0f32, 0.0, 0.0, 1.0];
                 let rp_bi = VkRenderPassBeginInfo {
                     sType: VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -3579,21 +3673,15 @@ impl VulkanPicaBackend {
                     maxDepth: 1.0,
                 };
                 let sc_rect = VkRect2D { offset: [0, 0], extent: sc.extent };
+                let zero_off: u64 = 0;
                 (self.fns.cmd_bind_pipeline)(cb, 0, sc.pipeline);
                 (self.fns.cmd_set_viewport)(cb, 0, 1, &vp);
                 (self.fns.cmd_set_scissor)(cb, 0, 1, &sc_rect);
                 (self.fns.cmd_bind_descriptor_sets)(cb, 0, self.present_pipe_layout, 0, 1, &ds, 0, ptr::null());
-                (self.fns.cmd_push_constants)(
-                    cb,
-                    self.present_pipe_layout,
-                    0x01 | 0x10,
-                    0,
-                    std::mem::size_of::<PresentPushConstants>() as u32,
-                    (&pc as *const PresentPushConstants) as *const c_void,
-                );
-                (self.fns.cmd_draw)(cb, 4, 1, 0, 0);
+                (self.fns.cmd_bind_vertex_buffers)(cb, 0, 1, &sc.vtx_buf, &zero_off);
+                (self.fns.cmd_draw)(cb, 6, 1, 0, 0);
                 (self.fns.cmd_end_render_pass)(cb);
-                (self.fns.end_command_buffer)(cb);
+                let _ = (self.fns.end_command_buffer)(cb);
 
                 let wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
                 let si = VkSubmitInfo {
@@ -3619,10 +3707,10 @@ impl VulkanPicaBackend {
                         pImageIndices: &img_idx,
                         pResults: ptr::null_mut(),
                     };
-                    let pres_rc = present_fn(self.queue, &pi);
-                    if pres_rc == VK_ERROR_OUT_OF_DATE_KHR || pres_rc == VK_SUBOPTIMAL_KHR {
+                    let rc_pres = present_fn(self.queue, &pi);
+                    if rc_pres == VK_ERROR_OUT_OF_DATE_KHR {
                         sc.needs_recreate = true;
-                    } else if pres_rc == VK_SUCCESS {
+                    } else if rc_pres == VK_SUCCESS || rc_pres == VK_SUBOPTIMAL_KHR {
                         self.gpu_direct_presents = self.gpu_direct_presents.wrapping_add(1);
                     }
                 }

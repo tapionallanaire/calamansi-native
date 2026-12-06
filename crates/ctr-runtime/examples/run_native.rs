@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow};
 use ctr_recomp::builder::build_title_package;
 use ctr_runtime::input::CtrInputState;
 use ctr_runtime::{NativeTitleSession, prewarm_vulkan_for_build};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 fn main() -> Result<()> {
@@ -67,6 +67,31 @@ fn main() -> Result<()> {
     }
     let dt = run_t0.elapsed().as_secs_f64();
     let st = sess.stats();
+    if let Ok(dump_dir) = std::env::var("CALAMANSI_DUMP_PPM") {
+        if let Some(vk) = sess.kernel.pica.vk_mut() {
+            for slot in 0..2 {
+                if let Some((w, h, from_rt, flip_v, data)) = vk.readback_display_slot_full_res(slot) {
+                    let nz = data
+                        .chunks_exact(4)
+                        .filter(|p| p[0] > 2 || p[1] > 2 || p[2] > 2)
+                        .count();
+                    println!(
+                        "PPM slot[{slot}] {w}x{h} from_rt={from_rt} flip_v={flip_v} non_black_px={nz}/{}",
+                        w * h
+                    );
+                    let ppm_path = Path::new(&dump_dir).join(format!("ds{slot}.ppm"));
+                    let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+                    ppm.reserve((w * h * 3) as usize);
+                    for px in data.chunks_exact(4) {
+                        ppm.push(px[0]);
+                        ppm.push(px[1]);
+                        ppm.push(px[2]);
+                    }
+                    let _ = std::fs::write(&ppm_path, &ppm);
+                }
+            }
+        }
+    }
     sess.save_caches();
     println!(
         "DONE {} frames in {:.2}s ({:.1} avg FPS) | AOT={:.2}% | draws={} | readbacks={} | cached_pipes={}",

@@ -187,7 +187,9 @@ impl NativeTitleSession {
         let mut mem = Memory3ds::new();
         mem.map_app(&manifest.info, &code_bytes);
 
-        let save_dir = save_root.join(&manifest.info.title_id_hex);
+        let save_dir = save_root
+            .join(&manifest.info.title_id_hex)
+            .join("savedata");
         maybe_import_existing_save(manifest.info.title_id, &save_dir);
 
         let mut kernel = HorizonKernel::new();
@@ -218,7 +220,9 @@ impl NativeTitleSession {
         let dump_path = PathBuf::from(&manifest.dump_path);
         kernel.attach_app(&dump_path, &manifest.info, save_root);
         kernel.init_main_thread(manifest.info.entry_point, false);
-        kernel.aot = Some(aot);
+        if std::env::var("CALAMANSI_DISABLE_AOT").is_err() {
+            kernel.aot = Some(aot);
+        }
 
         Ok(Self {
             manifest,

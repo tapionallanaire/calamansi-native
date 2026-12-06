@@ -449,7 +449,14 @@ impl FsHle {
                 if ncch_tid != 0 {
                     let hi = format!("{:08x}", (ncch_tid >> 32) as u32);
                     let lo = format!("{:08x}", (ncch_tid & 0xFFFF_FFFF) as u32);
-                    let roots = [self.user_dir.clone(), PathBuf::from("/sdcard/calamansi")];
+                    let roots = [
+                        self.user_dir.clone(),
+                        PathBuf::from("/sdcard/calamansi-native"),
+                        PathBuf::from("/sdcard/calamansi"),
+                        PathBuf::from("/sdcard/citra-emu"),
+                        PathBuf::from("/storage/emulated/0/citra-emu"),
+                        PathBuf::from("/sdcard/azahar"),
+                    ];
                     for root in roots {
                         let content_dir = root
                             .join("nand")

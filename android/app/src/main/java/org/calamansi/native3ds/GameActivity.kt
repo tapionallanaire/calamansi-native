@@ -116,9 +116,7 @@ class GameActivity : AppCompatActivity() {
         }
         Log.i(TAG, "Started native session: $startJson")
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-        }
+        val root = FrameLayout(this)
 
         val topSurface = SurfaceView(this).apply {
             holder.addCallback(object : SurfaceHolder.Callback {
