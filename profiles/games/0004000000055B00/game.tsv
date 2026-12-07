@@ -1,0 +1,21 @@
+# Shinobi (CTR-P-ASBE, USA)
+
+# ---- Identity ----
+title_id	0004000000055B00
+product_code	CTR-P-ASBE
+name	Shinobi
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	shinobi
+notes	AOT + Vulkan 1.3 dual-screen + vertex shader pre-warm

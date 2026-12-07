@@ -1,0 +1,25 @@
+[package]
+name = "recomp3ds"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+description = "Static recompilation toolkit for the Nintendo 3DS"
+
+[[bin]]
+name = "3dsrecomp"
+path = "src/main.rs"
+
+[features]
+# loading a recompiled lib from rust
+host = ["recomp-abi/load"]
+# checks recompiled code vs zakuro's interpreter
+verify = ["host", "dep:zakuro-cpu"]
+
+[dependencies]
+recomp-abi = { path = "abi", default-features = false }
+aes = "0.8"
+zakuro-cpu = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

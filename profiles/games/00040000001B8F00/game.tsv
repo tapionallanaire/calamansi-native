@@ -1,0 +1,21 @@
+# Mario & Luigi: Superstar Saga + Bowser's Minions (CTR-P-BRME, USA)
+
+# ---- Identity ----
+title_id	00040000001B8F00
+product_code	CTR-P-BRME
+name	Mario & Luigi: Superstar Saga + Bowser's Minions
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	mario luigi superstar
+notes	AOT + Vulkan 1.3 dual-screen + vertex shader pre-warm

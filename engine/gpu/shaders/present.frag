@@ -1,0 +1,143 @@
+#version 450
+// compiled twice, as is and w/ STEREO defined, which draws the top screen's two pictures in one for 3D
+//   glslc present.frag -o present.frag.spv
+//   glslc -DSTEREO present.frag -o present_stereo.frag.spv
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 colour;
+layout(set = 0, binding = 0) uniform sampler2D screen;
+#ifdef STEREO
+layout(set = 0, binding = 1) uniform sampler2D right_eye;
+#endif
+// where the screen lies in the image, its corner and size as texture coords,
+// then the corners inset by half a texel, which samples stay inside so filtering takes nothing from around it
+// the whole image when it holds just the screen
+// mode: 0 smooth (linear), 1 pixels (nearest), 2 sharp-bilinear, 3 FXAA balanced, 4 FXAA high
+layout(push_constant) uniform Crop {
+    layout(offset = 16) vec4 area;
+    vec4 bounds;
+    int mode;
+#ifdef STEREO
+    // how the eyes are shown, 1 in red and cyan, 2 on alternate rows, if they swap, then where the right eye's picture lies
+    int stereo;
+    int swap;
+    int unused;
+    vec4 right_area;
+    vec4 right_bounds;
+#endif
+} crop;
+
+float luma(vec3 rgb) {
+    return dot(rgb, vec3(0.299, 0.587, 0.114));
+}
+
+vec3 sampleClamped(sampler2D image, vec2 p, vec4 bounds) {
+    return texture(image, clamp(p, bounds.xy, bounds.zw)).rgb;
+}
+
+// Fast Approximate Anti-Aliasing (FXAA 3.11 edge-directed morphological AA)
+vec3 fxaa(sampler2D image, vec2 at, vec2 invSize, vec4 bounds, bool highQuality) {
+    vec3 rgbM  = sampleClamped(image, at, bounds);
+    vec3 rgbNW = sampleClamped(image, at + vec2(-invSize.x, -invSize.y), bounds);
+    vec3 rgbNE = sampleClamped(image, at + vec2( invSize.x, -invSize.y), bounds);
+    vec3 rgbSW = sampleClamped(image, at + vec2(-invSize.x,  invSize.y), bounds);
+    vec3 rgbSE = sampleClamped(image, at + vec2( invSize.x,  invSize.y), bounds);
+
+    float lumaM  = luma(rgbM);
+    float lumaNW = luma(rgbNW);
+    float lumaNE = luma(rgbNE);
+    float lumaSW = luma(rgbSW);
+    float lumaSE = luma(rgbSE);
+
+    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+    float lumaRange = lumaMax - lumaMin;
+
+    float edgeThreshold = highQuality ? 0.0625 : 0.0833;
+    float edgeMin = highQuality ? 0.025 : 0.0312;
+    if (lumaRange < max(edgeMin, lumaMax * edgeThreshold)) {
+        return rgbM;
+    }
+
+    vec2 dir;
+    dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+    dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+
+    float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    float spanMax = highQuality ? 8.0 : 5.0;
+    dir = clamp(dir * rcpDirMin, vec2(-spanMax), vec2(spanMax)) * invSize;
+
+    vec3 rgbA = 0.5 * (
+        sampleClamped(image, at + dir * (1.0 / 3.0 - 0.5), bounds) +
+        sampleClamped(image, at + dir * (2.0 / 3.0 - 0.5), bounds)
+    );
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (
+        sampleClamped(image, at + dir * -0.5, bounds) +
+        sampleClamped(image, at + dir *  0.5, bounds)
+    );
+
+    if (highQuality) {
+        vec3 rgbC = rgbB * 0.6 + 0.2 * (
+            sampleClamped(image, at + dir * -0.75, bounds) +
+            sampleClamped(image, at + dir *  0.75, bounds)
+        );
+        float lumaC = luma(rgbC);
+        if (lumaC >= lumaMin && lumaC <= lumaMax) {
+            return rgbC;
+        }
+    }
+
+    float lumaB = luma(rgbB);
+    return (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+}
+
+vec3 shown(sampler2D image, vec4 area, vec4 bounds) {
+    vec2 at = area.xy + uv * area.zw;
+    vec2 size = vec2(textureSize(image, 0));
+    if (crop.mode == 3 || crop.mode == 4) {
+        return fxaa(image, at, 1.0 / max(size, vec2(1.0)), bounds, crop.mode == 4);
+    }
+    vec2 covered = fwidth(at) * size;
+    if (max(covered.x, covered.y) <= 1.001) {
+        vec2 texel = at * size;
+        if (crop.mode == 1) {
+            at = (floor(texel) + 0.5) / size;
+        } else if (crop.mode == 2) {
+            vec2 scale = 1.0 / max(covered, vec2(1e-6));
+            vec2 centred = texel - 0.5;
+            vec2 blend = clamp((fract(centred) - 0.5) * scale + 0.5, 0.0, 1.0);
+            at = (floor(centred) + 0.5 + blend) / size;
+        }
+        return texture(image, clamp(at, bounds.xy, bounds.zw)).rgb;
+    }
+    ivec2 taps = ivec2(clamp(ceil(covered), 1.0, 4.0));
+    vec3 sum = vec3(0.0);
+    for (int y = 0; y < taps.y; y++) {
+        for (int x = 0; x < taps.x; x++) {
+            vec2 offset = ((vec2(x, y) + 0.5) / vec2(taps) - 0.5) * covered / size;
+            sum += texture(image, clamp(at + offset, bounds.xy, bounds.zw)).rgb;
+        }
+    }
+    return sum / float(taps.x * taps.y);
+}
+
+void main() {
+#ifdef STEREO
+    vec3 left = shown(screen, crop.area, crop.bounds);
+    vec3 right = shown(right_eye, crop.right_area, crop.right_bounds);
+    if (crop.swap != 0) {
+        vec3 other = left;
+        left = right;
+        right = other;
+    }
+    if (crop.stereo == 1) {
+        vec3 red = vec3(dot(left, vec3(0.437, 0.449, 0.164)), dot(left, vec3(-0.062, -0.062, -0.024)), dot(left, vec3(-0.048, -0.050, -0.017)));
+        vec3 cyan = vec3(dot(right, vec3(-0.011, -0.032, -0.007)), dot(right, vec3(0.377, 0.761, 0.009)), dot(right, vec3(-0.026, -0.093, 1.234)));
+        colour = vec4(clamp(red + cyan, 0.0, 1.0), 1.0);
+    } else {
+        colour = vec4((int(gl_FragCoord.y) & 1) == 0 ? left : right, 1.0);
+    }
+#else
+    colour = vec4(shown(screen, crop.area, crop.bounds), 1.0);
+#endif
+}

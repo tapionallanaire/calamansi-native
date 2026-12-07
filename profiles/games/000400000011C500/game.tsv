@@ -1,0 +1,21 @@
+# Pokemon Alpha Sapphire (CTR-P-ECLE, USA)
+
+# ---- Identity ----
+title_id	000400000011C500
+product_code	CTR-P-ECLE
+name	Pokemon Alpha Sapphire
+region	USA
+status	Verified 30 FPS (10m)
+
+# ---- Baseline & Gates ----
+baseline	2
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	alpha sapphire
+notes	AOT + CRO + bundled hints + 81 GARC/BCH vertex shaders pre-warmed; 10.5m verified on AYN Thor

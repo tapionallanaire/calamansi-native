@@ -3,19 +3,28 @@ package org.calamansi.native3ds
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
+import android.text.TextUtils
+import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -23,160 +32,598 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
+import org.calamansi.native3ds.textures.KnownTexturePacks
+import org.calamansi.native3ds.textures.TexturePackManager
+import org.calamansi.native3ds.textures.TexturePackSheet
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Peanuts-Native-style Build & Play launcher for standalone AOT-recompiled Nintendo 3DS titles.
+ * Calamansi Native Launcher: Peanuts-caliber handheld-first UI for statically
+ * recompiled Nintendo 3DS titles (3dsrecomp v8 + CRO + GARC/BCH vertex shader
+ * extraction + Zakuro v0.2.33 Dual-Screen Vulkan 1.3 + AAudio WSOLA).
  */
 class MainActivity : AppCompatActivity() {
 
-    private val bgExecutor = Executors.newSingleThreadExecutor()
-    private lateinit var cardsContainer: LinearLayout
-    private lateinit var driverStatusView: TextView
+    companion object {
+        private const val TAG = "CalamansiNative"
+
+        private const val FILTER_ALL = 0
+        private const val FILTER_BUILDING = 1
+        private const val FILTER_READY = 2
+        private const val FILTER_ON_SD = 3
+        private const val FILTER_POKEMON = 4
+        private const val FILTER_CATALOG = 5
+    }
+
+    private data class TitleItem(
+        val tid: String,
+        val name: String,
+        val productCode: String,
+        val statusLabel: String,
+        val baseline: Int,
+        val maxEpoch: Int,
+        val holds: List<String>,
+        val envOverrides: List<Pair<String, String>>,
+        val defaultScale: Int,
+        val defaultAntiAliasing: Int,
+        val defaultSwap: Boolean,
+        val dumpPath: String,
+        val isBuilt: Boolean,
+        val libSizeMb: Double,
+        val generatedFiles: Int,
+        val vertexShaders: Int,
+        val buildSecs: Double,
+        val lastPlayedMs: Long,
+        val notes: String,
+        val rawProfile: JSONObject,
+    ) {
+        val hasDump: Boolean get() = dumpPath.isNotBlank() && File(dumpPath).isFile
+        val isPokemon: Boolean get() = name.contains("Pok", ignoreCase = true)
+    }
+
+    private data class ActiveBuild(
+        val tid: String,
+        val name: String,
+        @Volatile var pct: Int = 2,
+        @Volatile var message: String = "Preparing on-device LLVM 18.1.8 toolchain...",
+        @Volatile var failed: Boolean = false,
+    )
+
+    private val buildExecutor = Executors.newSingleThreadExecutor()
+    private val iconExecutor = Executors.newFixedThreadPool(2)
+
+    private lateinit var bgView: CalamansiBackgroundView
+    private lateinit var driverChip: TextView
+    private lateinit var saveSyncChip: TextView
+    private lateinit var screensOffChip: TextView
+    private lateinit var deviceChip: TextView
     private lateinit var storageBanner: LinearLayout
+    private lateinit var filterRow: LinearLayout
+    private lateinit var tileGrid: TileGrid
+    private lateinit var emptyNote: TextView
+
+    // Peanuts-style bottom companion screen on secondary display (AYN Thor Screen-2)
+    private var displayManager: DisplayManager? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private var launcherBottom: LauncherBottomPresentation? = null
+    private var bottomAway = false
+
+    // Live views inside the active-build SPAN banner (updated in-place without rebuilding grid)
+    private var liveBuildBar: ProgressBar? = null
+    private var liveBuildMsg: TextView? = null
+    private var liveBuildPct: TextView? = null
+    private var liveTileBadge: TextView? = null
+
+    private var activeFilter = FILTER_ALL
+    private var searchQuery = ""
+    private var activeBuild: ActiveBuild? = null
+    private var allItems: List<TitleItem> = emptyList()
+    private var focusedTid: String? = null
 
     private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
 
     private var pickingForTitleId: String? = null
+    private var pickingTextureForTitleId: String? = null
+    private var pickingTextureMerge: Boolean = false
     private val openDocLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val tid = pickingForTitleId ?: return@registerForActivityResult
         if (uri != null) {
             val resolved = resolveUriToPath(uri)
             if (resolved != null) {
                 prefs.edit().putString("dump_$tid", resolved).apply()
-                refreshUi()
+                refreshLibrary()
             } else {
                 Toast.makeText(this, "Could not resolve file path; enter path manually.", Toast.LENGTH_LONG).show()
             }
         }
     }
 
+    private val openTextureArchiveLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val tid = pickingTextureForTitleId
+        val merge = pickingTextureMerge
+        val known = allItems.map { it.tid to it.name }
+        TexturePackSheet.installUriWithProgress(
+            activity = this,
+            uri = uri,
+            directPath = resolveUriToPath(uri),
+            titleIdHex = tid,
+            mergeIntoExisting = merge,
+            knownTitles = known,
+            onChanged = { refreshLibrary() },
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0E1016"))
-            setPadding(dp(20), dp(16), dp(20), dp(16))
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(CalamansiTheme.BG)
         }
 
-        // Top Header Bar
-        val header = LinearLayout(this).apply {
+        // Layer 1: Drifting Calamansi grove background (tappable to pop!)
+        bgView = CalamansiBackgroundView(this).apply {
+            onPop = { CalamansiTheme.tick(this) }
+        }
+        root.addView(
+            bgView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        // Layer 2: Main launcher chrome + TileGrid
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val px = CalamansiTheme.dp(this@MainActivity, 18)
+            val py = CalamansiTheme.dp(this@MainActivity, 12)
+            setPadding(px, py, px, py)
+        }
+
+        content.addView(buildHeaderBar())
+        storageBanner = buildStorageBanner()
+        content.addView(storageBanner)
+
+        // Filter & Find strip
+        val filterScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = CalamansiTheme.dp(this@MainActivity, 10) }
+        }
+        filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        filterScroll.addView(filterRow)
+        content.addView(filterScroll)
+
+        // Scrollable cover grid
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+            setOnTouchListener { _, ev ->
+                if (ev.action == MotionEvent.ACTION_DOWN) {
+                    bgView.popAt(ev.rawX, ev.rawY)
+                }
+                false
+            }
+        }
+        val gridWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, CalamansiTheme.dp(this@MainActivity, 2), 0, CalamansiTheme.dp(this@MainActivity, 24))
+        }
+        tileGrid = TileGrid(this, minTileDp = 152, gapDp = 12)
+        gridWrap.addView(
+            tileGrid,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        emptyNote = TextView(this).apply {
+            setTextColor(CalamansiTheme.TEXT_SECONDARY)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, CalamansiTheme.dp(this@MainActivity, 32), 0, CalamansiTheme.dp(this@MainActivity, 32))
+            visibility = View.GONE
+        }
+        gridWrap.addView(emptyNote)
+        scroll.addView(gridWrap)
+        content.addView(scroll)
+
+        root.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        setContentView(root)
+        setupLauncherBottomDisplay()
+        refreshLibrary()
+        handleAutomationIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (bottomAway) {
+            bottomAway = false
+            val b = launcherBottom
+            if (b != null) {
+                try {
+                    b.show()
+                } catch (_: RuntimeException) {
+                    launcherBottom = null
+                    attachLauncherBottomIfPresent()
+                }
+            } else {
+                attachLauncherBottomIfPresent()
+            }
+            pushBottomSnapshot()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) handleAutomationIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bgView.setRunning(true)
+        CalamansiNativeSaveSync.home(this)
+        refreshLibrary()
+    }
+
+    override fun onPause() {
+        bgView.setRunning(false)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        bottomAway = true
+        try {
+            launcherBottom?.hide()
+        } catch (_: RuntimeException) {
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        BottomDisplayHelper.ScreensOffOverlay.hide()
+        try {
+            launcherBottom?.dismiss()
+        } catch (_: RuntimeException) {
+        }
+        launcherBottom = null
+        displayListener?.let { l ->
+            try {
+                displayManager?.unregisterDisplayListener(l)
+            } catch (_: RuntimeException) {
+            }
+        }
+        displayListener = null
+        super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_L1 -> {
+                    cycleFilter(-1)
+                    return true
+                }
+                KeyEvent.KEYCODE_BUTTON_R1 -> {
+                    cycleFilter(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_BUTTON_Y -> { // Handheld X / Menu -> open focused game's detail sheet
+                    val tid = focusedTid
+                    val item = allItems.firstOrNull { it.tid == tid }
+                    if (item != null) {
+                        showGameSheet(item)
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun cycleFilter(delta: Int) {
+        val filters = availableFilters()
+        val idx = filters.indexOf(activeFilter).coerceAtLeast(0)
+        activeFilter = filters[(idx + delta + filters.size) % filters.size]
+        CalamansiTheme.tick(filterRow)
+        renderFiltersAndGrid()
+    }
+
+    private fun availableFilters(): List<Int> {
+        val list = mutableListOf(FILTER_ALL)
+        if (activeBuild != null) list.add(FILTER_BUILDING)
+        list.add(FILTER_READY)
+        list.add(FILTER_ON_SD)
+        list.add(FILTER_POKEMON)
+        list.add(FILTER_CATALOG)
+        return list
+    }
+
+    private fun buildHeaderBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
+            ).apply { bottomMargin = CalamansiTheme.dp(this@MainActivity, 10) }
         }
+
+        // Official Calamansi citrus icon
+        val emblem = ImageView(this).apply {
+            setImageResource(R.drawable.ic_calamansi)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val sz = CalamansiTheme.dp(this@MainActivity, 44)
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                rightMargin = CalamansiTheme.dp(this@MainActivity, 10)
+            }
+        }
+        bar.addView(emblem)
+
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleCol.addView(TextView(this).apply {
             text = "Calamansi Native"
-            setTextColor(Color.WHITE)
-            textSize = 22f
+            setTextColor(CalamansiTheme.TEXT_PRIMARY)
+            textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
         })
         titleCol.addView(TextView(this).apply {
-            text = "Static AOT ARMv6K -> AArch64 • Direct 3x Vulkan • Zero-Stutter Build & Play"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 12f
+            text = "3DS AOT Recompilation • Dual-Screen Vulkan 1.3 • L1/R1 Filters • Y Details"
+            setTextColor(CalamansiTheme.TEXT_SECONDARY)
+            textSize = 11.5f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         })
-        driverStatusView = TextView(this).apply {
-            setTextColor(Color.parseColor("#4DD0E1"))
-            textSize = 11f
-            setPadding(0, dp(2), 0, 0)
+        bar.addView(titleCol)
+
+        deviceChip = CalamansiTheme.badge(
+            this,
+            "LLVM 18.1.8",
+            CalamansiTheme.EMERALD_SOFT,
+            CalamansiTheme.LIME_BRIGHT,
+            CalamansiTheme.STROKE,
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
         }
-        titleCol.addView(driverStatusView)
-        header.addView(titleCol)
+        bar.addView(deviceChip)
 
-        header.addView(makeActionButton("GPU Driver", "#1E293B", "#4DD0E1") {
+        driverChip = CalamansiTheme.pillButton(
+            this,
+            "Vulkan Driver",
+            CalamansiTheme.SURFACE_ELEVATED,
+            CalamansiTheme.SKY,
+            CalamansiTheme.STROKE,
+            12,
+        ) {
             showDriverDialog()
-        })
-        root.addView(header)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+        }
+        bar.addView(driverChip)
 
-        // Storage permission banner (for direct access to /storage/*/Roms/n3ds/*.cci)
-        storageBanner = LinearLayout(this).apply {
+        saveSyncChip = CalamansiTheme.pillButton(
+            this,
+            "Save Sync: Off",
+            CalamansiTheme.SURFACE_ELEVATED,
+            CalamansiTheme.LIME_BRIGHT,
+            CalamansiTheme.STROKE,
+            12,
+        ) {
+            CalamansiNativeSaveSync.get(this).showSettings(this) {
+                refreshSaveSyncChip()
+                pushBottomSnapshot()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+        }
+        bar.addView(saveSyncChip)
+
+        screensOffChip = CalamansiTheme.pillButton(
+            this,
+            "Screens Off",
+            CalamansiTheme.SURFACE_ELEVATED,
+            CalamansiTheme.CITRUS_GOLD,
+            CalamansiTheme.STROKE,
+            12,
+        ) {
+            BottomDisplayHelper.ScreensOffOverlay.show(this)
+        }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+        }
+        bar.addView(screensOffChip)
+
+        bar.addView(
+            CalamansiTheme.pillButton(
+                this,
+                "Rescan",
+                CalamansiTheme.SURFACE_ELEVATED,
+                CalamansiTheme.TEXT_PRIMARY,
+                CalamansiTheme.STROKE,
+                12,
+            ) {
+                refreshLibrary()
+                Toast.makeText(this, "Library rescanned (${allItems.count { it.hasDump }} dumps on SD)", Toast.LENGTH_SHORT).show()
+            },
+        )
+        return bar
+    }
+
+    private fun buildStorageBanner(): LinearLayout {
+        return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundRect("#2D1B18", "#FF7043", dp(10))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = CalamansiTheme.roundRect(
+                this@MainActivity,
+                CalamansiTheme.CORAL_SOFT,
+                CalamansiTheme.CORAL,
+                12,
+                1,
+            )
+            setPadding(
+                CalamansiTheme.dp(this@MainActivity, 14),
+                CalamansiTheme.dp(this@MainActivity, 9),
+                CalamansiTheme.dp(this@MainActivity, 14),
+                CalamansiTheme.dp(this@MainActivity, 9),
+            )
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
+            ).apply { bottomMargin = CalamansiTheme.dp(this@MainActivity, 10) }
+
             addView(TextView(this@MainActivity).apply {
-                text = "Grant All Files Access so Calamansi Native can read your .cci/.3ds dumps directly."
-                setTextColor(Color.parseColor("#FFCCBC"))
+                text = "Grant All Files Access so Calamansi Native can scan your 3DS dumps and icons directly."
+                setTextColor(CalamansiTheme.TEXT_PRIMARY)
                 textSize = 12f
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            addView(makeActionButton("Grant", "#FF7043", "#FFFFFF") {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                            Uri.parse("package:$packageName"),
+            addView(
+                CalamansiTheme.pillButton(
+                    this@MainActivity,
+                    "Grant Access",
+                    CalamansiTheme.CORAL,
+                    Color.WHITE,
+                    null,
+                    10,
+                ) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:$packageName"),
+                            ),
                         )
-                    )
-                }
-            })
-        }
-        root.addView(storageBanner)
-
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
+                    }
+                },
             )
         }
-        cardsContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+    }
+
+    /**
+     * Preserved 100% automation Intent API:
+     *   --es action build --es title_id 000400000011C400 [--es dump_path /storage/.../game.3ds]
+     *   --es action play  --es title_id 000400000011C400 [--ei res_scale 2]
+     */
+    private fun handleAutomationIntent(intent: Intent?) {
+        val action = intent?.getStringExtra("action") ?: return
+        if (action.equals("save_sync", ignoreCase = true)) {
+            CalamansiNativeSaveSync.get(this).showSettings(this) {
+                refreshSaveSyncChip()
+                pushBottomSnapshot()
+            }
+            return
         }
-        scroll.addView(cardsContainer)
-        root.addView(scroll)
-
-        setContentView(root)
-        refreshUi()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        refreshUi()
-    }
-
-    private fun hasStorageAccess(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            true
+        val tid = intent.getStringExtra("title_id")?.uppercase() ?: return
+        val explicitDump = intent.getStringExtra("dump_path")
+        if (!explicitDump.isNullOrBlank() && File(explicitDump).isFile) {
+            prefs.edit().putString("dump_$tid", explicitDump).apply()
+        }
+        when (action.lowercase()) {
+            "textures" -> {
+                val item = allItems.firstOrNull { it.tid.equals(tid, ignoreCase = true) }
+                openTexturePackSheet(tid, item?.name ?: tid)
+            }
+            "import_textures" -> {
+                val zipPath = intent.getStringExtra("zip_path")
+                if (!zipPath.isNullOrBlank() && File(zipPath).isFile) {
+                    TexturePackSheet.installLocalFileWithProgress(this, tid, File(zipPath)) { refreshLibrary() }
+                }
+            }
+            "build" -> {
+                val dump = explicitDump ?: findDumpForTitle(tid)
+                if (dump.isNullOrBlank()) {
+                    Log.e(TAG, "BUILD_RESULT tid=$tid status=ERROR msg=No dump found")
+                    return
+                }
+                val name = allItems.firstOrNull { it.tid.equals(tid, ignoreCase = true) }?.name ?: tid
+                startBuildForTitle(tid, name, dump)
+            }
+            "play" -> {
+                val buildDir = buildDirFor(tid)
+                val item = allItems.firstOrNull { it.tid.equals(tid, ignoreCase = true) }
+                val defaultScale = item?.defaultScale ?: 2
+                val scale = intent.getIntExtra("res_scale", prefs.getInt("scale_$tid", defaultScale)).coerceIn(1, 4)
+                val swap = intent.getBooleanExtra("swap_screens", prefs.getBoolean("swap_$tid", false))
+                val name = intent.getStringExtra("title_name") ?: item?.name ?: tid
+                launchTitle(tid, name, buildDir, scale, swap)
+            }
         }
     }
+
+    private fun findDumpForTitle(tid: String): String? {
+        allItems.firstOrNull { it.tid.equals(tid, ignoreCase = true) && it.hasDump }?.let {
+            return it.dumpPath
+        }
+        val arr = try {
+            JSONArray(NativeBridge.nativeGetSupportedTitlesJson())
+        } catch (_: Exception) {
+            return null
+        }
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.getString("title_id_hex").equals(tid, ignoreCase = true)) {
+                return autoDiscoverDump(tid, obj)
+            }
+        }
+        return prefs.getString("dump_$tid", null)
+    }
+
+    private fun hasStorageAccess(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
 
     private fun buildDirFor(titleIdHex: String): File = File(File(filesDir, "builds"), titleIdHex)
-    private fun saveRootDir(): File = File(filesDir, "saves")
-
+    private fun saveRootDir(): File = File(filesDir, "data")
     private fun activeDriverPath(): String = prefs.getString("custom_driver_path", "") ?: ""
 
-    private fun readBundledKeys(titleIdHex: String): String {
-        return try {
-            assets.open("games/$titleIdHex/vk_pipelines.keys").bufferedReader().use { it.readText() }
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
-    private fun autoDiscoverDump(titleIdHex: String, nameHint: String): String? {
+    private fun autoDiscoverDump(titleIdHex: String, profile: JSONObject): String? {
         val saved = prefs.getString("dump_$titleIdHex", null)
-        if (!saved.isNullOrBlank() && File(saved).isFile) {
-            return saved
+        if (!saved.isNullOrBlank() && File(saved).isFile) return saved
+        val tokens = mutableListOf<String>()
+        val tokArr = profile.optJSONArray("search_tokens")
+        if (tokArr != null) {
+            for (i in 0 until tokArr.length()) {
+                tokens.add(tokArr.getString(i).lowercase(Locale.ROOT))
+            }
         }
+        if (tokens.isEmpty()) return null
+
         val roots = mutableListOf<File>()
         File("/storage").listFiles()?.forEach { vol ->
             if (vol.isDirectory && vol.name != "self" && vol.name != "emulated") {
@@ -187,13 +634,12 @@ class MainActivity : AppCompatActivity() {
         }
         roots.add(File("/sdcard/Roms/n3ds"))
         roots.add(File("/sdcard/Roms/3ds"))
-        val token = nameHint.split(" ", ":").firstOrNull { it.length >= 4 }?.lowercase() ?: ""
         for (dir in roots) {
             val files = dir.listFiles() ?: continue
             for (f in files) {
-                val n = f.name.lowercase()
+                val n = f.name.lowercase(Locale.ROOT)
                 if (f.isFile && (n.endsWith(".cci") || n.endsWith(".3ds") || n.endsWith(".cxi"))) {
-                    if (token.isNotEmpty() && n.contains(token)) {
+                    if (tokens.all { n.contains(it) }) {
                         prefs.edit().putString("dump_$titleIdHex", f.absolutePath).apply()
                         return f.absolutePath
                     }
@@ -203,16 +649,23 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
-    private fun refreshUi() {
+    private fun refreshLibrary() {
         storageBanner.visibility = if (hasStorageAccess()) View.GONE else View.VISIBLE
         val drv = activeDriverPath()
-        driverStatusView.text = if (drv.isNotBlank() && File(drv).isFile) {
-            "GPU Driver: ${File(drv).name}"
+        driverChip.text = if (drv.isNotBlank() && File(drv).isFile) {
+            "GPU: ${File(drv).name.take(18)}"
         } else {
-            "GPU Driver: System Vulkan (Adreno)"
+            "GPU: System Vk 1.3"
         }
+        try {
+            val j = JSONObject(NativeBridge.nativeJudgeDeviceJson())
+            deviceChip.text = "${j.optString("tier", "fine").uppercase()} • ${j.optInt("jobs", 4)} Jobs"
+        } catch (_: Exception) {
+            deviceChip.text = "LLVM 18.1.8"
+        }
+        refreshSaveSyncChip()
 
-        cardsContainer.removeAllViews()
+        val items = mutableListOf<TitleItem>()
         val arr = try {
             JSONArray(NativeBridge.nativeGetSupportedTitlesJson())
         } catch (_: Exception) {
@@ -220,41 +673,196 @@ class MainActivity : AppCompatActivity() {
         }
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
-            cardsContainer.addView(buildTitleCard(obj))
+            val tid = obj.getString("title_id_hex").uppercase(Locale.ROOT)
+            val buildDir = buildDirFor(tid)
+            val manifestStr = NativeBridge.nativeGetBuildManifestJson(buildDir.absolutePath)
+            val manifest = if (manifestStr.isNotBlank()) try { JSONObject(manifestStr) } catch (_: Exception) { null } else null
+            val libPath = manifest?.optString("library_path", "") ?: ""
+            val libFile = if (libPath.isNotBlank()) File(libPath) else null
+            val isBuilt = manifest != null && libFile != null && libFile.isFile
+            val dump = autoDiscoverDump(tid, obj)
+                ?: manifest?.optString("dump_path", "")?.takeIf { it.isNotBlank() }
+                ?: ""
+
+            val holdsList = mutableListOf<String>()
+            val holdsArr = obj.optJSONArray("holds")
+            if (holdsArr != null) {
+                for (h in 0 until holdsArr.length()) {
+                    val v = holdsArr.optString(h, "")
+                    if (v.isNotBlank()) holdsList.add(v)
+                }
+            }
+            val envList = mutableListOf<Pair<String, String>>()
+            val envArr = obj.optJSONArray("env_overrides")
+            if (envArr != null) {
+                for (e in 0 until envArr.length()) {
+                    val pair = envArr.optJSONArray(e)
+                    if (pair != null && pair.length() >= 2) {
+                        envList.add(pair.optString(0) to pair.optString(1))
+                    }
+                }
+            }
+
+            items.add(
+                TitleItem(
+                    tid = tid,
+                    name = obj.getString("name"),
+                    productCode = obj.optString("product_code", ""),
+                    statusLabel = obj.optString("status", "Supported"),
+                    baseline = obj.optInt("baseline", 0),
+                    maxEpoch = obj.optInt("max_epoch", 0),
+                    holds = holdsList,
+                    envOverrides = envList,
+                    defaultScale = obj.optInt("default_res_scale", 2).coerceIn(1, 4),
+                    defaultAntiAliasing = obj.optInt("default_anti_aliasing", 0).coerceIn(0, 3),
+                    defaultSwap = obj.optBoolean("default_swap_screen", false),
+                    dumpPath = dump,
+                    isBuilt = isBuilt,
+                    libSizeMb = if (isBuilt && libFile != null) libFile.length() / (1024.0 * 1024.0) else 0.0,
+                    generatedFiles = manifest?.optInt("generated_files", 0) ?: 0,
+                    vertexShaders = manifest?.optInt("vertex_shaders_extracted", 0) ?: 0,
+                    buildSecs = manifest?.optDouble("build_secs", 0.0) ?: 0.0,
+                    lastPlayedMs = prefs.getLong("last_played_$tid", 0L),
+                    notes = obj.optString("notes", ""),
+                    rawProfile = obj,
+                ),
+            )
         }
+
+        // Peanuts-style ordering: Building -> Ready (most recently played first) -> On SD A-Z -> Catalog A-Z
+        val buildingTid = activeBuild?.tid
+        allItems = items.sortedWith(
+            compareBy<TitleItem>(
+                {
+                    when {
+                        it.tid == buildingTid -> 0
+                        it.isBuilt -> 1
+                        it.hasDump -> 2
+                        else -> 3
+                    }
+                },
+                { if (it.isBuilt) -it.lastPlayedMs else 0L },
+                { it.name.lowercase(Locale.ROOT) },
+            ),
+        )
+        renderFiltersAndGrid()
     }
 
-    private fun buildTitleCard(profile: JSONObject): View {
-        val tid = profile.getString("title_id_hex")
-        val name = profile.getString("name")
-        val productCode = profile.getString("product_code")
-        val statusLabel = profile.getString("status")
-        val defaultScale = profile.optInt("default_res_scale", 3)
-        val defaultSwap = profile.optBoolean("default_swap_screen", false)
+    private fun renderFiltersAndGrid() {
+        val readyCount = allItems.count { it.isBuilt }
+        val onSdCount = allItems.count { it.hasDump }
+        val pokeCount = allItems.count { it.isPokemon }
+        val catalogCount = allItems.count { !it.isBuilt && !it.hasDump }
 
-        val buildDir = buildDirFor(tid)
-        val manifestStr = NativeBridge.nativeGetBuildManifestJson(buildDir.absolutePath)
-        val manifest = if (manifestStr.isNotBlank()) try { JSONObject(manifestStr) } catch (_: Exception) { null } else null
-        val isBuilt = manifest != null && File(buildDir, "recomp.a64").isFile
-
-        val dumpPath = autoDiscoverDump(tid, name)
-            ?: manifest?.optString("dump_path", "")?.takeIf { it.isNotBlank() }
-            ?: ""
-
-        var resScale = prefs.getInt("scale_$tid", defaultScale).coerceIn(1, 4)
-        var swapScreens = prefs.getBoolean("swap_$tid", defaultSwap)
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundRect("#161B26", if (isBuilt) "#2DD4BF" else "#334155", dp(14))
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(14) }
+        if (activeFilter == FILTER_BUILDING && activeBuild == null) {
+            activeFilter = FILTER_ALL
         }
 
-        // Top Row: Title + Badge
+        filterRow.removeAllViews()
+        fun addChip(id: Int, label: String) {
+            val chip = CalamansiTheme.filterChip(this, label, activeFilter == id) {
+                activeFilter = id
+                renderFiltersAndGrid()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+            }
+            filterRow.addView(chip)
+        }
+
+        addChip(FILTER_ALL, "All (${allItems.size})")
+        if (activeBuild != null) addChip(FILTER_BUILDING, "Building (1)")
+        addChip(FILTER_READY, "Ready ($readyCount)")
+        addChip(FILTER_ON_SD, "On SD ($onSdCount)")
+        addChip(FILTER_POKEMON, "Pokémon ($pokeCount)")
+        if (catalogCount > 0) addChip(FILTER_CATALOG, "Catalog ($catalogCount)")
+
+        val findLabel = if (searchQuery.isBlank()) "Find…" else "Find: \"$searchQuery\" ✕"
+        val findChip = CalamansiTheme.filterChip(this, findLabel, searchQuery.isNotBlank()) {
+            if (searchQuery.isNotBlank()) {
+                searchQuery = ""
+                renderFiltersAndGrid()
+            } else {
+                showSearchDialog()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+        }
+        filterRow.addView(findChip)
+
+        val importZipChip = CalamansiTheme.filterChip(this, "Import ZIP…", false) {
+            pickingTextureForTitleId = null // Auto-detect 3DS Title ID from archive or let user choose
+            pickingTextureMerge = false
+            openTextureArchiveLauncher.launch(arrayOf("application/zip", "application/x-7z-compressed", "application/octet-stream", "*/*"))
+        }
+        filterRow.addView(importZipChip)
+
+        val filtered = allItems.filter { item ->
+            val matchFilter = when (activeFilter) {
+                FILTER_BUILDING -> item.tid == activeBuild?.tid
+                FILTER_READY -> item.isBuilt
+                FILTER_ON_SD -> item.hasDump
+                FILTER_POKEMON -> item.isPokemon
+                FILTER_CATALOG -> !item.isBuilt && !item.hasDump
+                else -> true
+            }
+            val matchSearch = searchQuery.isBlank() ||
+                item.name.contains(searchQuery, ignoreCase = true) ||
+                item.tid.contains(searchQuery, ignoreCase = true) ||
+                item.productCode.contains(searchQuery, ignoreCase = true)
+            matchFilter && matchSearch
+        }
+
+        tileGrid.removeAllViews()
+        liveBuildBar = null
+        liveBuildMsg = null
+        liveBuildPct = null
+        liveTileBadge = null
+
+        activeBuild?.let { b ->
+            tileGrid.addView(buildActiveBuildSpanCard(b))
+        }
+
+        if (filtered.isEmpty()) {
+            emptyNote.visibility = View.VISIBLE
+            emptyNote.text = if (searchQuery.isNotBlank()) {
+                "No titles match \"$searchQuery\"."
+            } else {
+                "No titles in this filter yet. Tap any game on SD to build it on-device."
+            }
+        } else {
+            emptyNote.visibility = View.GONE
+            if (focusedTid == null || filtered.none { it.tid == focusedTid }) {
+                focusedTid = filtered.first().tid
+            }
+            for (item in filtered) {
+                tileGrid.addView(buildGameTile(item))
+            }
+        }
+        screensOffChip.visibility = if (activeBuild != null && activeBuild?.failed == false) View.VISIBLE else View.GONE
+        pushBottomSnapshot()
+    }
+
+    private fun buildActiveBuildSpanCard(b: ActiveBuild): View {
+        val card = LinearLayout(this).apply {
+            tag = TileGrid.SPAN
+            orientation = LinearLayout.VERTICAL
+            background = CalamansiTheme.roundRect(
+                this@MainActivity,
+                CalamansiTheme.SURFACE_ELEVATED,
+                if (b.failed) CalamansiTheme.CORAL else CalamansiTheme.LIME,
+                16,
+                2,
+            )
+            val p = CalamansiTheme.dp(this@MainActivity, 14)
+            setPadding(p, p, p, p)
+        }
+
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -264,215 +872,702 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleBlock.addView(TextView(this).apply {
-            text = name
-            setTextColor(Color.WHITE)
-            textSize = 18f
+            text = if (b.failed) "Build Failed: ${b.name}" else "Building ${b.name}"
+            setTextColor(CalamansiTheme.TEXT_PRIMARY)
+            textSize = 15.5f
             typeface = Typeface.DEFAULT_BOLD
         })
-        titleBlock.addView(TextView(this).apply {
-            text = "$productCode • $tid • $statusLabel"
-            setTextColor(Color.parseColor("#94A3B8"))
+        val msgView = TextView(this).apply {
+            text = b.message
+            setTextColor(if (b.failed) CalamansiTheme.CORAL else CalamansiTheme.TEXT_SECONDARY)
             textSize = 12f
-        })
+            maxLines = 2
+        }
+        liveBuildMsg = msgView
+        titleBlock.addView(msgView)
         topRow.addView(titleBlock)
 
-        topRow.addView(TextView(this).apply {
-            text = if (isBuilt) "BUILT • READY" else "NOT BUILT"
-            setTextColor(if (isBuilt) Color.parseColor("#042F2E") else Color.parseColor("#E2E8F0"))
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            background = roundRect(if (isBuilt) "#2DD4BF" else "#334155", null, dp(8))
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-        })
+        val pctView = CalamansiTheme.badge(
+            this,
+            "${b.pct}%",
+            CalamansiTheme.CITRUS_GOLD_SOFT,
+            CalamansiTheme.CITRUS_GOLD,
+            CalamansiTheme.CITRUS_GOLD,
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 10) }
+        }
+        liveBuildPct = pctView
+        topRow.addView(pctView)
+
+        topRow.addView(
+            CalamansiTheme.pillButton(
+                this,
+                if (b.failed) "Dismiss" else "Cancel",
+                CalamansiTheme.CORAL_SOFT,
+                CalamansiTheme.CORAL,
+                CalamansiTheme.CORAL,
+                10,
+            ) {
+                if (b.failed) {
+                    activeBuild = null
+                    renderFiltersAndGrid()
+                } else {
+                    NativeBridge.nativeCancelBuild()
+                    Toast.makeText(this, "Cancelling active build...", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
         card.addView(topRow)
 
-        // Dump path line
-        card.addView(TextView(this).apply {
-            text = if (dumpPath.isNotBlank()) "Dump: $dumpPath" else "Dump: Not selected (tap Pick Dump)"
-            setTextColor(if (dumpPath.isNotBlank()) Color.parseColor("#CBD5E1") else Color.parseColor("#FCA5A5"))
-            textSize = 11.5f
-            setPadding(0, dp(8), 0, dp(4))
-        })
-
-        // Built telemetry line
-        val telemetryView = TextView(this).apply {
-            setTextColor(Color.parseColor("#4DD0E1"))
-            textSize = 12f
-            setPadding(0, dp(2), 0, dp(8))
-            text = if (manifest != null) {
-                val aot = manifest.optJSONObject("aot")
-                val cov = aot?.optDouble("coverage_pct", 0.0) ?: 0.0
-                val lifted = aot?.optInt("lifted_arm_insns", 0) ?: 0
-                val vfp = aot?.optInt("lifted_vfp_insns", 0) ?: 0
-                val a64Mb = (aot?.optLong("a64_bytes", 0L) ?: 0L) / (1024.0 * 1024.0)
-                val pipes = manifest.optInt("vk_prewarmed_pipelines", 0)
-                String.format(
-                    "Native AOT %.1f%% (%d ARM32 + %d VFPv2 ops, %.1f MiB recomp.a64) • %d Vulkan pipelines pre-warmed",
-                    cov, lifted, vfp, a64Mb, pipes
-                )
-            } else {
-                "Build compiles ARMv6K + VFPv2 to native AArch64 & pre-warms 3x Vulkan pipelines once."
-            }
-        }
-        card.addView(telemetryView)
-
-        // Progress bar (shown while building)
-        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            progress = 0
-            visibility = View.GONE
+            progress = b.pct
+            progressDrawable = CalamansiTheme.makeHorizontalProgressDrawable(this@MainActivity)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(8),
-            ).apply { bottomMargin = dp(4) }
+                CalamansiTheme.dp(this@MainActivity, 8),
+            ).apply { topMargin = CalamansiTheme.dp(this@MainActivity, 10) }
         }
-        val progressText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FDE68A"))
-            textSize = 11.5f
-            visibility = View.GONE
-            setPadding(0, 0, 0, dp(8))
-        }
-        card.addView(progressBar)
-        card.addView(progressText)
+        liveBuildBar = bar
+        card.addView(bar)
+        return card
+    }
 
-        // Options row: 1x / 2x / 3x / 4x + Swap Screens
-        val optRow = LinearLayout(this).apply {
+    private fun buildGameTile(item: TitleItem): View {
+        val isBuilding = activeBuild?.tid == item.tid && activeBuild?.failed == false
+        val stroke = when {
+            isBuilding -> CalamansiTheme.CITRUS_GOLD
+            item.isBuilt -> CalamansiTheme.EMERALD
+            item.hasDump -> CalamansiTheme.STROKE
+            else -> CalamansiTheme.STROKE_SOFT
+        }
+
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = CalamansiTheme.focusableSurface(
+                this@MainActivity,
+                CalamansiTheme.SURFACE,
+                stroke,
+                CalamansiTheme.LIME,
+                16,
+            )
+            clipToOutline = true
+            setPadding(
+                CalamansiTheme.dp(this@MainActivity, 10),
+                CalamansiTheme.dp(this@MainActivity, 10),
+                CalamansiTheme.dp(this@MainActivity, 10),
+                CalamansiTheme.dp(this@MainActivity, 10),
+            )
+        }
+
+        // Top artwork square with real 3DS SMDH icon + floating status badge
+        val artFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+            background = CalamansiTheme.roundRect(
+                this@MainActivity,
+                CalamansiTheme.SURFACE_ELEVATED,
+                CalamansiTheme.STROKE_SOFT,
+                12,
+                1,
+            )
+        }
+
+        val monogram = TextView(this).apply {
+            text = item.name.split(" ").filter { it.isNotBlank() }.take(2)
+                .joinToString("") { it.first().uppercase() }
+            textSize = 26f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (item.hasDump) CalamansiTheme.LIME_BRIGHT else CalamansiTheme.TEXT_MUTED)
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        artFrame.addView(monogram)
+
+        val iconView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val pad = CalamansiTheme.dp(this@MainActivity, 8)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        artFrame.addView(iconView)
+
+        // Load cached SMDH icon immediately, or extract asynchronously from the 3DS ROM
+        val cachedBmp = SmdhIconExtractor.getCached(this, item.tid)
+        if (cachedBmp != null) {
+            iconView.setImageBitmap(cachedBmp)
+            monogram.visibility = View.GONE
+        } else if (item.hasDump) {
+            iconExecutor.execute {
+                val bmp = SmdhIconExtractor.extractOrLoad(this, item.tid, item.dumpPath)
+                if (bmp != null) {
+                    runOnUiThread {
+                        iconView.alpha = 0f
+                        iconView.setImageBitmap(bmp)
+                        monogram.visibility = View.GONE
+                        iconView.animate().alpha(1f).setDuration(180L).start()
+                        if (focusedTid == item.tid) pushBottomSnapshot()
+                    }
+                }
+            }
+        }
+
+        // Top-right floating status chip
+        val (badgeLabel, badgeBg, badgeFg) = when {
+            isBuilding -> Triple("${activeBuild?.pct ?: 0}%", CalamansiTheme.CITRUS_GOLD, CalamansiTheme.ON_GOLD)
+            item.isBuilt -> Triple("READY", CalamansiTheme.EMERALD, CalamansiTheme.ON_EMERALD)
+            item.hasDump -> Triple("ON SD", CalamansiTheme.CITRUS_GOLD_SOFT, CalamansiTheme.CITRUS_GOLD)
+            else -> Triple("NO DUMP", CalamansiTheme.SURFACE_PRESSED, CalamansiTheme.TEXT_MUTED)
+        }
+        val statusBadge = CalamansiTheme.badge(this, badgeLabel, badgeBg, badgeFg).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ).apply {
+                val m = CalamansiTheme.dp(this@MainActivity, 6)
+                setMargins(m, m, m, m)
+            }
+        }
+        if (isBuilding) liveTileBadge = statusBadge
+        artFrame.addView(statusBadge)
+
+        // Bottom-right quick settings gear badge on Ready tiles (tap to open GameSheet)
+        if (item.isBuilt) {
+            val gearBtn = TextView(this).apply {
+                text = "⚙"
+                textSize = 13f
+                setTextColor(CalamansiTheme.TEXT_PRIMARY)
+                gravity = Gravity.CENTER
+                background = CalamansiTheme.roundRect(this@MainActivity, 0xCC0A120D.toInt(), CalamansiTheme.STROKE, 99, 1)
+                val sz = CalamansiTheme.dp(this@MainActivity, 28)
+                layoutParams = FrameLayout.LayoutParams(sz, sz, Gravity.BOTTOM or Gravity.END).apply {
+                    val m = CalamansiTheme.dp(this@MainActivity, 6)
+                    setMargins(m, m, m, m)
+                }
+                setOnClickListener {
+                    CalamansiTheme.tick(it)
+                    showGameSheet(item)
+                }
+            }
+            artFrame.addView(gearBtn)
+        }
+
+        tile.addView(artFrame)
+
+        // Game title (2 lines crisp)
+        tile.addView(TextView(this).apply {
+            text = item.name
+            setTextColor(CalamansiTheme.TEXT_PRIMARY)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, CalamansiTheme.dp(this@MainActivity, 8), 0, CalamansiTheme.dp(this@MainActivity, 2))
+        })
+
+        // Compact metadata subtitle
+        val scale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
+        val hasActiveTex = TexturePackManager.activeDir(this, item.tid).isDirectory
+        val hdTag = if (hasActiveTex) " • HD" else ""
+        val sub = when {
+            item.isBuilt -> String.format(Locale.US, "%dx Vk • %.0f MiB • %d VS%s", scale, item.libSizeMb, item.vertexShaders, hdTag)
+            item.hasDump -> "${item.productCode} • Tap to Build$hdTag"
+            else -> "${item.productCode} • Pick Dump$hdTag"
+        }
+        tile.addView(TextView(this).apply {
+            text = sub
+            setTextColor(if (item.isBuilt) CalamansiTheme.LIME_BRIGHT else CalamansiTheme.TEXT_SECONDARY)
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+
+        CalamansiTheme.attachFocusMotion(tile, 1.035f)
+        val prevFocus = tile.onFocusChangeListener
+        tile.setOnFocusChangeListener { v, hasFocus ->
+            if (hasFocus) {
+                focusedTid = item.tid
+                pushBottomSnapshot()
+            }
+            prevFocus?.onFocusChange(v, hasFocus)
+        }
+
+        tile.setOnClickListener {
+            CalamansiTheme.confirmHaptic(it)
+            if (item.isBuilt) {
+                val resScale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
+                val swap = prefs.getBoolean("swap_${item.tid}", item.defaultSwap)
+                launchTitle(item.tid, item.name, buildDirFor(item.tid), resScale, swap)
+            } else {
+                showGameSheet(item)
+            }
+        }
+        tile.setOnLongClickListener {
+            CalamansiTheme.tick(it)
+            showGameSheet(item)
+            true
+        }
+        return tile
+    }
+
+    /**
+     * Peanuts-caliber Per-Game Detail Sheet:
+     * SMDH icon, ROM source, AOT build telemetry, resolution scale pills (1x-4x),
+     * dual-screen swap switch, and Play / Build / Rebuild actions.
+     */
+    private fun showGameSheet(item: TitleItem) {
+        var resScale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
+        var antiAliasing = prefs.getInt("aa_${item.tid}", item.defaultAntiAliasing).coerceIn(0, 3)
+        var swapScreens = prefs.getBoolean("swap_${item.tid}", item.defaultSwap)
+        val dumpPath = item.dumpPath
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = CalamansiTheme.roundRect(this@MainActivity, CalamansiTheme.SURFACE, CalamansiTheme.STROKE, 18, 1)
+            val px = CalamansiTheme.dp(this@MainActivity, 16)
+            val py = CalamansiTheme.dp(this@MainActivity, 14)
+            setPadding(px, py, px, py)
+        }
+
+        // Header with SMDH icon + title + metadata
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(10) }
+            ).apply { bottomMargin = CalamansiTheme.dp(this@MainActivity, 10) }
         }
-        optRow.addView(TextView(this).apply {
-            text = "Resolution:"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12f
-            setPadding(0, 0, dp(8), 0)
+        val iconBmp = SmdhIconExtractor.getCached(this, item.tid)
+        if (iconBmp != null) {
+            header.addView(ImageView(this).apply {
+                setImageBitmap(iconBmp)
+                val sz = CalamansiTheme.dp(this@MainActivity, 48)
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                    rightMargin = CalamansiTheme.dp(this@MainActivity, 12)
+                }
+                background = CalamansiTheme.roundRect(this@MainActivity, CalamansiTheme.SURFACE_ELEVATED, CalamansiTheme.STROKE, 12)
+                setPadding(CalamansiTheme.dp(this@MainActivity, 3), CalamansiTheme.dp(this@MainActivity, 3), CalamansiTheme.dp(this@MainActivity, 3), CalamansiTheme.dp(this@MainActivity, 3))
+            })
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(this).apply {
+            text = item.name
+            setTextColor(CalamansiTheme.TEXT_PRIMARY)
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
         })
-        val scaleButtons = mutableListOf<Button>()
-        lateinit var playBtn: Button
-        for (s in 1..4) {
-            val b = Button(this).apply {
-                text = "${s}x"
-                isAllCaps = false
+        titleCol.addView(TextView(this).apply {
+            text = "${item.productCode} • ${item.tid} • ${item.statusLabel}"
+            setTextColor(CalamansiTheme.TEXT_SECONDARY)
+            textSize = 11.5f
+        })
+        header.addView(titleCol)
+        container.addView(header)
+
+        val scrollWrap = ScrollView(this).apply {
+            isFillViewport = false
+            addView(container)
+        }
+        val dialog = AlertDialog.Builder(this).setView(scrollWrap).create()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        // ROM dump row
+        val dumpSummary = if (item.hasDump) File(dumpPath).name else "Not found — tap to select .cci / .3ds"
+        container.addView(
+            CalamansiTheme.settingRow(
+                this,
+                "3DS ROM Dump",
+                dumpSummary,
+                if (item.hasDump) "FOUND" else "PICK",
+            ) {
+                dialog.dismiss()
+                showPickDumpDialog(item.tid, dumpPath)
+            },
+        )
+
+        // Native AOT build telemetry row
+        val buildSubtitle = if (item.isBuilt) {
+            String.format(
+                Locale.US,
+                "%.1f MiB native arm64 .so (%d C units) • %d vertex shaders extracted in %.1fs",
+                item.libSizeMb, item.generatedFiles, item.vertexShaders, item.buildSecs,
+            )
+        } else {
+            "Compiles ARM11 + CRO modules to native arm64 .so and extracts GARC/BCH vertex shaders on-device."
+        }
+        container.addView(
+            CalamansiTheme.settingRow(
+                this,
+                "Native AOT Build",
+                buildSubtitle,
+                if (item.isBuilt) "READY" else "NOT BUILT",
+            ),
+        )
+
+        // Resolution scale pills
+        container.addView(TextView(this).apply {
+            text = "VULKAN INTERNAL RESOLUTION"
+            setTextColor(CalamansiTheme.LIME)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+            setPadding(0, CalamansiTheme.dp(this@MainActivity, 6), 0, CalamansiTheme.dp(this@MainActivity, 6))
+        })
+        val scaleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = CalamansiTheme.dp(this@MainActivity, 10) }
+        }
+        val scaleViews = mutableListOf<TextView>()
+        lateinit var playBtn: TextView
+        fun refreshScalePills() {
+            for (idx in scaleViews.indices) {
+                val active = (idx + 1) == resScale
+                scaleViews[idx].background = CalamansiTheme.roundRect(
+                    this,
+                    if (active) CalamansiTheme.LIME else CalamansiTheme.SURFACE_ELEVATED,
+                    if (active) CalamansiTheme.LIME_BRIGHT else CalamansiTheme.STROKE,
+                    10,
+                    1,
+                )
+                scaleViews[idx].setTextColor(if (active) CalamansiTheme.ON_LIME else CalamansiTheme.TEXT_PRIMARY)
+            }
+            playBtn.text = "Play (${resScale}×)"
+        }
+        val scaleLabels = arrayOf("1×", "2× Rec", "3× HD", "4× Ultra")
+        for (i in scaleLabels.indices) {
+            val tv = TextView(this).apply {
+                text = scaleLabels[i]
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                setPadding(
+                    CalamansiTheme.dp(this@MainActivity, 8),
+                    CalamansiTheme.dp(this@MainActivity, 8),
+                    CalamansiTheme.dp(this@MainActivity, 8),
+                    CalamansiTheme.dp(this@MainActivity, 8),
+                )
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    val m = CalamansiTheme.dp(this@MainActivity, 3)
+                    setMargins(m, 0, m, 0)
+                }
+                setOnClickListener {
+                    CalamansiTheme.tick(it)
+                    resScale = i + 1
+                    prefs.edit().putInt("scale_${item.tid}", resScale).apply()
+                    refreshScalePills()
+                }
+            }
+            scaleViews.add(tv)
+            scaleRow.addView(tv)
+        }
+        container.addView(scaleRow)
+
+        // Anti-Aliasing pills (live Vulkan presentation FXAA)
+        container.addView(TextView(this).apply {
+            text = "ANTI-ALIASING (VULKAN POST-PASS)"
+            setTextColor(CalamansiTheme.LIME)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+            setPadding(0, CalamansiTheme.dp(this@MainActivity, 4), 0, CalamansiTheme.dp(this@MainActivity, 6))
+        })
+        val aaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = CalamansiTheme.dp(this@MainActivity, 10) }
+        }
+        val aaLabels = arrayOf("Off", "FXAA", "FXAA High", "Sharp")
+        val aaViews = mutableListOf<TextView>()
+        fun refreshAaPills() {
+            for (idx in aaViews.indices) {
+                val active = idx == antiAliasing
+                aaViews[idx].background = CalamansiTheme.roundRect(
+                    this,
+                    if (active) CalamansiTheme.SKY else CalamansiTheme.SURFACE_ELEVATED,
+                    if (active) CalamansiTheme.SKY else CalamansiTheme.STROKE,
+                    10,
+                    1,
+                )
+                aaViews[idx].setTextColor(if (active) CalamansiTheme.ON_LIME else CalamansiTheme.TEXT_PRIMARY)
+            }
+        }
+        for (i in aaLabels.indices) {
+            val tv = TextView(this).apply {
+                text = aaLabels[i]
                 textSize = 12f
-                minWidth = 0
-                minimumWidth = dp(44)
-                minHeight = 0
-                minimumHeight = dp(32)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                setPadding(
+                    CalamansiTheme.dp(this@MainActivity, 6),
+                    CalamansiTheme.dp(this@MainActivity, 8),
+                    CalamansiTheme.dp(this@MainActivity, 6),
+                    CalamansiTheme.dp(this@MainActivity, 8),
+                )
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    val m = CalamansiTheme.dp(this@MainActivity, 3)
+                    setMargins(m, 0, m, 0)
+                }
+                setOnClickListener {
+                    CalamansiTheme.tick(it)
+                    antiAliasing = i
+                    prefs.edit().putInt("aa_${item.tid}", antiAliasing).apply()
+                    refreshAaPills()
+                }
+            }
+            aaViews.add(tv)
+            aaRow.addView(tv)
+        }
+        refreshAaPills()
+        container.addView(aaRow)
+
+        // Swap screens row
+        lateinit var swapBadge: TextView
+        val swapRow = CalamansiTheme.settingRow(
+            this,
+            "Swap Top & Bottom Screens",
+            "Useful for touch-heavy titles or single-screen layouts",
+            if (swapScreens) "SWAPPED" else "NORMAL",
+        ) {
+            swapScreens = !swapScreens
+            prefs.edit().putBoolean("swap_${item.tid}", swapScreens).apply()
+            swapBadge.text = if (swapScreens) "SWAPPED" else "NORMAL"
+        }
+        swapBadge = swapRow.getChildAt(swapRow.childCount - 1) as TextView
+        container.addView(swapRow)
+
+        // HD Texture Packs row (known catalog + GameBanana + local .zip/.7z -> Zakuro data/mods/<TID>/textures)
+        val texInfo = TexturePackManager.inspect(this, item.tid)
+        val knownCount = KnownTexturePacks.packsFor(item.tid).size
+        val texSub = when {
+            texInfo != null && texInfo.enabled -> "${texInfo.packName} (${texInfo.pngCount} PNGs active)"
+            texInfo != null -> "${texInfo.packName} (${texInfo.pngCount} PNGs, paused)"
+            knownCount > 0 -> "$knownCount known HD texture pack${if (knownCount == 1) "" else "s"} ready to install"
+            else -> "Search GameBanana or import a Citra/Azahar .zip/.7z pack"
+        }
+        val texBadge = when {
+            texInfo != null && texInfo.enabled -> "ACTIVE"
+            texInfo != null -> "PAUSED"
+            knownCount > 0 -> "$knownCount KNOWN"
+            else -> "BROWSE"
+        }
+        container.addView(
+            CalamansiTheme.settingRow(this, "HD Texture Packs", texSub, texBadge) {
+                dialog.dismiss()
+                openTexturePackSheet(item.tid, item.name)
+            },
+        )
+
+        // Peanuts-style Profile & Baseline Gate summary + Reset to Tested Defaults
+        val holdsNote = if (item.holds.isEmpty()) "" else " • Holds: ${item.holds.joinToString(", ")}"
+        val envNote = if (item.envOverrides.isEmpty()) "" else " • Env: ${item.envOverrides.joinToString(" ") { "${it.first}=${it.second}" }}"
+        val profileSub = if (item.baseline >= item.maxEpoch && item.maxEpoch > 0) {
+            "Epoch ${item.baseline}/${item.maxEpoch} (tested current defaults)$holdsNote$envNote • Tap to reset choices"
+        } else {
+            "Epoch ${item.baseline}/${item.maxEpoch} (gated safe defaults until verified)$holdsNote$envNote • Tap to reset choices"
+        }
+        val profileBadge = if (item.baseline >= item.maxEpoch && item.maxEpoch > 0) "v${item.baseline}/${item.maxEpoch}" else "GATED v${item.baseline}"
+        container.addView(
+            CalamansiTheme.settingRow(this, "Game Profile & Tested Defaults", profileSub, profileBadge) {
+                prefs.edit()
+                    .remove("scale_${item.tid}")
+                    .remove("aa_${item.tid}")
+                    .remove("swap_${item.tid}")
+                    .apply()
+                resScale = item.defaultScale
+                antiAliasing = item.defaultAntiAliasing
+                swapScreens = item.defaultSwap
+                refreshScalePills()
+                refreshAaPills()
+                swapBadge.text = if (swapScreens) "SWAPPED" else "NORMAL"
+                renderFiltersAndGrid()
+                Toast.makeText(this, "Reset ${item.name} to tested profile defaults.", Toast.LENGTH_SHORT).show()
+            },
+        )
+
+        // Footer buttons
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = CalamansiTheme.dp(this@MainActivity, 10) }
+        }
+
+        footer.addView(
+            CalamansiTheme.pillButton(
+                this,
+                "Close",
+                CalamansiTheme.SURFACE_ELEVATED,
+                CalamansiTheme.TEXT_SECONDARY,
+                CalamansiTheme.STROKE,
+                12,
+            ) { dialog.dismiss() }.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { rightMargin = dp(6) }
-            }
-            scaleButtons.add(b)
-            optRow.addView(b)
-        }
-        fun updateScalePills() {
-            for (idx in 0 until scaleButtons.size) {
-                val active = (idx + 1) == resScale
-                scaleButtons[idx].background = roundRect(if (active) "#FF7043" else "#1E293B", null, dp(8))
-                scaleButtons[idx].setTextColor(if (active) Color.WHITE else Color.parseColor("#CBD5E1"))
-            }
-            playBtn.text = "Play (${resScale}x)"
-        }
-        for (idx in scaleButtons.indices) {
-            scaleButtons[idx].setOnClickListener {
-                resScale = idx + 1
-                prefs.edit().putInt("scale_$tid", resScale).apply()
-                updateScalePills()
-            }
-        }
+                ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+            },
+        )
 
-        val swapBtn = Button(this).apply {
-            isAllCaps = false
-            textSize = 12f
-            minHeight = 0
-            minimumHeight = dp(32)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+        val buildBtn = CalamansiTheme.pillButton(
+            this,
+            if (item.isBuilt) "Rebuild" else "Build Now",
+            CalamansiTheme.CITRUS_GOLD,
+            CalamansiTheme.ON_GOLD,
+            null,
+            12,
+        ) {
+            if (!item.hasDump) {
+                dialog.dismiss()
+                Toast.makeText(this, "Pick your decrypted .cci / .3ds dump first.", Toast.LENGTH_SHORT).show()
+                showPickDumpDialog(item.tid, dumpPath)
+            } else {
+                dialog.dismiss()
+                startBuildForTitle(item.tid, item.name, dumpPath)
+            }
+        }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { leftMargin = dp(8) }
+            ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
         }
-        fun updateSwapPill() {
-            swapBtn.text = if (swapScreens) "Swap Screens: ON" else "Swap Screens: OFF"
-            swapBtn.background = roundRect(if (swapScreens) "#0284C7" else "#1E293B", null, dp(8))
-            swapBtn.setTextColor(Color.WHITE)
-        }
-        swapBtn.setOnClickListener {
-            swapScreens = !swapScreens
-            prefs.edit().putBoolean("swap_$tid", swapScreens).apply()
-            updateSwapPill()
-        }
-        updateSwapPill()
-        optRow.addView(swapBtn)
-        card.addView(optRow)
+        footer.addView(buildBtn)
 
-        // Action Buttons Row: Pick Dump | Build / Rebuild | Play (3x)
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        btnRow.addView(makeActionButton("Pick Dump", "#1E293B", "#E2E8F0") {
-            showPickDumpDialog(tid, dumpPath)
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8)
-        })
-
-        lateinit var buildBtn: Button
-        buildBtn = makeActionButton(if (isBuilt) "Rebuild" else "Build", "#F59E0B", "#111827") {
-            if (dumpPath.isBlank() || !File(dumpPath).isFile) {
-                Toast.makeText(this, "Pick your decrypted .cci/.3ds dump first.", Toast.LENGTH_SHORT).show()
-                showPickDumpDialog(tid, dumpPath)
-                return@makeActionButton
+        playBtn = CalamansiTheme.pillButton(
+            this,
+            "Play (${resScale}×)",
+            if (item.isBuilt) CalamansiTheme.EMERALD else CalamansiTheme.SURFACE_PRESSED,
+            if (item.isBuilt) CalamansiTheme.ON_EMERALD else CalamansiTheme.TEXT_MUTED,
+            null,
+            12,
+        ) {
+            if (item.isBuilt) {
+                dialog.dismiss()
+                launchTitle(item.tid, item.name, buildDirFor(item.tid), resScale, swapScreens)
             }
-            buildBtn.isEnabled = false
-            playBtn.isEnabled = false
-            progressBar.visibility = View.VISIBLE
-            progressText.visibility = View.VISIBLE
-            progressBar.progress = 5
-            progressText.text = "Starting native AOT build..."
+        }.apply {
+            isEnabled = item.isBuilt
+            alpha = if (item.isBuilt) 1f else 0.5f
+        }
+        footer.addView(playBtn)
+        refreshScalePills()
 
-            val drv = activeDriverPath()
-            val bundledKeys = readBundledKeys(tid)
-            bgExecutor.execute {
+        container.addView(footer)
+        dialog.show()
+    }
+
+    private fun startBuildForTitle(tid: String, name: String, dumpPath: String) {
+        val buildDir = buildDirFor(tid)
+        val state = ActiveBuild(tid = tid, name = name)
+        activeBuild = state
+        runOnUiThread { renderFiltersAndGrid() }
+
+        buildExecutor.execute {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "calamansi:aot_build")
+            wakeLock?.acquire(60 * 60 * 1000L)
+            try {
+                val llvmDir = LlvmToolchain.ensureLlvm(this)
+                val titlesDir = LlvmToolchain.ensureTitles(this)
+                val jobs = try {
+                    JSONObject(NativeBridge.nativeJudgeDeviceJson()).optInt("jobs", 4).coerceIn(1, 6)
+                } catch (_: Exception) {
+                    4
+                }
+                Log.i(TAG, "BUILD_START tid=$tid dump=$dumpPath jobs=$jobs")
                 val resJson = NativeBridge.nativeBuildTitle(
                     dumpPath,
                     buildDir.absolutePath,
-                    drv,
-                    bundledKeys,
+                    titlesDir.absolutePath,
+                    llvmDir.absolutePath,
+                    jobs,
                     object : BuildProgressCallback {
                         override fun onProgress(pct: Int, message: String) {
+                            Log.i(TAG, "BUILD_PROGRESS tid=$tid pct=$pct msg=$message")
+                            val clamped = pct.coerceIn(0, 100)
+                            state.pct = clamped
+                            state.message = message
                             runOnUiThread {
-                                progressBar.progress = pct.coerceIn(0, 100)
-                                progressText.text = message
+                                liveBuildBar?.progress = clamped
+                                liveBuildMsg?.text = message
+                                liveBuildPct?.text = "$clamped%"
+                                liveTileBadge?.text = "$clamped%"
+                                launcherBottom?.updateLiveBuildProgress(clamped, message)
                             }
                         }
                     },
                 )
-                runOnUiThread {
-                    val parsed = try { JSONObject(resJson) } catch (_: Exception) { null }
-                    val err = parsed?.optString("error", "") ?: "Unknown build error"
-                    if (err.isNotBlank()) {
+                val parsed = try { JSONObject(resJson) } catch (_: Exception) { null }
+                val err = parsed?.optString("error", "") ?: "Unknown build error"
+                if (err.isNotBlank()) {
+                    Log.e(TAG, "BUILD_RESULT tid=$tid status=ERROR msg=$err")
+                    state.failed = true
+                    state.message = "Error: $err"
+                    runOnUiThread {
+                        BottomDisplayHelper.ScreensOffOverlay.hide()
                         Toast.makeText(this, "Build failed: $err", Toast.LENGTH_LONG).show()
-                        buildBtn.isEnabled = true
-                        progressText.text = "Error: $err"
-                    } else {
-                        Toast.makeText(this, "Native build ready! Tap Play (${resScale}x).", Toast.LENGTH_SHORT).show()
-                        refreshUi()
+                        renderFiltersAndGrid()
+                    }
+                } else {
+                    val secs = parsed?.optDouble("build_secs", 0.0) ?: 0.0
+                    val vs = parsed?.optInt("vertex_shaders_extracted", 0) ?: 0
+                    val files = parsed?.optInt("generated_files", 0) ?: 0
+                    Log.i(TAG, "BUILD_RESULT tid=$tid status=OK secs=%.1f files=%d vs=%d".format(secs, files, vs))
+                    activeBuild = null
+                    runOnUiThread {
+                        BottomDisplayHelper.ScreensOffOverlay.hide()
+                        Toast.makeText(this, "$name ready in %.1fs (%d VS)!".format(secs, vs), Toast.LENGTH_SHORT).show()
+                        refreshLibrary()
                     }
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "BUILD_RESULT tid=$tid status=ERROR msg=${e.message}", e)
+                state.failed = true
+                state.message = "Error: ${e.message}"
+                runOnUiThread {
+                    BottomDisplayHelper.ScreensOffOverlay.hide()
+                    Toast.makeText(this, "Build error: ${e.message}", Toast.LENGTH_LONG).show()
+                    renderFiltersAndGrid()
+                }
+            } finally {
+                if (wakeLock?.isHeld == true) wakeLock.release()
             }
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8)
         }
-        btnRow.addView(buildBtn)
+    }
 
-        playBtn = makeActionButton("Play (${resScale}x)", if (isBuilt) "#10B981" else "#334155", "#FFFFFF") {
+    private fun launchTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean) {
+        val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
+        CalamansiNativeSaveSync.beforeLaunch(this) {
+            prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).apply()
             val intent = Intent(this, GameActivity::class.java).apply {
                 putExtra("title_id", tid)
                 putExtra("title_name", name)
@@ -480,26 +1575,227 @@ class MainActivity : AppCompatActivity() {
                 putExtra("save_root", saveRootDir().absolutePath)
                 putExtra("custom_driver", activeDriverPath())
                 putExtra("res_scale", resScale)
+                putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 3))
                 putExtra("swap_screens", swapScreens)
-                putExtra("bundled_keys", readBundledKeys(tid))
             }
             startActivity(intent)
-        }.apply {
-            isEnabled = isBuilt
-            alpha = if (isBuilt) 1f else 0.45f
         }
-        updateScalePills()
-        btnRow.addView(playBtn)
+    }
 
-        card.addView(btnRow)
-        return card
+    private fun openTexturePackSheet(tid: String, name: String) {
+        TexturePackSheet.show(
+            activity = this,
+            titleIdHex = tid,
+            titleName = name,
+            onImportLocalRequested = { merge ->
+                pickingTextureForTitleId = tid
+                pickingTextureMerge = merge
+                openTextureArchiveLauncher.launch(arrayOf("application/zip", "application/x-7z-compressed", "application/octet-stream", "*/*"))
+            },
+            onChanged = {
+                refreshLibrary()
+            },
+        )
+    }
+
+    private fun refreshSaveSyncChip() {
+        val sync = CalamansiNativeSaveSync.get(this)
+        saveSyncChip.text = sync.statusBadgeText()
+        val fg = when {
+            sync.pendingConflictCount() > 0 -> CalamansiTheme.CITRUS_GOLD
+            sync.hub != null -> CalamansiTheme.LIME_BRIGHT
+            else -> CalamansiTheme.TEXT_SECONDARY
+        }
+        saveSyncChip.setTextColor(fg)
+    }
+
+    private fun setupLauncherBottomDisplay() {
+        val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        displayManager = dm
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {
+                runOnUiThread { attachLauncherBottomIfPresent() }
+            }
+
+            override fun onDisplayRemoved(displayId: Int) {
+                runOnUiThread {
+                    if (launcherBottom?.display?.displayId == displayId) {
+                        try {
+                            launcherBottom?.dismiss()
+                        } catch (_: RuntimeException) {
+                        }
+                        launcherBottom = null
+                        attachLauncherBottomIfPresent()
+                    }
+                }
+            }
+
+            override fun onDisplayChanged(displayId: Int) {}
+        }
+        displayListener = listener
+        dm.registerDisplayListener(listener, null)
+        attachLauncherBottomIfPresent()
+    }
+
+    private fun attachLauncherBottomIfPresent() {
+        if (launcherBottom != null || bottomAway || isFinishing || isDestroyed) return
+        val dm = displayManager ?: return
+        val secondary = BottomDisplayHelper.secondDisplay(this, dm) ?: return
+        try {
+            val p = LauncherBottomPresentation(
+                this,
+                secondary,
+                object : LauncherBottomPresentation.Host {
+                    override fun onBottomPlay(tid: String) {
+                        val item = allItems.firstOrNull { it.tid == tid } ?: return
+                        if (!item.isBuilt) return
+                        val scale = prefs.getInt("scale_$tid", item.defaultScale).coerceIn(1, 4)
+                        val swap = prefs.getBoolean("swap_$tid", item.defaultSwap)
+                        launchTitle(item.tid, item.name, buildDirFor(item.tid), scale, swap)
+                    }
+
+                    override fun onBottomBuild(tid: String) {
+                        val item = allItems.firstOrNull { it.tid == tid } ?: return
+                        if (item.hasDump) {
+                            startBuildForTitle(item.tid, item.name, item.dumpPath)
+                        } else {
+                            showPickDumpDialog(item.tid, item.dumpPath)
+                        }
+                    }
+
+                    override fun onBottomCancelBuild() {
+                        val b = activeBuild ?: return
+                        if (b.failed) {
+                            activeBuild = null
+                            renderFiltersAndGrid()
+                        } else {
+                            NativeBridge.nativeCancelBuild()
+                            Toast.makeText(this@MainActivity, "Cancelling active build...", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+
+                    override fun onBottomDetails(tid: String) {
+                        allItems.firstOrNull { it.tid == tid }?.let { showGameSheet(it) }
+                    }
+
+                    override fun onBottomTextures(tid: String) {
+                        val item = allItems.firstOrNull { it.tid == tid } ?: return
+                        openTexturePackSheet(item.tid, item.name)
+                    }
+
+                    override fun onBottomScaleChanged(tid: String, scale: Int) {
+                        prefs.edit().putInt("scale_$tid", scale.coerceIn(1, 4)).apply()
+                        renderFiltersAndGrid()
+                    }
+
+                    override fun onBottomSwapToggled(tid: String) {
+                        val item = allItems.firstOrNull { it.tid == tid }
+                        val cur = prefs.getBoolean("swap_$tid", item?.defaultSwap ?: false)
+                        prefs.edit().putBoolean("swap_$tid", !cur).apply()
+                        pushBottomSnapshot()
+                    }
+
+                    override fun onBottomSaveSync() {
+                        CalamansiNativeSaveSync.get(this@MainActivity).showSettings(this@MainActivity) {
+                            refreshSaveSyncChip()
+                            pushBottomSnapshot()
+                        }
+                    }
+
+                    override fun onBottomScreensOff() {
+                        BottomDisplayHelper.ScreensOffOverlay.show(this@MainActivity)
+                    }
+
+                    override fun onBottomRescan() {
+                        refreshLibrary()
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Library rescanned (${allItems.count { it.hasDump }} dumps on SD)",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+            p.show()
+            launcherBottom = p
+            Log.i(TAG, "Launcher bottom companion attached to display ${secondary.displayId} \"${secondary.name}\"")
+            pushBottomSnapshot()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Launcher bottom companion failed: ${e.message}")
+            launcherBottom = null
+        }
+    }
+
+    private fun pushBottomSnapshot() {
+        val bottom = launcherBottom ?: return
+        val item = allItems.firstOrNull { it.tid == focusedTid }
+            ?: allItems.firstOrNull { it.isBuilt }
+            ?: allItems.firstOrNull()
+            ?: return
+        val sync = CalamansiNativeSaveSync.get(this)
+        val b = activeBuild
+        val scale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
+        val swap = prefs.getBoolean("swap_${item.tid}", item.defaultSwap)
+        val drv = activeDriverPath()
+        val drvLabel = if (drv.isNotBlank() && File(drv).isFile) File(drv).name.take(18) else "System Vk 1.3"
+        bottom.update(
+            LauncherBottomPresentation.Snapshot(
+                tid = item.tid,
+                name = item.name,
+                productCode = item.productCode,
+                statusLabel = item.statusLabel,
+                isBuilt = item.isBuilt,
+                hasDump = item.hasDump,
+                dumpFileName = if (item.hasDump) File(item.dumpPath).name else "",
+                libSizeMb = item.libSizeMb,
+                generatedFiles = item.generatedFiles,
+                vertexShaders = item.vertexShaders,
+                buildSecs = item.buildSecs,
+                resScale = scale,
+                swapScreens = swap,
+                icon = SmdhIconExtractor.getCached(this, item.tid),
+                activeBuildName = b?.name,
+                activeBuildTid = b?.tid,
+                activeBuildPct = b?.pct ?: 0,
+                activeBuildMsg = b?.message ?: "",
+                activeBuildFailed = b?.failed ?: false,
+                readyCount = allItems.count { it.isBuilt },
+                onSdCount = allItems.count { it.hasDump },
+                totalCount = allItems.size,
+                saveSyncText = sync.statusBadgeText(),
+                saveSyncConnected = sync.hub != null,
+                driverLabel = drvLabel,
+            ),
+        )
+    }
+
+    private fun showSearchDialog() {
+        val input = EditText(this).apply {
+            setText(searchQuery)
+            hint = "Title name, product code, or Title ID..."
+            setTextColor(CalamansiTheme.TEXT_PRIMARY)
+            setHintTextColor(CalamansiTheme.TEXT_MUTED)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Find 3DS Title")
+            .setView(input)
+            .setPositiveButton("Filter") { _, _ ->
+                searchQuery = input.text.toString().trim()
+                renderFiltersAndGrid()
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                searchQuery = ""
+                renderFiltersAndGrid()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showPickDumpDialog(tid: String, currentPath: String) {
         val input = EditText(this).apply {
             setText(currentPath)
-            hint = "/storage/.../Roms/n3ds/Castlevania....cci"
-            setTextColor(Color.WHITE)
+            hint = "/storage/.../Roms/n3ds/Game.3ds"
+            setTextColor(CalamansiTheme.TEXT_PRIMARY)
         }
         AlertDialog.Builder(this)
             .setTitle("Select Decrypted 3DS Dump (.cci / .3ds)")
@@ -508,7 +1804,7 @@ class MainActivity : AppCompatActivity() {
                 val p = input.text.toString().trim()
                 if (p.isNotEmpty() && File(p).isFile) {
                     prefs.edit().putString("dump_$tid", p).apply()
-                    refreshUi()
+                    refreshLibrary()
                 } else {
                     Toast.makeText(this, "File not found: $p", Toast.LENGTH_LONG).show()
                 }
@@ -523,28 +1819,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun showDriverDialog() {
         val installed = GpuDriverDownloader.listInstalled(this)
-        val labels = mutableListOf("System Vulkan (Default)", "Download Turnip / Adreno Driver (GitHub)...")
-        for (f in installed) {
-            labels.add("Installed: ${f.name}")
-        }
+        val labels = mutableListOf("System Vulkan 1.3 (Adreno Default)", "Download Turnip / Adreno Driver (GitHub)...")
+        for (f in installed) labels.add("Installed: ${f.name}")
         AlertDialog.Builder(this)
             .setTitle("Vulkan GPU Driver")
             .setItems(labels.toTypedArray()) { _, which ->
                 when (which) {
                     0 -> {
                         prefs.edit().putString("custom_driver_path", "").apply()
-                        refreshUi()
+                        refreshLibrary()
                     }
                     1 -> {
-                        GpuDriverDownloader.showDownloadDialog(this) { installed ->
-                            prefs.edit().putString("custom_driver_path", installed.zipFile.absolutePath).apply()
-                            refreshUi()
+                        GpuDriverDownloader.showDownloadDialog(this) { installedDriver ->
+                            prefs.edit().putString("custom_driver_path", installedDriver.zipFile.absolutePath).apply()
+                            refreshLibrary()
                         }
                     }
                     else -> {
                         val file = installed[which - 2]
                         prefs.edit().putString("custom_driver_path", file.absolutePath).apply()
-                        refreshUi()
+                        refreshLibrary()
                     }
                 }
             }
@@ -572,34 +1866,4 @@ class MainActivity : AppCompatActivity() {
         }
         return null
     }
-
-    private fun makeActionButton(label: String, bgHex: String, fgHex: String, onClick: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor(fgHex))
-            background = roundRect(bgHex, null, dp(10))
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun roundRect(fillHex: String, strokeHex: String?, radiusPx: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radiusPx.toFloat()
-            setColor(Color.parseColor(fillHex))
-            if (strokeHex != null) {
-                setStroke(dp(1), Color.parseColor(strokeHex))
-            }
-        }
-    }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }

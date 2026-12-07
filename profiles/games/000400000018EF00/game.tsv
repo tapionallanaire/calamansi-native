@@ -1,0 +1,21 @@
+# Dragon Quest VII: Fragments of the Forgotten Past (CTR-P-AD7E, USA)
+
+# ---- Identity ----
+title_id	000400000018EF00
+product_code	CTR-P-AD7E
+name	Dragon Quest VII: Fragments of the Forgotten Past
+region	USA
+status	Boots (Stalled)
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	dragon quest vii
+notes	PC arm64 AOT cross-built (99.8% AOT, 15 VS); halts on cyan screen after svcMapMemoryBlock missing handle 0x10030 -> unmapped 0x10002800

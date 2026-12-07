@@ -1,0 +1,21 @@
+# Metroid: Samus Returns (CTR-P-A9AE, USA)
+
+# ---- Identity ----
+title_id	00040000001BB200
+product_code	CTR-P-A9AE
+name	Metroid: Samus Returns
+region	USA
+status	Verified 30 FPS (Boot)
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	metroid samus returns
+notes	AOT + Vulkan 1.3 + 29 vertex shaders pre-warmed; verified on AYN Thor (47.6 Hz intro/boot, 99.64% AOT)

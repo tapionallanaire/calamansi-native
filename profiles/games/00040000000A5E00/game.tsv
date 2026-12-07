@@ -1,0 +1,21 @@
+# Paper Mario: Sticker Star (CTR-P-AG5E, USA)
+
+# ---- Identity ----
+title_id	00040000000A5E00
+product_code	CTR-P-AG5E
+name	Paper Mario: Sticker Star
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	paper mario sticker
+notes	AOT + Vulkan 1.3 dual-screen + vertex shader pre-warm

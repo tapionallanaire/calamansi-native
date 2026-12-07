@@ -1,0 +1,39 @@
+Third-Party Licenses
+====================
+
+1. Zakuro & 3dsrecomp (MIT License)
+   Copyright (c) 2026 fearkov
+   https://github.com/fearkov/zakuro
+   https://github.com/fearkov/3dsrecomp
+
+2. Pocket Native components (MIT License — code only; Pocket Native logos/icons are NOT used)
+   Copyright (c) 2026 fearkov, Copyright (c) 2026 whovian
+   https://github.com/whovian64/pocket-native
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+3. LLVM / Clang / LLD 18.1.8 (Apache License v2.0 with LLVM Exceptions)
+   https://llvm.org/LICENSE.txt
+   Bundled inside `assets/llvm-18.1.8-android.zip` with full LICENSE-llvm.txt,
+   LICENSE-clang.txt, and LICENSE-lld.txt.
+
+4. Syncthing & Syncthing-Fork v2.1.7.0 (Mozilla Public License 2.0)
+   https://github.com/syncthing/syncthing
+   https://github.com/researchxxl/syncthing-android
+   Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.

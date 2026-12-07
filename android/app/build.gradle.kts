@@ -1,21 +1,69 @@
+import org.gradle.api.file.RelativePath
+import java.io.File
+import java.net.URL
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+val syncthingApk = "com.github.catfriend1.syncthingfork_release_v2.1.7.0_arm64-v8a.apk"
+val syncthingSha256 = "222a7860f2ad21f2bbf4782fcf16c2150b0c1dea60a1aae33f44e2f4d07371c1"
+val syncthingJniLibsDir = layout.buildDirectory.dir("syncthingJniLibs")
+
+val fetchSyncthing = tasks.register("fetchSyncthing") {
+    val apkFile = layout.buildDirectory.file("tmp/$syncthingApk").get().asFile
+    val outDir = syncthingJniLibsDir.get().asFile
+    val outSo = File(outDir, "arm64-v8a/libsyncthing.so")
+    inputs.property("sha256", syncthingSha256)
+    outputs.file(outSo)
+    doLast {
+        if (!apkFile.isFile) {
+            apkFile.parentFile.mkdirs()
+            URL("https://github.com/researchxxl/syncthing-android/releases/download/v2.1.7.0/$syncthingApk")
+                .openStream().use { input -> apkFile.outputStream().use { output -> input.copyTo(output) } }
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(apkFile.readBytes())
+        val sha = digest.joinToString("") { "%02x".format(it) }
+        if (sha != syncthingSha256) {
+            apkFile.delete()
+            throw GradleException("$syncthingApk: SHA-256 $sha, expected $syncthingSha256")
+        }
+        copy {
+            from(zipTree(apkFile)) {
+                include("lib/arm64-v8a/libsyncthingnative.so")
+                eachFile { relativePath = RelativePath(true, "arm64-v8a", "libsyncthing.so") }
+                includeEmptyDirs = false
+            }
+            into(outDir)
+        }
+    }
 }
 
 android {
     namespace = "org.calamansi.native3ds"
     compileSdk = 35
 
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(syncthingJniLibsDir)
+        }
+    }
+
     defaultConfig {
         applicationId = "org.calamansi.native3ds"
         minSdk = 29
         targetSdk = 35
-        versionCode = 100
-        versionName = "0.1.0-native"
+        versionCode = 200
+        versionName = "0.2.0-pokemon-native"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+    }
+
+    androidResources {
+        noCompress += listOf("zip")
     }
 
     packaging {
@@ -44,4 +92,11 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.10")
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.named("preBuild") {
+    dependsOn(fetchSyncthing)
 }

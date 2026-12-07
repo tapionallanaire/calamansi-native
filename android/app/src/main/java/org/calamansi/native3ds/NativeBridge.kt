@@ -12,13 +12,18 @@ object NativeBridge {
     }
 
     external fun nativeGetSupportedTitlesJson(): String
+    external fun nativeGetEnvSwitchesJson(): String
+    external fun nativeJudgeDeviceJson(): String
     external fun nativeInspectDumpJson(dumpPath: String): String
     external fun nativeGetBuildManifestJson(buildDir: String): String
+    external fun nativeCancelBuild()
+
     external fun nativeBuildTitle(
         dumpPath: String,
         buildDir: String,
-        customDriverPath: String,
-        bundledKeys: String,
+        titlesDir: String,
+        llvmDir: String,
+        jobs: Int,
         progressCb: BuildProgressCallback?,
     ): String
 
@@ -28,7 +33,9 @@ object NativeBridge {
         customDriverPath: String,
         resScale: Int,
         swapScreens: Boolean,
-        bundledKeys: String,
+        primarySurface: Surface?,
+        primaryW: Int,
+        primaryH: Int,
     ): String
 
     external fun nativeSetSurface(slot: Int, surface: Surface?, width: Int, height: Int)
@@ -42,10 +49,15 @@ object NativeBridge {
         touchPressed: Boolean,
         touchX: Int,
         touchY: Int,
+        tiltX: Float,
+        tiltY: Float,
     )
 
+    external fun nativeGetKeyboardPromptJson(): String
+    external fun nativeAnswerKeyboard(text: String, button: Int)
     external fun nativeSetResScale(scale: Int)
     external fun nativeSetSwapScreens(swap: Boolean)
+    external fun nativeSetAntiAliasing(mode: Int)
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
 }

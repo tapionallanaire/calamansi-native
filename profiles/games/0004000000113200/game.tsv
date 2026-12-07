@@ -1,0 +1,21 @@
+# Fantasy Life (CTR-P-AFLE, USA)
+
+# ---- Identity ----
+title_id	0004000000113200
+product_code	CTR-P-AFLE
+name	Fantasy Life
+region	USA
+status	Built & Boot Verified
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	fantasy life
+notes	PC arm64 AOT cross-built + live boot verified on Thor (59.6 FPS, 7.6 ms, 100.0% AOT, 5 VS)

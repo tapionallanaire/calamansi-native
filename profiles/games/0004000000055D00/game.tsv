@@ -1,0 +1,21 @@
+# Pokemon X (CTR-P-EKJA, USA)
+
+# ---- Identity ----
+title_id	0004000000055D00
+product_code	CTR-P-EKJA
+name	Pokemon X
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	pokemon x
+notes	AOT + CRO + GARC/BCH vertex shader pre-warm

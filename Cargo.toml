@@ -1,28 +1,60 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/ctr-recomp",
+    "engine/common",
+    "engine/fs",
+    "engine/cpu",
+    "engine/gpu",
+    "engine/core",
+    "recompiler/abi",
+    "recompiler",
     "crates/ctr-runtime",
     "crates/ctr-android",
 ]
 
 [workspace.package]
-version = "0.1.0"
-edition = "2024"
-license = "GPL-3.0-or-later"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
 
 [workspace.dependencies]
+zakuro-common = { path = "engine/common" }
+zakuro-fs     = { path = "engine/fs" }
+zakuro-cpu    = { path = "engine/cpu" }
+zakuro-gpu    = { path = "engine/gpu" }
+zakuro-core   = { path = "engine/core" }
+recomp-abi    = { path = "recompiler/abi" }
+recomp3ds     = { path = "recompiler" }
+
 anyhow = "1.0"
+bitflags = { version = "2", features = ["serde"] }
+bytemuck = { version = "1", features = ["derive"] }
 libloading = "0.8"
+log = "0.4"
+memmap2 = "0.9"
 parking_lot = "0.12"
 rayon = "1.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+thiserror = "2"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+[profile.dev]
+opt-level = 1
+debug = true
+
+[profile.dev.package.zakuro-cpu]
+opt-level = 3
+[profile.dev.package.zakuro-gpu]
+opt-level = 3
+[profile.dev.package.zakuro-core]
+opt-level = 2
+[profile.dev.package.naga]
+opt-level = 3
 
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 1
+codegen-units = 2
 panic = "abort"
 strip = "symbols"

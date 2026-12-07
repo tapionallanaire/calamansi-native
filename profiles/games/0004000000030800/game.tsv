@@ -1,0 +1,22 @@
+# Mario Kart 7 (CTR-P-AMKE, USA)
+
+# ---- Identity ----
+title_id	0004000000030800
+product_code	CTR-P-AMKE
+name	Mario Kart 7
+region	USA
+status	Verified 60 FPS (Boot)
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+overrides	memcpy.c
+search_tokens	mario kart 7
+notes	AOT + fixed TAIL_CALL memcpy.c override + 57 vertex shaders pre-warmed; verified on AYN Thor (59.8 FPS boot, 99.88% AOT)

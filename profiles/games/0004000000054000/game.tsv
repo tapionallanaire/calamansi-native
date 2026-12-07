@@ -1,0 +1,21 @@
+# Super Mario 3D Land (CTR-P-AREE, USA)
+
+# ---- Identity ----
+title_id	0004000000054000
+product_code	CTR-P-AREE
+name	Super Mario 3D Land
+region	USA
+status	Verified 60 FPS (Boot)
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	super mario 3d land
+notes	AOT + 60 FPS native action platformer + 21 vertex shaders pre-warmed; verified on AYN Thor (59.8 FPS, 100.0% AOT, 0 audio xruns)

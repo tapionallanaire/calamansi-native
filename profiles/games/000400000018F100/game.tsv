@@ -1,0 +1,21 @@
+# Dragon Quest VIII: Journey of the Cursed King (CTR-P-BQ8E, USA)
+
+# ---- Identity ----
+title_id	000400000018F100
+product_code	CTR-P-BQ8E
+name	Dragon Quest VIII: Journey of the Cursed King
+region	USA
+status	Built & Boot Verified
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	dragon quest viii
+notes	PC arm64 AOT cross-built + live boot verified on Thor (59.9 FPS, 6.0 ms, 99.8% AOT, 95 VS)

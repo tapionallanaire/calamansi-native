@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.CalamansiNative" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="android:windowBackground">#0E1016</item>
-        <item name="android:statusBarColor">#0E1016</item>
-        <item name="android:navigationBarColor">#0E1016</item>
-        <item name="colorPrimary">#FF7043</item>
-        <item name="colorSecondary">#4DD0E1</item>
+        <item name="android:windowBackground">#0A120D</item>
+        <item name="android:statusBarColor">#0A120D</item>
+        <item name="android:navigationBarColor">#0A120D</item>
+        <item name="colorPrimary">#A3E635</item>
+        <item name="colorOnPrimary">#0F1A08</item>
+        <item name="colorSecondary">#34D399</item>
+        <item name="colorSurface">#121E17</item>
+        <item name="colorOnSurface">#F3F7F0</item>
+        <item name="android:colorEdgeEffect">#A3E635</item>
     </style>
 </resources>

@@ -7,6 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 NDK_BIN = Path(r"C:\Users\slash\AppData\Local\Android\Sdk\ndk\30.0.16248370\toolchains\llvm\prebuilt\windows-x86_64\bin")
+DEFAULT_TARGET_DIR = Path(os.environ.get("TEMP", r"C:\Users\slash\AppData\Local\Temp")) / "calamansi-native-target"
 
 
 def run(cmd, cwd, env=None):
@@ -18,38 +19,49 @@ def run(cmd, cwd, env=None):
 
 def main():
     env = os.environ.copy()
+    env.setdefault("ANDROID_HOME", r"C:\Users\slash\AppData\Local\Android\Sdk")
+    env.setdefault("ANDROID_SDK_ROOT", env["ANDROID_HOME"])
+    target_dir = Path(env.get("CARGO_TARGET_DIR", str(DEFAULT_TARGET_DIR)))
+    env["CARGO_TARGET_DIR"] = str(target_dir)
     env["CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"] = str(NDK_BIN / "aarch64-linux-android29-clang.cmd")
     env["CARGO_TARGET_AARCH64_LINUX_ANDROID_AR"] = str(NDK_BIN / "llvm-ar.exe")
     env["CC_aarch64_linux_android"] = str(NDK_BIN / "aarch64-linux-android29-clang.cmd")
-    env["RUSTFLAGS"] = "-Dwarnings"
 
     # 1. Cross-compile pure-Rust `libcalamansi_native.so`
     run(
-        ["cargo", "build", "--target", "aarch64-linux-android", "--release", "-p", "ctr-android"],
+        ["cargo", "build", "-j", "6", "--target", "aarch64-linux-android", "--release", "-p", "ctr-android"],
         cwd=ROOT,
         env=env,
     )
 
-    so_src = ROOT / "target" / "aarch64-linux-android" / "release" / "libcalamansi_native.so"
+    so_src = target_dir / "aarch64-linux-android" / "release" / "libcalamansi_native.so"
     jni_dst = ROOT / "android" / "app" / "src" / "main" / "jniLibs" / "arm64-v8a"
     jni_dst.mkdir(parents=True, exist_ok=True)
-    # Keep strictly 1 pure-Rust .so
     for f in jni_dst.glob("*.so"):
         f.unlink()
     shutil.copy2(so_src, jni_dst / "libcalamansi_native.so")
     print(f"Copied {so_src} ({so_src.stat().st_size / (1024 * 1024):.2f} MiB) -> {jni_dst}")
 
-    # 2. Copy bundled per-title `vk_pipelines.keys` into APK assets
-    games_src = ROOT / "games"
-    assets_games = ROOT / "android" / "app" / "src" / "main" / "assets" / "games"
-    for keys_file in games_src.glob("*/vk_pipelines.keys"):
-        tid = keys_file.parent.name
-        dst_dir = assets_games / tid
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(keys_file, dst_dir / "vk_pipelines.keys")
-        print(f"Bundled {keys_file} -> {dst_dir / 'vk_pipelines.keys'}")
+    # 2. Bundle per-title overrides (e.g. Pokemon Omega Ruby lz.c) into APK assets/titles/
+    titles_src = ROOT / "titles"
+    assets_titles = ROOT / "android" / "app" / "src" / "main" / "assets" / "titles"
+    if assets_titles.exists():
+        shutil.rmtree(assets_titles)
+    for ov in titles_src.glob("*/overrides/*"):
+        tid = ov.parent.parent.name
+        dst = assets_titles / tid / "overrides" / ov.name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ov, dst)
+        print(f"Bundled override {ov} -> {dst}")
 
-    # 3. Assemble Android debug APK
+    # 3. Verify Android LLVM 18.1.8 bundle is present in assets
+    llvm_zip = ROOT / "android" / "app" / "src" / "main" / "assets" / "llvm-18.1.8-android.zip"
+    if not llvm_zip.is_file():
+        print(f"ERROR: missing {llvm_zip}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Bundled LLVM toolchain: {llvm_zip} ({llvm_zip.stat().st_size / (1024 * 1024):.2f} MiB)")
+
+    # 4. Assemble Android debug APK
     gradle = ROOT / "android" / "gradlew.bat"
     run(["cmd", "/c", str(gradle), "assembleDebug"], cwd=ROOT / "android", env=env)
     apk = ROOT / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"

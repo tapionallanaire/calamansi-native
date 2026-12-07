@@ -1,0 +1,22 @@
+# Pokemon Omega Ruby (CTR-P-ECRE, USA)
+
+# ---- Identity ----
+title_id	000400000011C400
+product_code	CTR-P-ECRE
+name	Pokemon Omega Ruby
+region	USA
+status	Verified 30 FPS (10m)
+
+# ---- Baseline & Gates ----
+baseline	2
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+overrides	lz.c
+search_tokens	omega ruby
+notes	AOT + CRO + LZ10/LZ11 native override + 81 GARC/BCH vertex shaders pre-warmed; 10.5m verified on AYN Thor

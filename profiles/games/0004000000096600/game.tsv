@@ -1,0 +1,20 @@
+# Castlevania: Lords of Shadow - Mirror of Fate (CTR-P-ACFE, USA)
+
+# ---- Identity ----
+title_id	0004000000096600
+product_code	CTR-P-ACFE
+name	Castlevania: Lords of Shadow - Mirror of Fate
+region	USA
+status	Built & Boot Verified
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	castlevania mirror
+notes	PC arm64 AOT cross-built + live boot verified on Thor (59.9 FPS, 13.1 ms, 100.0% AOT, 12 VS)

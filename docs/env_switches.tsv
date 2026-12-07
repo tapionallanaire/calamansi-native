@@ -1,0 +1,75 @@
+name	class	epoch	old_default	meaning
+CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
+CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
+CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
+CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden
+CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
+CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
+CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
+CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver
+ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)
+ZAKURO_CAMERA	path			Headless runner camera image source path
+ZAKURO_CLOCK	diagnostic			Headless runner fixed starting clock in milliseconds since 1900 for deterministic runs
+ZAKURO_COPY_SCREENS	switch			`1` forces CPU readback screen copies instead of zero-copy GPU direct presentation (`zakuro_gpu::backend::vulkan`)
+ZAKURO_CPU_SHADERS	switch			`1` forces PICA200 vertex shading on the CPU even on discrete GPUs (`zakuro_gpu::raster::hardware`)
+ZAKURO_DATA	path			Headless runner data root directory (`<dir>/user` for saves, `<dir>/mods` for texture packs)
+ZAKURO_DEPTH_BLITS	switch			`0` disables Vulkan depth-buffer blits and falls back to CPU depth scaling (`zakuro_gpu::raster::hardware`; default `1` when hardware supports blitting into the depth format)
+ZAKURO_DLC	path			Headless runner platform-separated DLC `.cia` paths
+ZAKURO_DUMP_AT	diagnostic			Headless runner comma-separated frame numbers at which to dump screen PNGs
+ZAKURO_DUMP_MEM	diagnostic			Headless runner memory dump ranges (`addr:len,...`) paired with `ZAKURO_DUMP_MEM_AT`
+ZAKURO_DUMP_MEM_AT	diagnostic			Headless runner frame number at which to dump guest memory ranges specified by `ZAKURO_DUMP_MEM`
+ZAKURO_DUMP_SCALE	diagnostic			Texture dump upscale factor (`1` to `8`, default `1`) when `ZAKURO_DUMP_TEXTURES` is set (`zakuro_gpu::pack`)
+ZAKURO_DUMP_TEXTURES	path			Folder to dump hashed 3DS textures into for texture-pack authoring (`zakuro_gpu::pack`)
+ZAKURO_ENHANCE	switch			Headless runner comma-separated built-in enhancement names to enable at launch
+ZAKURO_ENHANCE_OFF_AT	diagnostic			Headless runner frame number at which to disable enabled enhancements
+ZAKURO_FIND_RECOMPILED	switch			Headless runner `1` auto-discovers installed 3dsrecomp recompiled libraries
+ZAKURO_FLOAT_DEPTH	switch			`1` prefers `D32_SFLOAT_S8_UINT` depth buffers instead of `D24_UNORM_S8_UINT` (`zakuro_gpu::raster::hardware`)
+ZAKURO_GENERIC_SHADERS	switch			`1` uses the generic fragment ubershader instead of specialized per-state PICA fragment pipelines (`zakuro_gpu::raster::hardware`)
+ZAKURO_GPU_SHADERS	switch			`1` forces PICA200 vertex shading on the GPU even on mobile/integrated GPUs (`zakuro_gpu::raster::hardware`; default off on mobile/integrated where CPU NEON batch shading avoids geometry-shader stalls)
+ZAKURO_GPU_TIMES	diagnostic			`1` enables Vulkan pipeline statistics queries when supported (`zakuro_gpu::raster::hardware`)
+ZAKURO_HANDLES	diagnostic			Headless runner `1` prints open kernel handle summary at exit
+ZAKURO_HOT	diagnostic			Headless runner number of top interpreter hot spots to print at exit (default `15`)
+ZAKURO_IDLE	switch			Headless runner `0` disables skipping idle CPU spin loops (default `1`)
+ZAKURO_INPUT	diagnostic			Headless runner scripted input sequence
+ZAKURO_INTERPOLATE	switch			Headless runner `1` enables interpolated in-between frames when `ZAKURO_PRESENT=direct`
+ZAKURO_INTERPRET_SHADERS	switch			`1` disables PICA200 vertex shader SPIR-V translation and interprets shaders directly (`zakuro_gpu::raster::hardware`)
+ZAKURO_KEYBOARD	diagnostic			Headless runner canned text returned to software keyboard prompts
+ZAKURO_LANGUAGE	switch			Headless runner 3DS system language override
+ZAKURO_LOAD	path			Headless runner savestate file loaded at startup
+ZAKURO_LOAD_AT	diagnostic			Headless runner `<frame>:<file>` savestate load trigger
+ZAKURO_LOG_FROM	diagnostic			Headless runner frame number after which verbose logging begins
+ZAKURO_MASH_BUTTONS	diagnostic			Headless runner `1` mashes buttons automatically to advance menus
+ZAKURO_MASH_UNTIL	diagnostic			Headless runner frame number at which button mashing stops
+ZAKURO_MIC	path			Headless runner microphone PCM source file
+ZAKURO_MIC_FRAMES	diagnostic			Headless runner active microphone frame range
+ZAKURO_NATIVES	switch			`0` disables native C override functions (such as `lz.c`, `memcpy.c`) inside recompiled `.so` modules (`zakuro_core::recompiled`; default `1`)
+ZAKURO_NEW3DS	switch			Headless runner `1` selects New 3DS hardware model
+ZAKURO_NICK	switch			Headless runner console nickname
+ZAKURO_OVERWRITE_DISCARD	switch	3	0	`1` skips synchronous GPU-to-CPU writeback and memory upload of overlapping surfaces when a full-surface opaque quad provably overwrites every pixel without reading the target (`zakuro_gpu::raster::hardware`); default `1` at epoch >= 3 eliminates multi-pass SSAA/shadow readback stalls in games like Fire Emblem Echoes; games with `baseline < 3` stay on `0`
+ZAKURO_PIPELINE_CACHE	path			Path to per-title Vulkan `VkPipelineCache` binary (`zakuro_gpu::raster::hardware`); Android runtime sets `<build_dir>/vk_pipeline_cache.bin`
+ZAKURO_PRESENT	switch			Headless runner `direct` shares a Vulkan device for GPU-direct presentation
+ZAKURO_PRESENT_MODE	switch	1	fifo	Vulkan swapchain present mode (`mailbox`, `fifo`, `fifo_relaxed`, `immediate`) read by `zakuro_gpu::backend::vulkan`; default `mailbox` at epoch >= 1 eliminates FIFO double-VSync stalls behind the 59.8312 Hz pacer while staying tear-free; games with `baseline < 1` or `hold ZAKURO_PRESENT_MODE` stay on `fifo`
+ZAKURO_PROFILE	diagnostic			Headless runner `1` enables CPU profiling output
+ZAKURO_PROFILE_FROM	diagnostic			Headless runner frame number after which CPU profiling starts
+ZAKURO_PUSH_ALL	switch			`1` pushes all active graphics descriptors on every draw instead of skipping unchanged cached bindings (`zakuro_gpu::raster::hardware`); defaults to auto-enabled on Qualcomm Adreno GPUs (`vendor_id == 0x5143`) to prevent Adreno `VK_KHR_push_descriptor` from dropping the Tables SSBO binding across compute transfers; `0` forces incremental pushing
+ZAKURO_RASTERIZER	switch			Headless runner `hardware` enables Vulkan hardware rasterizer
+ZAKURO_RECOMPILED	path			Headless runner explicit path to a 3dsrecomp recompiled shared library
+ZAKURO_REPLAY	path			Headless runner input replay file path
+ZAKURO_RESOLUTION	switch			Headless runner internal resolution scale (`1` to `4`)
+ZAKURO_ROMFS_BUCKETS	diagnostic			Forces RomFS hash bucket count when building a synthetic RomFS (`zakuro_fs::romfs_build`)
+ZAKURO_ROOM	switch			Headless runner local wireless room address (`host:port`) to join
+ZAKURO_ROOM_HOST	switch			Headless runner local wireless server port to host
+ZAKURO_SAVE_AT	diagnostic			Headless runner `<frame>:<file>` savestate dump trigger
+ZAKURO_SHADER_JIT	switch			`0` disables Cranelift JIT for CPU PICA vertex shaders and uses 8-wide NEON SIMD batch execution (`zakuro_gpu::shader::jit`; Android host defaults to `0` for AArch64 PAC safety, desktop defaults to `1`)
+ZAKURO_SHADER_JIT_DUMP	diagnostic			`1` dumps generated host machine code for each JIT-compiled PICA vertex shader (`zakuro_gpu::shader::jit`)
+ZAKURO_SHADE_AHEAD	switch			`0` disables look-ahead vertex shading on the CPU vertex path (`zakuro_gpu::raster`; default `1`)
+ZAKURO_SLOW	diagnostic			Headless runner threshold in ms above which slow frames are logged
+ZAKURO_SPIN	switch			`0` disables busy-spin loop fast-forwarding in `zakuro_core::spin` (default `1`)
+ZAKURO_STATIC_BLEND	switch			`1` disables Vulkan dynamic blend / extended dynamic state 3 and bakes blend state statically into pipelines (`zakuro_gpu::raster::hardware`)
+ZAKURO_SVC_IN_PLACE	switch			`0` disables in-place SVC dispatch from recompiled AOT modules (`zakuro_core::recompiled`; default `1`)
+ZAKURO_SWAP_AT	diagnostic			Headless runner `<frame>:<cart>` cartridge swap trigger
+ZAKURO_TEXTURE_HASHES	path			File path to append observed texture hashes to (`zakuro_gpu::pack`)
+ZAKURO_TRACE_PIXELS	diagnostic			`1` traces PICA200 pixel output writes (`zakuro_gpu`)
+ZAKURO_UPDATE	path			Headless runner `.cia` game update path
+ZAKURO_WAIT_FOR_SHADERS	switch			`1` blocks draw calls until background SPIR-V shader/pipeline compilation finishes (`zakuro_gpu::raster::hardware`; default off except tests)
+ZAKURO_WAV	path			Headless runner output `.wav` file path for captured DSP audio
