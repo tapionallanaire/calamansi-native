@@ -40,6 +40,8 @@ object TexturePackManager {
         val pngCount: Int,
         val unsupportedCount: Int,
         val totalBytes: Long,
+        val isExternal: Boolean = false,
+        val externalPath: String = "",
     )
 
     data class GbMod(
@@ -72,14 +74,40 @@ object TexturePackManager {
     fun disabledDir(context: Context, titleIdHex: String): File =
         File(File(File(context.filesDir, "data"), "mods"), "${titleIdHex.uppercase(Locale.ROOT)}/textures.disabled")
 
+    fun externalDisabledMarker(context: Context, titleIdHex: String): File =
+        File(File(File(context.filesDir, "data"), "mods"), "${titleIdHex.uppercase(Locale.ROOT)}/.external_textures_disabled")
+
+    private val externalTextureRoots = listOf(
+        "/sdcard/citra-emu/load/textures",
+        "/sdcard/azahar-emu/load/textures",
+        "/sdcard/azahar/load/textures",
+    )
+
+    fun findExternalPackDir(titleIdHex: String): File? {
+        val upper = titleIdHex.uppercase(Locale.ROOT)
+        val lower = titleIdHex.lowercase(Locale.ROOT)
+        for (root in externalTextureRoots) {
+            for (name in listOf(upper, lower)) {
+                val candidate = File(root, name)
+                if (candidate.isDirectory && candidate.list()?.isNotEmpty() == true) {
+                    return candidate
+                }
+            }
+        }
+        return null
+    }
+
     fun inspect(context: Context, titleIdHex: String): InstalledInfo? {
         val tid = titleIdHex.uppercase(Locale.ROOT)
         val act = activeDir(context, tid)
         val dis = disabledDir(context, tid)
-        val (dir, enabled) = when {
-            act.isDirectory -> act to true
-            dis.isDirectory -> dis to false
-            else -> return null
+        val (dir, enabled, isExternal) = when {
+            act.isDirectory -> Triple(act, true, false)
+            dis.isDirectory -> Triple(dis, false, false)
+            else -> {
+                val ext = findExternalPackDir(tid) ?: return null
+                Triple(ext, !externalDisabledMarker(context, tid).isFile, true)
+            }
         }
         var pngs = 0
         var unsupported = 0
@@ -97,23 +125,44 @@ object TexturePackManager {
         if (pngs == 0 && unsupported == 0) return null
         val meta = runCatching { JSONObject(File(dir, META_FILE).readText()) }.getOrNull()
         val packJson = runCatching { JSONObject(File(dir, "pack.json").readText()) }.getOrNull()
+        val defaultName = if (isExternal) "Shared Citra/Azahar Pack" else "Custom Texture Pack"
         val name = meta?.optString("name")?.takeIf { it.isNotBlank() }
             ?: packJson?.optString("description")?.takeIf { it.isNotBlank() }
-            ?: "Custom Texture Pack"
+            ?: defaultName
         val author = meta?.optString("author")?.takeIf { it.isNotBlank() }
             ?: packJson?.optString("author")?.takeIf { it.isNotBlank() }
-            ?: ""
-        return InstalledInfo(tid, enabled, name, author, pngs, unsupported, bytes)
+            ?: if (isExternal) dir.parentFile?.parentFile?.parentFile?.name.orEmpty() else ""
+        return InstalledInfo(
+            titleId = tid,
+            enabled = enabled,
+            packName = name,
+            author = author,
+            pngCount = pngs,
+            unsupportedCount = unsupported,
+            totalBytes = bytes,
+            isExternal = isExternal,
+            externalPath = if (isExternal) dir.absolutePath else "",
+        )
     }
 
     fun setEnabled(context: Context, titleIdHex: String, enable: Boolean): Boolean {
         val tid = titleIdHex.uppercase(Locale.ROOT)
         val act = activeDir(context, tid)
         val dis = disabledDir(context, tid)
+        if (act.isDirectory || dis.isDirectory) {
+            return if (enable) {
+                if (act.isDirectory) true else dis.isDirectory && dis.renameTo(act)
+            } else {
+                if (dis.isDirectory) true else act.isDirectory && act.renameTo(dis)
+            }
+        }
+        val ext = findExternalPackDir(tid) ?: return false
+        val marker = externalDisabledMarker(context, tid)
         return if (enable) {
-            if (act.isDirectory) true else dis.isDirectory && dis.renameTo(act)
+            !marker.exists() || marker.delete()
         } else {
-            if (dis.isDirectory) true else act.isDirectory && act.renameTo(dis)
+            marker.parentFile?.mkdirs()
+            runCatching { marker.writeText("disabled:${ext.absolutePath}\n"); true }.getOrDefault(false)
         }
     }
 

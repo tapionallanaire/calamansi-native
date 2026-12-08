@@ -145,21 +145,23 @@ object TexturePackSheet {
                     ).apply { rightMargin = CalamansiTheme.dp(activity, 8) }
                 },
             )
-            btnRow.addView(
-                CalamansiTheme.pillButton(
-                    activity,
-                    "Purge Pack",
-                    CalamansiTheme.CORAL_SOFT,
-                    CalamansiTheme.CORAL,
-                    CalamansiTheme.CORAL,
-                    10,
-                ) {
-                    TexturePackManager.purge(activity, titleIdHex)
-                    Toast.makeText(activity, "Removed HD texture pack.", Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                    onChanged()
-                },
-            )
+            if (!installed.isExternal) {
+                btnRow.addView(
+                    CalamansiTheme.pillButton(
+                        activity,
+                        "Purge Pack",
+                        CalamansiTheme.CORAL_SOFT,
+                        CalamansiTheme.CORAL,
+                        CalamansiTheme.CORAL,
+                        10,
+                    ) {
+                        TexturePackManager.purge(activity, titleIdHex)
+                        Toast.makeText(activity, "Removed HD texture pack.", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                        onChanged()
+                    },
+                )
+            }
             card.addView(btnRow)
             container.addView(card)
         }

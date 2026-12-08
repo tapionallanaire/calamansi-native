@@ -462,6 +462,46 @@ impl Lighting {
         read
     }
 
+    /// compact 22-bit specialization mask for raster.frag's LIGHTING constant (bit 0 = lighting on)
+    /// so the GPU compiler unrolls the light loop and dead-codes unused lookups, bump, shadow, distance, and spotlight logic.
+    pub(crate) fn spec_mask(&self) -> u32 {
+        let bump = match self.bump {
+            Bump::None => 0u32,
+            Bump::Normal(_, _) => 1,
+            Bump::Tangent(_) => 2,
+        };
+        let mut lookups = 0u32;
+        if self.distribution0.is_some() { lookups |= 1 << 0; }
+        if self.distribution1.is_some() { lookups |= 1 << 1; }
+        if self.fresnel.is_some() { lookups |= 1 << 2; }
+        if self.reflect[0].is_some() { lookups |= 1 << 3; }
+        if self.reflect[1].is_some() { lookups |= 1 << 4; }
+        if self.reflect[2].is_some() { lookups |= 1 << 5; }
+        let mut any_point = false;
+        let mut any_dist = false;
+        let mut any_geo = false;
+        let mut any_spot = false;
+        for light in self.lights() {
+            any_point |= !light.directional;
+            any_dist |= light.distance.is_some();
+            any_geo |= light.geometric0 || light.geometric1;
+            any_spot |= light.spotlight;
+        }
+        if any_spot { lookups |= 1 << 6; }
+        1u32
+            | ((self.light_count as u32) & 0xF) << 1
+            | (lookups << 5)
+            | (bump << 12)
+            | ((self.shadow.is_some() as u32) << 14)
+            | (((self.config == 8) as u32) << 15)
+            | ((self.needs_half as u32) << 16)
+            | ((self.needs_view as u32) << 17)
+            | ((any_point as u32) << 18)
+            | ((any_dist as u32) << 19)
+            | ((any_geo as u32) << 20)
+            | ((any_spot as u32) << 21)
+    }
+
     /// the lighting as the words of the hardware renderer's uniform block, in the order its shader declares them
     pub(crate) fn pack(&self, words: &mut Vec<u32>) {
         let bump = match self.bump {

@@ -398,6 +398,72 @@ struct Image {
     image: vk::Image,
     memory: vk::DeviceMemory,
     view: vk::ImageView,
+    layout: vk::ImageLayout,
+    aspect: vk::ImageAspectFlags,
+    levels: u32,
+    storage: bool,
+}
+
+fn layout_stage_access(layout: vk::ImageLayout) -> (vk::PipelineStageFlags2, vk::AccessFlags2) {
+    match layout {
+        vk::ImageLayout::UNDEFINED => (vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::NONE),
+        vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL => (
+            vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+            vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+        ),
+        vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL => (
+            vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
+        ),
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL => (
+            vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        ),
+        vk::ImageLayout::TRANSFER_SRC_OPTIMAL => (
+            vk::PipelineStageFlags2::TRANSFER,
+            vk::AccessFlags2::TRANSFER_READ,
+        ),
+        vk::ImageLayout::TRANSFER_DST_OPTIMAL => (
+            vk::PipelineStageFlags2::TRANSFER,
+            vk::AccessFlags2::TRANSFER_WRITE,
+        ),
+        _ => (
+            vk::PipelineStageFlags2::ALL_COMMANDS,
+            vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
+        ),
+    }
+}
+
+fn transition_image(
+    device: &ash::Device,
+    commands: vk::CommandBuffer,
+    barriers: &mut u64,
+    img: &mut Image,
+    new_layout: vk::ImageLayout,
+) {
+    if img.layout == new_layout {
+        return;
+    }
+    let (src_stage, src_access) = layout_stage_access(img.layout);
+    let (dst_stage, dst_access) = layout_stage_access(new_layout);
+    let range = vk::ImageSubresourceRange::default()
+        .aspect_mask(img.aspect)
+        .level_count(img.levels)
+        .layer_count(1);
+    let barrier = [vk::ImageMemoryBarrier2::default()
+        .src_stage_mask(src_stage)
+        .src_access_mask(src_access)
+        .dst_stage_mask(dst_stage)
+        .dst_access_mask(dst_access)
+        .old_layout(img.layout)
+        .new_layout(new_layout)
+        .image(img.image)
+        .subresource_range(range)];
+    unsafe {
+        device.cmd_pipeline_barrier2(commands, &vk::DependencyInfo::default().image_memory_barriers(&barrier));
+    }
+    img.layout = new_layout;
+    *barriers += 1;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -463,6 +529,10 @@ struct Surface {
     twin_generation: u64,
     /// the twin turned upright, as upright has the image
     twin_upright: Option<Upright>,
+    /// deferred full-surface clear applied as LOAD_OP_CLEAR on next render pass (or flushed before non-render read)
+    pending_clear: Option<vk::ClearValue>,
+    /// batch that last transferred into this linear surface in direct mode (upright rotation deferred until shown)
+    direct_batch: Option<u64>,
 }
 
 impl Surface {
@@ -614,6 +684,7 @@ impl Surface {
         if let Some(upright) = &mut self.upright {
             upright.current = false;
         }
+        self.direct_batch = None;
     }
 
     /// what a capture holds, when it still has the image
@@ -633,13 +704,17 @@ impl Surface {
 }
 
 /// the format, uses and aspects of the image a surface of a kind draws into, depth buffers in the depth format given
-fn surface_image(kind: Kind, depth_format: vk::Format) -> (vk::Format, vk::ImageUsageFlags, vk::ImageAspectFlags) {
+/// color render targets omit STORAGE so mobile TBDR GPUs (e.g. Adreno) keep UBWC tile compression enabled;
+/// display_transfer outputs request storage=true
+fn surface_image(kind: Kind, depth_format: vk::Format, storage: bool) -> (vk::Format, vk::ImageUsageFlags, vk::ImageAspectFlags) {
     let (format, usage, aspect) = match kind {
-        Kind::Color(_) => (
-            COLOR_FORMAT,
-            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::STORAGE,
-            vk::ImageAspectFlags::COLOR,
-        ),
+        Kind::Color(_) => {
+            let mut u = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+            if storage {
+                u |= vk::ImageUsageFlags::STORAGE;
+            }
+            (COLOR_FORMAT, u, vk::ImageAspectFlags::COLOR)
+        }
         Kind::Depth(_) => (
             depth_format,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
@@ -793,6 +868,7 @@ struct Capture {
 enum Work {
     Other,
     Draw,
+    DrawLit,
     Upload,
     Clear,
     Transfer,
@@ -802,7 +878,7 @@ enum Work {
     Barrier,
 }
 
-const WORK_NAMES: [&str; 9] = ["other", "draw", "upload", "clear", "transfer", "capture", "copy", "download", "barrier"];
+const WORK_NAMES: [&str; 10] = ["other", "draw", "draw_lit", "upload", "clear", "transfer", "capture", "copy", "download", "barrier"];
 
 /// what the pipeline statistics count, in the order the results come
 const STATISTICS: vk::QueryPipelineStatisticFlags = vk::QueryPipelineStatisticFlags::from_raw(
@@ -1033,7 +1109,7 @@ const GENERIC: [u32; FRAGMENT_CONSTANTS] = {
 fn generic(fragment: &[u32; FRAGMENT_CONSTANTS]) -> [u32; FRAGMENT_CONSTANTS] {
     let mut generic = GENERIC;
     generic[25] = fragment[25] & 0x400;
-    generic[26] = fragment[26];
+    generic[26] = (fragment[26] != 0) as u32;
     generic[28] = fragment[28] & WRITES_DEPTH;
     generic
 }
@@ -1569,6 +1645,8 @@ pub struct Hardware {
     push_all: bool,
     /// skip readback/upload of overlapping surfaces when a full-surface opaque quad provably overwrites every pixel
     overwrite_discard: bool,
+    /// keep tiled render targets on the GPU when read/transferred as the trailing rows of a taller power-of-two texture
+    leading_surface: bool,
     readback: Option<Buffer>,
     surfaces: Vec<Surface>,
     /// by the addr of the decoded texels
@@ -1761,7 +1839,15 @@ impl Hardware {
                 ring: unmade(),
                 in_flight: VecDeque::with_capacity(IN_FLIGHT),
                 free: spares.into_iter().map(|(commands, fence)| Frame { commands, fence, ring: unmade(), pending: None }).collect(),
-                blank: Image { image: vk::Image::null(), memory: vk::DeviceMemory::null(), view: vk::ImageView::null() },
+                blank: Image {
+                    image: vk::Image::null(),
+                    memory: vk::DeviceMemory::null(),
+                    view: vk::ImageView::null(),
+                    layout: vk::ImageLayout::UNDEFINED,
+                    aspect: vk::ImageAspectFlags::COLOR,
+                    levels: 1,
+                    storage: false,
+                },
                 _shared: shared,
                 direct,
                 device,
@@ -1826,6 +1912,7 @@ impl Hardware {
                     _ => properties.vendor_id == 0x5143,
                 },
                 overwrite_discard: std::env::var("ZAKURO_OVERWRITE_DISCARD").is_ok_and(|v| v == "1"),
+                leading_surface: std::env::var("ZAKURO_LEADING_SURFACE").is_ok_and(|v| v == "1"),
                 readback: None,
                 surfaces: Vec::new(),
                 textures: QuickMap::default(),
@@ -1904,6 +1991,13 @@ impl Hardware {
                 vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
                 vk::ImageAspectFlags::COLOR,
             )?;
+            transition_image(
+                &hardware.device,
+                hardware.commands,
+                &mut hardware.barriers,
+                &mut hardware.blank,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            );
             // the generic pipelines, while the title starts, a draw that needs one b4 it's made makes it itself, like b4
             if dynamic.blend && !hardware.waits {
                 for key in generic_keys(hardware.shades) {
@@ -2069,16 +2163,15 @@ impl Hardware {
                     return Err(error);
                 }
             };
-            let barrier = [vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::NONE)
-                .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-                .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
-                .old_layout(vk::ImageLayout::UNDEFINED)
-                .new_layout(vk::ImageLayout::GENERAL)
-                .image(image)
-                .subresource_range(range)];
-            self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&barrier));
-            Ok(Image { image, memory, view })
+            Ok(Image {
+                image,
+                memory,
+                view,
+                layout: vk::ImageLayout::UNDEFINED,
+                aspect,
+                levels,
+                storage: usage.contains(vk::ImageUsageFlags::STORAGE),
+            })
         }
     }
 
@@ -2297,16 +2390,15 @@ impl Hardware {
                     self.unfenced = true;
                     self.barrier();
                 }
-                let twin = |index: usize| self.surfaces[index].twin.as_ref().map(|twin| twin.view);
-                let Some(color) = twin(recorded.color) else { continue };
-                let depth = match recorded.depth {
-                    Some(index) => match twin(index) {
-                        Some(view) => Some(view),
-                        None => continue,
-                    },
-                    None => None,
-                };
-                self.begin_rendering_into(recorded.color, color, depth);
+                if self.surfaces[recorded.color].twin.is_none() {
+                    continue;
+                }
+                if let Some(depth_idx) = recorded.depth {
+                    if self.surfaces[depth_idx].twin.is_none() {
+                        continue;
+                    }
+                }
+                self.begin_rendering_into(recorded.color, recorded.depth, true);
                 into = Some(buffers);
             }
             self.record(recorded);
@@ -2367,30 +2459,129 @@ impl Hardware {
     }
 
     /// the surface for a guest buffer, matching guest memory over the rows of memory given, or all of them
-    /// clears rows of memory of a surface to one pixel, on the GPU
-    fn clear_rows(&mut self, index: usize, rows: (u32, u32), pixel: &[u8]) -> Result<(), String> {
+    /// executes a deferred full-surface clear before any non-render operation reads or partially modifies the surface
+    fn flush_clear(&mut self, index: usize) -> Result<(), String> {
+        let Some(clear) = self.surfaces[index].pending_clear.take() else {
+            return Ok(());
+        };
         self.begin()?;
         self.mark(Work::Clear, false);
         self.end_rendering();
+        let kind = self.surfaces[index].kind;
+        transition_image(
+            &self.device,
+            self.commands,
+            &mut self.barriers,
+            &mut self.surfaces[index].image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        );
+        let image = self.surfaces[index].image.image;
+        unsafe {
+            match kind {
+                Kind::Color(_) => {
+                    let range = [vk::ImageSubresourceRange::default()
+                        .aspect_mask(vk::ImageAspectFlags::COLOR)
+                        .level_count(1)
+                        .layer_count(1)];
+                    self.unfenced = true;
+                    self.device.cmd_clear_color_image(
+                        self.commands,
+                        image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &clear.color,
+                        &range,
+                    );
+                }
+                Kind::Depth(_) => {
+                    let range = [vk::ImageSubresourceRange::default()
+                        .aspect_mask(vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL)
+                        .level_count(1)
+                        .layer_count(1)];
+                    self.unfenced = true;
+                    self.device.cmd_clear_depth_stencil_image(
+                        self.commands,
+                        image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &clear.depth_stencil,
+                        &range,
+                    );
+                }
+            }
+        }
+        self.uploads = true;
+        Ok(())
+    }
+
+    /// ensures a color surface's image (and twin if requested) was created with STORAGE usage so compute shaders can write to it
+    fn ensure_storage(&mut self, index: usize, twin: bool) -> Result<(), String> {
+        let needs = match twin {
+            false => !self.surfaces[index].image.storage,
+            true => self.surfaces[index].twin.as_ref().is_some_and(|t| !t.storage),
+        };
+        if !needs {
+            return Ok(());
+        }
+        self.end_rendering();
+        self.submit()?;
+        self.wait()?;
+        self.begin()?;
+        let (width, height, kind) = {
+            let s = &self.surfaces[index];
+            (s.width * self.scale, s.height * self.scale, s.kind)
+        };
+        let (format, usage, aspect) = surface_image(kind, self.depth_format, true);
+        let new_img = self.image(width, height, format, usage, aspect)?;
+        if twin {
+            if let Some(old) = self.surfaces[index].twin.replace(new_img) {
+                self.destroy_image(&old);
+            }
+        } else {
+            let old = std::mem::replace(&mut self.surfaces[index].image, new_img);
+            self.destroy_image(&old);
+        }
+        Ok(())
+    }
+
+    /// clears rows of memory of a surface to one pixel, on the GPU
+    fn clear_rows(&mut self, index: usize, rows: (u32, u32), pixel: &[u8]) -> Result<(), String> {
+        self.begin()?;
+        self.flush_clear(index)?;
+        self.mark(Work::Clear, false);
+        self.end_rendering();
         self.barrier();
-        self.clear_rows_of(index, self.surface_view(index, false), rows, pixel);
+        self.clear_rows_of(index, false, rows, pixel);
         // and in between, where it has a twin
         if self.surfaces[index].twinned {
-            self.clear_rows_of(index, self.surface_view(index, true), rows, pixel);
+            self.clear_rows_of(index, true, rows, pixel);
         }
         self.uploads = true;
         Ok(())
     }
 
     /// records clearing rows of a surface's image or its twin's
-    fn clear_rows_of(&mut self, index: usize, view: vk::ImageView, rows: (u32, u32), pixel: &[u8]) {
-        let surface = &self.surfaces[index];
-        let (width, height, kind) = (surface.width, surface.height, surface.kind);
+    fn clear_rows_of(&mut self, index: usize, twin: bool, rows: (u32, u32), pixel: &[u8]) {
+        let (width, height, kind) = {
+            let surface = &self.surfaces[index];
+            (surface.width, surface.height, surface.kind)
+        };
+        let target_layout = match kind {
+            Kind::Color(_) => vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            Kind::Depth(_) => vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        let view = {
+            let surface = &mut self.surfaces[index];
+            let img = match (&mut surface.twin, twin && surface.twinned) {
+                (Some(t), true) => t,
+                _ => &mut surface.image,
+            };
+            transition_image(&self.device, self.commands, &mut self.barriers, img, target_layout);
+            img.view
+        };
         let scale = self.scale;
         self.renderings += 1;
         let attachment = [vk::RenderingAttachmentInfo::default()
             .image_view(view)
-            .image_layout(vk::ImageLayout::GENERAL)
+            .image_layout(target_layout)
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE)];
         let area = vk::Rect2D { offset: vk::Offset2D { x: 0, y: 0 }, extent: vk::Extent2D { width: width * scale, height: height * scale } };
@@ -2459,7 +2650,7 @@ impl Hardware {
         {
             Some(index) => index,
             None => {
-                let (format, usage, aspect) = surface_image(kind, self.depth_format);
+                let (format, usage, aspect) = surface_image(kind, self.depth_format, !tiled);
                 let image = self.image(width * self.scale, height * self.scale, format, usage, aspect)?;
                 let native = match self.scale {
                     1 => None,
@@ -2496,6 +2687,8 @@ impl Hardware {
                     twinned: false,
                     twin_generation: 0,
                     twin_upright: None,
+                    pending_clear: None,
+                    direct_batch: None,
                 });
                 self.surfaces.len() - 1
             }
@@ -2631,18 +2824,26 @@ impl Hardware {
             return Ok(());
         }
         self.begin()?;
+        self.flush_clear(index)?;
         self.end_rendering();
-        let (width, height, kind) = {
+        let (width, height, kind, storage) = {
             let s = &self.surfaces[index];
-            (s.width * self.scale, s.height * self.scale, s.kind)
+            (s.width * self.scale, s.height * self.scale, s.kind, s.image.storage)
         };
         if self.surfaces[index].twin.is_none() {
-            let (format, usage, aspect) = surface_image(kind, self.depth_format);
+            let (format, usage, aspect) = surface_image(kind, self.depth_format, storage);
             let image = self.image(width, height, format, usage, aspect)?;
             self.surfaces[index].twin = Some(image);
         }
         self.mark(Work::Copy, false);
         self.barrier();
+        {
+            let s = &mut self.surfaces[index];
+            transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+            if let Some(twin) = &mut s.twin {
+                transition_image(&self.device, self.commands, &mut self.barriers, twin, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+            }
+        }
         let s = &self.surfaces[index];
         let Some(twin) = &s.twin else { unreachable!("made above") };
         let aspect = match kind {
@@ -2655,10 +2856,17 @@ impl Hardware {
             .dst_subresource(layers)
             .extent(vk::Extent3D { width, height, depth: 1 })];
         // safe bc we're recording, outside rendering,
-        // between two images of the same size and format in the general layout made for transfers
+        // between two images of the same size and format in transfer layouts
         unsafe {
             self.unfenced = true;
-            self.device.cmd_copy_image(self.commands, s.image.image, vk::ImageLayout::GENERAL, twin.image, vk::ImageLayout::GENERAL, &region);
+            self.device.cmd_copy_image(
+                self.commands,
+                s.image.image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                twin.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &region,
+            );
         }
         self.uploads = true;
         let s = &mut self.surfaces[index];
@@ -2669,6 +2877,7 @@ impl Hardware {
 
     /// copies a guest buffer's bytes into its surface
     fn upload(&mut self, index: usize, bytes: &[u8]) -> Result<(), String> {
+        self.surfaces[index].pending_clear = None;
         self.end_rendering();
         // what drew into or cleared the surface's image in this batch comes first, the copy can go straight into the image it draws in
         self.barrier();
@@ -2678,7 +2887,12 @@ impl Hardware {
             (s.width, s.height, s.kind, s.tiled)
         };
         let pixels = (width * height) as u64;
-        let image = self.surfaces[index].native.as_ref().unwrap_or(&self.surfaces[index].image).image;
+        let image = {
+            let s = &mut self.surfaces[index];
+            let target = s.native.as_mut().unwrap_or(&mut s.image);
+            transition_image(&self.device, self.commands, &mut self.barriers, target, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+            target.image
+        };
         let extent = vk::Extent3D { width, height, depth: 1 };
         let region = |offset: u64, aspect: vk::ImageAspectFlags| {
             vk::BufferImageCopy::default()
@@ -2703,7 +2917,7 @@ impl Hardware {
                 // safe bc we're recording, and the regions lie inside the ring
                 unsafe {
                     self.unfenced = true;
-                    self.device.cmd_copy_buffer_to_image(self.commands, self.ring.buffer, image, vk::ImageLayout::GENERAL, &regions)
+                    self.device.cmd_copy_buffer_to_image(self.commands, self.ring.buffer, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &regions)
                 };
             }
             Kind::Depth(sample) => {
@@ -2761,7 +2975,7 @@ impl Hardware {
                 // safe for the same reason, the regions lie inside the ring or the buffer made for them
                 unsafe {
                     self.unfenced = true;
-                    self.device.cmd_copy_buffer_to_image(self.commands, buffer, image, vk::ImageLayout::GENERAL, &regions)
+                    self.device.cmd_copy_buffer_to_image(self.commands, buffer, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &regions)
                 };
                 if let Some(staging) = staging {
                     self.staged.push((self.batch, staging));
@@ -2783,32 +2997,49 @@ impl Hardware {
     /// a surface w/ no such image (a depth buffer on a GPU that can't blit them) gets scaled on the CPU instead,
     /// see scale_up and scale_down_depth
     fn blit(&mut self, index: usize, up: bool) {
-        let s = &self.surfaces[index];
-        let Some(native) = &s.native else { return };
-        let aspect = match s.kind {
+        if self.surfaces[index].native.is_none() {
+            return;
+        }
+        let (width, height, kind) = {
+            let s = &self.surfaces[index];
+            (s.width, s.height, s.kind)
+        };
+        let (from, to) = {
+            let s = &mut self.surfaces[index];
+            let native = s.native.as_mut().expect("checked above");
+            if up {
+                transition_image(&self.device, self.commands, &mut self.barriers, native, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+                (native.image, s.image.image)
+            } else {
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                transition_image(&self.device, self.commands, &mut self.barriers, native, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+                (s.image.image, native.image)
+            }
+        };
+        let aspect = match kind {
             Kind::Color(_) => vk::ImageAspectFlags::COLOR,
             Kind::Depth(_) => vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
         };
         let layers = vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1);
         let corner = |width: u32, height: u32| [vk::Offset3D::default(), vk::Offset3D { x: width as i32, y: height as i32, z: 1 }];
-        let small = corner(s.width, s.height);
-        let big = corner(s.width * self.scale, s.height * self.scale);
-        let (from, to, from_corner, to_corner) =
-            if up { (native.image, s.image.image, small, big) } else { (s.image.image, native.image, big, small) };
+        let small = corner(width, height);
+        let big = corner(width * self.scale, height * self.scale);
+        let (from_corner, to_corner) = if up { (small, big) } else { (big, small) };
         let region = [vk::ImageBlit::default()
             .src_subresource(layers)
             .src_offsets(from_corner)
             .dst_subresource(layers)
             .dst_offsets(to_corner)];
-        // safe bc we're recording, outside rendering, between two images of the surface's format in the general layout made for transfers
+        // safe bc we're recording, outside rendering, between two images of the surface's format in transfer layouts
         unsafe {
             self.unfenced = true;
             self.device.cmd_blit_image(
                 self.commands,
                 from,
-                vk::ImageLayout::GENERAL,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                 to,
-                vk::ImageLayout::GENERAL,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                 &region,
                 vk::Filter::NEAREST,
             )
@@ -2830,7 +3061,7 @@ impl Hardware {
         }
         self.mark(Work::Upload, false);
         self.end_rendering();
-        let image = self.image_levels(
+        let mut image = self.image_levels(
             bound.width,
             bound.height,
             bound.levels,
@@ -2858,11 +3089,13 @@ impl Hardware {
                 Some(region)
             })
             .collect();
+        transition_image(&self.device, self.commands, &mut self.barriers, &mut image, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
         // safe bc we're recording, the regions lie inside the ring and the image
         unsafe {
             self.unfenced = true;
-            self.device.cmd_copy_buffer_to_image(self.commands, self.ring.buffer, image.image, vk::ImageLayout::GENERAL, &regions)
+            self.device.cmd_copy_buffer_to_image(self.commands, self.ring.buffer, image.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &regions)
         };
+        transition_image(&self.device, self.commands, &mut self.barriers, &mut image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         self.uploads = true;
         let view = image.view;
         self.textures.insert(key, Texture { image, _texels: bound.texels.clone(), used: self.batch });
@@ -2940,7 +3173,7 @@ impl Hardware {
         };
         let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
         let levels = picture.levels.len() as u32;
-        let image = match self.image_levels(width, height, levels, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR) {
+        let mut image = match self.image_levels(width, height, levels, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR) {
             Ok(image) => image,
             Err(error) => {
                 if let Some(staging) = staging {
@@ -2962,11 +3195,13 @@ impl Hardware {
                     .image_extent(vk::Extent3D { width: level.width, height: level.height, depth: 1 })
             })
             .collect();
+        transition_image(&self.device, self.commands, &mut self.barriers, &mut image, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
         // safe bc we're recording, the regions lie inside the buffer and the image
         unsafe {
             self.unfenced = true;
-            self.device.cmd_copy_buffer_to_image(self.commands, source, image.image, vk::ImageLayout::GENERAL, &regions)
+            self.device.cmd_copy_buffer_to_image(self.commands, source, image.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &regions)
         };
+        transition_image(&self.device, self.commands, &mut self.barriers, &mut image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         self.uploads = true;
         if let Some(staging) = staging {
             self.staged.push((self.batch, staging));
@@ -3237,47 +3472,35 @@ impl Hardware {
                 surface.cleared = None;
                 surface.stale = None;
                 surface.checked = false;
+                surface.pending_clear = None;
                 continue;
             }
             let pixel = filled[..bpp].to_vec();
-            let (image, kind) = (surface.image.image, surface.kind);
-            self.begin()?;
-            self.mark(Work::Clear, false);
-            self.end_rendering();
-            // safe bc we're recording, outside rendering, on an image in the general layout that allows transfers into it
-            unsafe {
-                match kind {
-                    Kind::Color(format) => {
-                        let rgba = format.decode(&pixel);
-                        let color = vk::ClearColorValue { float32: rgba.map(|c| c as f32 / 255.0) };
-                        let range = [vk::ImageSubresourceRange::default()
-                            .aspect_mask(vk::ImageAspectFlags::COLOR)
-                            .level_count(1)
-                            .layer_count(1)];
-                        self.unfenced = true;
-                        self.device.cmd_clear_color_image(self.commands, image, vk::ImageLayout::GENERAL, &color, &range);
-                    }
-                    Kind::Depth(sample) => {
-                        let (depth, stencil) = match sample {
-                            2 => {
-                                let d16 = u16::from_le_bytes([pixel[0], pixel[1]]) as u64;
-                                (((d16 * 0xFF_FFFF + 0x7FFF) / 0xFFFF) as u32, 0)
-                            }
-                            3 => (u32::from_le_bytes([pixel[0], pixel[1], pixel[2], 0]), 0),
-                            _ => (u32::from_le_bytes([pixel[0], pixel[1], pixel[2], 0]), pixel[3] as u32),
-                        };
-                        let value = vk::ClearDepthStencilValue { depth: float_depth(depth), stencil };
-                        let range = [vk::ImageSubresourceRange::default()
-                            .aspect_mask(vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL)
-                            .level_count(1)
-                            .layer_count(1)];
-                        self.unfenced = true;
-                        self.device.cmd_clear_depth_stencil_image(self.commands, image, vk::ImageLayout::GENERAL, &value, &range);
-                    }
+            let kind = surface.kind;
+            let clear = match kind {
+                Kind::Color(format) => {
+                    let rgba = format.decode(&pixel);
+                    vk::ClearValue { color: vk::ClearColorValue { float32: rgba.map(|c| c as f32 / 255.0) } }
                 }
+                Kind::Depth(sample) => {
+                    let (depth, stencil) = match sample {
+                        2 => {
+                            let d16 = u16::from_le_bytes([pixel[0], pixel[1]]) as u64;
+                            (((d16 * 0xFF_FFFF + 0x7FFF) / 0xFFFF) as u32, 0)
+                        }
+                        3 => (u32::from_le_bytes([pixel[0], pixel[1], pixel[2], 0]), 0),
+                        _ => (u32::from_le_bytes([pixel[0], pixel[1], pixel[2], 0]), pixel[3] as u32),
+                    };
+                    vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: float_depth(depth), stencil } }
+                }
+            };
+            if self.rendering.is_some_and(|(c, d)| c == index || d == Some(index)) {
+                self.end_rendering();
             }
-            self.uploads = true;
             let surface = &mut self.surfaces[index];
+            // Defer full-surface clears to LOAD_OP_CLEAR on the next render pass (or flush_clear on non-render read)
+            // so Adreno/mobile TBDR GPUs skip extra clear passes and GMEM DRAM loads.
+            surface.pending_clear = Some(clear);
             // the pixel stands in for the bytes instead of a copy of them, and is all of it in between too
             surface.untwin();
             surface.keep_pixel(&pixel);
@@ -4122,10 +4345,19 @@ impl Hardware {
             fragment[18 + i] = r[base + 4] & 0x0003_0003;
         }
         fragment[24] = r[REG_UPDATE_BUFFER] & 0xFF00;
-        fragment[25] = texture_config & 0x2707;
-        fragment[26] = draw.lighting.is_some() as u32;
+        let projected0 = (((r[TEXTURE_UNIT_BASES[0] + 2] >> 28) & 7) == 3) as u32;
+        fragment[25] = (texture_config & 0x2707) | (projected0 << 14);
+        fragment[26] = draw.lighting.map_or(0, Lighting::spec_mask);
         fragment[27] = r[REG_ALPHA_TEST] & 0x71;
-        fragment[28] = depth_flags | ((writes_depth as u32) * WRITES_DEPTH);
+        fragment[28] = depth_flags | ((writes_depth as u32) * WRITES_DEPTH) | ((draw.fog as u32) << 3);
+        // Keep the active depth attachment open when drawing without depth/stencil into the same color surface
+        // so mobile TBDR GPUs do not split the render pass and flush/reload GMEM tiles mid-frame.
+        let render_depth = match (depth, self.rendering) {
+            (None, Some((active_color, Some(active_depth)))) if real && !twin && !self.uploads && active_color == color => {
+                Some(active_depth)
+            }
+            _ => depth,
+        };
         // what stands in for a translated program's pipeline (the interpreter) has the program staged and bound anyway
         // what's dynamic gets set below instead of held by the pipeline
         let dynamic = self.dynamic;
@@ -4133,23 +4365,25 @@ impl Hardware {
             blend: blend.filter(|_| !dynamic.blend),
             logic_op: logic_op.filter(|_| !dynamic.logic_op),
             mask: if dynamic.blend { 0xF } else { color_mask },
-            depth: depth.is_some(),
+            depth: render_depth.is_some(),
             vertex,
             fragment,
         };
         let pipeline = self.pipeline_for(key, translating)?;
 
-        self.mark(Work::Draw, false);
+        self.mark(if draw.lighting.is_some() { Work::DrawLit } else { Work::Draw }, false);
         if self.uploads {
             self.end_rendering();
             self.barrier();
             self.uploads = false;
         }
         if real {
-            if self.rendering != Some((color, depth)) {
+            let needs_clear = self.surfaces[color].pending_clear.is_some()
+                || render_depth.is_some_and(|d| self.surfaces[d].pending_clear.is_some());
+            if self.rendering != Some((color, render_depth)) || needs_clear {
                 self.end_rendering();
                 self.barrier();
-                self.begin_rendering(color, depth);
+                self.begin_rendering(color, render_depth);
             }
             if color_mask != 0 {
                 self.surfaces[color].drew(rows);
@@ -4253,7 +4487,7 @@ impl Hardware {
             [vk::DescriptorImageInfo::default()
                 .sampler(r.samplers[unit])
                 .image_view(r.views[unit])
-                .image_layout(vk::ImageLayout::GENERAL)]
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)]
         });
         let uniform_info = [vk::DescriptorBufferInfo::default().buffer(self.ring.buffer).offset(r.uniforms).range(UNIFORM_SIZE)];
         let tables_info = [vk::DescriptorBufferInfo::default().buffer(self.ring.buffer).offset(r.tables).range(TABLES_SIZE)];
@@ -4396,33 +4630,70 @@ impl Hardware {
     }
 
     fn begin_rendering(&mut self, color: usize, depth: Option<usize>) {
-        let views = (self.surfaces[color].image.view, depth.map(|d| self.surfaces[d].image.view));
-        self.begin_rendering_into(color, views.0, views.1);
+        self.begin_rendering_into(color, depth, false);
         self.rendering = Some((color, depth));
     }
 
     /// begins rendering into views the size of a color surface, its own image and its depth surface's or their twins
-    fn begin_rendering_into(&mut self, color: usize, color_view: vk::ImageView, depth_view: Option<vk::ImageView>) {
+    fn begin_rendering_into(&mut self, color: usize, depth: Option<usize>, twin: bool) {
         self.renderings += 1;
-        let surface = &self.surfaces[color];
+        let (width, height) = (self.surfaces[color].width, self.surfaces[color].height);
+        let color_clear = if twin { None } else { self.surfaces[color].pending_clear.take() };
+        let color_view = {
+            let s = &mut self.surfaces[color];
+            let img = if twin { s.twin.as_mut().expect("twin exists") } else { &mut s.image };
+            transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+            img.view
+        };
+        let depth_info = depth.map(|d| {
+            let depth_clear = if twin { None } else { self.surfaces[d].pending_clear.take() };
+            let s = &mut self.surfaces[d];
+            let img = if twin { s.twin.as_mut().expect("twin exists") } else { &mut s.image };
+            transition_image(
+                &self.device,
+                self.commands,
+                &mut self.barriers,
+                img,
+                vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            );
+            (img.view, depth_clear)
+        });
         let area = vk::Rect2D {
             offset: vk::Offset2D { x: 0, y: 0 },
-            extent: vk::Extent2D { width: surface.width * self.scale, height: surface.height * self.scale },
+            extent: vk::Extent2D { width: width * self.scale, height: height * self.scale },
         };
-        let attachment = |view: vk::ImageView| {
-            vk::RenderingAttachmentInfo::default()
-                .image_view(view)
-                .image_layout(vk::ImageLayout::GENERAL)
+        let color_att = match color_clear {
+            Some(clear) => vk::RenderingAttachmentInfo::default()
+                .image_view(color_view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .clear_value(clear)
+                .store_op(vk::AttachmentStoreOp::STORE),
+            None => vk::RenderingAttachmentInfo::default()
+                .image_view(color_view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::STORE)
+                .store_op(vk::AttachmentStoreOp::STORE),
         };
-        let colors = [attachment(color_view)];
-        let depth_attachment = depth_view.map(attachment);
+        let colors = [color_att];
+        let depth_attachment = depth_info.map(|(view, clear)| match clear {
+            Some(clear) => vk::RenderingAttachmentInfo::default()
+                .image_view(view)
+                .image_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .clear_value(clear)
+                .store_op(vk::AttachmentStoreOp::STORE),
+            None => vk::RenderingAttachmentInfo::default()
+                .image_view(view)
+                .image_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE),
+        });
         let mut info = vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&colors);
         if let Some(depth_attachment) = &depth_attachment {
             info = info.depth_attachment(depth_attachment).stencil_attachment(depth_attachment);
         }
-        // safe bc we're recording, outside rendering, w/ images in the general layout
+        // safe bc we're recording, outside rendering, w/ images in optimal attachment layouts
         self.unfenced = true;
         unsafe { self.device.cmd_begin_rendering(self.commands, &info) };
     }
@@ -4452,6 +4723,7 @@ impl Hardware {
             surface.cleared = None;
             surface.stale = None;
             surface.checked = false;
+            surface.pending_clear = None;
             surface.replaced();
         }
     }
@@ -4508,16 +4780,37 @@ impl Hardware {
         let rows = t.copy.1 * t.scale.1;
         let step = if tiled { 8 } else { 1 };
         let step_bytes = step * t.input_width * input_kind.bytes();
-        let row_in = |s: &Surface| {
-            let offset = t.input.checked_sub(s.addr).filter(|offset| offset % step_bytes == 0)? / step_bytes * step;
-            (offset + rows <= s.height).then_some(offset)
+        let row_in = |s: &Surface| -> Option<i32> {
+            if let Some(offset) = t.input.checked_sub(s.addr) {
+                if offset % step_bytes == 0 {
+                    let row = offset / step_bytes * step;
+                    return (row + rows <= s.height).then_some(row as i32);
+                }
+            } else if self.leading_surface && tiled {
+                let lead_bytes = s.addr - t.input;
+                if lead_bytes % step_bytes == 0 {
+                    let lead = lead_bytes / step_bytes * step;
+                    if lead < rows && lead + s.height >= rows {
+                        return Some(-(lead as i32));
+                    }
+                }
+            }
+            None
+        };
+        let src_range = |s: &Surface, row: i32| -> (u32, u32) {
+            if row >= 0 {
+                (row as u32, row as u32 + rows)
+            } else {
+                let lead = (-row) as u32;
+                (0, (rows - lead).min(s.height))
+            }
         };
         let Some((addr, input_size, row)) = self
             .surfaces
             .iter()
             .filter(|s| s.kind == input_kind && s.tiled == tiled && s.width == t.input_width)
             .filter_map(|s| Some((s, row_in(s)?)))
-            .max_by_key(|&(s, row)| newest(s, (row, row + rows)))
+            .max_by_key(|&(s, row)| (row >= 0, newest(s, src_range(s, row))))
             .map(|(s, row)| (s.addr, (s.width, s.height), row))
         else {
             return Ok(false);
@@ -4527,7 +4820,13 @@ impl Hardware {
         // Monster Hunter 3 Ultimate puts the bottom screen right b4 the rows it reads,
         // and the output drawn over them is the overdrawn below
         let row_bytes = (input_size.0 * input_kind.bytes()) as u64;
-        let read_start = addr as u64 + row as u64 * row_bytes;
+        let (src_from, src_to) = if row >= 0 {
+            (row as u32, row as u32 + rows)
+        } else {
+            let lead = (-row) as u32;
+            (0, (rows - lead).min(input_size.1))
+        };
+        let read_start = if row >= 0 { addr as u64 + row as u64 * row_bytes } else { t.input as u64 };
         let read_end = read_start + rows as u64 * row_bytes;
         let output_end = t.output as u64 + (t.output_width * t.output_height * output_kind.bytes()) as u64;
         if read_start < output_end && (t.output as u64) < read_end {
@@ -4537,7 +4836,7 @@ impl Hardware {
         // a flush looking one of them up drops what the other had checked
         let (source, target) = loop {
             // the rows it reads, what's drawn over the rest stays on the GPU
-            let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((row, row + rows)), false)?;
+            let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((src_from, src_to)), false)?;
             let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled)?;
             if self.surfaces[source].checked && self.surfaces[target].checked {
                 break (source, target);
@@ -4562,7 +4861,7 @@ impl Hardware {
             t.flip as i32,
             format_index(t.input_format),
             format_index(t.output_format),
-            row as i32 * n,
+            row * n,
             input_size.1 as i32 * n,
             footprint,
         ];
@@ -4577,16 +4876,72 @@ impl Hardware {
                     false
                 }
             };
-        let views = (self.surfaces[source].image.view, self.surfaces[target].image.view);
+        self.flush_clear(source)?;
+        if t.copy == output_size {
+            self.surfaces[target].pending_clear = None;
+        } else {
+            self.flush_clear(target)?;
+        }
+        self.ensure_storage(target, false)?;
+        if twinned {
+            self.ensure_storage(target, true)?;
+        }
+        let views = {
+            let src_view = {
+                let s = &mut self.surfaces[source];
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                s.image.view
+            };
+            let dst_view = {
+                let s = &mut self.surfaces[target];
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::GENERAL);
+                s.image.view
+            };
+            (src_view, dst_view)
+        };
         let size = (t.copy.0 * self.scale, t.copy.1 * self.scale);
         self.dispatch_transfer(views, constants, size)?;
         if twinned {
-            self.dispatch_transfer((self.surface_view(source, true), self.surface_view(target, true)), constants, size)?;
+            let twin_views = {
+                let src_view = {
+                    let s = &mut self.surfaces[source];
+                    let img = match &mut s.twin {
+                        Some(t) if s.twinned => t,
+                        _ => &mut s.image,
+                    };
+                    transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                    img.view
+                };
+                let dst_view = {
+                    let s = &mut self.surfaces[target];
+                    let img = match &mut s.twin {
+                        Some(t) if s.twinned => t,
+                        _ => &mut s.image,
+                    };
+                    transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::GENERAL);
+                    img.view
+                };
+                (src_view, dst_view)
+            };
+            self.dispatch_transfer(twin_views, constants, size)?;
             self.surfaces[target].twin_changed();
         }
         self.surfaces[target].changed();
         self.surfaces[target].guard_writes(memory);
         self.overdrawn(target, (0, self.surfaces[target].height), None);
+        if self.leading_surface && t.output_tiled {
+            // Tiled display transfer targets are offscreen textures (e.g. bloom mips), never linear LCD screens:
+            // avoid per-mip host readback blits, upright screen rotations, and mid-frame queue submits.
+            self.uploads = true;
+            return Ok(true);
+        }
+        if self.direct && !twinned {
+            // In GPU-direct mode, skip eager 1x host readback (capture) and defer upright rotation until
+            // upright_screen() actually presents this surface (skips unused right eye when 3D is off).
+            self.surfaces[target].direct_batch = Some(self.batch);
+            self.uploads = true;
+            return Ok(true);
+        }
         self.capture(target)?;
         // turned upright for showing at any scale, at the console's own too, that beats the CPU waiting for the GPU and decoding the buffer
         self.capture_screen(target)?;
@@ -4674,6 +5029,12 @@ impl Hardware {
                     false
                 }
             };
+        self.flush_clear(source)?;
+        if copy_width == self.surfaces[target].width && rows == self.surfaces[target].height {
+            self.surfaces[target].pending_clear = None;
+        } else {
+            self.flush_clear(target)?;
+        }
         self.end_rendering();
         self.mark(Work::Copy, false);
         self.barrier();
@@ -4685,20 +5046,54 @@ impl Hardware {
             .dst_subresource(layers)
             .src_offset(vk::Offset3D { x: (x * n) as i32, y: ((height - y - rows) * n) as i32, z: 0 })
             .extent(vk::Extent3D { width: copy_width * n, height: rows * n, depth: 1 })];
-        let image = |s: &Surface, twin: bool| match &s.twin {
-            Some(image) if twin && s.twinned => image.image,
-            _ => s.image.image,
-        };
-        let mut copies = vec![(image(&self.surfaces[source], false), image(&self.surfaces[target], false))];
+        let mut copies = Vec::with_capacity(2);
+        {
+            let from = {
+                let s = &mut self.surfaces[source];
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                s.image.image
+            };
+            let to = {
+                let s = &mut self.surfaces[target];
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+                s.image.image
+            };
+            copies.push((from, to));
+        }
         if twinned {
-            copies.push((image(&self.surfaces[source], true), image(&self.surfaces[target], true)));
+            let from = {
+                let s = &mut self.surfaces[source];
+                let img = match &mut s.twin {
+                    Some(t) if s.twinned => t,
+                    _ => &mut s.image,
+                };
+                transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                img.image
+            };
+            let to = {
+                let s = &mut self.surfaces[target];
+                let img = match &mut s.twin {
+                    Some(t) if s.twinned => t,
+                    _ => &mut s.image,
+                };
+                transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+                img.image
+            };
+            copies.push((from, to));
         }
         for (from, to) in copies {
-            // safe bc we're recording, outside rendering, between two color images in the general layout,
+            // safe bc we're recording, outside rendering, between two color images in transfer layouts,
             // the regions inside them
             unsafe {
                 self.unfenced = true;
-                self.device.cmd_copy_image(self.commands, from, vk::ImageLayout::GENERAL, to, vk::ImageLayout::GENERAL, &region);
+                self.device.cmd_copy_image(
+                    self.commands,
+                    from,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    to,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &region,
+                );
             }
         }
         if twinned {
@@ -4712,28 +5107,35 @@ impl Hardware {
         Ok(true)
     }
 
-    /// records the transfer shader going over size pixels, from one image to another, like the constants say
+    /// records the transfer shader going over size pixels, from one image (SHADER_READ_ONLY_OPTIMAL) to another (GENERAL), like the constants say
     fn dispatch_transfer(&mut self, (source, target): (vk::ImageView, vk::ImageView), constants: [i32; 12], size: (u32, u32)) -> Result<(), String> {
         self.mark(Work::Transfer, false);
         let (layout, pipeline) = self.transfer_pipeline()?;
+        let sampler = self.sampler(Filtering::OFF)?;
         self.end_rendering();
         self.barrier();
-        let infos = [source, target].map(|view| [vk::DescriptorImageInfo::default().image_view(view).image_layout(vk::ImageLayout::GENERAL)]);
+        let src_info = [vk::DescriptorImageInfo::default()
+            .sampler(sampler)
+            .image_view(source)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let dst_info = [vk::DescriptorImageInfo::default()
+            .image_view(target)
+            .image_layout(vk::ImageLayout::GENERAL)];
         let writes = [
             vk::WriteDescriptorSet::default()
                 .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&infos[0]),
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&src_info),
             vk::WriteDescriptorSet::default()
                 .dst_binding(1)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .image_info(&infos[1]),
+                .image_info(&dst_info),
         ];
         let mut bytes = [0u8; 48];
         for (bytes, constant) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(constants) {
             *bytes = constant.to_le_bytes();
         }
-        // safe bc we're recording, outside rendering, on images in the general layout made for storage
+        // safe bc we're recording, outside rendering, w/ source in SHADER_READ_ONLY_OPTIMAL and target in GENERAL
         unsafe {
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
             self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
@@ -4750,7 +5152,7 @@ impl Hardware {
     /// a texture can reach past a color buffer's last row,
     /// since a texture's sides are powers of two and the buffer drawn into it needn't be,
     /// Inazuma Eleven GO reads 800 rows drawn as 1024, one holding all of it goes first
-    fn texture_source(&self, texture: &DrawnTexture) -> Option<(usize, u32)> {
+    fn texture_source(&self, texture: &DrawnTexture) -> Option<(usize, i32)> {
         let depth = match texture.format {
             ColorFormat::Rgba8 => Some(Kind::Depth(4)),
             ColorFormat::Rgb8 => Some(Kind::Depth(3)),
@@ -4758,22 +5160,50 @@ impl Hardware {
         };
         let kinds = [Some(Kind::Color(texture.format)), depth];
         let tile_rows = 8 * texture.width * Kind::Color(texture.format).bytes();
+        let surface_rows = |s: &Surface, row: i32| -> (u32, u32) {
+            if row >= 0 {
+                let start = row as u32;
+                (start, (start + texture.height).min(s.height))
+            } else {
+                let lead = (-row) as u32;
+                (0, (texture.height - lead).min(s.height))
+            }
+        };
         (0..self.surfaces.len())
             .filter_map(|i| {
                 let s = &self.surfaces[i];
                 if !(kinds.contains(&Some(s.kind)) && s.tiled && s.width == texture.width) {
                     return None;
                 }
-                let row = texture.addr.checked_sub(s.addr).filter(|offset| offset % tile_rows == 0)? / tile_rows * 8;
-                let past = row + texture.height > s.height;
-                (row < s.height && (!past || matches!(s.kind, Kind::Color(_)))).then_some((i, row))
+                if let Some(offset) = texture.addr.checked_sub(s.addr) {
+                    if offset % tile_rows != 0 {
+                        return None;
+                    }
+                    let row = offset / tile_rows * 8;
+                    let past = row + texture.height > s.height;
+                    (row < s.height && (!past || matches!(s.kind, Kind::Color(_)))).then_some((i, row as i32))
+                } else if self.leading_surface && matches!(s.kind, Kind::Color(_)) {
+                    let lead_bytes = s.addr - texture.addr;
+                    if lead_bytes % tile_rows != 0 {
+                        return None;
+                    }
+                    let lead = lead_bytes / tile_rows * 8;
+                    (lead < texture.height).then_some((i, -(lead as i32)))
+                } else {
+                    None
+                }
             })
-            .max_by_key(|&(i, row)| (row + texture.height <= self.surfaces[i].height, newest(&self.surfaces[i], (row, row + texture.height))))
+            .max_by_key(|&(i, row)| {
+                let s = &self.surfaces[i];
+                let full = row >= 0 && (row as u32) + texture.height <= s.height;
+                (full, newest(s, surface_rows(s, row)))
+            })
     }
 
     /// does the surface a texture is rows of hold all of its rows
     pub(crate) fn covers(&self, texture: &DrawnTexture) -> bool {
-        self.texture_source(texture).is_some_and(|(index, row)| row + texture.height <= self.surfaces[index].height)
+        self.texture_source(texture)
+            .is_some_and(|(index, row)| row >= 0 && (row as u32) + texture.height <= self.surfaces[index].height)
     }
 
     /// is a texture rows of a surface the GPU drew and guest memory didn't get back, draw then copies it on the GPU
@@ -4783,8 +5213,15 @@ impl Hardware {
     pub(crate) fn holds(&self, texture: &DrawnTexture) -> bool {
         let Some((index, row)) = self.texture_source(texture) else { return false };
         let surface = &self.surfaces[index];
+        let (src_from, src_to) = if row >= 0 {
+            let start = row as u32;
+            (start, (start + texture.height).min(surface.height))
+        } else {
+            let lead = (-row) as u32;
+            (0, (texture.height - lead).min(surface.height))
+        };
         let changed = surface.cleared.is_some_and(|(from, to)| {
-            let (from, to) = (from.max(row), to.min(row + texture.height));
+            let (from, to) = (from.max(src_from), to.min(src_to));
             let at = surface.addr + from * surface.row_bytes();
             from < to
                 && (!surface.checked
@@ -4792,7 +5229,7 @@ impl Hardware {
         });
         // nor where a fill wrote over what it drew
         let row_bytes = surface.row_bytes();
-        let stale = surface.stale.is_some_and(|(from, to)| from < (row + texture.height) * row_bytes && row * row_bytes < to);
+        let stale = surface.stale.is_some_and(|(from, to)| from < src_to * row_bytes && src_from * row_bytes < to);
         surface.dirty.is_some() && !changed && !stale
     }
 
@@ -4808,13 +5245,19 @@ impl Hardware {
             return false;
         }
         let row_bytes = surface.row_bytes();
-        let rows = (surface.height - row).min(texture.height);
-        let (at, len) = (surface.addr + row * row_bytes, rows * row_bytes);
+        let (src_from, rows) = if row >= 0 {
+            let start = row as u32;
+            (start, (surface.height - start).min(texture.height))
+        } else {
+            let lead = (-row) as u32;
+            (0, (texture.height - lead).min(surface.height))
+        };
+        let (at, len) = (surface.addr + src_from * row_bytes, rows * row_bytes);
         // memory behind another surface drawn over it says nothing about this one
         if (0..self.surfaces.len()).any(|i| i != index && self.surfaces[i].dirty_overlaps(at, len)) {
             return false;
         }
-        let range = (row * row_bytes) as usize..((row + rows) * row_bytes) as usize;
+        let range = (src_from * row_bytes) as usize..((src_from + rows) * row_bytes) as usize;
         if let Some(now) = memory.slice(at, len as usize) {
             return surface.shadows(range, now);
         }
@@ -4824,7 +5267,7 @@ impl Hardware {
     }
 
     /// the image of a texture copied from the surface it's part of, copied again whenever the surface changed
-    /// a texture reaching past the surface's last row has the rows past it as memory holds them,
+    /// a texture reaching past the surface's last row (or starting before its first row) has the rows outside it as memory holds them,
     /// a twin one gets copied from the surface's twin when it has one
     fn copy_texture(&mut self, texture: &DrawnTexture, bound: &BoundTexture, twin: bool) -> Result<vk::ImageView, String> {
         self.mark(Work::Copy, false);
@@ -4834,8 +5277,11 @@ impl Hardware {
             true => self.surfaces[source].twin_generation,
             false => self.surfaces[source].generation,
         };
-        let rows = (self.surfaces[source].height - row).min(texture.height);
-        let memory = if rows < texture.height {
+        let lead = if row < 0 { (-row) as u32 } else { 0 };
+        let src_row = if row >= 0 { row as u32 } else { 0 };
+        let rows = (self.surfaces[source].height - src_row).min(texture.height - lead);
+        let partial = lead > 0 || lead + rows < texture.height;
+        let memory = if partial {
             if bound.texels.len() != (texture.width * texture.height) as usize {
                 return Err("a texture reaching past the buffer drawn into it came without its texels".to_owned());
             }
@@ -4860,56 +5306,119 @@ impl Hardware {
             let image = self.image(texture.width * self.scale, texture.height * self.scale, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
             self.copies(twin).insert(*texture, Copied { image, surface: source, generation, memory: None, used: batch });
         }
-        let (view, image) = (self.copies(twin)[texture].image.view, self.copies(twin)[texture].image.image);
-        if memory.is_some() {
-            // the rows past the surface as memory has them, scaled up, the copy's rows run like memory's do
-            self.texture(bound)?;
-            let key = Arc::as_ptr(&bound.texels) as *const u8 as usize;
-            let from = self.textures.get(&key).ok_or("a texture reaching past the buffer drawn into it was not uploaded")?.image.image;
-            self.end_rendering();
-            self.barrier();
-            let n = self.scale;
-            let rect = |n: u32| {
-                let (width, top, bottom) = ((texture.width * n) as i32, (rows * n) as i32, (texture.height * n) as i32);
-                [vk::Offset3D { x: 0, y: top, z: 0 }, vk::Offset3D { x: width, y: bottom, z: 1 }]
+        self.flush_clear(source)?;
+        self.end_rendering();
+        let (view, image) = {
+            let device = &self.device;
+            let commands = self.commands;
+            let barriers = &mut self.barriers;
+            let copies = match twin {
+                true => &mut self.twin_copies,
+                false => &mut self.copies,
             };
-            let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
-            let region = [vk::ImageBlit::default().src_subresource(layers).src_offsets(rect(1)).dst_subresource(layers).dst_offsets(rect(n))];
-            // safe bc we're recording, outside rendering,
-            // between two color images in the general layout made for transfers, both their size
-            unsafe {
-                self.unfenced = true;
-                self.device.cmd_blit_image(
-                    self.commands,
-                    from,
-                    vk::ImageLayout::GENERAL,
-                    image,
-                    vk::ImageLayout::GENERAL,
-                    &region,
-                    vk::Filter::NEAREST,
-                )
-            };
-        }
+            let copy = copies.get_mut(texture).expect("inserted above");
+            transition_image(device, commands, barriers, &mut copy.image, vk::ImageLayout::GENERAL);
+            (copy.image.view, copy.image.image)
+        };
         if let Kind::Depth(bytes) = self.surfaces[source].kind {
-            self.copy_depth(source, row, bytes, view, texture, twin)?;
+            self.copy_depth(source, src_row, bytes, view, texture, twin)?;
         } else {
             // the texture's rows run top first, the surface's bottom first, so the copy flips them,
             // and its pixels round to the format like memory would have them
             let format = format_index(texture.format);
             let n = self.scale;
-            let (width, height) = ((texture.width * n) as i32, (rows * n) as i32);
-            let (row, source_height) = ((row * n) as i32, (self.surfaces[source].height * n) as i32);
-            let constants = [width, height, height, height, 1, 1, 1, format, format, row, source_height, 0];
-            let from = self.surface_view(source, twin);
-            self.dispatch_transfer((from, view), constants, (texture.width * n, rows * n))?;
+            let copy_height = lead + rows;
+            let (width, height) = ((texture.width * n) as i32, (copy_height * n) as i32);
+            let (src_row_scaled, source_height) = (row * n as i32, (self.surfaces[source].height * n) as i32);
+            let constants = [width, height, height, height, 1, 1, 1, format, format, src_row_scaled, source_height, 0];
+            let from = {
+                let s = &mut self.surfaces[source];
+                let img = match &mut s.twin {
+                    Some(t) if twin && s.twinned => t,
+                    _ => &mut s.image,
+                };
+                transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                img.view
+            };
+            self.dispatch_transfer((from, view), constants, (texture.width * n, copy_height * n))?;
+        }
+        if memory.is_some() {
+            // the rows outside the surface as memory has them, scaled up, the copy's rows run like memory's do
+            self.texture(bound)?;
+            let key = Arc::as_ptr(&bound.texels) as *const u8 as usize;
+            self.end_rendering();
+            self.barrier();
+            let from = {
+                let tex = self.textures.get_mut(&key).ok_or("a texture reaching past the buffer drawn into it was not uploaded")?;
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut tex.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                tex.image.image
+            };
+            {
+                let device = &self.device;
+                let commands = self.commands;
+                let barriers = &mut self.barriers;
+                let copies = match twin {
+                    true => &mut self.twin_copies,
+                    false => &mut self.copies,
+                };
+                let copy = copies.get_mut(texture).expect("inserted above");
+                transition_image(device, commands, barriers, &mut copy.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+            }
+            let n = self.scale;
+            let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+            let make_blit = |top_row: u32, bot_row: u32| {
+                let rect = |s: u32| {
+                    [
+                        vk::Offset3D { x: 0, y: (top_row * s) as i32, z: 0 },
+                        vk::Offset3D { x: (texture.width * s) as i32, y: (bot_row * s) as i32, z: 1 },
+                    ]
+                };
+                vk::ImageBlit::default().src_subresource(layers).src_offsets(rect(1)).dst_subresource(layers).dst_offsets(rect(n))
+            };
+            let mut regions = Vec::new();
+            if lead > 0 {
+                regions.push(make_blit(0, lead));
+            }
+            if lead + rows < texture.height {
+                regions.push(make_blit(lead + rows, texture.height));
+            }
+            if !regions.is_empty() {
+                // safe bc we're recording, outside rendering,
+                // between two color images in transfer layouts, both their size
+                unsafe {
+                    self.unfenced = true;
+                    self.device.cmd_blit_image(
+                        self.commands,
+                        from,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &regions,
+                        vk::Filter::NEAREST,
+                    )
+                };
+            }
+            if let Some(tex) = self.textures.get_mut(&key) {
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut tex.image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+            }
+        }
+        {
+            let device = &self.device;
+            let commands = self.commands;
+            let barriers = &mut self.barriers;
+            let copies = match twin {
+                true => &mut self.twin_copies,
+                false => &mut self.copies,
+            };
+            if let Some(copy) = copies.get_mut(texture) {
+                transition_image(device, commands, barriers, &mut copy.image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                copy.surface = source;
+                copy.generation = generation;
+                copy.memory = memory;
+                copy.used = batch;
+            }
         }
         self.uploads = true;
-        if let Some(copy) = self.copies(twin).get_mut(texture) {
-            copy.surface = source;
-            copy.generation = generation;
-            copy.memory = memory;
-            copy.used = batch;
-        }
         Ok(view)
     }
 
@@ -4918,15 +5427,6 @@ impl Hardware {
         match twin {
             true => &mut self.twin_copies,
             false => &mut self.copies,
-        }
-    }
-
-    /// a surface's image, or its twin's
-    fn surface_view(&self, index: usize, twin: bool) -> vk::ImageView {
-        let surface = &self.surfaces[index];
-        match &surface.twin {
-            Some(image) if twin && surface.twinned => image.view,
-            _ => surface.image.view,
         }
     }
 
@@ -4971,17 +5471,21 @@ impl Hardware {
         let floats = self.depth_format == FLOAT_DEPTH_FORMAT;
         let constants = [texture_width as i32, texture_height as i32, width as i32, height as i32, (row * n) as i32, (bytes == 4) as i32, floats as i32];
         let constants: Vec<u8> = constants.iter().flat_map(|c| c.to_le_bytes()).collect();
+        let image = {
+            let surface = &mut self.surfaces[source];
+            let img = match &mut surface.twin {
+                Some(t) if twin && surface.twinned => t,
+                _ => &mut surface.image,
+            };
+            transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+            img.image
+        };
         // safe bc we're recording, outside rendering,
-        // from a depth image in the general layout into a buffer big enough for both aspects,
+        // from a depth image in TRANSFER_SRC_OPTIMAL into a buffer big enough for both aspects,
         // then a barrier b4 the shader reads it
         unsafe {
-            let surface = &self.surfaces[source];
-            let image = match &surface.twin {
-                Some(image) if twin && surface.twinned => image.image,
-                _ => surface.image.image,
-            };
             self.unfenced = true;
-            self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, samples, &regions);
+            self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, samples, &regions);
             self.barrier();
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
             self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
@@ -4994,6 +5498,7 @@ impl Hardware {
 
     /// records a copy of a surface for the host to read later
     fn capture(&mut self, index: usize) -> Result<(), String> {
+        self.flush_clear(index)?;
         self.mark(Work::Capture, false);
         let (width, height) = (self.surfaces[index].width, self.surfaces[index].height);
         let size = (width * height * 4) as u64;
@@ -5008,8 +5513,13 @@ impl Hardware {
             self.barrier();
         }
         let batch = self.batch;
+        let source = {
+            let surface = &mut self.surfaces[index];
+            let img = surface.native.as_mut().unwrap_or(&mut surface.image);
+            transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+            img.image
+        };
         let surface = &mut self.surfaces[index];
-        let source = surface.native.as_ref().unwrap_or(&surface.image).image;
         let Some(capture) = surface.capture.as_mut() else { unreachable!("made above") };
         let region = [vk::BufferImageCopy::default()
             .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
@@ -5022,7 +5532,7 @@ impl Hardware {
         // safe bc we're recording, outside rendering, into a buffer the size of the image, the host only reads it once this batch is done
         unsafe {
             self.unfenced = true;
-            self.device.cmd_copy_image_to_buffer(self.commands, source, vk::ImageLayout::GENERAL, capture.buffer.buffer, &region);
+            self.device.cmd_copy_image_to_buffer(self.commands, source, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, capture.buffer.buffer, &region);
             self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&to_host));
         }
         capture.batch = batch;
@@ -5035,6 +5545,7 @@ impl Hardware {
         if self.direct {
             return self.upright_image(index, false);
         }
+        self.flush_clear(index)?;
         self.mark(Work::Capture, false);
         // a row of the surface is a column of the screen
         let (width, height) = (self.surfaces[index].height * self.scale, self.surfaces[index].width * self.scale);
@@ -5044,17 +5555,26 @@ impl Hardware {
             self.surfaces[index].screen = Some(Capture { buffer, batch: 0, current: false, watched: false, pictures: VecDeque::new() });
         }
         let (layout, pipeline) = self.upright_pipeline()?;
+        let sampler = self.sampler(Filtering::OFF)?;
         self.end_rendering();
         self.barrier();
         let batch = self.batch;
+        let src_view = {
+            let surface = &mut self.surfaces[index];
+            transition_image(&self.device, self.commands, &mut self.barriers, &mut surface.image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+            surface.image.view
+        };
         let surface = &mut self.surfaces[index];
         let Some(screen) = surface.screen.as_mut() else { unreachable!("made above") };
-        let source = [vk::DescriptorImageInfo::default().image_view(surface.image.view).image_layout(vk::ImageLayout::GENERAL)];
+        let source = [vk::DescriptorImageInfo::default()
+            .sampler(sampler)
+            .image_view(src_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let pixels = [vk::DescriptorBufferInfo::default().buffer(screen.buffer.buffer).offset(0).range(size)];
         let writes = [
             vk::WriteDescriptorSet::default()
                 .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .image_info(&source),
             vk::WriteDescriptorSet::default()
                 .dst_binding(1)
@@ -5068,7 +5588,7 @@ impl Hardware {
             .dst_stage_mask(vk::PipelineStageFlags2::HOST)
             .dst_access_mask(vk::AccessFlags2::HOST_READ)];
         // safe bc we're recording, outside rendering,
-        // from an image in the general layout into a buffer the size of the screen,
+        // from an image in SHADER_READ_ONLY_OPTIMAL into a buffer the size of the screen,
         // the host only reads it once this batch is done
         unsafe {
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
@@ -5086,6 +5606,9 @@ impl Hardware {
     /// records a surface turned upright into the image a presenter sharing the device draws it from, or its twin into the twin's
     /// the batch's first barrier waits for the presents submitted b4, which may still read the image
     fn upright_image(&mut self, index: usize, twin: bool) -> Result<(), String> {
+        if !twin {
+            self.flush_clear(index)?;
+        }
         self.mark(Work::Capture, false);
         // a row of the surface is a column of the screen
         let (width, height) = (self.surfaces[index].height * self.scale, self.surfaces[index].width * self.scale);
@@ -5094,7 +5617,7 @@ impl Hardware {
             false => self.surfaces[index].upright.is_some(),
         };
         if !made {
-            let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED;
+            let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC;
             self.end_rendering();
             let image = self.image(width, height, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
             let upright = Some(Upright { image, batch: 0, current: false });
@@ -5104,24 +5627,37 @@ impl Hardware {
             }
         }
         let (layout, pipeline) = self.upright_image_pipeline()?;
+        let sampler = self.sampler(Filtering::OFF)?;
         self.end_rendering();
         self.barrier();
         let batch = self.batch;
-        let from = self.surface_view(index, twin);
-        let surface = &mut self.surfaces[index];
-        let upright = match twin {
-            true => surface.twin_upright.as_mut(),
-            false => surface.upright.as_mut(),
+        let (from_view, dst_view) = {
+            let surface = &mut self.surfaces[index];
+            let src_img = match &mut surface.twin {
+                Some(t) if twin && surface.twinned => t,
+                _ => &mut surface.image,
+            };
+            transition_image(&self.device, self.commands, &mut self.barriers, src_img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+            let from_view = src_img.view;
+            let upright = match twin {
+                true => surface.twin_upright.as_mut(),
+                false => surface.upright.as_mut(),
+            };
+            let Some(upright) = upright else { unreachable!("made above") };
+            transition_image(&self.device, self.commands, &mut self.barriers, &mut upright.image, vk::ImageLayout::GENERAL);
+            upright.batch = batch;
+            upright.current = true;
+            (from_view, upright.image.view)
         };
-        let Some(upright) = upright else { unreachable!("made above") };
-        upright.batch = batch;
-        upright.current = true;
-        let source = [vk::DescriptorImageInfo::default().image_view(from).image_layout(vk::ImageLayout::GENERAL)];
-        let target = [vk::DescriptorImageInfo::default().image_view(upright.image.view).image_layout(vk::ImageLayout::GENERAL)];
+        let source = [vk::DescriptorImageInfo::default()
+            .sampler(sampler)
+            .image_view(from_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let target = [vk::DescriptorImageInfo::default().image_view(dst_view).image_layout(vk::ImageLayout::GENERAL)];
         let writes = [
             vk::WriteDescriptorSet::default()
                 .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .image_info(&source),
             vk::WriteDescriptorSet::default()
                 .dst_binding(1)
@@ -5129,14 +5665,29 @@ impl Hardware {
                 .image_info(&target),
         ];
         let constants: Vec<u8> = [width as i32, height as i32].iter().flat_map(|c| c.to_le_bytes()).collect();
-        // safe bc we're recording, outside rendering, between two images in the general layout,
-        // the presenter only reads the target in a later submission, behind a barrier of its own
+        // safe bc we're recording, outside rendering, then transitioning target to SHADER_READ_ONLY_OPTIMAL for presenter
         unsafe {
             self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::COMPUTE, pipeline);
             self.push.cmd_push_descriptor_set(self.commands, vk::PipelineBindPoint::COMPUTE, layout, 0, &writes);
             self.device.cmd_push_constants(self.commands, layout, vk::ShaderStageFlags::COMPUTE, 0, &constants);
             self.unfenced = true;
             self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
+        }
+        {
+            let surface = &mut self.surfaces[index];
+            let upright = match twin {
+                true => surface.twin_upright.as_mut(),
+                false => surface.upright.as_mut(),
+            };
+            if let Some(upright) = upright {
+                transition_image(
+                    &self.device,
+                    self.commands,
+                    &mut self.barriers,
+                    &mut upright.image,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                );
+            }
         }
         Ok(())
     }
@@ -5150,17 +5701,32 @@ impl Hardware {
     pub(crate) fn upright_pixels(&mut self, screen: ScreenRef, twin: bool) -> Result<(Vec<u8>, u32), String> {
         let (row_pixels, rows) = screen.size;
         let index = self.surfaces.iter().position(|s| s.addr == screen.addr && s.width == row_pixels && s.height == rows).ok_or("no surface")?;
-        let upright = match twin {
-            true => self.surfaces[index].twin_upright.as_ref().filter(|upright| upright.batch == screen.batch),
-            false => self.surfaces[index].upright.as_ref(),
-        };
-        let image = upright.ok_or("nothing upright")?.image.image;
+        if !twin && self.surfaces[index].direct_batch == Some(screen.batch) {
+            let needs_upright = self.surfaces[index]
+                .upright
+                .as_ref()
+                .is_none_or(|u| !u.current || u.batch < screen.batch);
+            if needs_upright {
+                self.begin()?;
+                self.upright_image(index, false)?;
+            }
+        }
         let (width, height) = (rows * self.scale, row_pixels * self.scale);
         let buffer = self.buffer(u64::from(width * height * 4), vk::BufferUsageFlags::TRANSFER_DST, true)?;
         self.begin()?;
         self.end_rendering();
         self.unfenced = true;
         self.barrier();
+        let image = {
+            let surface = &mut self.surfaces[index];
+            let upright = match twin {
+                true => surface.twin_upright.as_mut().filter(|u| u.batch == screen.batch),
+                false => surface.upright.as_mut(),
+            };
+            let upright = upright.ok_or("nothing upright")?;
+            transition_image(&self.device, self.commands, &mut self.barriers, &mut upright.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+            upright.image.image
+        };
         let region = vk::BufferImageCopy::default()
             .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
             .image_extent(vk::Extent3D { width, height, depth: 1 });
@@ -5171,8 +5737,24 @@ impl Hardware {
             .dst_access_mask(vk::AccessFlags2::HOST_READ)];
         // safe bc we're recording, outside rendering, into a buffer the image fits
         unsafe {
-            self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, buffer.buffer, &[region]);
+            self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, buffer.buffer, &[region]);
             self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&to_host));
+        }
+        {
+            let surface = &mut self.surfaces[index];
+            let upright = match twin {
+                true => surface.twin_upright.as_mut(),
+                false => surface.upright.as_mut(),
+            };
+            if let Some(upright) = upright {
+                transition_image(
+                    &self.device,
+                    self.commands,
+                    &mut self.barriers,
+                    &mut upright.image,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                );
+            }
         }
         self.submit()?;
         self.wait()?;
@@ -5218,15 +5800,25 @@ impl Hardware {
             s.addr == screen.addr && s.width == row_pixels && s.height == rows && s.kind == Kind::Color(screen.format) && !s.tiled
         });
         let Some(index) = found else { return Ok(None) };
+        if !twin && self.surfaces[index].direct_batch == Some(screen.batch) {
+            let needs_upright = self.surfaces[index]
+                .upright
+                .as_ref()
+                .is_none_or(|u| !u.current || u.batch < screen.batch);
+            if needs_upright {
+                self.begin()?;
+                self.upright_image(index, false)?;
+            }
+        }
         let upright = match twin {
             true => self.surfaces[index].twin_upright.as_ref(),
             false => self.surfaces[index].upright.as_ref(),
         };
-        let Some(upright) = upright.filter(|upright| upright.batch == screen.batch) else {
+        let Some(upright) = upright.filter(|upright| upright.current && upright.batch >= screen.batch) else {
             return Ok(None);
         };
-        let view = upright.image.view;
-        if screen.batch >= self.batch {
+        let (view, ready_batch) = (upright.image.view, upright.batch);
+        if ready_batch >= self.batch {
             self.submit()?;
         }
         // the rows of the surface the screen shows are columns of the upright picture,
@@ -5265,13 +5857,17 @@ impl Hardware {
             return None;
         }
         let (surface, size) = (s.addr, (s.width, s.height));
-        let batch = match &mut s.upright {
-            Some(upright) => upright.current.then_some(upright.batch)?,
-            None => {
-                let screen = s.screen.as_mut().filter(|screen| screen.current)?;
-                screen.watched = true;
-                screen.batch
+        let batch = if self.direct {
+            if let Some(batch) = s.direct_batch {
+                batch
+            } else {
+                let upright = s.upright.as_ref().filter(|upright| upright.current)?;
+                upright.batch
             }
+        } else {
+            let screen = s.screen.as_mut().filter(|screen| screen.current)?;
+            screen.watched = true;
+            screen.batch
         };
         Some(ScreenRef { addr: surface, size, format, batch, rows: (first, height), columns: width })
     }
@@ -5333,7 +5929,7 @@ impl Hardware {
     /// the pipeline display transfers run on, made the first time
     fn transfer_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
         if self.transfer.is_none() {
-            let images = [vk::DescriptorType::STORAGE_IMAGE; 2];
+            let images = [vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::DescriptorType::STORAGE_IMAGE];
             self.transfer = Some(self.compute(TRANSFER_SPIRV, &images, 12 * 4)?);
         }
         let transfer = self.transfer.as_ref().expect("made above");
@@ -5343,7 +5939,7 @@ impl Hardware {
     /// the pipeline screens get turned upright into an image w/, for a presenter sharing the device, made the first time
     fn upright_image_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
         if self.upright_image.is_none() {
-            let bindings = [vk::DescriptorType::STORAGE_IMAGE; 2];
+            let bindings = [vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::DescriptorType::STORAGE_IMAGE];
             self.upright_image = Some(self.compute(UPRIGHT_IMAGE_SPIRV, &bindings, 2 * 4)?);
         }
         let upright = self.upright_image.as_ref().expect("made above");
@@ -5353,7 +5949,7 @@ impl Hardware {
     /// the pipeline scaled screens get turned upright w/, made the first time
     fn upright_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
         if self.upright.is_none() {
-            let bindings = [vk::DescriptorType::STORAGE_IMAGE, vk::DescriptorType::STORAGE_BUFFER];
+            let bindings = [vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::DescriptorType::STORAGE_BUFFER];
             self.upright = Some(self.compute(UPRIGHT_SPIRV, &bindings, 2 * 4)?);
         }
         let upright = self.upright.as_ref().expect("made above");
@@ -5688,6 +6284,9 @@ impl Hardware {
             self.readback = Some(self.buffer(total.next_power_of_two(), vk::BufferUsageFlags::TRANSFER_DST, true)?);
         }
 
+        for &i in &dirty {
+            self.flush_clear(i)?;
+        }
         let mut offsets = Vec::with_capacity(dirty.len());
         self.barrier();
         if self.scale > 1 {
@@ -5699,29 +6298,36 @@ impl Hardware {
         let readback = self.readback.as_ref().map_or(vk::Buffer::null(), |b| b.buffer);
         let mut offset = 0;
         for &i in &dirty {
-            let s = &self.surfaces[i];
-            let n = factor(s);
-            let extent = vk::Extent3D { width: s.width * n, height: s.height * n, depth: 1 };
+            let (width, height, kind, n, bytes) = {
+                let s = &self.surfaces[i];
+                (s.width, s.height, s.kind, factor(s), size_of(s))
+            };
+            let extent = vk::Extent3D { width: width * n, height: height * n, depth: 1 };
             let region = |at: u64, aspect: vk::ImageAspectFlags| {
                 vk::BufferImageCopy::default()
                     .buffer_offset(at)
                     .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1))
                     .image_extent(extent)
             };
-            let pixels = (s.width * s.height * n * n) as u64;
-            let regions: Vec<_> = match s.kind {
+            let pixels = (width * height * n * n) as u64;
+            let regions: Vec<_> = match kind {
                 Kind::Color(_) => vec![region(offset, vk::ImageAspectFlags::COLOR)],
                 Kind::Depth(_) => vec![
                     region(offset, vk::ImageAspectFlags::DEPTH),
                     region(offset + pixels * 4, vk::ImageAspectFlags::STENCIL),
                 ],
             };
-            let image = s.native.as_ref().unwrap_or(&s.image).image;
+            let image = {
+                let s = &mut self.surfaces[i];
+                let img = s.native.as_mut().unwrap_or(&mut s.image);
+                transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                img.image
+            };
             // safe bc we're recording, outside rendering, into a buffer big enough for every region
             self.unfenced = true;
-            unsafe { self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, readback, &regions) };
+            unsafe { self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, readback, &regions) };
             offsets.push(offset);
-            offset += size_of(s);
+            offset += bytes;
         }
         let to_host = [vk::MemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
@@ -6333,7 +6939,15 @@ mod tests {
         let kinds = [Kind::Color(ColorFormat::Rgba8), Kind::Color(ColorFormat::Rgb8), Kind::Color(ColorFormat::Rgb565), Kind::Depth(2), Kind::Depth(3), Kind::Depth(4)];
         for kind in kinds {
             let (width, height) = (16, 24);
-            let nothing = Image { image: vk::Image::null(), memory: vk::DeviceMemory::null(), view: vk::ImageView::null() };
+            let nothing = Image {
+                image: vk::Image::null(),
+                memory: vk::DeviceMemory::null(),
+                view: vk::ImageView::null(),
+                layout: vk::ImageLayout::UNDEFINED,
+                aspect: vk::ImageAspectFlags::COLOR,
+                levels: 1,
+                storage: false,
+            };
             let mut surface = Surface {
                 image: nothing,
                 addr: 0,
@@ -6359,6 +6973,8 @@ mod tests {
                 twinned: false,
                 twin_generation: 0,
                 twin_upright: None,
+                pending_clear: None,
+                direct_batch: None,
             };
             let (size, bpp, row) = (surface.size() as usize, kind.bytes() as usize, surface.row_bytes() as usize);
             // the bytes the shadow stands for, none before the first upload

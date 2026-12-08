@@ -39,6 +39,13 @@ B054D9BC 00000000
 00000A0C 00000001
 D2000000 00000000
 
+= 00040000000A0500 Fire Emblem: Awakening (USA)
+60 FPS | any | Calamansi | Keeps the delta-time frame divider at 1 (60 Hz) during 3D battles, heavy maps, and cutscenes at normal 1.0x speed.
+004BDEFC 00000001
+
+No Ghosting | any | Calamansi | Disables the shaders/tex3.shbin radial ghosting and blur pass that causes double-vision artifacts at high resolution.
+001ECD54 E3A01002
+
 = 00040000000E5C00 Shin Megami Tensei IV (USA)
 60 FPS | rev0 | lucky | The whole game runs twice as fast with it.
 204E3BA0 00000000

@@ -932,7 +932,7 @@ impl VulkanPresenter {
             let info = [vk::DescriptorImageInfo::default()
                 .sampler(self.sampler)
                 .image_view(gpu.view)
-                .image_layout(vk::ImageLayout::GENERAL)];
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             let write = vk::WriteDescriptorSet::default()
                 .dst_set(self.gpu_sets[self.frame][index])
                 .dst_binding(0)
@@ -953,7 +953,7 @@ impl VulkanPresenter {
     /// points the frame's 3D set at the top screen's two pictures, wherever each gets drawn from
     fn write_stereo_set(&self, sources: &[Source; 3]) {
         let view = |index: usize| match sources[index] {
-            Source::Gpu(gpu) => Some((gpu.view, vk::ImageLayout::GENERAL)),
+            Source::Gpu(gpu) => Some((gpu.view, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)),
             Source::Own => Some((self.screens[index].view, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)),
             Source::Nothing => None,
         };
@@ -1356,7 +1356,10 @@ impl Presenter for VulkanPresenter {
                 .swapchains(&sec_swap)
                 .image_indices(&sec_indices);
             match unsafe { self.swapchain_device.queue_present(self.queue, &sec_present) } {
+                // On Android WSI, preTransform=IDENTITY on rotated displays returns VK_SUBOPTIMAL_KHR
+                // on every frame; rebuilding the swapchain on SUBOPTIMAL causes vkDeviceWaitIdle every frame.
                 Ok(false) if !sec_sub => {}
+                Ok(_) if cfg!(target_os = "android") => {}
                 Ok(_) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => sec.stale = true,
                 Err(_) => {}
             }
@@ -1366,6 +1369,7 @@ impl Presenter for VulkanPresenter {
 
         match result {
             Ok(false) if !suboptimal => Ok(()),
+            Ok(_) if cfg!(target_os = "android") => Ok(()),
             Ok(_) => {
                 self.stale = true;
                 Ok(())

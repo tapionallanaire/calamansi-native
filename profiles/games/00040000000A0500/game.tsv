@@ -5,17 +5,20 @@ title_id	00040000000A0500
 product_code	CTR-P-AFEE
 name	Fire Emblem: Awakening
 region	USA
-status	Verified 60 FPS (Boot)
+status	Verified 60 FPS (4x)
 
 # ---- Baseline & Gates ----
-baseline	0
+baseline	4
 
 # ---- Tested Defaults ----
-res_scale	2
+res_scale	4
 anti_aliasing	0
 swap_screens	0
 texture_packs	1
 
+# ---- Engine & Runtime Overrides ----
+env	ZAKURO_ENHANCE=60 FPS,No Ghosting
+
 # ---- Build & Discovery ----
 search_tokens	fire emblem awakening
-notes	AOT + Vulkan 1.3 dual-screen + 5 vertex shaders pre-warmed; verified on AYN Thor (59.5 FPS boot, 9.7 ms avg, 99.8% AOT, 1.000x audio)
+notes	AOT + Vulkan 1.3 dual-screen + 4x native GPU leading-surface post-process + 60 FPS + No Ghosting + auto-discovered HD texture packs (2,621 textures); verified locked 59.8-60.1 FPS (5-11ms frame, 1.000x audio, 0 steady xruns) across menus, Endgame: Grima map, and 3D battles on AYN Thor (Adreno 740 stock Vulkan)

@@ -287,16 +287,70 @@ precise float quantize(float c) {
     return floor(clamp(c, 0.0, 1.0) * 255.0) / 255.0;
 }
 
+vec4 pick_texture(uint idx, vec4 t0, vec4 t1, vec4 t2, vec4 t3) {
+    if (idx == 0u) return t0;
+    if (idx == 1u) return t1;
+    if (idx == 2u) return t2;
+    return t3;
+}
+
+float eval_light_lookup(
+    uint i, uint table, uvec4 l, uint config, bool two_sided,
+    vec3 normal, vec3 tangent, vec3 norm_view, vec3 light_vector, vec3 half_unit, vec3 spot_dir
+) {
+    float result = 0.0;
+    switch (l.y) {
+        case 0u: result = dot(normal, half_unit); break;
+        case 1u: result = dot(norm_view, half_unit); break;
+        case 2u: result = dot(normal, norm_view); break;
+        case 3u: result = dot(light_vector, normal); break;
+        case 4u: result = dot(light_vector, spot_dir); break;
+        case 5u:
+            if (config == 8u) {
+                float along = dot(normal, half_unit);
+                result = dot(half_unit - normal * along, tangent);
+            }
+            break;
+        default: break;
+    }
+    uint entry;
+    float delta;
+    if (l.z != 0u) {
+        result = two_sided ? abs(result) : max(result, 0.0);
+        float e = clamp(floor(result * 256.0), 0.0, 255.0);
+        entry = uint(e);
+        delta = result * 256.0 - e;
+    } else {
+        // the signed index wraps into the upper half of the table
+        float e = clamp(floor(result * 128.0), -128.0, 127.0);
+        entry = uint(int(e)) & 0xFFu;
+        delta = result * 128.0 - e;
+    }
+    return uintBitsToFloat(l.w) * lookup(table, entry, delta);
+}
+
 // what fragment lighting leaves in the primary and secondary colors
-void shade(vec4 textures[4], out vec4 diffuse_out, out vec4 specular_out) {
+void shade(vec4 t0, vec4 t1, vec4 t2, vec4 t3, out vec4 diffuse_out, out vec4 specular_out) {
+    const bool L_SPEC = DYNAMIC == 0u;
+    const uint SPEC_COUNT = L_SPEC ? ((LIGHTING >> 1) & 0xFu) : 8u;
+    const uint SPEC_BUMP = (LIGHTING >> 12) & 3u;
+    const bool SPEC_SHADOW = (LIGHTING & (1u << 14)) != 0u;
+    const bool SPEC_ANISO = (LIGHTING & (1u << 15)) != 0u;
+    const bool SPEC_HALF = (LIGHTING & (1u << 16)) != 0u;
+    const bool SPEC_VIEW = (LIGHTING & (1u << 17)) != 0u;
+    const bool SPEC_POINT = (LIGHTING & (1u << 18)) != 0u;
+    const bool SPEC_DIST = (LIGHTING & (1u << 19)) != 0u;
+    const bool SPEC_GEO = (LIGHTING & (1u << 20)) != 0u;
+    const bool SPEC_SPOT = (LIGHTING & (1u << 21)) != 0u;
+
     uint config = light_config.x;
     float length_q = length(in_quaternion);
     vec4 q = length_q > 0.0 ? in_quaternion / length_q : vec4(0.0, 0.0, 0.0, 1.0);
 
     uint shadow_word = light_config.w;
     vec4 shadow = vec4(1.0);
-    if ((shadow_word & 1u) != 0u) {
-        shadow = textures[(shadow_word >> 4) & 3u];
+    if ((!L_SPEC || SPEC_SHADOW) && (shadow_word & 1u) != 0u) {
+        shadow = pick_texture((shadow_word >> 4) & 3u, t0, t1, t2, t3);
         if ((shadow_word & 0x100u) != 0u) {
             shadow = vec4(1.0) - shadow;
         }
@@ -304,32 +358,38 @@ void shade(vec4 textures[4], out vec4 diffuse_out, out vec4 specular_out) {
 
     vec3 surface_normal = vec3(0.0, 0.0, 1.0);
     vec3 surface_tangent = vec3(1.0, 0.0, 0.0);
-    uint bump = light_config.z;
-    uint bump_mode = bump & 3u;
-    if (bump_mode == 1u) {
-        surface_normal = textures[(bump >> 4) & 3u].xyz * 2.0 - 1.0;
-        if ((bump & 0x100u) != 0u) {
-            surface_normal.z = sqrt(max(1.0 - dot(surface_normal.xy, surface_normal.xy), 0.0));
+    if (!L_SPEC || SPEC_BUMP != 0u) {
+        uint bump = light_config.z;
+        uint bump_mode = L_SPEC ? SPEC_BUMP : (bump & 3u);
+        if (bump_mode == 1u) {
+            surface_normal = pick_texture((bump >> 4) & 3u, t0, t1, t2, t3).xyz * 2.0 - 1.0;
+            if ((bump & 0x100u) != 0u) {
+                surface_normal.z = sqrt(max(1.0 - dot(surface_normal.xy, surface_normal.xy), 0.0));
+            }
+        } else if (bump_mode == 2u) {
+            surface_tangent = pick_texture((bump >> 4) & 3u, t0, t1, t2, t3).xyz * 2.0 - 1.0;
         }
-    } else if (bump_mode == 2u) {
-        surface_tangent = textures[(bump >> 4) & 3u].xyz * 2.0 - 1.0;
     }
     vec3 normal = rotate(q, surface_normal);
-    vec3 tangent = config == 8u ? rotate(q, surface_tangent) : surface_tangent;
-    bool needs_half = (light_flags.w & 1u) != 0u;
-    bool needs_view = (light_flags.w & 2u) != 0u;
+    vec3 tangent = (!L_SPEC ? (config == 8u) : SPEC_ANISO) ? rotate(q, surface_tangent) : surface_tangent;
+    bool needs_half = L_SPEC ? SPEC_HALF : ((light_flags.w & 1u) != 0u);
+    bool needs_view = L_SPEC ? SPEC_VIEW : ((light_flags.w & 2u) != 0u);
     vec3 view = in_view.xyz;
     vec3 norm_view = needs_view ? normalize(view) : vec3(0.0);
 
     precise vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
     precise vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
-    uint count = light_config.y;
-    for (uint slot = 0u; slot < count; slot++) {
-        Light light = lights[slot];
-        uint flags = light.flags.x;
-        uint number = light.flags.y;
-        bool two_sided = (flags & 2u) != 0u;
-        vec3 light_vector = (flags & 1u) != 0u ? light.direction.xyz : normalize(light.position.xyz + view);
+    uint count = L_SPEC ? SPEC_COUNT : light_config.y;
+    for (uint slot = 0u; slot < SPEC_COUNT; slot++) {
+        if (!L_SPEC && slot >= count) {
+            break;
+        }
+        uint lflags = lights[slot].flags.x;
+        uint number = lights[slot].flags.y;
+        bool two_sided = (lflags & 2u) != 0u;
+        vec3 light_vector = (!L_SPEC || SPEC_POINT)
+            ? ((lflags & 1u) != 0u ? lights[slot].direction.xyz : normalize(lights[slot].position.xyz + view))
+            : lights[slot].direction.xyz;
         vec3 half_vector = vec3(0.0);
         vec3 half_unit = vec3(0.0);
         if (needs_half) {
@@ -338,98 +398,68 @@ void shade(vec4 textures[4], out vec4 diffuse_out, out vec4 specular_out) {
         }
 
         float distance = 1.0;
-        if ((flags & 16u) != 0u) {
-            vec3 offset = -view - light.position.xyz;
-            float place = clamp(light.distance.y * length(offset) + light.distance.x, 0.0, 1.0);
+        if ((!L_SPEC || SPEC_DIST) && (lflags & 16u) != 0u) {
+            vec3 offset = -view - lights[slot].position.xyz;
+            float place = clamp(lights[slot].distance.y * length(offset) + lights[slot].distance.x, 0.0, 1.0);
             float entry = clamp(floor(place * 256.0), 0.0, 255.0);
             distance = lookup(DISTANCE + number, uint(entry), place * 256.0 - entry);
         }
 
-        float values[7];
-        for (uint i = 0u; i < 7u; i++) {
-            values[i] = 1.0;
-            uvec4 l = lookups[i];
-            if (l.x == 0u || (i == 6u && (flags & 32u) == 0u)) {
-                continue;
-            }
-            float result = 0.0;
-            switch (l.y) {
-                case 0u: result = dot(normal, half_unit); break;
-                case 1u: result = dot(norm_view, half_unit); break;
-                case 2u: result = dot(normal, norm_view); break;
-                case 3u: result = dot(light_vector, normal); break;
-                case 4u: result = dot(light_vector, light.spot.xyz); break;
-                case 5u:
-                    if (config == 8u) {
-                        float along = dot(normal, half_unit);
-                        result = dot(half_unit - normal * along, tangent);
-                    }
-                    break;
-                default: break;
-            }
-            uint entry;
-            float delta;
-            if (l.z != 0u) {
-                result = two_sided ? abs(result) : max(result, 0.0);
-                float e = clamp(floor(result * 256.0), 0.0, 255.0);
-                entry = uint(e);
-                delta = result * 256.0 - e;
-            } else {
-                // the signed index wraps into the upper half of the table
-                float e = clamp(floor(result * 128.0), -128.0, 127.0);
-                entry = uint(int(e)) & 0xFFu;
-                delta = result * 128.0 - e;
-            }
-            uint table = i == 0u ? DISTRIBUTION0
-                : i == 1u ? DISTRIBUTION1
-                : i == 2u ? FRESNEL
-                : i == 3u ? REFLECT_RED
-                : i == 4u ? REFLECT_GREEN
-                : i == 5u ? REFLECT_BLUE
-                : SPOTLIGHT + number;
-            values[i] = uintBitsToFloat(l.w) * lookup(table, entry, delta);
-        }
+        vec3 spot_dir = (!L_SPEC || SPEC_SPOT) ? lights[slot].spot.xyz : vec3(0.0);
+        float v0 = ((!L_SPEC || (LIGHTING & (1u << 5)) != 0u) && lookups[0].x != 0u)
+            ? eval_light_lookup(0u, DISTRIBUTION0, lookups[0], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float v1 = ((!L_SPEC || (LIGHTING & (1u << 6)) != 0u) && lookups[1].x != 0u)
+            ? eval_light_lookup(1u, DISTRIBUTION1, lookups[1], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float v2 = ((!L_SPEC || (LIGHTING & (1u << 7)) != 0u) && lookups[2].x != 0u)
+            ? eval_light_lookup(2u, FRESNEL, lookups[2], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float v3 = ((!L_SPEC || (LIGHTING & (1u << 8)) != 0u) && lookups[3].x != 0u)
+            ? eval_light_lookup(3u, REFLECT_RED, lookups[3], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float v4 = ((!L_SPEC || (LIGHTING & (1u << 9)) != 0u) && lookups[4].x != 0u)
+            ? eval_light_lookup(4u, REFLECT_GREEN, lookups[4], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float v5 = ((!L_SPEC || (LIGHTING & (1u << 10)) != 0u) && lookups[5].x != 0u)
+            ? eval_light_lookup(5u, REFLECT_BLUE, lookups[5], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float v6 = ((!L_SPEC || SPEC_SPOT) && lookups[6].x != 0u && (lflags & 32u) != 0u)
+            ? eval_light_lookup(6u, SPOTLIGHT + number, lookups[6], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
 
-        float spot = values[6];
-        float red = values[3];
-        vec3 reflect_color = vec3(red, lookups[4].x != 0u ? values[4] : red, lookups[5].x != 0u ? values[5] : red);
-        vec3 specular0 = light.specular0.rgb * values[0];
-        vec3 specular1 = values[1] * reflect_color * light.specular1.rgb;
+        float spot = v6;
+        vec3 reflect_color = vec3(v3, ((!L_SPEC || (LIGHTING & (1u << 9)) != 0u) && lookups[4].x != 0u) ? v4 : v3, ((!L_SPEC || (LIGHTING & (1u << 10)) != 0u) && lookups[5].x != 0u) ? v5 : v3);
+        vec3 specular0 = lights[slot].specular0.rgb * v0;
+        vec3 specular1 = v1 * reflect_color * lights[slot].specular1.rgb;
 
         // only the last light applies fresnel
-        if (slot == count - 1u && lookups[2].x != 0u) {
+        if ((!L_SPEC || (LIGHTING & (1u << 7)) != 0u) && slot == count - 1u && lookups[2].x != 0u) {
             if (light_flags.x != 0u) {
-                diffuse_sum.a = values[2];
+                diffuse_sum.a = v2;
             }
             if (light_flags.y != 0u) {
-                specular_sum.a = values[2];
+                specular_sum.a = v2;
             }
         }
 
         float facing = dot(light_vector, normal);
         facing = two_sided ? abs(facing) : max(facing, 0.0);
         float highlights = light_flags.z != 0u && facing == 0.0 ? 0.0 : 1.0;
-        if ((flags & 12u) != 0u) {
+        if ((!L_SPEC || SPEC_GEO) && (lflags & 12u) != 0u) {
             float length2 = dot(half_vector, half_vector);
             float factor = length2 == 0.0 ? 0.0 : min(facing / length2, 1.0);
-            if ((flags & 4u) != 0u) {
+            if ((lflags & 4u) != 0u) {
                 specular0 *= factor;
             }
-            if ((flags & 8u) != 0u) {
+            if ((lflags & 8u) != 0u) {
                 specular1 *= factor;
             }
         }
 
-        bool shadowed = (flags & 64u) != 0u && (shadow_word & 1u) != 0u;
+        bool shadowed = (!L_SPEC || SPEC_SHADOW) && (lflags & 64u) != 0u && (shadow_word & 1u) != 0u;
         vec3 shadow_primary = shadowed && (shadow_word & 0x200u) != 0u ? shadow.rgb : vec3(1.0);
         vec3 shadow_secondary = shadowed && (shadow_word & 0x400u) != 0u ? shadow.rgb : vec3(1.0);
-        vec3 diffuse = (light.diffuse.rgb * facing + light.ambient.rgb) * distance * spot;
+        vec3 diffuse = (lights[slot].diffuse.rgb * facing + lights[slot].ambient.rgb) * distance * spot;
         vec3 specular = (specular0 + specular1) * highlights * distance * spot;
         diffuse_sum.rgb += diffuse * shadow_primary;
         specular_sum.rgb += specular * shadow_secondary;
     }
 
-    if ((shadow_word & 0x800u) != 0u) {
+    if ((!L_SPEC || SPEC_SHADOW) && (shadow_word & 0x800u) != 0u) {
         if (light_flags.x != 0u) {
             diffuse_sum.a *= shadow.a;
         }
@@ -632,8 +662,9 @@ void main() {
     uint texture_config = DYNAMIC != 0u ? (misc.w & 0x2307u) | (TEXTURE_CONFIG & 0x400u) : TEXTURE_CONFIG;
     vec4 textures[4] = vec4[4](vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0));
     if ((texture_config & 1u) != 0u) {
-        // a projected texture (type 3 in bits 28 to 30 of the unit's config) divides its coords by set 0's w
-        bool projected = ((units[0].x >> 28) & 7u) == 3u;
+        // a projected texture (type 3 in bits 28 to 30 of the unit's config) divides its coords by set 0's w;
+        // specialized via TEXTURE_CONFIG bit 14 so non-projected draws dead-strip in_view.w.
+        bool projected = DYNAMIC != 0u ? (((units[0].x >> 28) & 7u) == 3u) : ((TEXTURE_CONFIG & 0x4000u) != 0u);
         textures[0] = sample_unit(0u, projected ? in_texcoords01.xy / in_view.w : in_texcoords01.xy);
     }
     if ((texture_config & 2u) != 0u) {
@@ -651,7 +682,7 @@ void main() {
     vec4 fragment_primary = primary;
     vec4 fragment_secondary = vec4(0.0, 0.0, 0.0, 1.0);
     if (LIGHTING != 0u) {
-        shade(textures, fragment_primary, fragment_secondary);
+        shade(textures[0], textures[1], textures[2], textures[3], fragment_primary, fragment_secondary);
     }
 
     vec4 previous = primary;
@@ -676,8 +707,9 @@ void main() {
         discard;
     }
     // the fog, by the fragment's depth thru its table, the table's factor of the color and the rest of the fog's, the alpha test came b4
-    // 5 turns it on, 7 is gas
-    if ((misc.x & 7u) == 5u) {
+    // 5 turns it on, 7 is gas; specialized via DEPTH_MODE bit 3 so non-fog pipelines drop the Tables SSBO completely
+    bool fog_on = DYNAMIC != 0u ? ((misc.x & 7u) == 5u) : ((DEPTH_MODE & 8u) != 0u);
+    if (fog_on) {
         float depth = fragment_depth();
         precise float index = ((misc.x & 0x10000u) != 0u ? 1.0 - depth : depth) * 128.0;
         precise float entry = clamp(floor(index), 0.0, 127.0);

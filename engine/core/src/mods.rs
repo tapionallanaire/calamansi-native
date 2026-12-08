@@ -19,6 +19,46 @@ pub fn textures(data_dir: &Path, program_id: u64) -> PathBuf {
     dir(data_dir, program_id).join("textures")
 }
 
+/// resolves the active texture pack folder for a title:
+/// 1. `<data_dir>/mods/<TID>/textures` when present and non-empty
+/// 2. respects `<data_dir>/mods/<TID>/textures.disabled` or `.external_textures_disabled` (returns None)
+/// 3. optional `ZAKURO_TEXTURE_PACK_DIR` override
+/// 4. on Android, shared Citra/Azahar folders (`/sdcard/citra-emu/load/textures/<TID>`, etc.)
+pub fn textures_resolved(data_dir: &Path, program_id: u64) -> Option<PathBuf> {
+    let mod_dir = dir(data_dir, program_id);
+    let local = mod_dir.join("textures");
+    if std::fs::read_dir(&local).is_ok_and(|mut entries| entries.next().is_some()) {
+        return Some(local);
+    }
+    if mod_dir.join("textures.disabled").is_dir() || mod_dir.join(".external_textures_disabled").is_file() {
+        return None;
+    }
+    if let Some(explicit) = std::env::var_os("ZAKURO_TEXTURE_PACK_DIR").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(explicit);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let upper = format!("{program_id:016X}");
+        let lower = format!("{program_id:016x}");
+        for root in [
+            "/sdcard/citra-emu/load/textures",
+            "/sdcard/azahar-emu/load/textures",
+            "/sdcard/azahar/load/textures",
+        ] {
+            for name in [&upper, &lower] {
+                let candidate = Path::new(root).join(name);
+                if std::fs::read_dir(&candidate).is_ok_and(|mut entries| entries.next().is_some()) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// files changing a title's code, each in the mod's folder or its exefs folder
 const CODE: [&str; 3] = ["code.bin", "code.ips", "code.bps"];
 

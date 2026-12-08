@@ -35,6 +35,7 @@ ZAKURO_INTERPOLATE	switch			Headless runner `1` enables interpolated in-between 
 ZAKURO_INTERPRET_SHADERS	switch			`1` disables PICA200 vertex shader SPIR-V translation and interprets shaders directly (`zakuro_gpu::raster::hardware`)
 ZAKURO_KEYBOARD	diagnostic			Headless runner canned text returned to software keyboard prompts
 ZAKURO_LANGUAGE	switch			Headless runner 3DS system language override
+ZAKURO_LEADING_SURFACE	switch	4	0	`1` keeps tiled render targets on the GPU when read or display-transferred as the trailing rows of a taller power-of-two texture (`zakuro_gpu::raster::hardware`, e.g. Fire Emblem Awakening `256x416` copied into `256x512` bloom/DOF/motion-blur textures); eliminates 1x CPU readback/blur at >1x scale; games with `baseline < 4` stay on `0`
 ZAKURO_LOAD	path			Headless runner savestate file loaded at startup
 ZAKURO_LOAD_AT	diagnostic			Headless runner `<frame>:<file>` savestate load trigger
 ZAKURO_LOG_FROM	diagnostic			Headless runner frame number after which verbose logging begins
@@ -69,6 +70,7 @@ ZAKURO_STATIC_BLEND	switch			`1` disables Vulkan dynamic blend / extended dynami
 ZAKURO_SVC_IN_PLACE	switch			`0` disables in-place SVC dispatch from recompiled AOT modules (`zakuro_core::recompiled`; default `1`)
 ZAKURO_SWAP_AT	diagnostic			Headless runner `<frame>:<cart>` cartridge swap trigger
 ZAKURO_TEXTURE_HASHES	path			File path to append observed texture hashes to (`zakuro_gpu::pack`)
+ZAKURO_TEXTURE_PACK_DIR	path			Explicit HD texture pack directory override read by `zakuro_core::mods::textures_resolved` before falling back to shared Citra/Azahar folders on Android
 ZAKURO_TRACE_PIXELS	diagnostic			`1` traces PICA200 pixel output writes (`zakuro_gpu`)
 ZAKURO_UPDATE	path			Headless runner `.cia` game update path
 ZAKURO_WAIT_FOR_SHADERS	switch			`1` blocks draw calls until background SPIR-V shader/pipeline compilation finishes (`zakuro_gpu::raster::hardware`; default off except tests)

@@ -98,7 +98,7 @@ vec3 shown(sampler2D image, vec4 area, vec4 bounds) {
         return fxaa(image, at, 1.0 / max(size, vec2(1.0)), bounds, crop.mode == 4);
     }
     vec2 covered = fwidth(at) * size;
-    if (max(covered.x, covered.y) <= 1.001) {
+    if (max(covered.x, covered.y) <= (crop.mode == 0 ? 1.5 : 1.001)) {
         vec2 texel = at * size;
         if (crop.mode == 1) {
             at = (floor(texel) + 0.5) / size;
