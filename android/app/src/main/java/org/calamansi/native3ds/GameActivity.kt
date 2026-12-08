@@ -97,6 +97,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var hudTickCount = 0
 
     private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
+    private var keyMap: Map<Int, Int> = emptyMap()
 
     private val hudUpdater = object : Runnable {
         override fun run() {
@@ -177,6 +178,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 3)
         swapScreens = intent.getBooleanExtra("swap_screens", false)
         hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 2)
+        keyMap = Controls.load(prefs)
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -293,6 +295,9 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 cstickX = 0f
                 cstickY = 0f
                 touchPressed = false
+            }
+            override fun controlsChanged() {
+                keyMap = Controls.load(prefs)
             }
             override fun exitGame() {
                 finish()
@@ -723,23 +728,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun mapKeyToBit(keyCode: Int): Int? = when (keyCode) {
-        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> 0 // 3DS A
-        KeyEvent.KEYCODE_BUTTON_A -> 1                                                       // 3DS B
-        KeyEvent.KEYCODE_BUTTON_SELECT -> 2
-        KeyEvent.KEYCODE_BUTTON_START -> 3
-        KeyEvent.KEYCODE_DPAD_RIGHT -> 4
-        KeyEvent.KEYCODE_DPAD_LEFT -> 5
-        KeyEvent.KEYCODE_DPAD_UP -> 6
-        KeyEvent.KEYCODE_DPAD_DOWN -> 7
-        KeyEvent.KEYCODE_BUTTON_R1 -> 8
-        KeyEvent.KEYCODE_BUTTON_L1 -> 9
-        KeyEvent.KEYCODE_BUTTON_Y -> 10                                                      // 3DS X
-        KeyEvent.KEYCODE_BUTTON_X -> 11                                                      // 3DS Y
-        KeyEvent.KEYCODE_BUTTON_L2 -> 14
-        KeyEvent.KEYCODE_BUTTON_R2 -> 15
-        else -> null
-    }
+    private fun mapKeyToBit(keyCode: Int): Int? = keyMap[keyCode]
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val sp = sidePanel

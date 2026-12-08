@@ -48,10 +48,12 @@ class SidePanel(
         fun setHudMode(mode: Int)
         fun readStats(): JSONObject?
         fun releaseGameInputs()
+        fun controlsChanged()
         fun exitGame()
     }
 
     companion object {
+        private const val DETECT_THOR = -1
         private val TAB_NAMES = arrayOf("Performance", "Display", "Controls", "General")
         private const val TAB_PERF = 0
         private const val TAB_DISPLAY = 1
@@ -66,6 +68,10 @@ class SidePanel(
     private var open = false
     private var activeTab = TAB_PERF
     private var stickHeldDir = 0
+    private val prefs = act.getSharedPreferences("calamansi_native_prefs", android.content.Context.MODE_PRIVATE)
+
+    /** Waiting for a key: [DETECT_THOR] for the one-press auto-map, else the 3DS bit to rebind. */
+    private var capture: Int? = null
 
     // Live Performance readout views updated every 500ms while open
     private var fpsVal: TextView? = null
@@ -196,6 +202,7 @@ class SidePanel(
     fun close() {
         if (!open) return
         open = false
+        capture = null
         removeCallbacks(liveTicker)
         val w = sheet.layoutParams.width.toFloat()
         sheet.animate()
@@ -208,32 +215,51 @@ class SidePanel(
     fun handleKeyEvent(ev: KeyEvent): Boolean {
         if (!open) return false
         val code = ev.keyCode
-        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+        val back = code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE
+        val cap = capture
+        if (cap != null) {
+            // Act on a fresh press only: the release of the key that opened capture must not count.
+            if (ev.action != KeyEvent.ACTION_DOWN || ev.repeatCount != 0) return true
+            when {
+                back -> {}
+                cap == DETECT_THOR -> {
+                    if (code != KeyEvent.KEYCODE_BUTTON_A && code != KeyEvent.KEYCODE_BUTTON_B) return true
+                    // The RIGHT face button sends BUTTON_A in Nintendo mode, BUTTON_B in Xbox mode.
+                    Controls.applyThor(prefs, nintendo = code == KeyEvent.KEYCODE_BUTTON_A)
+                }
+                Controls.isFixed(code) -> return true
+                else -> Controls.rebind(prefs, cap, code)
+            }
+            capture = null
+            host.controlsChanged()
+            rebuildKeepFocus()
+            return true
+        }
+        if (back) {
             if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) close()
             return true
         }
         if (ev.action != KeyEvent.ACTION_DOWN) return true
 
-        return when (code) {
-            KeyEvent.KEYCODE_BUTTON_A -> { // Nintendo B = Close
+        // Confirm and close follow the mapped 3DS A / 3DS B, so the panel works in either Thor mode.
+        when (Controls.load(prefs)[code]) {
+            1 -> {
                 close()
-                true
+                return true
             }
+            0 -> {
+                val cur = findFocus()
+                if (cur != null && cur.isClickable) cur.performClick() else focusFirstControl()
+                return true
+            }
+        }
+        return when (code) {
             KeyEvent.KEYCODE_BUTTON_L1 -> {
                 switchTab((activeTab + TAB_NAMES.size - 1) % TAB_NAMES.size)
                 true
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> {
                 switchTab((activeTab + 1) % TAB_NAMES.size)
-                true
-            }
-            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                val cur = findFocus()
-                if (cur != null && cur.isClickable) {
-                    cur.performClick()
-                } else {
-                    focusFirstControl()
-                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
@@ -310,6 +336,7 @@ class SidePanel(
 
     private fun switchTab(idx: Int) {
         activeTab = idx
+        capture = null
         CalamansiTheme.tick(this)
         rebuild()
         post { focusFirstControl() }
@@ -549,11 +576,47 @@ class SidePanel(
         )
     }
 
+    private fun rebuildKeepFocus() {
+        val i = findFocus()?.let { bodyBox.indexOfChild(it) } ?: -1
+        rebuild()
+        bodyBox.getChildAt(i)?.requestFocus() ?: post { focusFirstControl() }
+    }
+
     private fun buildControlsTab() {
-        bodyBox.addView(sectionHeader("Nintendo Handheld Mapping"))
+        bodyBox.addView(sectionHeader("AYN Thor"))
+        val detecting = capture == DETECT_THOR
+        bodyBox.addView(
+            CalamansiTheme.settingRow(
+                act,
+                "Auto-map AYN Thor controls",
+                if (detecting) "Press the RIGHT face button once • Back cancels"
+                else "One press detects Nintendo or Xbox button mode and maps every button",
+                if (detecting) "PRESS RIGHT" else Controls.layoutName(prefs)?.uppercase() ?: "XBOX (DEFAULT)",
+            ) {
+                capture = DETECT_THOR
+                rebuildKeepFocus()
+            },
+        )
+
+        bodyBox.addView(sectionHeader("Buttons"))
+        val map = Controls.load(prefs)
+        for ((label, bit) in Controls.BUTTONS) {
+            val waiting = capture == bit
+            bodyBox.addView(
+                CalamansiTheme.settingRow(
+                    act,
+                    "3DS $label",
+                    if (waiting) "Press a button to bind • Back cancels" else "Select, then press a button",
+                    if (waiting) "PRESS" else Controls.keyLabel(Controls.keyFor(map, bit)),
+                ) {
+                    capture = bit
+                    rebuildKeepFocus()
+                },
+            )
+        }
+
+        bodyBox.addView(sectionHeader("Fixed"))
         val mappings = listOf(
-            "Face Buttons (Nintendo Layout)" to "East = 3DS A  •  South = 3DS B  •  North = 3DS X  •  West = 3DS Y",
-            "Shoulders & Triggers" to "L1 / R1 = 3DS L / R  •  L2 / R2 = New 3DS ZL / ZR",
             "Analog & D-Pad" to "Left Stick = Circle Pad  •  Right Stick = C-Stick  •  D-Pad = 3DS D-Pad",
             "Touchscreen & Motion" to "Bottom OLED = Direct 3DS Touch  •  Accelerometer = 3DS Tilt",
             "In-Game Side Panel" to "Back / Escape / Tap HUD Pill opens this panel",
