@@ -612,9 +612,25 @@ class MainActivity : AppCompatActivity() {
     private fun saveRootDir(): File = File(filesDir, "data")
     private fun activeDriverPath(): String = prefs.getString("custom_driver_path", "") ?: ""
 
+    /** Title IDs of every supported profile, to tell "another supported game" from a region variant. */
+    private val knownTids: Set<String> by lazy {
+        val arr = try { JSONArray(NativeBridge.nativeGetSupportedTitlesJson()) } catch (_: Exception) { JSONArray() }
+        (0 until arr.length()).map { arr.getJSONObject(it).getString("title_id_hex").uppercase(Locale.ROOT) }.toSet()
+    }
+    private val dumpTidCache = HashMap<String, String?>()
+
+    /** True when [path]'s header names a different supported game (e.g. Omega Ruby matched by "pokemon y"). */
+    private fun isOtherKnownGame(path: String, titleIdHex: String): Boolean {
+        val tid = dumpTidCache.getOrPut(path) { DumpHeader.titleId(File(path)) } ?: return false
+        return !tid.equals(titleIdHex, ignoreCase = true) && tid in knownTids
+    }
+
     private fun autoDiscoverDump(titleIdHex: String, profile: JSONObject): String? {
         val saved = prefs.getString("dump_$titleIdHex", null)
-        if (!saved.isNullOrBlank() && File(saved).isFile) return saved
+        if (!saved.isNullOrBlank() && File(saved).isFile) {
+            if (!isOtherKnownGame(saved, titleIdHex)) return saved
+            prefs.edit().remove("dump_$titleIdHex").apply()
+        }
         val tokens = mutableListOf<String>()
         val tokArr = profile.optJSONArray("search_tokens")
         if (tokArr != null) {
@@ -639,7 +655,7 @@ class MainActivity : AppCompatActivity() {
             for (f in files) {
                 val n = f.name.lowercase(Locale.ROOT)
                 if (f.isFile && (n.endsWith(".cci") || n.endsWith(".3ds") || n.endsWith(".cxi"))) {
-                    if (tokens.all { n.contains(it) }) {
+                    if (tokens.all { n.contains(it) } && !isOtherKnownGame(f.absolutePath, titleIdHex)) {
                         prefs.edit().putString("dump_$titleIdHex", f.absolutePath).apply()
                         return f.absolutePath
                     }
