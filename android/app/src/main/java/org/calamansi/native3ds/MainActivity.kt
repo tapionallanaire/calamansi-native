@@ -561,9 +561,9 @@ class MainActivity : AppCompatActivity() {
                 openTexturePackSheet(tid, item?.name ?: tid)
             }
             "import_textures" -> {
-                val zipPath = intent.getStringExtra("zip_path")
-                if (!zipPath.isNullOrBlank() && File(zipPath).isFile) {
-                    TexturePackSheet.installLocalFileWithProgress(this, tid, File(zipPath)) { refreshLibrary() }
+                val archivePath = intent.getStringExtra("archive_path") ?: intent.getStringExtra("zip_path")
+                if (!archivePath.isNullOrBlank() && File(archivePath).isFile) {
+                    TexturePackSheet.installLocalFileWithProgress(this, tid, File(archivePath)) { refreshLibrary() }
                 }
             }
             "build" -> {
@@ -795,7 +795,7 @@ class MainActivity : AppCompatActivity() {
         }
         filterRow.addView(findChip)
 
-        val importZipChip = CalamansiTheme.filterChip(this, "Import ZIP…", false) {
+        val importZipChip = CalamansiTheme.filterChip(this, "Import .zip/.7z…", false) {
             pickingTextureForTitleId = null // Auto-detect 3DS Title ID from archive or let user choose
             pickingTextureMerge = false
             openTextureArchiveLauncher.launch(arrayOf("application/zip", "application/x-7z-compressed", "application/octet-stream", "*/*"))

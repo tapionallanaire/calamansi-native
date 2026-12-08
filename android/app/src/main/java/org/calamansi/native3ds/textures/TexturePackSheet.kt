@@ -130,7 +130,7 @@ object TexturePackSheet {
             btnRow.addView(
                 CalamansiTheme.pillButton(
                     activity,
-                    "Merge ZIP",
+                    "Merge .zip / .7z",
                     CalamansiTheme.SURFACE_ELEVATED,
                     CalamansiTheme.SKY,
                     CalamansiTheme.STROKE,
@@ -579,7 +579,7 @@ object TexturePackSheet {
             "${f.name} (${Formatter.formatShortFileSize(activity, f.length())})\n${f.parentFile?.name ?: ""}"
         }.toTypedArray()
         AlertDialog.Builder(activity)
-            .setTitle("Import ZIP for $titleName")
+            .setTitle("Import .zip / .7z for $titleName")
             .setItems(labels) { _, which ->
                 installLocalFileWithProgress(
                     activity = activity,
@@ -642,7 +642,7 @@ object TexturePackSheet {
         box.addView(bar)
 
         val dlg = AlertDialog.Builder(activity)
-            .setTitle("Importing Texture Pack ZIP")
+            .setTitle("Importing Texture Pack (.zip / .7z)")
             .setView(box)
             .setCancelable(false)
             .setNegativeButton("Cancel") { _, _ -> cancelled.set(true) }
@@ -712,7 +712,7 @@ object TexturePackSheet {
                     titleIdHex = targetTid,
                     archive = archiveFile,
                     packName = displayName.substringBeforeLast('.'),
-                    author = "Imported ZIP",
+                    author = "Local Import",
                     mergeIntoExisting = mergeIntoExisting,
                     cancelled = { cancelled.get() },
                 ) { pct, msg ->
@@ -737,7 +737,7 @@ object TexturePackSheet {
                 activity.runOnUiThread {
                     if (dlg.isShowing) dlg.dismiss()
                     if (!cancelled.get()) {
-                        Toast.makeText(activity, "ZIP import failed: ${t.message}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "Texture archive import failed: ${t.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             } finally {
@@ -792,7 +792,7 @@ object TexturePackSheet {
                     titleIdHex = titleIdHex,
                     archive = file,
                     packName = displayName,
-                    author = "Imported ZIP",
+                    author = "Local Import",
                     mergeIntoExisting = mergeIntoExisting,
                     cancelled = { cancelled.get() },
                 ) { pct, msg ->

@@ -3,12 +3,17 @@ package org.calamansi.native3ds.textures
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import org.apache.commons.compress.MemoryLimitException
+import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.zip.ZipFile
+import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
@@ -157,7 +162,7 @@ object TexturePackManager {
         for (dir in dirs) {
             dir.listFiles()?.forEach { f ->
                 val lower = f.name.lowercase(Locale.ROOT)
-                if (f.isFile && (lower.endsWith(".zip") || lower.endsWith(".7z"))) {
+                if (f.isFile && (lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".7z.001"))) {
                     found.putIfAbsent(f.absolutePath, f)
                 }
             }
@@ -175,19 +180,37 @@ object TexturePackManager {
     fun offeredFiles(files: List<GbFile>): List<GbFile> =
         files.filter {
             val n = it.name.lowercase(Locale.ROOT)
-            (n.endsWith(".zip") || n.endsWith(".7z")) && (it.avResult.isEmpty() || it.avResult.equals("clean", ignoreCase = true))
+            (n.endsWith(".zip") || n.endsWith(".7z") || n.endsWith(".7z.001")) &&
+                (it.avResult.isEmpty() || it.avResult.equals("clean", ignoreCase = true))
         }
 
-    /** Finds the archive prefix containing pack.json or tex1_* textures (strips extra wrapper folders). */
-    fun packRoot(entries: List<String>): String? {
-        val files = entries.map { it.replace('\\', '/') }
+    /**
+     * Finds the archive prefix containing pack.json or tex1_* textures (strips extra wrapper folders).
+     * When [preferredTitleId] is provided and the archive contains entries for multiple games
+     * (e.g. ORAS or USUM combo packs), scopes the root search to that game's Title ID folder.
+     */
+    fun packRoot(entries: List<String>, preferredTitleId: String? = null): String? {
+        val allFiles = entries.map { it.replace('\\', '/') }
             .filter { !it.endsWith("/") && "__MACOSX" !in it.split('/') }
+        val tidUpper = preferredTitleId?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.length == 16 }
+        val scopedFiles = if (tidUpper != null) {
+            val matching = allFiles.filter { path ->
+                path.split('/').any { seg -> seg.equals(tidUpper, ignoreCase = true) }
+            }
+            if (matching.isNotEmpty()) matching else allFiles
+        } else {
+            allFiles
+        }
+        return findRootIn(scopedFiles) ?: if (scopedFiles !== allFiles) findRootIn(allFiles) else null
+    }
+
+    private fun findRootIn(files: List<String>): String? {
         files.filter { it.substringAfterLast('/').equals("pack.json", ignoreCase = true) }
             .minByOrNull { it.count { c -> c == '/' } }
             ?.let { return parentOf(it) }
         val texDirs = files.filter {
             val base = it.substringAfterLast('/').lowercase(Locale.ROOT)
-            base.startsWith("tex1_") && (base.endsWith(".png") || base.endsWith(".dds") || base.endsWith(".ktx"))
+            base.startsWith("tex1_") && (base.endsWith(".png") || base.endsWith(".dds") || base.endsWith(".ktx") || base.endsWith(".ktx2"))
         }.map { parentOf(it).split('/').filter(String::isNotEmpty) }
         if (texDirs.isEmpty()) return null
         val common = texDirs.reduce { acc, dir ->
@@ -223,12 +246,101 @@ object TexturePackManager {
         }
     }
 
-    private fun defaultMemoryLimitKb(): Int =
-        (Runtime.getRuntime().maxMemory() / 1024L / 2L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    private val SEVEN_Z_MAGIC = byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C)
+    private val ZIP_MAGIC_PREFIX = byteArrayOf(0x50, 0x4B)
+
+    enum class ArchiveFormat { SEVEN_Z, ZIP }
+
+    /**
+     * Detects archive format from magic header bytes first (`37 7A BC AF 27 1C` for 7z, `50 4B` for zip),
+     * falling back to filename extension so extension-less downloads (e.g. GameBanana `/dl/<id>`) work.
+     */
+    fun detectArchiveFormat(archive: File): ArchiveFormat {
+        val header = ByteArray(6)
+        val n = runCatching {
+            RandomAccessFile(archive, "r").use { raf -> raf.read(header) }
+        }.getOrDefault(0)
+        if (n >= 6 && SEVEN_Z_MAGIC.indices.all { header[it] == SEVEN_Z_MAGIC[it] }) {
+            return ArchiveFormat.SEVEN_Z
+        }
+        if (n >= 2 && header[0] == ZIP_MAGIC_PREFIX[0] && header[1] == ZIP_MAGIC_PREFIX[1]) {
+            return ArchiveFormat.ZIP
+        }
+        val lower = archive.name.lowercase(Locale.ROOT)
+        return if (lower.endsWith(".7z") || Regex("\\.7z\\.\\d{3}$").containsMatchIn(lower)) {
+            ArchiveFormat.SEVEN_Z
+        } else {
+            ArchiveFormat.ZIP
+        }
+    }
+
+    /**
+     * Resolves sibling split volumes when given a multi-volume 7z first part (`*.7z.001` -> `.001`, `.002`, ...).
+     */
+    fun resolveSevenZVolumes(archive: File): List<File> {
+        val m = Regex("^(.+\\.7z)\\.001$", RegexOption.IGNORE_CASE).matchEntire(archive.name)
+            ?: return listOf(archive)
+        val prefix = m.groupValues[1]
+        val parent = archive.parentFile ?: return listOf(archive)
+        val volumes = mutableListOf(archive)
+        var part = 2
+        while (part <= 999) {
+            val next = File(parent, String.format(Locale.ROOT, "%s.%03d", prefix, part))
+            if (!next.isFile) break
+            volumes.add(next)
+            part++
+        }
+        return volumes
+    }
+
+    private fun defaultMemoryLimitKb(): Int {
+        val threeQuartersKb = (Runtime.getRuntime().maxMemory() / 1024L) * 3L / 4L
+        return threeQuartersKb.coerceIn(131_072L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun openSevenZ(archive: File): SevenZFile {
+        val volumes = resolveSevenZVolumes(archive)
+        val builder = SevenZFile.builder().setMaxMemoryLimitKb(defaultMemoryLimitKb())
+        return try {
+            if (volumes.size > 1) {
+                val channel = MultiReadOnlySeekableByteChannel.forFiles(*volumes.toTypedArray())
+                builder.setSeekableByteChannel(channel).get()
+            } else {
+                builder.setFile(archive).get()
+            }
+        } catch (e: PasswordRequiredException) {
+            throw IOException("This .7z texture pack is password-protected and cannot be extracted.", e)
+        } catch (e: MemoryLimitException) {
+            val needMb = (e.memoryNeededInKb + 1023) / 1024
+            val limitMb = (e.memoryLimitInKb + 1023) / 1024
+            throw IOException("This .7z archive requires ~$needMb MB RAM to decompress (device limit $limitMb MB).", e)
+        }
+    }
 
     fun listArchiveEntries(archive: File): List<String> {
         val out = mutableListOf<String>()
-        forEachArchiveEntry(archive, read = false) { name, _ -> out.add(name) }
+        when (detectArchiveFormat(archive)) {
+            ArchiveFormat.SEVEN_Z -> {
+                openSevenZ(archive).use { sz ->
+                    for (entry in sz.entries) {
+                        if (!entry.isDirectory && !entry.name.isNullOrEmpty()) {
+                            out.add(entry.name)
+                        }
+                    }
+                }
+            }
+            ArchiveFormat.ZIP -> {
+                ZipFile.builder().setFile(archive).get().use { zip ->
+                    val en = zip.entries
+                    while (en.hasMoreElements()) {
+                        val entry = en.nextElement()
+                        if (!entry.isDirectory) {
+                            out.add(entry.name)
+                        }
+                    }
+                }
+            }
+        }
         return out
     }
 
@@ -237,28 +349,49 @@ object TexturePackManager {
         read: Boolean = true,
         action: (name: String, input: InputStream) -> Unit,
     ) {
-        if (archive.name.lowercase(Locale.ROOT).endsWith(".7z")) {
-            SevenZFile.builder().setFile(archive).setMaxMemoryLimitKb(defaultMemoryLimitKb()).get().use { sz ->
-                while (true) {
-                    val entry = sz.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    if (read) {
-                        sz.getInputStream(entry).use { action(entry.name, it) }
-                    } else {
-                        action(entry.name, InputStream.nullInputStream())
+        val emptyStream = { ByteArrayInputStream(ByteArray(0)) }
+        when (detectArchiveFormat(archive)) {
+            ArchiveFormat.SEVEN_Z -> {
+                try {
+                    openSevenZ(archive).use { sz ->
+                        if (!read) {
+                            for (entry in sz.entries) {
+                                if (!entry.isDirectory && !entry.name.isNullOrEmpty()) {
+                                    action(entry.name, emptyStream())
+                                }
+                            }
+                            return
+                        }
+                        while (true) {
+                            val entry = sz.nextEntry ?: break
+                            if (entry.isDirectory || entry.name.isNullOrEmpty()) continue
+                            // Stream directly from the sequential solid-block cursor so LZMA2 blocks decode once.
+                            val entryStream = object : InputStream() {
+                                override fun read(): Int = sz.read()
+                                override fun read(b: ByteArray, off: Int, len: Int): Int = sz.read(b, off, len)
+                            }
+                            action(entry.name, entryStream)
+                        }
                     }
+                } catch (e: PasswordRequiredException) {
+                    throw IOException("This .7z texture pack is password-protected and cannot be extracted.", e)
+                } catch (e: MemoryLimitException) {
+                    val needMb = (e.memoryNeededInKb + 1023) / 1024
+                    val limitMb = (e.memoryLimitInKb + 1023) / 1024
+                    throw IOException("This .7z archive requires ~$needMb MB RAM to decompress (device limit $limitMb MB).", e)
                 }
             }
-        } else {
-            ZipFile.builder().setFile(archive).get().use { zip ->
-                val en = zip.entries
-                while (en.hasMoreElements()) {
-                    val entry = en.nextElement()
-                    if (entry.isDirectory) continue
-                    if (read) {
-                        zip.getInputStream(entry).use { action(entry.name, it) }
-                    } else {
-                        action(entry.name, InputStream.nullInputStream())
+            ArchiveFormat.ZIP -> {
+                ZipFile.builder().setFile(archive).get().use { zip ->
+                    val en = zip.entries
+                    while (en.hasMoreElements()) {
+                        val entry = en.nextElement()
+                        if (entry.isDirectory) continue
+                        if (read) {
+                            zip.getInputStream(entry).use { action(entry.name, it) }
+                        } else {
+                            action(entry.name, emptyStream())
+                        }
                     }
                 }
             }
@@ -275,6 +408,7 @@ object TexturePackManager {
         packName: String,
         author: String,
         mergeIntoExisting: Boolean = false,
+        preferredTitleId: String? = null,
         cancelled: () -> Boolean = { false },
         onProgress: (Int, String) -> Unit = { _, _ -> },
     ): Int {
@@ -301,26 +435,44 @@ object TexturePackManager {
                 }
             }
             var totalFiles = 0
-            val roots = archives.map { archive ->
+            val roots = archives.mapIndexed { idx, archive ->
                 if (cancelled()) throw IOException("Cancelled")
+                val fmt = detectArchiveFormat(archive)
+                val fmtLabel = if (fmt == ArchiveFormat.SEVEN_Z) "7z" else "ZIP"
+                onProgress(2, "Inspecting $fmtLabel archive (${idx + 1}/${archives.size})…")
                 val names = listArchiveEntries(archive)
-                val root = packRoot(names) ?: throw NotATexturePackException()
+                val root = packRoot(names, preferredTitleId) ?: throw NotATexturePackException()
                 totalFiles += names.count { relativeTarget(it, root) != null }
                 root
             }
             var written = 0
+            var writtenBytes = 0L
+            var lastProgressMs = 0L
+            val copyBuf = ByteArray(64 * 1024)
             archives.forEachIndexed { idx, archive ->
                 val root = roots[idx]
+                val fmtLabel = if (detectArchiveFormat(archive) == ArchiveFormat.SEVEN_Z) "7z" else "ZIP"
                 forEachArchiveEntry(archive, read = true) { name, input ->
                     if (cancelled()) throw IOException("Cancelled")
                     val rel = relativeTarget(name, root) ?: return@forEachArchiveEntry
                     val outFile = File(staging, rel)
                     outFile.parentFile?.mkdirs()
-                    outFile.outputStream().use { input.copyTo(it) }
+                    outFile.outputStream().use { out ->
+                        while (true) {
+                            if (cancelled()) throw IOException("Cancelled")
+                            val n = input.read(copyBuf)
+                            if (n < 0) break
+                            out.write(copyBuf, 0, n)
+                            writtenBytes += n
+                        }
+                    }
                     written++
-                    if (written % 16 == 0 || written == totalFiles) {
+                    val now = System.currentTimeMillis()
+                    if (written == totalFiles || now - lastProgressMs >= 180L) {
+                        lastProgressMs = now
                         val pct = if (totalFiles > 0) (written * 100 / totalFiles).coerceIn(0, 100) else 50
-                        onProgress(pct, "Extracting textures ($written/$totalFiles)…")
+                        val mb = writtenBytes / (1024.0 * 1024.0)
+                        onProgress(pct, String.format(Locale.US, "Extracting %s (%d/%d • %.1f MB)…", fmtLabel, written, totalFiles, mb))
                     }
                 }
             }
@@ -367,7 +519,9 @@ object TexturePackManager {
         try {
             urls.forEachIndexed { idx, url ->
                 if (cancelled()) throw IOException("Cancelled")
-                val rawName = url.substringAfterLast('/').substringBefore('?').ifBlank { "pack_${idx + 1}.zip" }
+                val rawName = url.substringAfterLast('/').substringBefore('?')
+                    .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    .ifBlank { "pack_${idx + 1}.bin" }
                 val dest = File(cacheFolder, rawName)
                 val partLabel = if (urls.size > 1) " (${idx + 1}/${urls.size})" else ""
                 downloadFile(
@@ -388,6 +542,7 @@ object TexturePackManager {
                 destDir = activeDir(context, tid),
                 packName = packName,
                 author = author,
+                preferredTitleId = tid,
                 cancelled = cancelled,
             ) { pct, msg ->
                 onProgress((70 + pct * 30 / 100).coerceIn(70, 99), msg)
@@ -421,6 +576,7 @@ object TexturePackManager {
             packName = packName,
             author = author,
             mergeIntoExisting = mergeIntoExisting,
+            preferredTitleId = tid,
             cancelled = cancelled,
             onProgress = onProgress,
         )
