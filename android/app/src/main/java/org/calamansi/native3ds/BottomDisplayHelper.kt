@@ -29,6 +29,27 @@ import android.widget.TextView
 object BottomDisplayHelper {
     private const val TAG = "CalamansiNative"
 
+    /**
+     * Asks for the display mode nearest 60 Hz at the current resolution while a game shows, so every
+     * 59.83 Hz 3DS frame gets one refresh. The Thor's 120 Hz mode really runs at 117.86 Hz: two refreshes
+     * (16.97 ms) are slower than a 3DS frame (16.71 ms), and frames landed one or three refreshes apart.
+     * An app's mode request outranks the system's minimum refresh rate setting.
+     */
+    fun preferSixtyHz(window: Window, display: Display?) {
+        val cur = display?.mode ?: return
+        val mode = display.supportedModes
+            .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+            .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) } ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = mode.modeId }
+    }
+
+    /** Tells SurfaceFlinger a game surface shows 3DS frames, so it keeps that panel in its 60 Hz mode. */
+    fun voteThreeDsFrameRate(surface: android.view.Surface) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && surface.isValid) {
+            surface.setFrameRate(59.8312f, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+        }
+    }
+
     fun allDisplays(dm: DisplayManager): Collection<Display> {
         val map = LinkedHashMap<Int, Display>()
         for (d in dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) map[d.displayId] = d

@@ -167,6 +167,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         CalamansiNativeSaveSync.gameStarted()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        BottomDisplayHelper.preferSixtyHz(window, display)
         hideSystemBars()
 
         titleId = intent.getStringExtra("title_id") ?: ""
@@ -188,6 +189,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {}
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                    BottomDisplayHelper.voteThreeDsFrameRate(holder.surface)
                     if (sessionStarted.compareAndSet(false, true)) {
                         startNativeSessionAndLoop(holder.surface, width, height)
                     } else {
@@ -570,6 +572,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             )
+            window?.let { BottomDisplayHelper.preferSixtyHz(it, display) }
             brightnessFollower = BottomDisplayHelper.BrightnessFollower(context, window).also {
                 it.setDimmed(bottomDimmed)
                 it.attach()
@@ -592,6 +595,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {}
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                        BottomDisplayHelper.voteThreeDsFrameRate(holder.surface)
                         NativeBridge.nativeSetSurface(1, holder.surface, width, height)
                     }
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
