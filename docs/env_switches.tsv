@@ -20,7 +20,7 @@ ZAKURO_DUMP_MEM	diagnostic			Headless runner memory dump ranges (`addr:len,...`)
 ZAKURO_DUMP_MEM_AT	diagnostic			Headless runner frame number at which to dump guest memory ranges specified by `ZAKURO_DUMP_MEM`
 ZAKURO_DUMP_SCALE	diagnostic			Texture dump upscale factor (`1` to `8`, default `1`) when `ZAKURO_DUMP_TEXTURES` is set (`zakuro_gpu::pack`)
 ZAKURO_DUMP_TEXTURES	path			Folder to dump hashed 3DS textures into for texture-pack authoring (`zakuro_gpu::pack`)
-ZAKURO_ENHANCE	switch			Headless runner comma-separated built-in enhancement names to enable at launch
+ZAKURO_ENHANCE	switch			Comma-separated built-in enhancement names from `engine/core/src/enhancements.txt` (such as `60 FPS`) enabled at launch by both `ctr-runtime` (via per-game `game.tsv` `env ZAKURO_ENHANCE=...`) and the headless runner
 ZAKURO_ENHANCE_OFF_AT	diagnostic			Headless runner frame number at which to disable enabled enhancements
 ZAKURO_FIND_RECOMPILED	switch			Headless runner `1` auto-discovers installed 3dsrecomp recompiled libraries
 ZAKURO_FLOAT_DEPTH	switch			`1` prefers `D32_SFLOAT_S8_UINT` depth buffers instead of `D24_UNORM_S8_UINT` (`zakuro_gpu::raster::hardware`)

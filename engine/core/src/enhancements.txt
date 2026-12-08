@@ -31,6 +31,14 @@ D3000000 08000000
 2020A748 0000003C
 D2000000 00000000
 
+= 0004000000096600 Castlevania: Lords of Shadow - Mirror of Fate (USA)
+60 FPS | any | Calamansi | Enables dynamic 2D/3D switching when the 3D slider is off and paces frame submission 1:1 to 60 Hz VSync at normal 1.0x speed.
+6054D9BC 00000000
+B054D9BC 00000000
+200009FA 00000001
+00000A0C 00000001
+D2000000 00000000
+
 = 00040000000E5C00 Shin Megami Tensei IV (USA)
 60 FPS | rev0 | lucky | The whole game runs twice as fast with it.
 204E3BA0 00000000

@@ -5,9 +5,11 @@ title_id	0004000000096600
 product_code	CTR-P-ACFE
 name	Castlevania: Lords of Shadow - Mirror of Fate
 region	USA
-status	Built & Boot Verified
+status	Gameplay Verified (60 FPS)
+
 # ---- Baseline & Gates ----
-baseline	0
+baseline	3
+env	ZAKURO_ENHANCE=60 FPS
 
 # ---- Tested Defaults ----
 res_scale	2
@@ -16,5 +18,6 @@ swap_screens	0
 texture_packs	1
 
 # ---- Build & Discovery ----
+overrides	memcpy.c
 search_tokens	castlevania mirror
-notes	PC arm64 AOT cross-built + live boot verified on Thor (59.9 FPS, 13.1 ms, 100.0% AOT, 12 VS)
+notes	Locked 60 FPS at 2x on Thor (59.5-60.0 FPS, ~14 ms, 0 xruns) via built-in 60 FPS enhancement (enables dynamic 2D/3D slider check on CRenderer+0x9FA and 1:1 60 Hz VSync pacing on CRenderer+0xA0C) + native memcpy override

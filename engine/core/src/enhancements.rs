@@ -58,7 +58,11 @@ pub fn cheats(program_id: u64, build: &str, on: &[String]) -> Vec<Cheat> {
     for_title(program_id, build)
         .into_iter()
         .map(|enhancement| {
-            let credit = format!("Code by {}, from the 60 FPS thread on GBAtemp.", enhancement.author);
+            let credit = if enhancement.author.eq_ignore_ascii_case("Calamansi") {
+                "Built-in Calamansi Native enhancement.".to_owned()
+            } else {
+                format!("Code by {}, from the 60 FPS thread on GBAtemp.", enhancement.author)
+            };
             let notes = [enhancement.note, credit].into_iter().filter(|line| !line.is_empty()).collect();
             let mut cheat = Cheat::new(&enhancement.name, enhancement.lines, notes);
             cheat.builtin = true;

@@ -155,6 +155,17 @@ impl NativeTitleSession {
             .active_switches
             .iter()
             .any(|s| s.key == "ZAKURO_RASTERIZER" && s.value == "software");
+        let mut enhancements = std::collections::BTreeMap::new();
+        if let Ok(val) = std::env::var("ZAKURO_ENHANCE") {
+            let names: Vec<String> = val
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !names.is_empty() {
+                enhancements.insert(manifest.info.title_id, names);
+            }
+        }
         let config = Config {
             model: ConsoleModel::New3ds,
             new3ds: true,
@@ -165,6 +176,7 @@ impl NativeTitleSession {
             texture_packs: active_profile.as_ref().map_or(true, |p| p.default_texture_packs),
             resolution: scale,
             device: if use_hw { shared_device } else { None },
+            enhancements,
             username: "Cal".to_owned(),
             ..Config::default()
         };
