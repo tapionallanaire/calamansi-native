@@ -74,12 +74,52 @@ class SettingsTableTest {
         assertEquals(emptyMap<String, List<String>>(), twice)
     }
 
-    /** A page or button with nothing behind it would be dead. These stay hidden until the part that makes them says what they do. */
+    /** A page or button with nothing behind it would be dead: these are hidden, and each of them has to be known here. */
     @Test
-    fun everyButtonDoesSomethingOrIsHidden() {
-        val waiting = SettingsTable.rows.filter { it.control is Control.Opens && it.native == Use.Now && Seams.action(it.id) == null }.map { it.id }.toSet()
-        assertEquals(emptySet<String>(), waiting)
+    fun everyRowDoesSomethingOrIsHidden() {
+        fun waits(row: Row) = row.native is Use.Needs && !Seams.ready(row.id)
         assertEquals("only the rows of the backend may show with it", emptySet<String>(), Seams.emulation.features())
+        assertEquals(setOf("hide_images", "route", "game_route"), SettingsTable.rows.filter(::waits).map { it.id }.toSet())
+        val dead = SettingsTable.rows.filter { it.control is Control.Opens && it.native != Use.No && Seams.action(it.id) == null }.map { it.id }
+        assertEquals(emptyList<String>(), dead)
+    }
+
+    /** Settings has a row under one of its sections, a game's page under one of its areas; what is in neither belongs to the running game. */
+    @Test
+    fun everyRowIsShownOnceOnEachPage() {
+        val settings = SettingsTable.SECTIONS.flatMap { SettingsTable.section(it).values.flatten() }.map { it.id }
+        val page = SettingsTable.AREAS.flatMap { SettingsTable.area(it).values.flatten() }.map { it.id }
+        assertEquals(settings.toSet().size, settings.size)
+        assertEquals(page.toSet().size, page.size)
+        val rest = SettingsTable.rows.map { it.id } - settings.toSet() - page.toSet()
+        val inGame = SettingsTable.rows.filter { it.section == SettingsTable.IN_GAME }.map { it.id }.toSet()
+        assertEquals(setOf("centre_motion"), rest.toSet() - inGame)
+        // the running game's menus look their rows up by name
+        val menus = java.io.File("$SOURCES/ingame").listFiles()!!.joinToString("\n") { it.readText() }
+        assertEquals(emptyList<String>(), rest.filter { "\"$it\"" !in menus && SettingsTable[it].native != Use.No })
+    }
+
+    /** A value that no code outside the settings asks for would change nothing. */
+    @Test
+    fun everyValueOfNativePlayIsRead() {
+        val own = setOf("SettingsTable.kt", "OldKeys.kt", "SettingsTransfer.kt", "DebugReceiver.kt", "EmulationSettings.kt", "SettingsPage.kt", "GamePage.kt", "GameAreas.kt")
+        val code = java.io.File(SOURCES).walk().filter { it.isFile && it.name !in own }.flatMap { it.readLines() }
+            .filterNot { line -> line.trim().let { it.startsWith("*") || it.startsWith("//") } }.joinToString("\n")
+        fun read(key: String) = "\"$key\"" in code || "\"${key}_" in code
+        val unread = SettingsTable.rows.filter { it.native != Use.No && it.control !is Control.Opens }.flatMap { row ->
+            val keys = when (val place = row.place) {
+                is Place.Pref -> listOf(place.key)
+                is Place.Screens -> listOf(place.field)
+                is Place.Controls -> listOf(place.key)
+                is Place.Sticks -> place.field?.let(::listOf) ?: row.options.map { "${it.value}" }
+                is Place.MonthDay -> listOf(place.month, place.day)
+                is Place.Merged -> listOf(place.key)
+                is Place.Ui -> place.key?.let(::listOf) ?: row.options.map { "${it.value}" }
+                Place.Nowhere -> emptyList()
+            }
+            keys.filter { !read(it) && !read(row.id) }.map { "${row.id}: $it" }
+        }
+        assertEquals(listOf("hide_images: hide_images"), unread)
     }
 
     /** The pictures of the rows are drawn for this app: a name that is none would leave an empty tile. */
@@ -87,5 +127,9 @@ class SettingsTableTest {
     fun everyRowHasItsPicture() {
         val drawables = java.io.File("src/main/res/drawable").list()!!.toSet() + java.io.File("src/main/res").listFiles()!!.filter { it.name.startsWith("drawable-") }.flatMap { it.list()!!.toList() }
         assertEquals(emptyList<String>(), SettingsTable.rows.map { "pi_${it.icon}.xml" }.filter { it !in drawables })
+    }
+
+    private companion object {
+        const val SOURCES = "src/main/java/org/calamansi/native3ds"
     }
 }
