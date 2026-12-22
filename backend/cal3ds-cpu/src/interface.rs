@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-interface-state`: CPU core trait, thread context, save state, exclusive monitor, CP15 coprocessor and ARM11 tick table.
 
+pub mod ticks;
+
+pub use ticks::{ticks_of_arm, ticks_of_thumb};
+
 use cal3ds_api::{CpuState, Halt, SvcExit, VAddr};
 use cal3ds_mem::AddressSpace;
 
@@ -75,14 +79,6 @@ impl ExclusiveMonitor {
     pub fn clear(&self, core: usize) {
         todo!("arm-interface-state")
     }
-}
-
-/// Cycles that an instruction takes on the console, for both interpreters and the JIT.
-pub fn ticks_of_arm(instruction: u32) -> u32 {
-    todo!("arm-interface-state")
-}
-pub fn ticks_of_thumb(instruction: u32) -> u32 {
-    todo!("arm-interface-state")
 }
 
 /// CP15 and CP10 accesses that do not end in the kernel: TLS registers, barriers, CNTPCT.
