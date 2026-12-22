@@ -1,0 +1,34 @@
+// Copyright Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#version 450 core
+#extension GL_EXT_samplerless_texture_functions : require
+
+// A 16-bit depth buffer read as a texture of two bytes a texel (RG8, the console's HILO8): the
+// depth's high byte is the texel's first channel and its low byte the second, as the two bytes
+// lie in the console's memory (Common::Color::DecodeRG8).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform highp texture2D depth;
+layout(set = 0, binding = 2, rgba8) uniform highp writeonly image2D color;
+
+// (The other conversions' block: the last field is theirs)
+layout(push_constant, std140) uniform ComputeInfo {
+    mediump ivec2 src_offset;
+    mediump ivec2 dst_offset;
+    mediump ivec2 extent;
+    highp ivec2 stencil_at;
+};
+
+void main() {
+    if (any(greaterThanEqual(ivec2(gl_GlobalInvocationID.xy), extent))) {
+        return;
+    }
+    ivec2 src_coord = src_offset + ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dst_coord = dst_offset + ivec2(gl_GlobalInvocationID.xy);
+    // (To the nearest: the image holds the 16 bits, the float they come as is a hair off them)
+    highp uint depth_val = uint(texelFetch(depth, src_coord, 0).x * 65535.0 + 0.5);
+    imageStore(color, dst_coord,
+               vec4(float(depth_val >> 8u), float(depth_val & 0xFFu), 0.0, 255.0) / 255.0);
+}
