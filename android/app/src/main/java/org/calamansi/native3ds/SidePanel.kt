@@ -587,6 +587,12 @@ class SidePanel(
                 rebuild()
             }
         )
+
+        val pokemonRows = PokemonOptions.rows(act, prefs, host.titleId(), host.readStats(), ::rebuildKeepFocus)
+        if (pokemonRows.isNotEmpty()) {
+            bodyBox.addView(sectionHeader("Pokemon"))
+            pokemonRows.forEach(bodyBox::addView)
+        }
     }
 
     private fun buildNextStartRows() {

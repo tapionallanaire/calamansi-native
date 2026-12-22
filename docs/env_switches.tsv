@@ -31,7 +31,13 @@ CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mod
 CALAMANSI_TU_SYSMEM	switch			`1` sets `TU_DEBUG=sysmem` before a custom Turnip driver loads, unless `TU_DEBUG` is set already; default `0`, it can cost performance. Turnip reads it once per process, so a change needs the app restarted
 CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver, on Android through libadrenotools; the system's draws when it does not load
 CALAMANSI_WARM_HOLD	switch			`1` holds a game's start, 30 s at most, until the pipelines and vertex programs of its earlier runs are made (`ctr_runtime::warmup`); default `0` makes them behind the running game
+GEN7_NATIVE60	switch	6	0	Native 60 fps of Pokemon Sun, Moon, Ultra Sun and Ultra Moon (their `native60.c` under `titles/`), a mask read once when the game starts: `0` off, `0x3` on, `0x7` a self-test whose halfway picture is the tick itself. The app's "60 FPS" row sets it per game
+GEN7_NATIVE60_LOG	diagnostic			How many of the first ticks the Gen 7 native 60 logs (logcat tag `gen7native60`)
+GEN7_START_SKIP	player			`1` lets Start skip a cutscene in Pokemon Sun, Moon, Ultra Sun and Ultra Moon by seeking to 60 ticks before its end (their `start_skip.c`); default `0`
 MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
+ORAS_NATIVE60	switch	6	0	Native 60 fps of Pokemon Omega Ruby, Alpha Sapphire, X, Y and X/Y Legacy (their `native60.c` under `titles/`), a mask of the `N60_` bits read once when the game starts: `0` off, `0x3D87` on. The app's "60 FPS" row sets it per game
+ORAS_NATIVE60_LOG	diagnostic			How many of the first ticks the Gen 6 native 60 logs (logcat tag `native60`)
+ORAS_NATIVE60_PART	diagnostic			Where between two ticks the Gen 6 native 60 puts its extra picture, above `0` to `1` (default `0.5`; `1` is the tick itself, to compare with 30 fps)
 RAYON_NUM_THREADS	switch	6	0	Threads of the worker pool that decodes textures and shades vertices, `0` for one per core; `3` leaves the other cores to the game's own threads. The pool is made once per process, so the first game started decides; games with `baseline < 6` stay on `0`
 TU_DEBUG	switch			Mesa Turnip's own debug options, read by the driver itself; `CALAMANSI_TU_SYSMEM` sets it to `sysmem`
 ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)

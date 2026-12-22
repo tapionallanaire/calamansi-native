@@ -106,6 +106,8 @@ object NativeBridge {
 
     /** The touched pixel of the bottom screen (x, y shl 16), -1 for none, -2 to open or close the one-screen popup. */
     external fun nativeMapTouch(slot: Int, x: Float, y: Float, width: Int, height: Int, dragging: Boolean): Int
+
+    external fun nativeSetPokemonOptions(native60: Int, startSkip: Boolean)
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
 

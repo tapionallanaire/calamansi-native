@@ -605,6 +605,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         if (clearShaders) NativeBridge.nativeClearShaderCache(buildDir)
         ShaderWarmup.apply(prefs, titleId)
+        PokemonOptions.apply(prefs, titleId) // after it, which replaces every switch an earlier game's player set
         try {
             nativeAnswer(OptionsBridge.nativeSetLaunchOptions(PlayerOptions.launchJson(prefs, titleId)))
         } catch (e: java.io.IOException) {

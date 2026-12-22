@@ -17,5 +17,6 @@ swap_screens	0
 texture_packs	1
 
 # ---- Build & Discovery ----
+overrides	native60.c
 search_tokens	pokemon y legacy
-notes	ROM hack of Y v1.5. 16:9 and No Outlines are choices, off; not run on a device yet
+notes	ROM hack of Y v1.5. native 60 fps, 16:9 and No Outlines are choices, off; not run on a device yet

@@ -30,7 +30,7 @@ Every runtime switch registered in [docs/env_switches.tsv](../../docs/env_switch
 | `texture_packs` | no | no | Tested default custom HD texture pack toggle (`0` or `1`) |
 | `new_3ds` | no | no | Console model: `1` New 3DS (the default), `0` Old 3DS for a title that misbehaves on the New one |
 | `env` | no | yes | Per-game `KEY=VALUE` switch override (must be registered in `docs/env_switches.tsv`) |
-| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/<build>/` (`titles/README.md`) |
+| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/<build>/` (`titles/README.md`). The Pokemon games' `native60.c` and `start_skip.c` are written by `tools/pokemon_native60.py` |
 | `search_tokens` | no | no | Space-separated tokens used to match ROM filenames on storage |
 | `notes` | no | no | Short summary of profile characteristics and verification notes |
 

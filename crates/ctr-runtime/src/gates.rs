@@ -319,6 +319,15 @@ pub fn apply_profile_env(
         log::info!("custom driver: TU_DEBUG=sysmem");
     }
 
+    // Native 60 fps of the Gen 6 and Gen 7 Pokemon games, compiled into their libraries
+    if let Some((key, on)) =
+        u64::from_str_radix(title_id_hex, 16).ok().and_then(crate::pokemon60::native60_switch)
+    {
+        let native60 = resolve_switch(key, on, profile, &explicit);
+        set_managed(&native60.key, &native60.value);
+        resolved_list.push(native60);
+    }
+
     // Apply any additional per-game `env KEY=VALUE` rows from profiles/games/<id>/game.tsv
     // and any extra keys from `<data_dir>/env/<TID>.txt`
     let mut already: HashSet<String> = resolved_list.iter().map(|s| s.key.clone()).collect();
@@ -386,6 +395,9 @@ pub fn apply_profile_env(
 mod tests {
     use super::*;
     use crate::profiles::profile_for_title;
+
+    /// Held by every test that calls apply_profile_env: the environment and SESSION_OWNED_ENV are the process's.
+    static ENV_TESTS: Mutex<()> = Mutex::new(());
 
     #[test]
     fn untested_baseline_zero_keeps_old_defaults() {
@@ -503,6 +515,7 @@ mod tests {
 
     #[test]
     fn sysmem_is_for_turnip_and_a_bad_driver_is_left_out() {
+        let _env = ENV_TESTS.lock();
         let turnip = crate::driver::tests::library("gate.turnip.so", 183, b"TU_DEBUG");
         let other = crate::driver::tests::library("gate.other.so", 183, b"adreno");
         let foreign = crate::driver::tests::library("gate.x86.so", 62, b"TU_DEBUG");
@@ -529,5 +542,36 @@ mod tests {
         assert!(reg.switches.len() >= 70);
         assert!(reg.switches.iter().any(|s| s.name == "ZAKURO_PRESENT_MODE"));
         assert!(reg.switches.iter().any(|s| s.name == "CALAMANSI_FRAME_PACE"));
+    }
+
+    /// Native 60 stays off for a game not verified with it, the player's choice wins over that and outlives a
+    /// launch, and taking the choice back leaves nothing to the next game.
+    #[test]
+    fn the_players_native60_choice_wins_over_the_gate() {
+        let _env = ENV_TESTS.lock();
+        let data = std::env::temp_dir().join(format!("ctr-gates-native60-{}", std::process::id()));
+        let start = |title_id: u64| {
+            let profile = profile_for_title(title_id);
+            let resolved = apply_profile_env(&format!("{title_id:016X}"), profile.as_ref(), &data, &data.join("vk.bin"), None);
+            let native60 = |s: &&ResolvedSwitch| s.key.ends_with("_NATIVE60");
+            resolved.active_switches.iter().find(native60).map(|s| (s.key.clone(), s.value.clone(), s.source.clone()))
+        };
+        let is = |key: &str, value: &str, source: &str| Some((key.to_owned(), value.to_owned(), source.to_owned()));
+        let (ruby, moon, kart) = (0x0004_0000_0011_C400, 0x0004_0000_0017_5E00, 0x0004_0000_0003_0800);
+        crate::pokemon60::choose(None, false);
+        assert_eq!(start(ruby), is("ORAS_NATIVE60", "0", "gate"));
+        assert_eq!(std::env::var("ORAS_NATIVE60").unwrap(), "0");
+        crate::pokemon60::choose(Some(true), true);
+        for _ in 0..2 {
+            assert_eq!(start(ruby), is("ORAS_NATIVE60", "0x3D87", "explicit"));
+            assert_eq!(start(moon), is("GEN7_NATIVE60", "0x3", "explicit"));
+            assert_eq!(std::env::var("ORAS_NATIVE60").unwrap(), "0x3D87");
+            assert_eq!(std::env::var("GEN7_START_SKIP").unwrap(), "1");
+        }
+        crate::pokemon60::choose(None, false);
+        assert_eq!(start(moon), is("GEN7_NATIVE60", "0", "gate"));
+        assert_eq!(std::env::var("GEN7_START_SKIP").unwrap(), "0");
+        assert_eq!(start(kart), None);
+        assert!(std::env::var("GEN7_NATIVE60").is_err());
     }
 }

@@ -11,6 +11,9 @@ permission notice below, as that license requires.
    Copyright (c) 2026 fearkov
    https://github.com/fearkov/zakuro
    https://github.com/fearkov/3dsrecomp
+   Native 60 fps and Start-to-skip for the Pokemon games (tools/pokemon_native60.py), from 3comp:
+   Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky (titles/LICENSE-3comp.txt)
+   https://github.com/teton-dev/3comp
 
    Pocket Native components (code only; Pocket Native logos/icons are NOT used)
    Copyright (c) 2026 fearkov

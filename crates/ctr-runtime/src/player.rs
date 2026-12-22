@@ -16,6 +16,23 @@ pub fn set(json: &str) -> Result<(), serde_json::Error> {
     Ok(())
 }
 
+/// Sets one switch as the player chose it, for the next start and for the game that runs now where its code reads the
+/// environment again. None takes the choice back. Under the lock the game runs with.
+pub(crate) fn choose(name: &str, value: Option<&str>) {
+    let mut choices = CHOICES.lock();
+    match value {
+        Some(value) => {
+            unsafe { std::env::set_var(name, value) };
+            choices.insert(name.to_owned(), value.to_owned());
+        }
+        None => {
+            if choices.remove(name).is_some() {
+                unsafe { std::env::remove_var(name) };
+            }
+        }
+    }
+}
+
 pub(crate) fn choices() -> BTreeMap<String, String> {
     CHOICES.lock().clone()
 }
