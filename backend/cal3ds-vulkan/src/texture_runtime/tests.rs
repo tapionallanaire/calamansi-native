@@ -674,6 +674,57 @@ fn uploads_and_downloads() {
     assert_no_misuse();
 }
 
+/// What the shaders of the blit helper do for surfaces of depth with stencil, once that unit is there.
+#[test]
+fn depth_with_stencil_goes_through_shaders() {
+    let Some(mut runtime) = runtime() else { return };
+    if size_of::<BlitHelper>() == 0 {
+        eprintln!("not tested, there is no blit helper yet");
+        return;
+    }
+    let mut random = Random(11);
+    let size = (16, 24);
+    let rect = Area::whole(size).rect();
+    let words: Vec<u32> = (0..size.0 * size.1).map(|_| random.below(u32::MAX)).collect();
+    let data: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).chain(words.iter().map(|_| 0)).collect();
+    // Depth passes through a float.
+    let is_close = |held: Vec<u32>| {
+        let is_pixel = |(a, b): (&u32, &u32)| *a as u8 == *b as u8 && (a >> 8).abs_diff(b >> 8) <= 1;
+        held.len() == words.len() && held.iter().zip(&words).all(is_pixel)
+    };
+    for scale in [1, 2] {
+        let mut from = runtime.create_surface(&params(0, PixelFormat::D24S8, size, scale), 0);
+        upload(&mut runtime, &mut from, rect, 0, &data);
+        // Read through a copy that waits.
+        let mut copied = runtime.create_surface(&params(1, PixelFormat::D24S8, size, scale), 0);
+        let large = (size.0 * scale, size.1 * scale);
+        let copy = TextureCopy { extent: large, ..Default::default() };
+        runtime.copy_when_used(&mut from, &mut copied, &copy);
+
+        let staging = runtime.find_staging(4 * size.0 * size.1, false);
+        let to = BufferTextureCopy { buffer_offset: staging.offset as u32, buffer_size: staging.size, rect, level: 0 };
+        runtime.download(&mut copied, &to, staging, true);
+        runtime.invalidate_staging(staging);
+        let held = runtime.staging(staging).as_chunks().0.iter().map(|word| u32::from_le_bytes(*word)).collect();
+        assert!(is_close(held), "at {scale}");
+
+        // As colour: the stencil first and then the depth from its highest byte down.
+        let mut colour = runtime.create_surface(&params(2, PixelFormat::Rgba8, size, scale), 0);
+        assert!(runtime.reinterpret(&mut copied, &mut colour, &copy));
+        let image = runtime.image_of(&mut colour, Slot::Current);
+        let held = read(&mut runtime, image, COLOUR, 0, large, 4);
+        let one_of_each = (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
+        let word = |(x, y)| {
+            let at = ((y * large.0 + x) * scale * 4) as usize;
+            u32::from_le_bytes([held[at], held[at + 3], held[at + 2], held[at + 1]])
+        };
+        assert!(is_close(one_of_each.map(word).collect()), "as colour at {scale}");
+        [from, copied, colour].into_iter().for_each(|surface| runtime.retire(surface));
+    }
+    runtime.gfx.finish();
+    assert_no_misuse();
+}
+
 #[test]
 fn smaller_levels_and_larger_scales() {
     let Some(mut runtime) = runtime() else { return };
