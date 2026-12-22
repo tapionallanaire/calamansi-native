@@ -20,6 +20,8 @@ mod target;
 mod transfer;
 mod validate;
 
+#[cfg(test)]
+mod tests;
 
 use crate::custom_textures::{TexturePack, UploadQueue};
 use crate::frame_liveness::FrameLiveness;
