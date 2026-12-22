@@ -118,6 +118,18 @@ class InGameTest {
     }
 
     @Test
+    fun aGameThatStartedIsNotStartedAgainWhenItsSwitchesCantBeWritten() {
+        val data = folder.newFolder()
+        File(data, "env").mkdirs()
+        File(data, "env/T.txt").writeText("CALAMANSI_AA=1\n")
+        val recording = ButtonRecording(data, "T")
+        assertTrue(recording.start(Mode.RECORDING) {
+            File(data, "env/T.txt.part").mkdirs() // so the file with our line can't be replaced
+        })
+        assertEquals(Mode.RECORDING, recording.mode)
+    }
+
+    @Test
     fun theNumbersKeepTheirOrderAndPlace() {
         val stats = JSONObject().put("fps", 59.8).put("frame_ms", 16.71).put("speed_pct", 100.0)
         assertEquals("60 fps  100 %  31.4°C", Hud.line(setOf("battery_temp", "speed", "fps"), stats, 700, 900, "31.4°C"))

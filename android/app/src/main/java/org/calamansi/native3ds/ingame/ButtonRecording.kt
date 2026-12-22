@@ -31,7 +31,8 @@ class ButtonRecording(private val dataDir: File, private val tid: String) {
         val started = try {
             launch()
         } finally {
-            ask(Mode.OFF)
+            // the game runs already, and the next start takes the line out first
+            try { ask(Mode.OFF) } catch (_: IOException) {}
         }
         if (started) mode = wanted
         return started
