@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pi_motion.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M2.75 19.5C3.3 9 8.6 9 9.5 19.5C10 15.4 11.2 13.2 13.2 12.3" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M13 8.25a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M15.2 8.25a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0Z" android:fillColor="?attr/pnIconAccent"/>
+</vector>

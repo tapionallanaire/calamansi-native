@@ -1,0 +1,216 @@
+// From Peanuts Native (GPL-3.0-or-later), app/src/main/java/dev/peanuts/ui/Themes.java at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt
+package org.calamansi.native3ds.ui;
+
+import org.calamansi.native3ds.R;
+import android.app.Activity;
+import android.app.Application;
+import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Resources;
+import android.os.Bundle;
+
+
+/**
+ * The app's themes (Settings › App › Look › Theme): the background, the colours and the components' look ({@link ThemeParts}). Games never change.
+ *
+ * The 15 pn_* colours are colour lists that read the theme attributes of values/calamansi_themes.xml, so every view that reads R.color.pn_* takes the
+ * theme from its context's Resources.Theme. {@link #start} puts the chosen CalamansiColors style on the application's theme and on every activity's
+ * theme before its views are made ({@link ThemeStart}); a Presentation calls {@link #apply} itself before its views, since its context starts from the
+ * display's, not the activity's.
+ */
+public final class Themes {
+    private Themes() {}
+
+    public static final String CALAMANSI = "calamansi", BLACK = "black", AURORA = "aurora", CONTOURS = "contours", HORIZON = "horizon", PAPER = "paper",
+            MONO = "mono", FROST = "frost", IRIDESCENT = "iridescent", GLASS = "glass", GAMEART = "gameart", CUSTOM = "custom";
+    /** In the order the Theme page shows them */
+    public static final String[] ALL = {CALAMANSI, BLACK, AURORA, CONTOURS, HORIZON, PAPER, MONO, FROST, IRIDESCENT, GLASS, GAMEART, CUSTOM};
+    private static volatile String key;
+    /** The application, from ThemeStart: Game art hears of a focused cover, and CalamansiTheme's colours are read, where no context is at hand */
+    public static volatile Context app;
+
+    /** The chosen theme's key (one of {@link #ALL}; an unknown one reads as Calamansi) */
+    public static String current(Context c) {
+        String k = key;
+        if (k == null) {
+            k = known(UiPrefs.theme(c));
+            key = k;
+        }
+        return k;
+    }
+
+    /** Chooses a theme for this process and the next ones. The caller recreates what shows (ThemePage) */
+    public static void choose(Context c, String k) {
+        k = known(k);
+        if (GLASS.equals(k) && !UiPrefs.glassPanelsSet(c)) UiPrefs.glassPanels(c, true);   // Lens is made for glass: on, until the player sets it
+        ThemeParts.changed();
+        UiPrefs.theme(c, k);
+        key = k;
+        Motion.refreshSoon();
+        Context app = c.getApplicationContext();
+        apply(app, app.getTheme(), false);
+        if (ThemeParts.partsStyle(app, k) == null) {   // a style put on a theme cannot be taken off: the application's gets the built widgets back after a theme with parts
+            int built = id(app, "CalamansiParts.Built", "style");
+            if (built != 0) app.getTheme().applyStyle(built, true);
+        }
+    }
+
+    /** The theme's name on screen */
+    public static String name(String k) {
+        switch (known(k)) {
+            case BLACK: return "Black";
+            case AURORA: return "Aurora";
+            case CONTOURS: return "Contours";
+            case HORIZON: return "Horizon";
+            case PAPER: return "Paper";
+            case MONO: return "Monochrome";
+            case FROST: return "Liquid frost";
+            case IRIDESCENT: return "Iridescent";
+            case GLASS: return "Lens";
+            case GAMEART: return "Game art";
+            case CUSTOM: return "Custom";
+            default: return "Calamansi";
+        }
+    }
+
+    /** One line on what the theme is (the Theme page and the bottom screen's preview) */
+    public static String line(String k) {
+        switch (known(k)) {
+            case BLACK: return "True black, and nothing moves.";
+            case AURORA: return "Northern lights moving slowly over both screens.";
+            case CONTOURS: return "The lines of a map, standing still.";
+            case HORIZON: return "Sky above, hills below. Small stars drift slowly.";
+            case PAPER: return "Light and calm, the same day and night.";
+            case MONO: return "Only greys, from white to black. Nothing moves.";
+            case FROST: return "Frosted glass, with light shapes flowing slowly behind it.";
+            case IRIDESCENT: return "Colours that shift like a soap bubble, slowly.";
+            case GLASS: return "Clear glass panels that bend the light flowing behind them.";
+            case GAMEART: return "The game you are on fills both screens, softly blurred.";
+            case CUSTOM: return "Your own picture or colour, with your accent.";
+            default: return "Fruit, leaves and blossoms drifting over both screens. Follows Android’s dark mode.";
+        }
+    }
+
+    static String known(String k) {
+        if (k != null) {
+            for (String a : ALL) if (a.equals(k)) return a;
+        }
+        return CALAMANSI;
+    }
+
+    /** Whether a theme has a background glass can bend (Theme page › Glass): every one but Black */
+    public static boolean bends(String k) { return !BLACK.equals(k); }
+
+    /** Whether the theme's ground is light: Paper, Liquid frost, Custom on its Light ground, and Calamansi while Android's dark mode is off */
+    public static boolean light(Context c, String k) { return PAPER.equals(k) || FROST.equals(k) || CUSTOM.equals(k) && CustomTheme.light(c)
+            || CALAMANSI.equals(k) && !night(c); }
+
+    static boolean night(Context c) {
+        return (c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** The theme's CalamansiColors style name (its name on screen, but for the two whose name has a space and the one named for its look) */
+    static String style(String k) {
+        switch (known(k)) {
+            case GAMEART: return "GameArt";
+            case FROST: return "Frost";
+            case GLASS: return "Glass";
+            default: return name(k);
+        }
+    }
+
+    // ---- The app's mark ----
+
+    /** The app's mark in the chosen theme (drawable pn_icon_<theme>, with its own disc and rim) */
+    public static android.widget.ImageView badge(Context c, int sizeDp) {
+        android.widget.ImageView v = new android.widget.ImageView(c);
+        v.setImageDrawable(mark(c, current(c)));
+        v.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        v.setLayoutParams(new android.widget.LinearLayout.LayoutParams(PUi.dp(c, sizeDp), PUi.dp(c, sizeDp)));
+        v.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return v;
+    }
+
+    /** A theme's mark as a drawable */
+    public static android.graphics.drawable.Drawable mark(Context c, String k) { return c.getDrawable(id(c, "pn_icon_" + known(k), "drawable")); }
+
+    // ---- Putting it on a theme ----
+
+    /** A context's own theme (a Presentation's, before its views): the chosen theme's colours */
+    public static void apply(Context c) { apply(c, c.getTheme(), false); }
+
+    private static void apply(Context c, Resources.Theme t, boolean bars) {
+        if (t == null) return;
+        String k = current(c);
+        if (!colours(c, t, k)) return;
+        parts(c, t, k);
+        if (bars) {
+            int b = id(c, light(c, k) ? "CalamansiBars.Light" : "CalamansiBars.Dark", "style");
+            if (b != 0) t.applyStyle(b, true);
+        }
+    }
+
+    /**
+     * A theme's colours put on t: its CalamansiColors style, or for Custom its ground and then its accent (two styles that set the 15 colours between them;
+     * the accent in its version for the ground). False when the styles are not there. The Theme page's previews use it
+     */
+    static boolean colours(Context c, Resources.Theme t, String k) {
+        if (CUSTOM.equals(k)) {
+            int ground = id(c, "CalamansiGround." + CustomTheme.style(CustomTheme.ground(c)), "style");
+            int accent = id(c, "CalamansiAccent." + CustomTheme.style(CustomTheme.accent(c)) + (CustomTheme.light(c) ? "Light" : "Dark"), "style");
+            if (ground == 0 || accent == 0) return false;
+            t.applyStyle(ground, true);
+            t.applyStyle(accent, true);
+            return true;
+        }
+        int colors = id(c, "CalamansiColors." + style(k), "style");
+        if (colors == 0) return false;
+        t.applyStyle(colors, true);
+        return true;
+    }
+
+    /** A theme's platform widget looks (switches, sliders, checks, fields, dialogs: ThemeParts.partsStyle) put on t after its colours; none for most themes */
+    static void parts(Context c, Resources.Theme t, String k) {
+        String name = ThemeParts.partsStyle(c, k);
+        int id = name == null ? 0 : id(c, name, "style");
+        if (id == 0) return;
+        t.applyStyle(id, true);
+        int still = UiPrefs.motionReduced(c) ? id(c, "CalamansiParts.Still", "style") : 0;   // Motion: Reduced: pages and dialogs only fade
+        if (still != 0) t.applyStyle(still, true);
+    }
+
+    private static volatile java.lang.ref.WeakReference<Activity> resumed = new java.lang.ref.WeakReference<>(null);
+
+    /** The app's own screen in front in this process (an activity under Theme.Calamansi, not a game's), or null: Toasts shows its glass notes there */
+    static Activity resumed() { return resumed.get(); }
+
+    /** ThemeStart: the application's theme now, every activity's before its onCreate */
+    static void start(Application app) {
+        Themes.app = app;
+        apply(app, app.getTheme(), false);
+        int ours = id(app, "Theme.Calamansi", "style");
+        app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityPreCreated(Activity a, Bundle saved) { apply(a, a.getTheme(), true); }
+            @Override public void onActivityCreated(Activity a, Bundle saved) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityResumed(Activity a) { resumed = new java.lang.ref.WeakReference<>(themeOf(a) == ours ? a : null); }
+            @Override public void onActivityPaused(Activity a) { if (resumed.get() == a) resumed = new java.lang.ref.WeakReference<>(null); Toasts.paused(a); }
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle out) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        });
+    }
+
+    /** The style an activity names in the manifest: Toasts shows its notes only over screens built from these parts */
+    private static int themeOf(Activity a) {
+        try {
+            ActivityInfo i = a.getPackageManager().getActivityInfo(a.getComponentName(), 0);
+            return i.getThemeResource();
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) { return 0; }
+    }
+
+    static int id(Context c, String name, String type) {
+        return c.getResources().getIdentifier(name, type, c.getPackageName());
+    }
+}

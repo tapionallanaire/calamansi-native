@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/color-night/pn_tint.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- The theme's pn_tint (org.calamansi.native3ds.ui, values/calamansi_themes.xml) -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="?attr/pnTint" />
+</selector>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pn_parts_check.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Theme parts: a check box, a frosted square with a lit rim; checked, the accent's bead with its mark -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true">
+        <layer-list>
+            <item android:width="22dp" android:height="22dp" android:gravity="center">
+                <shape android:shape="rectangle">
+                    <corners android:radius="7dp" />
+                    <solid android:color="?attr/pnAccent" />
+                    <stroke android:width="1dp" android:color="#8CFFFFFF" />
+                </shape>
+            </item>
+            <item android:width="16dp" android:height="16dp" android:gravity="center" android:drawable="@drawable/pn_parts_check_mark" />
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item android:width="22dp" android:height="22dp" android:gravity="center">
+                <shape android:shape="rectangle">
+                    <corners android:radius="7dp" />
+                    <solid android:color="@color/pn_parts_frost" />
+                    <stroke android:width="1.5dp" android:color="#73FFFFFF" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

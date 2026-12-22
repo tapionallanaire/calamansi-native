@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's mark in frost (Themes.badge): frosted fruit on an icy disc, the pulp in deep ice blue. Written by tools/theme_marks.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0.8,54 a53.2,53.2 0 1,0 106.4,0 a53.2,53.2 0 1,0 -106.4,0 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="20" android:startY="0" android:endX="88" android:endY="108"><item android:offset="0" android:color="#FFF4FAFF" /><item android:offset="0.55" android:color="#FFCFE2F2" /><item android:offset="1" android:color="#FFB9CDEB" /></gradient></aapt:attr></path>
+    <path android:pathData="M16,28 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0 Z" android:fillColor="#FFFFFFFF" android:fillAlpha="0.55" />
+    <path android:pathData="M64,84 a16,16 0 1,0 32,0 a16,16 0 1,0 -32,0 Z" android:fillColor="#FFD6D0F2" android:fillAlpha="0.5" />
+    <path android:pathData="M0.8,54 a53.2,53.2 0 1,0 106.4,0 a53.2,53.2 0 1,0 -106.4,0 Z" android:fillColor="#00000000" android:strokeColor="#FF8DB4D6" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M15.72,47.91 a26.39,26.39 0 1,0 52.78,0 a26.39,26.39 0 1,0 -52.78,0 Z" android:fillColor="#80FFFFFF" />
+    <path android:pathData="M40.37,67.63 a26.39,26.39 0 1,0 52.78,0 a26.39,26.39 0 1,0 -52.78,0 Z" android:fillColor="#A6FFFFFF" />
+    <path android:pathData="M37.64,73.92 A26.39,26.39 0 1,1 66.5,37.84" android:fillColor="#00000000" android:strokeColor="#FF6E9CC4" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M46.17,23.84 C53.13,10.5 70.82,10.79 76.91,17.17 C71.98,28.48 57.19,32.83 46.17,23.84 Z" android:fillColor="#80FFFFFF" android:strokeColor="#FF6E9CC4" android:strokeWidth="1.76" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M40.37,67.63 a26.39,26.39 0 1,0 52.78,0 a26.39,26.39 0 1,0 -52.78,0 Z" android:fillColor="#00000000" android:strokeColor="#FF6E9CC4" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M69.72,68.85 L86.42,69.11 A19.72,19.72 0 0,1 81.71,80.49 Z" android:fillColor="#FF2C6CAA" />
+    <path android:pathData="M67.98,70.59 L79.62,82.58 A19.72,19.72 0 0,1 68.24,87.29 Z" android:fillColor="#FF2C6CAA" />
+    <path android:pathData="M65.54,70.59 L65.28,87.29 A19.72,19.72 0 0,1 53.9,82.58 Z" android:fillColor="#FF2C6CAA" />
+    <path android:pathData="M63.8,68.85 L51.81,80.49 A19.72,19.72 0 0,1 47.1,69.11 Z" android:fillColor="#FF2C6CAA" />
+    <path android:pathData="M63.8,66.41 L47.1,66.15 A19.72,19.72 0 0,1 51.81,54.77 Z" android:fillColor="#FF2C6CAA" />
+    <path android:pathData="M65.54,64.67 L53.9,52.68 A19.72,19.72 0 0,1 65.28,47.97 Z" android:fillColor="#FF2C6CAA" />
+    <path android:pathData="M67.98,64.67 L68.24,47.97 A19.72,19.72 0 0,1 79.62,52.68 Z" android:fillColor="#FF2C6CAA" />
+    <path android:pathData="M69.72,66.41 L81.71,54.77 A19.72,19.72 0 0,1 86.42,66.15 Z" android:fillColor="#FF2C6CAA" />
+</vector>

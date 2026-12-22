@@ -1,14 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.CalamansiNative" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="android:windowBackground">#0A120D</item>
-        <item name="android:statusBarColor">#0A120D</item>
-        <item name="android:navigationBarColor">#0A120D</item>
-        <item name="colorPrimary">#A3E635</item>
-        <item name="colorOnPrimary">#0F1A08</item>
-        <item name="colorSecondary">#34D399</item>
-        <item name="colorSurface">#121E17</item>
-        <item name="colorOnSurface">#F3F7F0</item>
-        <item name="android:colorEdgeEffect">#A3E635</item>
+    <!-- The screens not yet rebuilt from the ported parts: a Material theme that reads the chosen theme's colours (Themes puts them on), its dialogs the
+         app's. The window's own background is drawn before the app runs, so it is the Calamansi theme's -->
+    <style name="Theme.CalamansiNative" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/pn_calamansi_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:alertDialogTheme">@style/Theme.Calamansi.Dialog</item>
+        <item name="colorPrimary">@color/pn_accent</item>
+        <item name="colorOnPrimary">@color/pn_bg</item>
+        <item name="colorSecondary">@color/pn_leaf</item>
+        <item name="colorSurface">@color/pn_card</item>
+        <item name="colorOnSurface">@color/pn_text</item>
+        <item name="colorOnSurfaceVariant">@color/pn_text_2</item>
+        <item name="colorSurfaceContainerHigh">@color/pn_card</item>
+        <item name="colorSurfaceContainerHighest">@color/pn_tint</item>
+        <item name="colorOutline">@color/pn_card_stroke</item>
+        <item name="android:colorEdgeEffect">@color/pn_accent</item>
     </style>
 </resources>

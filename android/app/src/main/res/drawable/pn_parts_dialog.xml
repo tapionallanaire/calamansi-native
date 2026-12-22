@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pn_parts_dialog.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Theme parts: a dialog of glass, the card's colour see-through over what the device blurs behind it, the rim lit; inset from the screen's sides
+     as pn_dialog_bg. Its corners are the blur's too (the window's background outline) -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:insetLeft="20dp" android:insetRight="20dp" android:insetTop="24dp" android:insetBottom="24dp">
+    <shape android:shape="rectangle">
+        <corners android:radius="32dp" />
+        <solid android:color="@color/pn_parts_sheet" />
+        <stroke android:width="1dp" android:color="#4DFFFFFF" />
+    </shape>
+</inset>

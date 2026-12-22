@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pn_parts_check_mark.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Theme parts: the check box's mark, in the ink that reads on the accent -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="16dp" android:height="16dp" android:viewportWidth="16" android:viewportHeight="16">
+    <path android:pathData="M3.5,8.4 L6.6,11.4 L12.6,4.8" android:fillColor="#00000000" android:strokeColor="?attr/pnOnPrimary" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's mark in calamansi (Themes.badge): the launcher icon's fruit in full colour on a deep green disc. Written by tools/theme_marks.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0.8,54 a53.2,53.2 0 1,0 106.4,0 a53.2,53.2 0 1,0 -106.4,0 Z"><aapt:attr name="android:fillColor"><gradient android:type="radial" android:centerX="54" android:centerY="24" android:gradientRadius="92"><item android:offset="0" android:color="#FF2F6B45" /><item android:offset="1" android:color="#FF10301E" /></gradient></aapt:attr></path>
+    <path android:pathData="M0.8,54 a53.2,53.2 0 1,0 106.4,0 a53.2,53.2 0 1,0 -106.4,0 Z" android:fillColor="#00000000" android:strokeColor="#FF8FBF3F" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M15.72,47.91 a26.39,26.39 0 1,0 52.78,0 a26.39,26.39 0 1,0 -52.78,0 Z" android:fillColor="#FF86B83A" />
+    <path android:pathData="M46.17,23.84 C53.13,10.5 70.82,10.79 76.91,17.17 C71.98,28.48 57.19,32.83 46.17,23.84 Z" android:fillColor="#FF4FA04A" />
+    <path android:pathData="M49.65,23.55 C58.35,21.81 65.31,18.04 71.4,17.17" android:fillColor="#00000000" android:strokeColor="#FFB9E08A" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M25.58,46.17 C24.71,37.18 30.22,31.09 37.47,28.77" android:fillColor="#00000000" android:strokeColor="#FFC8EC86" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M40.37,67.63 a26.39,26.39 0 1,0 52.78,0 a26.39,26.39 0 1,0 -52.78,0 Z" android:fillColor="#FF3C7A35" />
+    <path android:pathData="M42.22,67.63 a24.54,24.54 0 1,0 49.09,0 a24.54,24.54 0 1,0 -49.09,0 Z" android:fillColor="#FFA9CC4A" />
+    <path android:pathData="M44.33,67.63 a22.43,22.43 0 1,0 44.86,0 a22.43,22.43 0 1,0 -44.86,0 Z" android:fillColor="#FFFFF4C4" />
+    <path android:pathData="M69.72,68.85 L86.42,69.11 A19.72,19.72 0 0,1 81.71,80.49 Z" android:fillColor="#FFF6C445" />
+    <path android:pathData="M67.98,70.59 L79.62,82.58 A19.72,19.72 0 0,1 68.24,87.29 Z" android:fillColor="#FFEFA92E" />
+    <path android:pathData="M65.54,70.59 L65.28,87.29 A19.72,19.72 0 0,1 53.9,82.58 Z" android:fillColor="#FFF6C445" />
+    <path android:pathData="M63.8,68.85 L51.81,80.49 A19.72,19.72 0 0,1 47.1,69.11 Z" android:fillColor="#FFEFA92E" />
+    <path android:pathData="M63.8,66.41 L47.1,66.15 A19.72,19.72 0 0,1 51.81,54.77 Z" android:fillColor="#FFF6C445" />
+    <path android:pathData="M65.54,64.67 L53.9,52.68 A19.72,19.72 0 0,1 65.28,47.97 Z" android:fillColor="#FFEFA92E" />
+    <path android:pathData="M67.98,64.67 L68.24,47.97 A19.72,19.72 0 0,1 79.62,52.68 Z" android:fillColor="#FFF6C445" />
+    <path android:pathData="M69.72,66.41 L81.71,54.77 A19.72,19.72 0 0,1 86.42,66.15 Z" android:fillColor="#FFEFA92E" />
+</vector>

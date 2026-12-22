@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's mark in custom (Themes.badge): the disc in Custom's accent, the fruit in its ground, the pulp in its text colour, read from the theme. Written by tools/theme_marks.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,54 a54,54 0 1,0 108,0 a54,54 0 1,0 -108,0 Z" android:fillColor="?attr/pnAccent" />
+    <path android:pathData="M15.72,47.91 a26.39,26.39 0 1,0 52.78,0 a26.39,26.39 0 1,0 -52.78,0 Z" android:fillColor="?attr/pnBg" />
+    <path android:pathData="M46.17,23.84 C53.13,10.5 70.82,10.79 76.91,17.17 C71.98,28.48 57.19,32.83 46.17,23.84 Z" android:fillColor="?attr/pnBg" />
+    <path android:pathData="M37.77,67.63 a28.99,28.99 0 1,0 57.98,0 a28.99,28.99 0 1,0 -57.98,0 Z" android:fillColor="?attr/pnAccent" />
+    <path android:pathData="M40.37,67.63 a26.39,26.39 0 1,0 52.78,0 a26.39,26.39 0 1,0 -52.78,0 Z" android:fillColor="?attr/pnBg" />
+    <path android:pathData="M69.72,68.85 L86.42,69.11 A19.72,19.72 0 0,1 81.71,80.49 Z" android:fillColor="?attr/pnText" />
+    <path android:pathData="M67.98,70.59 L79.62,82.58 A19.72,19.72 0 0,1 68.24,87.29 Z" android:fillColor="?attr/pnText" />
+    <path android:pathData="M65.54,70.59 L65.28,87.29 A19.72,19.72 0 0,1 53.9,82.58 Z" android:fillColor="?attr/pnText" />
+    <path android:pathData="M63.8,68.85 L51.81,80.49 A19.72,19.72 0 0,1 47.1,69.11 Z" android:fillColor="?attr/pnText" />
+    <path android:pathData="M63.8,66.41 L47.1,66.15 A19.72,19.72 0 0,1 51.81,54.77 Z" android:fillColor="?attr/pnText" />
+    <path android:pathData="M65.54,64.67 L53.9,52.68 A19.72,19.72 0 0,1 65.28,47.97 Z" android:fillColor="?attr/pnText" />
+    <path android:pathData="M67.98,64.67 L68.24,47.97 A19.72,19.72 0 0,1 79.62,52.68 Z" android:fillColor="?attr/pnText" />
+    <path android:pathData="M69.72,66.41 L81.71,54.77 A19.72,19.72 0 0,1 86.42,66.15 Z" android:fillColor="?attr/pnText" />
+</vector>

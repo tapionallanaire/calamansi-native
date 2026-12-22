@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/anim/peanuts_glass_open_exit.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Theme parts: the page a new one opens over steps back a little -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false" android:zAdjustment="bottom">
+    <scale android:fromXScale="1" android:toXScale="0.97" android:fromYScale="1" android:toYScale="0.97" android:pivotX="50%" android:pivotY="50%" android:duration="420" android:interpolator="@interpolator/calamansi_out" />
+</set>

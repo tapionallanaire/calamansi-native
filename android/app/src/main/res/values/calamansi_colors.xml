@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Calamansi theme by day: cream paper with a green cast, lime buttons, leaf-green accent, gold for progress -->
+    <color name="pn_calamansi_bg">#FFF6F7E9</color>
+    <color name="pn_calamansi_card">#FFFEFEF8</color>
+    <color name="pn_calamansi_card_stroke">#FFDCE5C2</color>
+    <color name="pn_calamansi_tint">#FFE9F1CF</color>
+    <color name="pn_calamansi_primary">#FFB3E04A</color>
+    <color name="pn_calamansi_primary_deep">#FFC98A0A</color>
+    <color name="pn_calamansi_on_primary">#FF17260A</color>
+    <color name="pn_calamansi_text">#FF17251B</color>
+    <color name="pn_calamansi_text_2">#FF3D4E3A</color>
+    <color name="pn_calamansi_accent">#FF3A761C</color>
+    <color name="pn_calamansi_leaf">#FF0F7A52</color>
+    <color name="pn_calamansi_on_leaf">#FFF2FBEE</color>
+    <color name="pn_calamansi_danger">#FFB4380F</color>
+    <color name="pn_calamansi_danger_tint">#FFFBE2D8</color>
+    <color name="pn_calamansi_warn_tint">#FFFBEABD</color>
+</resources>

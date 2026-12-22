@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pn_parts_switch_track.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Theme parts: a switch's track. org.calamansi.native3ds.ui.GlassSwitch.Track draws the whole switch (the capsule and the thumb that slides on a spring and turns to glass while held) -->
+<drawable xmlns:android="http://schemas.android.com/apk/res/android" class="org.calamansi.native3ds.ui.GlassSwitch$Track" />

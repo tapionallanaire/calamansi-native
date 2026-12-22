@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pn_parts_switch_thumb.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Theme parts: a switch's thumb, an empty space of its size (org.calamansi.native3ds.ui.GlassSwitch.Thumb); the track draws it -->
+<drawable xmlns:android="http://schemas.android.com/apk/res/android" class="org.calamansi.native3ds.ui.GlassSwitch$Thumb" />
