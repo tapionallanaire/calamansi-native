@@ -661,6 +661,7 @@ dependencies = [
  "libloading",
  "log",
  "parking_lot",
+ "rayon",
  "recomp3ds",
  "serde",
  "serde_json",

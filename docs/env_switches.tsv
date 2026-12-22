@@ -1,9 +1,18 @@
 name	class	epoch	old_default	meaning
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
+CALAMANSI_DEVICE_BAR	player			`1` shows the time, battery, temperature and power below the bottom screen, or in the performance display on a device with one screen (`DeviceStatus.kt`); default `0`
+CALAMANSI_DISPLAY_PACE	switch	6	0	`1` lets vsync (FIFO) pace the game at normal speed on a 60 Hz panel, with the timer as a 61 Hz ceiling, at exactly 60 Hz where the panel stays faster, and back to the 59.8312 Hz timer where a "60 Hz" panel measures below 59.5 (`ctr_runtime::performance`); a `mailbox` or `immediate` named by a profile or override goes first; games with `baseline < 6` stay on `0`
+CALAMANSI_FAST_FORWARD	player			Top fast forward speed, `2` or `3` times the normal one; default `3` (`PaceControls.kt`)
+CALAMANSI_FAST_FORWARD_MODE	player			`0` each press of the fast forward button goes one speed up and from the top one back to normal, `1` the top speed while it is held; default `0`
+CALAMANSI_FRAME_CAP	player			Most pictures shown a second, `60` (default), `30` or `20`; the game's own speed stays the same
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
-CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden
+CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden, `3` Graph (frame times, worst frame, battery and temperatures)
+CALAMANSI_INTERPOLATE	player			`1` draws a picture between every two of a game that draws at 30 fps, resting while the device runs late (`zakuro_gpu` interpolation, `ctr_runtime::pacing::TwinRest`); default `0`, as some games show artefacts and slow drivers lose speed
+CALAMANSI_PACE_DEBT	switch	6	0	`1` keeps up to one frame of lateness, so alternating heavy and light frames hold the timeline; `0` starts the timeline over once a frame is late (`ctr_runtime::pacing::next_deadline`); games with `baseline < 6` stay on `0`
+CALAMANSI_PERF_HINTS	switch	6	0	`1` reports each frame's work for the game thread and its shading workers to Android's performance hints (API 31+), so the clocks follow the game (`PerformanceHints.kt`); measure heat and speed with it on and off per device; games with `baseline < 6` stay on `0`
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
+CALAMANSI_SPEED_LIMIT	player			The game's speed in percent, `50` to `200`, `0` for no limit; default `100`
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
 CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver

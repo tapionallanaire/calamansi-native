@@ -3,12 +3,15 @@
 pub mod audio;
 pub mod builder;
 pub mod gates;
+pub mod pacing;
+pub mod performance;
 pub mod profiles;
 pub mod saves;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
+use crate::performance::{PerfStats, Performance};
 use crate::profiles::profile_for_title;
 use crate::saves::maybe_import_existing_save;
 use anyhow::{anyhow, Context, Result};
@@ -68,6 +71,7 @@ pub struct RuntimeStats {
     pub max_epoch: u32,
     pub frame_pace: String,
     pub bg_pause: bool,
+    pub perf: PerfStats,
     pub active_switches: Vec<ResolvedSwitch>,
 }
 
@@ -83,6 +87,7 @@ pub struct NativeTitleSession {
     pub swap_screens: bool,
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
+    pub perf: Performance,
     frame_count: u64,
     fps_window_start: Instant,
     fps_window_frames: u32,
@@ -225,6 +230,7 @@ impl NativeTitleSession {
             res_scale: scale,
             swap_screens,
             custom_driver: custom_driver.map(Path::to_path_buf),
+            perf: Performance::new(&resolved_env),
             resolved_env,
             frame_count: 0,
             fps_window_start: Instant::now(),
@@ -247,6 +253,7 @@ impl NativeTitleSession {
         height: u32,
     ) -> Result<()> {
         if slot == 0 {
+            self.perf.surface_changed();
             if let Some(p) = self.presenter.as_mut() {
                 p.replace_android_window(native_window, (width, height))
                     .map_err(|e| anyhow!("replace primary surface: {e}"))?;
@@ -389,18 +396,21 @@ impl NativeTitleSession {
             motion: None,
         });
 
+        self.perf.begin(&mut self.system);
         let outcome = self.system.run_frame();
+        self.perf.emulated(&mut self.system);
         self.last_emu_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
         // Feed DSP audio to AAudio + WSOLA thread
         let audio_samples = self.system.take_audio();
         if !audio_samples.is_empty() {
+            self.audio.set_speed(self.perf.audio_speed());
             self.audio.push(audio_samples);
         }
 
         // Present zero-copy from Vulkan GPU images (fallback to CPU pixels for 2D/CPU LCD buffers)
         let t_pres = Instant::now();
-        if self.presenter.is_some() {
+        if self.presenter.is_some() && self.perf.wants_present() {
             let direct = self.system.gpu.shows_directly();
             let top_gpu = if direct {
                 self.system.gpu_screen(Screen::Top)
@@ -413,11 +423,13 @@ impl NativeTitleSession {
                 None
             };
             let top_cpu = if top_gpu.is_none() {
+                self.perf.read_back(0);
                 Some(self.system.read_screen_scaled(Screen::Top))
             } else {
                 None
             };
             let bot_cpu = if bot_gpu.is_none() {
+                self.perf.read_back(1);
                 Some(self.system.read_screen_scaled(Screen::Bottom))
             } else {
                 None
@@ -465,10 +477,14 @@ impl NativeTitleSession {
             };
 
             if let Some(p) = self.presenter.as_mut() {
-                let _ = p.present(top_img, bot_img, empty(), &Overlay::default());
+                p.set_vsync(self.perf.wants_vsync());
+                if p.present(top_img, bot_img, empty(), &Overlay::default()).is_ok() {
+                    self.perf.presented(p.waits_for_display());
+                }
             }
         }
 
+        self.perf.end(self.system.cpu.cycles);
         self.last_present_ms = t_pres.elapsed().as_secs_f32() * 1000.0;
         self.last_frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
         self.frame_count = self.frame_count.wrapping_add(1);
@@ -525,6 +541,7 @@ impl NativeTitleSession {
             max_epoch: self.resolved_env.max_epoch,
             frame_pace: self.resolved_env.frame_pace.clone(),
             bg_pause: self.resolved_env.bg_pause,
+            perf: self.perf.stats(),
             active_switches: self.resolved_env.active_switches.clone(),
         }
     }

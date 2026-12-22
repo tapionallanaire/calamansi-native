@@ -9,6 +9,7 @@ anyhow.workspace = true
 libloading.workspace = true
 log.workspace = true
 parking_lot.workspace = true
+rayon.workspace = true
 recomp3ds.workspace = true
 serde.workspace = true
 serde_json.workspace = true
