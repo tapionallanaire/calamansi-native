@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+pub mod a64_abi;
 pub mod memory_view;
 mod queue;
 mod store;
