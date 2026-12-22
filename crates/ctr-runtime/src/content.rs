@@ -182,6 +182,14 @@ pub fn game_file(file: &Path, kept: &Path, keys: Option<&Path>) -> Result<PathBu
     if !recomp3ds::decrypt::encrypted_cia(file).map_err(|e| anyhow!("{name}: {e}"))? {
         return Ok(file.to_path_buf());
     }
+    // decrypted before, from this very file
+    let made = |path: &Path| fs::metadata(path).and_then(|m| Ok((m.len(), m.modified()?)));
+    if let (Ok((size, from)), Ok((kept_size, to))) = (made(file), made(kept)) {
+        let same = RomImage::open(kept).ok().and_then(|image| Cia::read(image.data()).ok()).is_some_and(|k| k.title_id == cia.title_id);
+        if size == kept_size && to >= from && same {
+            return Ok(kept.to_path_buf());
+        }
+    }
     if let Some(parent) = kept.parent() {
         fs::create_dir_all(parent)?;
     }

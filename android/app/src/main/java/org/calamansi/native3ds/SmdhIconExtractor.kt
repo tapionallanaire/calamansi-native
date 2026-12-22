@@ -14,7 +14,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Pure-Kotlin 3DS SMDH icon extractor (.3ds / .cci / .cxi).
+ * Pure-Kotlin 3DS SMDH icon extractor (.3ds / .cci / .cxi / .cia).
  * Parses NCSD -> Partition 0 NCCH -> ExeFS -> "icon" (SMDH) and decodes the
  * 48x48 Morton Z-order RGB565 large icon into a crisp cached PNG on disk.
  */
@@ -94,7 +94,7 @@ object SmdhIconExtractor {
                     part0Units * 0x200L
                 }
                 "NCCH" -> 0L
-                else -> return null
+                else -> DumpHeader.cia(romFile)?.contentOffset ?: return null
             }
 
             if (ncchOff + 0x200 > raf.length()) return null

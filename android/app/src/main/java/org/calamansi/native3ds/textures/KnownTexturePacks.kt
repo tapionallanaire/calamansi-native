@@ -1,6 +1,6 @@
 package org.calamansi.native3ds.textures
 
-import java.util.Locale
+import org.calamansi.native3ds.content.GameKey
 
 /**
  * Curated catalog of known 3DS HD / custom texture packs (Citra / Azahar / Zakuro PNG format),
@@ -55,6 +55,10 @@ object KnownTexturePacks {
         "0004000000125500" to 7533L, // Zelda: Majora's Mask 3D (US)
         "0004000000125600" to 7533L, // Zelda: Majora's Mask 3D (EU)
         "00040000000A0500" to 7800L, // Fire Emblem: Awakening
+        "000400000009F100" to 7800L, // Fire Emblem: Awakening (EU)
+        "0004000000179800" to 6285L, // Fire Emblem Fates: Special Edition
+        "000400000E4C3100" to 7496L, // Pokemon X Legacy
+        "000400000E4C3200" to 7496L, // Pokemon Y Legacy
         "0004000000179400" to 6285L, // Fire Emblem Fates: Birthright
         "0004000000179600" to 6285L, // Fire Emblem Fates: Conquest
         "00040000001B4000" to 8191L, // Fire Emblem Echoes: Shadows of Valentia
@@ -420,10 +424,10 @@ object KnownTexturePacks {
     )
 
     fun packsFor(titleIdHex: String): List<PackEntry> {
-        val norm = titleIdHex.uppercase(Locale.ROOT)
+        val norm = GameKey.programId(titleIdHex)
         return CATALOG.filter { norm in it.titleIds }
     }
 
     fun gbGameIdFor(titleIdHex: String): Long? =
-        GAMEBANANA_GAME_IDS[titleIdHex.uppercase(Locale.ROOT)]
+        GAMEBANANA_GAME_IDS[GameKey.programId(titleIdHex)]
 }

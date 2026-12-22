@@ -22,6 +22,7 @@ object NativeBridge {
         dumpPath: String,
         buildDir: String,
         titlesDir: String,
+        saveRoot: String,
         llvmDir: String,
         jobs: Int,
         progressCb: BuildProgressCallback?,

@@ -19,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import org.calamansi.native3ds.CalamansiTheme
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -42,6 +43,7 @@ object TexturePackSheet {
         onImportLocalRequested: (mergeIntoExisting: Boolean) -> Unit,
         onChanged: () -> Unit,
     ) {
+        PackMerge.recover(TexturePackManager.activeDir(activity, titleIdHex))
         val installed = TexturePackManager.inspect(activity, titleIdHex)
         val known = KnownTexturePacks.packsFor(titleIdHex)
 
@@ -716,6 +718,7 @@ object TexturePackSheet {
                     packName = displayName.substringBeforeLast('.'),
                     author = "Local Import",
                     mergeIntoExisting = mergeIntoExisting,
+                    overwrite = { askOverwrite(activity, it, cancelled) },
                     cancelled = { cancelled.get() },
                 ) { pct, msg ->
                     activity.runOnUiThread {
@@ -796,6 +799,7 @@ object TexturePackSheet {
                     packName = displayName,
                     author = "Local Import",
                     mergeIntoExisting = mergeIntoExisting,
+                    overwrite = { askOverwrite(activity, it, cancelled) },
                     cancelled = { cancelled.get() },
                 ) { pct, msg ->
                     activity.runOnUiThread {
@@ -820,6 +824,26 @@ object TexturePackSheet {
                 }
             }
         }
+    }
+
+    /** Asks, from the installing thread, what to do with textures the pack has already; null when dismissed. */
+    private fun askOverwrite(activity: Activity, clashes: Int, cancelled: AtomicBoolean): Boolean? {
+        val answered = CountDownLatch(1)
+        var answer: Boolean? = null
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread answered.countDown()
+            AlertDialog.Builder(activity)
+                .setTitle("Textures already in the pack")
+                .setMessage("$clashes of the new textures are for ones the installed pack has already. Use the new ones, or keep the pack's?")
+                .setPositiveButton("Overwrite") { _, _ -> answer = true }
+                .setNegativeButton("Skip those") { _, _ -> answer = false }
+                .setNeutralButton("Cancel", null)
+                .setOnDismissListener { answered.countDown() }
+                .show()
+        }
+        answered.await()
+        if (answer == null) cancelled.set(true)
+        return answer
     }
 
     private fun showSimpleWait(activity: Activity, title: String, msg: String): AlertDialog {

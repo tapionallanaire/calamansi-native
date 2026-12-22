@@ -8,6 +8,8 @@ import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.zip.ZipFile
 import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel
+import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.files.Archives
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -29,7 +31,7 @@ import java.util.Locale
  */
 object TexturePackManager {
     private const val USER_AGENT = "CalamansiNative/0.2.0"
-    private const val GB_BASE = "https://gamebanana.com/apiv11/"
+    internal const val GB_BASE = "https://gamebanana.com/apiv11/"
     private const val META_FILE = ".calamansi_pack_meta.json"
 
     data class InstalledInfo(
@@ -69,13 +71,13 @@ object TexturePackManager {
     // ---- Zakuro directory layout: <filesDir>/data/mods/<TID_UPPER>/textures ----
 
     fun activeDir(context: Context, titleIdHex: String): File =
-        File(File(File(context.filesDir, "data"), "mods"), "${titleIdHex.uppercase(Locale.ROOT)}/textures")
+        File(GameKey.modsDir(context, titleIdHex), "textures")
 
     fun disabledDir(context: Context, titleIdHex: String): File =
-        File(File(File(context.filesDir, "data"), "mods"), "${titleIdHex.uppercase(Locale.ROOT)}/textures.disabled")
+        File(GameKey.modsDir(context, titleIdHex), "textures.disabled")
 
     fun externalDisabledMarker(context: Context, titleIdHex: String): File =
-        File(File(File(context.filesDir, "data"), "mods"), "${titleIdHex.uppercase(Locale.ROOT)}/.external_textures_disabled")
+        File(GameKey.modsDir(context, titleIdHex), ".external_textures_disabled")
 
     private val externalTextureRoots = listOf(
         "/sdcard/citra-emu/load/textures",
@@ -84,8 +86,8 @@ object TexturePackManager {
     )
 
     fun findExternalPackDir(titleIdHex: String): File? {
-        val upper = titleIdHex.uppercase(Locale.ROOT)
-        val lower = titleIdHex.lowercase(Locale.ROOT)
+        val upper = GameKey.programId(titleIdHex)
+        val lower = upper.lowercase(Locale.ROOT)
         for (root in externalTextureRoots) {
             for (name in listOf(upper, lower)) {
                 val candidate = File(root, name)
@@ -98,7 +100,7 @@ object TexturePackManager {
     }
 
     fun inspect(context: Context, titleIdHex: String): InstalledInfo? {
-        val tid = titleIdHex.uppercase(Locale.ROOT)
+        val tid = GameKey.normalize(titleIdHex)
         val act = activeDir(context, tid)
         val dis = disabledDir(context, tid)
         val (dir, enabled, isExternal) = when {
@@ -146,7 +148,7 @@ object TexturePackManager {
     }
 
     fun setEnabled(context: Context, titleIdHex: String, enable: Boolean): Boolean {
-        val tid = titleIdHex.uppercase(Locale.ROOT)
+        val tid = GameKey.normalize(titleIdHex)
         val act = activeDir(context, tid)
         val dis = disabledDir(context, tid)
         if (act.isDirectory || dis.isDirectory) {
@@ -167,7 +169,7 @@ object TexturePackManager {
     }
 
     fun purge(context: Context, titleIdHex: String): Boolean {
-        val tid = titleIdHex.uppercase(Locale.ROOT)
+        val tid = GameKey.normalize(titleIdHex)
         val a = activeDir(context, tid).deleteRecursively()
         val d = disabledDir(context, tid).deleteRecursively()
         return a || d
@@ -274,8 +276,7 @@ object TexturePackManager {
         if (path.endsWith("/") || path.startsWith("/") || !path.startsWith(root)) return null
         if ("__MACOSX" in path.split('/')) return null
         val rel = path.substring(root.length)
-        val segs = rel.split('/')
-        if (segs.any { it.isEmpty() || it == "." || it == ".." }) return null
+        if (!rel.split('/').all(Archives::safeName)) return null
         return rel
     }
 
@@ -347,7 +348,7 @@ object TexturePackManager {
         return threeQuartersKb.coerceIn(131_072L, Int.MAX_VALUE.toLong()).toInt()
     }
 
-    private fun openSevenZ(archive: File): SevenZFile {
+    internal fun openSevenZ(archive: File): SevenZFile {
         val volumes = resolveSevenZVolumes(archive)
         val builder = SevenZFile.builder().setMaxMemoryLimitKb(defaultMemoryLimitKb())
         return try {
@@ -458,98 +459,79 @@ object TexturePackManager {
         author: String,
         mergeIntoExisting: Boolean = false,
         preferredTitleId: String? = null,
+        overwrite: (clashes: Int) -> Boolean? = { true },
         cancelled: () -> Boolean = { false },
         onProgress: (Int, String) -> Unit = { _, _ -> },
     ): Int {
         if (archives.isEmpty()) throw NotATexturePackException()
         destDir.parentFile?.mkdirs()
-        val staging = File(destDir.parentFile, ".${destDir.name}.staging")
-        val old = File(destDir.parentFile, ".${destDir.name}.old")
-        staging.deleteRecursively()
-        old.deleteRecursively()
-        staging.mkdirs()
-
-        var extractedPngs = 0
+        PackMerge.recover(destDir)
+        if (!PackMerge.lock.tryLock()) throw IOException("Another texture pack is being installed")
+        val staging = PackMerge.staging(destDir)
+        val scratch = File(destDir.parentFile, ".${destDir.name}.unpack")
         try {
-            if (mergeIntoExisting && destDir.isDirectory) {
-                onProgress(5, "Keeping existing pack files for merge…")
-                destDir.walkTopDown().forEach { f ->
-                    if (cancelled()) throw IOException("Cancelled")
-                    if (f.isFile && f.name != META_FILE) {
-                        val rel = f.relativeTo(destDir).path
-                        val target = File(staging, rel)
-                        target.parentFile?.mkdirs()
-                        f.copyTo(target, overwrite = true)
-                    }
-                }
+            staging.deleteRecursively()
+            scratch.deleteRecursively()
+            staging.mkdirs()
+            val budget = Archives.Budget.of(staging)
+            onProgress(2, "Inspecting the archive…")
+            val parts = archives.flatMapIndexed { idx, archive ->
+                val found = Archives.parts(archive, File(scratch, "$idx"), budget, cancelled)
+                    .mapNotNull { part -> packRoot(part.names(), preferredTitleId)?.let { part to it } }
+                found.ifEmpty { throw NotATexturePackException() }
             }
-            var totalFiles = 0
-            val roots = archives.mapIndexed { idx, archive ->
-                if (cancelled()) throw IOException("Cancelled")
-                val fmt = detectArchiveFormat(archive)
-                val fmtLabel = if (fmt == ArchiveFormat.SEVEN_Z) "7z" else "ZIP"
-                onProgress(2, "Inspecting $fmtLabel archive (${idx + 1}/${archives.size})…")
-                val names = listArchiveEntries(archive)
-                val root = packRoot(names, preferredTitleId) ?: throw NotATexturePackException()
-                totalFiles += names.count { relativeTarget(it, root) != null }
-                root
-            }
+            val totalFiles = parts.sumOf { (part, root) -> part.names().count { relativeTarget(it, root) != null } }
             var written = 0
             var writtenBytes = 0L
             var lastProgressMs = 0L
-            val copyBuf = ByteArray(64 * 1024)
-            archives.forEachIndexed { idx, archive ->
-                val root = roots[idx]
-                val fmtLabel = if (detectArchiveFormat(archive) == ArchiveFormat.SEVEN_Z) "7z" else "ZIP"
-                forEachArchiveEntry(archive, read = true) { name, input ->
+            for ((part, root) in parts) {
+                part.read { name, input ->
                     if (cancelled()) throw IOException("Cancelled")
-                    val rel = relativeTarget(name, root) ?: return@forEachArchiveEntry
+                    val rel = relativeTarget(name, root) ?: return@read
                     val outFile = File(staging, rel)
+                    // an archive's own files come before those of an archive inside it
+                    if (part.nested && outFile.exists()) return@read
                     outFile.parentFile?.mkdirs()
-                    outFile.outputStream().use { out ->
-                        while (true) {
-                            if (cancelled()) throw IOException("Cancelled")
-                            val n = input.read(copyBuf)
-                            if (n < 0) break
-                            out.write(copyBuf, 0, n)
-                            writtenBytes += n
-                        }
-                    }
+                    writtenBytes += Archives.copy(input, outFile, budget, cancelled)
                     written++
                     val now = System.currentTimeMillis()
                     if (written == totalFiles || now - lastProgressMs >= 180L) {
                         lastProgressMs = now
                         val pct = if (totalFiles > 0) (written * 100 / totalFiles).coerceIn(0, 100) else 50
                         val mb = writtenBytes / (1024.0 * 1024.0)
-                        onProgress(pct, String.format(Locale.US, "Extracting %s (%d/%d • %.1f MB)…", fmtLabel, written, totalFiles, mb))
+                        onProgress(pct, String.format(Locale.US, "Extracting (%d/%d • %.1f MB)…", written, totalFiles, mb))
                     }
                 }
             }
-            extractedPngs = staging.walkTopDown().count { it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".png") }
-            val metaJson = buildString {
+            scratch.deleteRecursively()
+            fun meta(pngs: Int) = buildString {
                 append("{\n")
                 append("  \"name\": \"").append(escapeJson(packName)).append("\",\n")
                 append("  \"author\": \"").append(escapeJson(author)).append("\",\n")
-                append("  \"png_count\": ").append(extractedPngs).append(",\n")
+                append("  \"png_count\": ").append(pngs).append(",\n")
                 append("  \"installed_at\": ").append(System.currentTimeMillis()).append("\n")
                 append("}\n")
             }
-            File(staging, META_FILE).writeText(metaJson)
-
-            if (destDir.exists() && !destDir.renameTo(old)) {
-                throw IOException("Cannot replace existing texture pack directory")
+            File(staging, META_FILE).writeText(meta(countPngs(staging)))
+            if (mergeIntoExisting && destDir.isDirectory) {
+                onProgress(99, "Adding to the pack…")
+                PackMerge.add(destDir, META_FILE, overwrite)
+                val pngs = countPngs(destDir)
+                File(destDir, META_FILE).writeText(meta(pngs))
+                return pngs
             }
-            if (!staging.renameTo(destDir)) {
-                old.renameTo(destDir)
-                throw IOException("Cannot move extracted texture pack into place")
-            }
-            old.deleteRecursively()
-            return extractedPngs
-        } catch (t: Throwable) {
-            staging.deleteRecursively()
-            throw t
+            PackMerge.replace(destDir)
+            return countPngs(destDir)
+        } finally {
+            scratch.deleteRecursively()
+            // once files are being moved, what is left of them is finished by recover
+            PackMerge.lock.unlock()
+            PackMerge.recover(destDir)
         }
     }
+
+    private fun countPngs(dir: File): Int =
+        dir.walkTopDown().count { it.isFile && it.name.endsWith(".png", ignoreCase = true) }
 
     /** Downloads one or more direct URLs into cacheDir, verifies optional MD5, and installs into Zakuro's mods/<TID>/textures. */
     fun downloadAndInstall(
@@ -562,7 +544,7 @@ object TexturePackManager {
         cancelled: () -> Boolean = { false },
         onProgress: (Int, String) -> Unit,
     ): InstalledInfo {
-        val tid = titleIdHex.uppercase(Locale.ROOT)
+        val tid = GameKey.normalize(titleIdHex)
         val cacheFolder = File(context.cacheDir, "texture-packs/$tid").apply { mkdirs() }
         val downloaded = mutableListOf<File>()
         try {
@@ -584,8 +566,6 @@ object TexturePackManager {
                 }
                 downloaded.add(dest)
             }
-            // Clear any disabled pack before replacing active
-            disabledDir(context, tid).deleteRecursively()
             installArchivesToDir(
                 archives = downloaded,
                 destDir = activeDir(context, tid),
@@ -596,6 +576,8 @@ object TexturePackManager {
             ) { pct, msg ->
                 onProgress((70 + pct * 30 / 100).coerceIn(70, 99), msg)
             }
+            // the paused pack it replaces, kept until the new one is in place
+            disabledDir(context, tid).deleteRecursively()
             onProgress(100, "Installed!")
             return inspect(context, tid) ?: throw NotATexturePackException()
         } finally {
@@ -610,13 +592,12 @@ object TexturePackManager {
         packName: String = archive.nameWithoutExtension,
         author: String = "Local Import",
         mergeIntoExisting: Boolean = false,
+        overwrite: (clashes: Int) -> Boolean? = { true },
         cancelled: () -> Boolean = { false },
         onProgress: (Int, String) -> Unit,
     ): InstalledInfo {
-        val tid = titleIdHex.uppercase(Locale.ROOT)
-        if (!mergeIntoExisting) {
-            disabledDir(context, tid).deleteRecursively()
-        } else if (!activeDir(context, tid).isDirectory && disabledDir(context, tid).isDirectory) {
+        val tid = GameKey.normalize(titleIdHex)
+        if (mergeIntoExisting && !activeDir(context, tid).isDirectory && disabledDir(context, tid).isDirectory) {
             disabledDir(context, tid).renameTo(activeDir(context, tid))
         }
         installArchivesToDir(
@@ -626,9 +607,11 @@ object TexturePackManager {
             author = author,
             mergeIntoExisting = mergeIntoExisting,
             preferredTitleId = tid,
+            overwrite = overwrite,
             cancelled = cancelled,
             onProgress = onProgress,
         )
+        if (!mergeIntoExisting) disabledDir(context, tid).deleteRecursively()
         return inspect(context, tid) ?: throw NotATexturePackException()
     }
 
@@ -711,19 +694,35 @@ object TexturePackManager {
         throw IOException("Too many HTTP redirects")
     }
 
-    private fun httpGet(url: String): String {
+    private const val MAX_REPLY = 4 shl 20
+
+    /** InputStream.readNBytes, which Android has from 13 on. */
+    private fun InputStream.readNBytesUpTo(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (out.size() < limit) {
+            val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    internal fun httpGet(url: String): String {
         val conn = openConnection(url)
         try {
             if (conn.responseCode != HttpURLConnection.HTTP_OK) {
                 throw IOException("HTTP ${conn.responseCode}")
             }
-            return conn.inputStream.bufferedReader().use { it.readText() }
+            val body = conn.inputStream.use { it.readNBytesUpTo(MAX_REPLY + 1) }
+            if (body.size > MAX_REPLY) throw IOException("GameBanana's answer is too large")
+            return String(body, Charsets.UTF_8)
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun downloadFile(
+    internal fun downloadFile(
         url: String,
         dest: File,
         expectedMd5: String,
@@ -738,6 +737,8 @@ object TexturePackManager {
                 throw IOException("HTTP ${conn.responseCode}")
             }
             val total = conn.contentLengthLong
+            val budget = Archives.Budget.of(dest.parentFile ?: dest)
+            if (total > 0) budget.expect(total)
             var done = 0L
             var lastReport = 0L
             conn.inputStream.use { input ->
@@ -747,6 +748,7 @@ object TexturePackManager {
                         if (cancelled()) throw IOException("Cancelled")
                         val n = input.read(buf)
                         if (n < 0) break
+                        budget.bytes(n.toLong())
                         output.write(buf, 0, n)
                         md5.update(buf, 0, n)
                         done += n
@@ -784,6 +786,7 @@ object TexturePackManager {
         if (filesArr != null) {
             for (i in 0 until filesArr.length()) {
                 val obj = filesArr.optJSONObject(i) ?: continue
+                if (!obj.optString("_sDownloadUrl").startsWith("https://gamebanana.com/")) continue
                 files.add(
                     GbFile(
                         id = obj.optLong("_idRow"),

@@ -32,6 +32,11 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import org.calamansi.native3ds.content.ContentBridge
+import org.calamansi.native3ds.content.ContentSheet
+import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.content.ModManager
+import org.calamansi.native3ds.content.RomHacks
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.textures.KnownTexturePacks
 import org.calamansi.native3ds.textures.TexturePackManager
@@ -141,6 +146,12 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Could not resolve file path; enter path manually.", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private var onContentPicked: ((Uri) -> Unit)? = null
+    private val openContentLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) onContentPicked?.invoke(uri)
+        onContentPicked = null
     }
 
     private val openTextureArchiveLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -550,7 +561,7 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-        val tid = intent.getStringExtra("title_id")?.uppercase() ?: return
+        val tid = intent.getStringExtra("title_id")?.let(GameKey::normalize) ?: return
         val explicitDump = intent.getStringExtra("dump_path")
         if (!explicitDump.isNullOrBlank() && File(explicitDump).isFile) {
             prefs.edit().putString("dump_$tid", explicitDump).apply()
@@ -609,7 +620,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
 
     private fun buildDirFor(titleIdHex: String): File = File(File(filesDir, "builds"), titleIdHex)
-    private fun saveRootDir(): File = File(filesDir, "data")
+    private fun saveRootDir(tid: String): File = GameKey.dataDir(this, tid)
     private fun activeDriverPath(): String = prefs.getString("custom_driver_path", "") ?: ""
 
     /** Title IDs of every supported profile, to tell "another supported game" from a region variant. */
@@ -654,7 +665,7 @@ class MainActivity : AppCompatActivity() {
             val files = dir.listFiles() ?: continue
             for (f in files) {
                 val n = f.name.lowercase(Locale.ROOT)
-                if (f.isFile && (n.endsWith(".cci") || n.endsWith(".3ds") || n.endsWith(".cxi"))) {
+                if (f.isFile && (n.endsWith(".cci") || n.endsWith(".3ds") || n.endsWith(".cxi") || n.endsWith(".cia") && DumpHeader.cia(f)?.isGame == true)) {
                     if (tokens.all { n.contains(it) } && !isOtherKnownGame(f.absolutePath, titleIdHex)) {
                         prefs.edit().putString("dump_$titleIdHex", f.absolutePath).apply()
                         return f.absolutePath
@@ -742,6 +753,25 @@ class MainActivity : AppCompatActivity() {
                     notes = obj.optString("notes", ""),
                     rawProfile = obj,
                 ),
+            )
+        }
+
+        // ROM hacks: the original's profile, with a build, saves and settings of their own
+        for (key in RomHacks.installed(this)) {
+            val base = items.firstOrNull { it.tid == GameKey.programId(key) } ?: continue
+            val manifest = runCatching { JSONObject(NativeBridge.nativeGetBuildManifestJson(buildDirFor(key).absolutePath)) }.getOrNull()
+            val lib = File(manifest?.optString("library_path").orEmpty())
+            items += base.copy(
+                tid = key,
+                name = RomHacks.name(this, key),
+                statusLabel = "ROM hack of ${base.name}",
+                dumpPath = prefs.getString("dump_$key", null)?.takeIf { File(it).isFile } ?: base.dumpPath,
+                isBuilt = lib.isFile,
+                libSizeMb = lib.length() / (1024.0 * 1024.0),
+                generatedFiles = manifest?.optInt("generated_files", 0) ?: 0,
+                vertexShaders = manifest?.optInt("vertex_shaders_extracted", 0) ?: 0,
+                buildSecs = manifest?.optDouble("build_secs", 0.0) ?: 0.0,
+                lastPlayedMs = prefs.getLong("last_played_$key", 0L),
             )
         }
 
@@ -1401,6 +1431,13 @@ class MainActivity : AppCompatActivity() {
             },
         )
 
+        container.addView(
+            CalamansiTheme.settingRow(this, "Update, DLC & Mods", ContentSheet.summary(this, item.tid, buildDirFor(item.tid)), "OPEN") {
+                dialog.dismiss()
+                openContentSheet(item)
+            },
+        )
+
         // Peanuts-style Profile & Baseline Gate summary + Reset to Tested Defaults
         val holdsNote = if (item.holds.isEmpty()) "" else " • Holds: ${item.holds.joinToString(", ")}"
         val envNote = if (item.envOverrides.isEmpty()) "" else " • Env: ${item.envOverrides.joinToString(" ") { "${it.first}=${it.second}" }}"
@@ -1464,7 +1501,7 @@ class MainActivity : AppCompatActivity() {
         ) {
             if (!item.hasDump) {
                 dialog.dismiss()
-                Toast.makeText(this, "Pick your decrypted .cci / .3ds dump first.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Pick your .cci / .3ds / .cia dump first.", Toast.LENGTH_SHORT).show()
                 showPickDumpDialog(item.tid, dumpPath)
             } else {
                 dialog.dismiss()
@@ -1519,11 +1556,16 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                     4
                 }
+                ModManager.repair(GameKey.modsDir(this, tid))
+                // a .cia still encrypted is decrypted with the player's keys, once
+                val dump = ContentBridge.gameFile(this, tid, File(dumpPath)).absolutePath
+                if (dump != dumpPath) prefs.edit().putString("dump_$tid", dump).apply()
                 Log.i(TAG, "BUILD_START tid=$tid dump=$dumpPath jobs=$jobs")
                 val resJson = NativeBridge.nativeBuildTitle(
-                    dumpPath,
+                    dump,
                     buildDir.absolutePath,
                     titlesDir.absolutePath,
+                    saveRootDir(tid).absolutePath,
                     llvmDir.absolutePath,
                     jobs,
                     object : BuildProgressCallback {
@@ -1580,7 +1622,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openContentSheet(item: TitleItem) {
+        ContentSheet.show(
+            activity = this,
+            game = ContentSheet.Game(item.tid, item.name, item.productCode, item.dumpPath, buildDirFor(item.tid)),
+            busy = { activeBuild?.let { it.tid == item.tid && !it.failed } == true },
+            pathOf = ::resolveUriToPath,
+            pick = { picked ->
+                onContentPicked = picked
+                openContentLauncher.launch(arrayOf("*/*"))
+            },
+            onChanged = { refreshLibrary() },
+        )
+    }
+
     private fun launchTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean) {
+        val stopped = ContentSheet.beforeLaunch(this, tid, name, buildDir) {
+            allItems.firstOrNull { it.tid == tid }?.let { startBuildForTitle(tid, name, it.dumpPath) }
+        }
+        if (stopped) return
         val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
         CalamansiNativeSaveSync.beforeLaunch(this) {
             prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).apply()
@@ -1588,7 +1648,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("title_id", tid)
                 putExtra("title_name", name)
                 putExtra("build_dir", buildDir.absolutePath)
-                putExtra("save_root", saveRootDir().absolutePath)
+                putExtra("save_root", saveRootDir(tid).absolutePath)
                 putExtra("custom_driver", activeDriverPath())
                 putExtra("res_scale", resScale)
                 putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 3))
@@ -1814,7 +1874,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(CalamansiTheme.TEXT_PRIMARY)
         }
         AlertDialog.Builder(this)
-            .setTitle("Select Decrypted 3DS Dump (.cci / .3ds)")
+            .setTitle("Select 3DS Dump (.cci / .3ds / .cxi / .cia)")
             .setView(input)
             .setPositiveButton("Use Path") { _, _ ->
                 val p = input.text.toString().trim()
