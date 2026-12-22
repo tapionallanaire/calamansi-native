@@ -57,8 +57,8 @@ internal object GameAreas {
     /** What the big button does. */
     enum class Main(val label: String) {
         PLAY("Play"),
-        PICK("Choose the game file"),
-        BUILD("Build for native play"),
+        PICK("Choose file"),
+        BUILD("Build"),
         REBUILD("Build again"),
         WATCH("See the build"),
     }

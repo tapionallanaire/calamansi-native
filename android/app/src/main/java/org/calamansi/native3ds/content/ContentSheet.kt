@@ -315,7 +315,7 @@ object ContentSheet {
                     free { working(activity, "Setting up ${hack.name}", stops = false, { RomHacks.add(activity, hack) }) { added(it, hack.name) } }
                 }
             }
-            row("add", "Another ROM hack", "Plays beside the original, with its own saves and settings") {
+            row("add", "Add a ROM hack", "Plays beside the original, with its own saves and settings") {
                 free {
                     ask(activity, "New ROM hack of ${game.name}", null, "Set up", listOf(Field("Name", hint = "Name of the ROM hack"))) { (name) ->
                         if (name.isEmpty()) return@ask "Give it a name."

@@ -217,7 +217,7 @@ internal object MomentsSheet {
                 // the picture of the game in place of the row's drawing; small, so it is read small
                 val picture = BitmapFactory.decodeFile(entry.picture.path, BitmapFactory.Options().apply { inSampleSize = 4 })
                 if (picture != null) {
-                    row.tile.text = ""
+                    row.tile.foreground = null
                     row.tile.background = BitmapDrawable(act.resources, picture)
                     row.tile.layoutParams = row.tile.layoutParams.apply { width = Ui.dp(act, 80f); height = Ui.dp(act, 48f) }
                 }
