@@ -185,8 +185,12 @@ fn cache_lines() -> (usize, usize) {
 /// Flushes the data cache and drops the instruction cache for freshly written code.
 ///
 /// # Safety
-/// `start..start + len` must be mapped.
+/// `start..start + len` must be mapped, unless `len` is 0.
 pub unsafe fn sync_instruction_cache(start: *const u8, len: usize) {
+    // An empty slice points at an address that is not mapped, and the line around it would be touched.
+    if len == 0 {
+        return;
+    }
     // On x86 the hardware sees to it.
     #[cfg(all(target_arch = "aarch64", not(windows)))]
     {
@@ -220,10 +224,13 @@ pub unsafe fn sync_instruction_cache(start: *const u8, len: usize) {
 /// `false` where it is not known how to do that, and nothing was done.
 ///
 /// # Safety
-/// `start..start + len` must be mapped.
+/// `start..start + len` must be mapped, unless `len` is 0.
 pub unsafe fn write_out_data_cache(start: *const u8, len: usize) -> bool {
     #[cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "android")))]
     {
+        if len == 0 {
+            return true; // As in `sync_instruction_cache`.
+        }
         let size = cache_lines().0;
         // SAFETY: the caller promises that the range is mapped.
         unsafe {
@@ -387,5 +394,12 @@ mod tests {
             }
         }
         assert_eq!(data, [1; 1000]);
+        // Of an empty slice, whose address is 4.
+        let empty: *const u8 = std::ptr::NonNull::<u32>::dangling().as_ptr().cast();
+        // SAFETY: the length is 0.
+        unsafe {
+            sync_instruction_cache(empty, 0);
+            write_out_data_cache(empty, 0);
+        }
     }
 }
