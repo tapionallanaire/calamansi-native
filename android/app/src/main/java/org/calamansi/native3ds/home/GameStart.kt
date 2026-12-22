@@ -2,6 +2,7 @@ package org.calamansi.native3ds.home
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.content.DialogInterface
 import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
@@ -12,7 +13,6 @@ import org.calamansi.native3ds.GameActivity
 import org.calamansi.native3ds.GameSession
 import org.calamansi.native3ds.GameWarmup
 import org.calamansi.native3ds.GpuDriverDownloader
-import org.calamansi.native3ds.NativeBridge
 import org.calamansi.native3ds.ShaderPrecompile
 import org.calamansi.native3ds.WirelessRoom
 import org.calamansi.native3ds.appPrefs
@@ -62,7 +62,7 @@ object GameStart {
         if (game.hasDump) sheet.setPositiveButton("Build for native play") { _, _ -> build(act, game) }
         else sheet.setPositiveButton("Choose the file") { _, _ -> chooseFile(act, game.tid) { } }
         if (emulationWorks && game.hasDump) sheet.setNeutralButton("Play now with emulation") { _, _ -> play(act, game, way = Way.EMULATION) }
-        sheet.show()
+        sheet.show().getButton(DialogInterface.BUTTON_POSITIVE)?.isFocusedByDefault = true   // a pad would start on the words
     }
 
     // ---- builds ----
@@ -96,7 +96,7 @@ object GameStart {
         val sheet = Sheet(act).setTitle(if (all.size == 1) "Build ${all[0].name}?" else "Build ${all.size} games, one after another?")
             .setMessage(
                 all.joinToString("\n") { it.name } + "\n\nThis can take hours. Keep the device charging and the app open. " +
-                    "It waits while the device is hot, the battery is low or you play, and goes on where it stopped if the app is closed.",
+                    "It waits while the device is hot, the battery is low or you play. If the app is closed, Build all goes on where it stopped.",
             )
             .setPositiveButton("Start") { _, _ ->
                 queue.add(all)
@@ -116,16 +116,14 @@ object GameStart {
         val build = BuildJob.current?.takeIf { !it.failed } ?: return
         val waiting = BuildQueue.get(act).let { q -> if (q.running) q.items().count { it.titleId != build.tid } else 0 }
         val rest = if (waiting == 0) "" else " The ${if (waiting == 1) "game" else "$waiting games"} after it wait until you press Build all."
-        Ui.confirmDanger(act, "Stop building ${build.name}?", "You can build it again later.$rest", "Stop") { stop(act) }
+        Ui.confirmDanger(act, "Stop building ${build.name}?", "You can build it again later.$rest", "Stop") {
+            if (BuildJob.current === build) stop(act)   // not the next game's, when this one ended while the question was open
+        }
     }
 
-    /** The player stopped the build that runs: its end is no failure to tell about. */
-    var stopped = false
-
     fun stop(act: Activity) {
-        stopped = BuildJob.current?.failed == false
         BuildQueue.get(act).stop()
-        NativeBridge.nativeCancelBuild()
+        BuildJob.stop()
         BuildJob.listener?.onQueueChanged()
     }
 
@@ -162,6 +160,8 @@ object GameStart {
         when {
             file == null || !file.canRead() -> Toasts.makeText(act, "That file can't be used from where it is. Choose one on this device or its card.", 1).show()
             !GameFolders.isGameFile(file.name) -> Toasts.makeText(act, "That is not a 3DS game. Choose a .3ds, .cci, .cxi or .cia file.", 1).show()
+            // an update or DLC is no game, and neither is a .cia that can't be read
+            GameFolders.found(file) == null -> Toasts.makeText(act, "That file holds no game. Updates and DLC are added on the game's page.", 1).show()
             else -> {
                 val says = GameFolders.found(file)?.titleId
                 val other = Library.supported.firstOrNull { it.tid == says && it.tid != GameKey.programId(tid) }
@@ -172,7 +172,7 @@ object GameStart {
 
     private fun use(act: Activity, tid: String, path: String, changed: () -> Unit) {
         appPrefs(act).edit().putString("dump_$tid", path).apply()
-        Library.refresh(act, changed)
+        Library.refresh(act) { if (!act.isDestroyed) changed() }
     }
 
     // ---- play ----

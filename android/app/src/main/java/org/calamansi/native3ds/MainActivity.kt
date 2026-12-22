@@ -51,6 +51,9 @@ class MainActivity : OldLauncher() {
     private companion object {
         const val TAG = "CalamansiNative"
         const val TAB = "home_tab"
+
+        /** Once for each start of the app, not again when a new theme makes the window anew. */
+        var greeted = false
     }
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -66,7 +69,6 @@ class MainActivity : OldLauncher() {
     private var displayListener: DisplayManager.DisplayListener? = null
     private var launcherBottom: LauncherBottomPresentation? = null
     private var bottomAway = false
-    private var greeted = false
 
     private val libraryListener = { if (setup == null) home.fill() else setup!!.show() }
 
@@ -80,11 +82,9 @@ class MainActivity : OldLauncher() {
 
         override fun onBuildEnded(succeeded: Boolean) {
             BottomDisplayHelper.ScreensOffOverlay.hide()
-            if (GameStart.stopped && !succeeded) BuildJob.dismiss()
-            GameStart.stopped = false
             if (setup == null) { if (BuildJob.current?.failed == true) home.failed() else home.fill() }
             val built = building
-            if (succeeded) Library.refresh(this@MainActivity) { if (built != null) home.celebrate(built) }
+            if (succeeded) Library.refresh(this@MainActivity) { if (built != null && setup == null) home.celebrate(built) }
         }
 
         override fun onQueueChanged() { if (setup == null) home.fill() }
@@ -131,7 +131,6 @@ class MainActivity : OldLauncher() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (setup?.back() ?: home.back()) return
-                if (setup != null && prefs.getBoolean(SetupSteps.DONE_PREF, false)) return showHome()   // opened again from Settings
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
                 isEnabled = true
@@ -455,7 +454,7 @@ class MainActivity : OldLauncher() {
         override fun onBottomCancelBuild() {
             if (BuildJob.current?.failed == true) {
                 BuildJob.dismiss()
-                home.fill()
+                if (setup == null) home.fill()
             } else GameStart.stop(this@MainActivity)
         }
 

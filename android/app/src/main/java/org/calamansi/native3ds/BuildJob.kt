@@ -33,8 +33,11 @@ object BuildJob {
 
     class State(val tid: String, val name: String, private val startedMs: Long) {
         @Volatile var pct: Int = 2
-        @Volatile var message: String = "Preparing on-device LLVM 18.1.8 toolchain..."
+        @Volatile var message: String = "Getting ready"
         @Volatile var failed: Boolean = false
+
+        /** The player stopped it: its end is nothing to tell about. */
+        @Volatile var stopped: Boolean = false
 
         /** when the rest is expected to be done, 0 while there is nothing to tell it by */
         @Volatile var doneAtMs: Long = 0L
@@ -73,6 +76,14 @@ object BuildJob {
         return true
     }
 
+    /** Stops the build that runs, for the player. */
+    @Synchronized
+    fun stop() {
+        val running = current?.takeIf { !it.failed } ?: return
+        running.stopped = true
+        NativeBridge.nativeCancelBuild()
+    }
+
     /** Takes a failed build off the launcher. */
     @Synchronized
     fun dismiss() {
@@ -98,12 +109,17 @@ object BuildJob {
             if (wakeLock?.isHeld == true) wakeLock.release()
         }
 
-        val toast: String
+        val toast: String?
         if (problem != null) {
             Log.e(TAG, "BUILD_RESULT tid=$tid status=ERROR msg=$problem")
-            state.message = "Error: $problem"
-            state.failed = true
-            toast = "Build failed: $problem"
+            if (state.stopped) {
+                current = null
+                toast = null
+            } else {
+                state.message = problem
+                state.failed = true
+                toast = "${state.name} could not be built."
+            }
         } else {
             val secs = done?.optDouble("build_secs", 0.0) ?: 0.0
             val vs = done?.optInt("vertex_shaders_extracted", 0) ?: 0
@@ -111,10 +127,10 @@ object BuildJob {
             if (app.filesDir.usableSpace < KEEP_OBJECTS_ABOVE) File(buildDir, "code-cache").deleteRecursively()
             current = null
             ShaderPrecompile.enqueue(app, listOf(ShaderPrecompile.game(app, tid, state.name)))
-            toast = "${state.name} ready in %.1fs (%d VS)!".format(Locale.US, secs, vs)
+            toast = "${state.name} is ready."
         }
         main.post {
-            Toast.makeText(app, toast, Toast.LENGTH_LONG).show()
+            if (toast != null) Toast.makeText(app, toast, Toast.LENGTH_LONG).show()
             BuildQueue.get(app).ended(tid, problem == null)
             startNextQueued(app)
             listener?.onBuildEnded(problem == null)
@@ -161,6 +177,7 @@ object BuildJob {
         if (dump != dumpPath) {
             appPrefs(app).edit().putString("dump_${state.tid}", dump).apply()
         }
+        check(!state.stopped) { "stopped" }   // while the tools were unpacked: the native build forgets a stop from before its start
         Log.i(TAG, "BUILD_START tid=${state.tid} dump=$dump jobs=$jobs")
         return NativeBridge.nativeBuildTitle(
             dump,

@@ -56,11 +56,12 @@ object Home : HomePages {
 
     fun removeBuild(act: Activity, tid: String, changed: () -> Unit) {
         val game = Library.find(tid) ?: return
-        if (BuildJob.current?.failed == false || GameSession.playing(act)) {
-            Toasts.makeText(act, "Close the game and let the build finish first.", 1).show()
-            return
+        fun busy() = (BuildJob.current?.failed == false || GameSession.playing(act)).also {
+            if (it) Toasts.makeText(act, "Close the game and let the build finish first.", 1).show()
         }
+        if (busy()) return
         Ui.confirmDanger(act, "Remove the build of ${game.name}?", "Its saves, textures and your file stay. To play it natively again, build it again.", "Remove") {
+            if (busy()) return@confirmDanger   // the next build in the queue may have started meanwhile
             inBackground(act, "Removed the build of ${game.name}.", "The build could not be removed", { Library.refresh(act, changed) }) {
                 GameFiles(act.filesDir, act.cacheDir).removeBuild(tid)
             }
