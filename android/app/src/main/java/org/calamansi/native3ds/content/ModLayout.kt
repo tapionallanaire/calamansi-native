@@ -129,14 +129,17 @@ object ModLayout {
         for (entry in files) {
             val patch = entry.name.endsWith(".ips") || entry.name.endsWith(".bps")
             val target = if (patch) stem(entry) else entry.name
-            val at = byName[target]?.let { best(it, entry.lower.dropLast(1) + target, entry.parts.last()) }
             val folder = entry.lower.getOrNull(entry.lower.size - 2)
+            // a bare number or word ("7", "main") is too little to go by without its folder
+            val bare = '.' !in target
+            val at = byName[target]?.filter { !bare || it.lowercase(Locale.ROOT).endsWith("$folder/$target") }?.ifEmpty { null }
+                ?.let { best(it, entry.lower.dropLast(1) + target, entry.parts.last()) }
             val to = when {
                 at != null && patch -> "romfs_ext/$at${entry.name.substring(target.length)}"
                 at != null -> "romfs/$at"
                 patch -> { patches += entry; continue }
                 // a file the game lacks, in a folder it has
-                folder != null && folder in romFolders ->
+                !bare && folder != null && folder in romFolders ->
                     "romfs/${best(romFolders.getValue(folder), entry.lower.dropLast(1), entry.parts.last())}/${entry.parts.last()}"
                 else -> { left += entry.parts.last(); continue }
             }

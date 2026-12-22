@@ -29,11 +29,22 @@ object ContentSheet {
     private const val TAG = "CalamansiNative"
     private val io = Executors.newSingleThreadExecutor()
 
-    fun status(context: Context, key: String, buildDir: File): ContentBridge.Status? =
-        runCatching { ContentBridge.status(context, key, buildDir) }.onFailure { Log.w(TAG, "content status of $key", it) }.getOrNull()
+    /** The row that opens the sheet. What the game has is read off the main thread: an update's code is hashed for it. */
+    fun row(activity: Activity, key: String, buildDir: File, open: () -> Unit): LinearLayout {
+        val row = CalamansiTheme.settingRow(activity, "Update, DLC & Mods", "Checking…", "OPEN", open)
+        val sub = (row.getChildAt(0) as LinearLayout).getChildAt(1) as TextView
+        io.execute {
+            val text = runCatching { summary(activity, key, buildDir) }.getOrElse {
+                Log.w(TAG, "content of $key", it)
+                "Its list can't be read"
+            }
+            activity.runOnUiThread { sub.text = text }
+        }
+        return row
+    }
 
-    fun summary(context: Context, key: String, buildDir: File): String {
-        val status = status(context, key, buildDir) ?: return "Its list can't be read"
+    private fun summary(context: Context, key: String, buildDir: File): String {
+        val status = ContentBridge.status(context, key, buildDir)
         status.error?.let { return it }
         val mods = ModManager.list(GameKey.modsDir(context, key))
         val has = listOfNotNull(
@@ -44,28 +55,28 @@ object ContentSheet {
         return (if (has.isEmpty()) "None yet" else has.joinToString(" • ")) + if (status.rebuild) " • Rebuild needed" else ""
     }
 
-    /** Says why a game can't start with what it has, or offers the rebuild it needs. False when it can start. */
-    fun beforeLaunch(activity: Activity, key: String, name: String, buildDir: File, rebuild: () -> Unit): Boolean {
-        val status = runCatching {
-            ModManager.repair(GameKey.modsDir(activity, key))
-            PackMerge.recover(TexturePackManager.activeDir(activity, key))
-            ContentBridge.status(activity, key, buildDir)
-        }.getOrElse {
-            tell(activity, name, it.message ?: "Its mods can't be read.")
-            return true
+    /** Runs [start] when the game can start with what it has, else says why not or offers the rebuild it needs. */
+    fun beforeLaunch(activity: Activity, key: String, name: String, buildDir: File, rebuild: () -> Unit, start: () -> Unit) {
+        val mods = GameKey.modsDir(activity, key)
+        if (!mods.exists() && !GameKey.contentDir(activity, key).exists()) return start()
+        work(activity, name, { cancelled, _ ->
+            ModManager.repair(mods)
+            // a texture pack left unfinished is no reason not to play
+            runCatching { PackMerge.recover(TexturePackManager.activeDir(activity, key)) }.onFailure { Log.w(TAG, "texture pack of $key", it) }
+            ContentBridge.status(activity, key, buildDir).takeIf { !cancelled.get() }
+        }) { status ->
+            when {
+                status == null -> Unit
+                status.error != null -> tell(activity, name, status.error)
+                !status.rebuild -> start()
+                else -> AlertDialog.Builder(activity)
+                    .setTitle("Rebuild $name?")
+                    .setMessage("Its update or a mod that changes its code was added, switched or removed since it was built. It has to be built again before it can start.")
+                    .setPositiveButton("Rebuild") { _, _ -> rebuild() }
+                    .setNegativeButton("Not now", null)
+                    .show()
+            }
         }
-        if (status.error != null) {
-            tell(activity, name, status.error)
-            return true
-        }
-        if (!status.rebuild) return false
-        AlertDialog.Builder(activity)
-            .setTitle("Rebuild $name?")
-            .setMessage("Its update or a mod that changes its code was added, switched or removed since it was built. It has to be built again before it can start.")
-            .setPositiveButton("Rebuild") { _, _ -> rebuild() }
-            .setNegativeButton("Not now", null)
-            .show()
-        return true
     }
 
     fun show(
@@ -75,14 +86,24 @@ object ContentSheet {
         pathOf: (Uri) -> String?,
         pick: ((Uri) -> Unit) -> Unit,
         onChanged: () -> Unit,
+    ) = work(activity, game.name, { cancelled, _ ->
+        val mods = GameKey.modsDir(activity, game.key)
+        ModManager.repair(mods)
+        (ContentBridge.status(activity, game.key, game.buildDir) to ModManager.list(mods)).takeIf { !cancelled.get() }
+    }) { read -> if (read != null) show(activity, game, read.first, read.second, busy, pathOf, pick, onChanged) }
+
+    private fun show(
+        activity: Activity,
+        game: Game,
+        status: ContentBridge.Status,
+        installed: List<ModManager.Mod>,
+        busy: () -> Boolean,
+        pathOf: (Uri) -> String?,
+        pick: ((Uri) -> Unit) -> Unit,
+        onChanged: () -> Unit,
     ) {
         val key = game.key
         val mods = GameKey.modsDir(activity, key)
-        val status = runCatching {
-            ModManager.repair(mods)
-            ContentBridge.status(activity, key, game.buildDir)
-        }.getOrElse { return tell(activity, game.name, it.message ?: "Its content can't be read.") }
-
         val list = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = CalamansiTheme.roundRect(activity, CalamansiTheme.SURFACE, CalamansiTheme.STROKE, 18, 1)
@@ -188,7 +209,7 @@ object ContentSheet {
         }
 
         section("MODS")
-        for (mod in ModManager.list(mods)) {
+        for (mod in installed) {
             val size = Formatter.formatShortFileSize(activity, mod.bytes)
             row(mod.name, "${mod.files} files • $size${if (mod.changesCode) " • changes the game's code" else ""}", if (mod.enabled) "ON" else "OFF") {
                 AlertDialog.Builder(activity)
@@ -255,14 +276,14 @@ object ContentSheet {
                 }
             }
         } else {
-            val installed = RomHacks.installed(activity)
+            val setUp = RomHacks.installed(activity)
             fun added(newKey: String, name: String) {
                 onChanged()
                 val hack = Game(newKey, name, game.productCode, game.dumpPath, File(activity.filesDir, "builds/$newKey"))
                 show(activity, hack, { false }, pathOf, pick, onChanged)
             }
             for (hack in RomHacks.knownFor(key)) {
-                if ("${hack.baseId}-${hack.key}" in installed) continue
+                if ("${hack.baseId}-${hack.key}" in setUp) continue
                 val needs = if (hack.needsUpdate > 0) "Needs the game's update and the hack's files" else "Needs the hack's files"
                 row(hack.name, "$needs; plays beside the original", "SET UP") {
                     work(activity, "Setting up ${hack.name}", { _, _ -> RomHacks.add(activity, hack) }) { added(it, hack.name) }

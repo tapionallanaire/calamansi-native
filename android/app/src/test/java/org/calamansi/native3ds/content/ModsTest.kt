@@ -17,7 +17,7 @@ class ModsTest {
     val tmp = TemporaryFolder()
 
     private val tid = "0004000000030800"
-    private val rom = listOf("Course/Gctr_Track.szs", "UI/menu.arc", "Sound/a/bgm.bin", "Sound/b/bgm.bin", "cro/Battle.cro")
+    private val rom = listOf("Course/Gctr_Track.szs", "UI/menu.arc", "Sound/a/bgm.bin", "Sound/b/bgm.bin", "cro/Battle.cro", "a/0/7", "a/1/7", "main")
 
     private fun plan(vararg paths: String, product: String = "CTR-P-AMKE") = ModLayout.plan("My Mod", paths.toList(), tid, product) { rom }
 
@@ -67,6 +67,8 @@ class ModsTest {
             setOf("romfs/Course/Gctr_Track.szs", "romfs/Sound/b/bgm.bin", "romfs/UI/extra.arc", "romfs_ext/cro/Battle.cro.ips"),
             targets(placed).values.single(),
         )
+        // a bare name goes by its folder, and is left out without it
+        assertEquals(setOf("romfs/a/1/7"), targets(plan("x/a/1/7", "7", "main")).values.single())
         // two files for one place, and one that could be either of two
         assertThrows(IOException::class.java) { plan("v1/Gctr_Track.szs", "v2/Gctr_Track.szs") }
         assertThrows(IOException::class.java) { plan("bgm.bin") }
@@ -112,6 +114,13 @@ class ModsTest {
         ModManager.repair(mods)
         assertEquals("b", File(mods, "romfs/UI").listFiles()!!.single().readText())
 
+        // cut short with two switched on that can't be: the last goes off, and the rest stays usable
+        File(mods, ".layers/C.off").delete()
+        File(mods, ".laying").writeText("")
+        ModManager.repair(mods)
+        assertEquals(listOf("A", "B"), ModManager.list(mods).filter { it.enabled }.map { it.name })
+        assertEquals("bin", File(mods, "code.bin").readText())
+
         ModManager.remove(mods, "B")
         ModManager.remove(mods, "A")
         ModManager.remove(mods, "C")
@@ -125,6 +134,16 @@ class ModsTest {
         assertThrows(IOException::class.java) { import(mods, zip("A.zip", "notes.txt" to "x")) }
         assertEquals("a", File(mods, "romfs/UI/menu.arc").readText())
         assertEquals(listOf("A"), ModManager.list(mods).map { it.name })
+    }
+
+    @Test
+    fun aModPutThereByHandStaysOn() {
+        val mods = File(tmp.root, "mods/$tid")
+        File(mods, "romfs/UI").mkdirs()
+        File(mods, "romfs/UI/menu.arc").writeText("mine")
+        assertThrows(IOException::class.java) { import(mods, zip("bad.zip", "notes.txt" to "x")) }
+        assertEquals("mine", File(mods, "romfs/UI/menu.arc").readText())
+        assertEquals(listOf("Earlier mod"), ModManager.list(mods).map { it.name })
     }
 
     @Test

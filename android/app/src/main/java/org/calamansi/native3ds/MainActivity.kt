@@ -1432,7 +1432,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         container.addView(
-            CalamansiTheme.settingRow(this, "Update, DLC & Mods", ContentSheet.summary(this, item.tid, buildDirFor(item.tid)), "OPEN") {
+            ContentSheet.row(this, item.tid, buildDirFor(item.tid)) {
                 dialog.dismiss()
                 openContentSheet(item)
             },
@@ -1637,10 +1637,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean) {
-        val stopped = ContentSheet.beforeLaunch(this, tid, name, buildDir) {
+        ContentSheet.beforeLaunch(this, tid, name, buildDir, rebuild = {
             allItems.firstOrNull { it.tid == tid }?.let { startBuildForTitle(tid, name, it.dumpPath) }
-        }
-        if (stopped) return
+        }) { startTitle(tid, name, buildDir, resScale, swapScreens) }
+    }
+
+    private fun startTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean) {
         val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
         CalamansiNativeSaveSync.beforeLaunch(this) {
             prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).apply()

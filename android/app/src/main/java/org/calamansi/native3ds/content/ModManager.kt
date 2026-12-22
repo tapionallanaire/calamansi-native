@@ -41,6 +41,7 @@ object ModManager {
     @Synchronized
     fun setEnabled(mods: File, name: String, on: Boolean) {
         val mark = off(mods, name)
+        unfinished(mods).writeText("")
         if (on) mark.delete() else mark.writeText("")
         try {
             lay(mods)
@@ -66,7 +67,15 @@ object ModManager {
     @Synchronized
     fun repair(mods: File) {
         clearStaging(mods)
-        if (unfinished(mods).exists()) lay(mods)
+        while (unfinished(mods).exists()) {
+            try {
+                lay(mods)
+            } catch (e: IOException) {
+                // cut short with two that can't be on together: the last goes off, as when it had been let finish
+                val last = names(mods).lastOrNull { !off(mods, it).exists() } ?: throw e
+                off(mods, last).writeText("")
+            }
+        }
     }
 
     /** Drops what an import left, after bringing back a mod it was replacing. */
@@ -131,9 +140,11 @@ object ModManager {
 
     /** A mod put in the folder by hand, before mods were kept apart, becomes one of them. */
     private fun adopt(mods: File) {
-        if (layers(mods).exists()) return
+        // renamed at the end, so that one cut short goes on where it was
+        val dir = File(mods, ".adopting")
+        if (layers(mods).exists() && !dir.exists()) return
         val found = parts.map { File(mods, it) }.filter { it.exists() }
-        val dir = File(layers(mods), "Earlier mod")
+        if (found.isEmpty() && !dir.exists()) return
         dir.mkdirs()
         for (part in found) {
             if (part.name == "exefs") {
@@ -143,7 +154,10 @@ object ModManager {
                 throw IOException("Cannot move ${part.path}")
             }
         }
-        if (found.isEmpty()) dir.delete()
+        layers(mods).mkdirs()
+        unfinished(mods).writeText("")
+        if (!dir.renameTo(File(layers(mods), "Earlier mod"))) throw IOException("Cannot move ${dir.path}")
+        lay(mods)
     }
 
     /** Adds the mod in [file], an archive or a file alone, and gives what the player should know about it. */
