@@ -372,7 +372,7 @@ impl VulkanRasterizer {
         let state = &self.draw.state;
         let is_overlay = state.blend_enable != 0
             && state.blend().dst_color() != BlendFactor::ZERO.0
-            && !state.writes_depth(&self.draw.dynamic);
+            && !state.writes_depth(&self.draw.dynamic, pica.regs.internal.framebuffer.has_stencil());
         let must_show = share >= PASS_SHARE && !is_overlay;
         log::debug!(
             target: LOG,

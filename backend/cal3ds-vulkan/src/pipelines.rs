@@ -149,10 +149,11 @@ impl StaticPipelineState {
         }
         shared.hash64()
     }
-    /// Whether a draw can change depth or stencil.
-    pub fn writes_depth(&self, dynamic: &DynamicState) -> bool {
+    /// Whether a draw can change depth or stencil, in a depth buffer that has stencil or not. (The attachments here are
+    /// those of the draw before until the target is known, and the C++ goes by them: the stencil of a draw that follows
+    /// one without a depth buffer then never gets back to memory.)
+    pub fn writes_depth(&self, dynamic: &DynamicState, has_stencil: bool) -> bool {
         let depth = self.depth();
-        let has_stencil = self.attachments[1] == PixelFormat::D24S8 as u32;
         depth.depth_test() != 0 && depth.depth_write() != 0
             || has_stencil && depth.stencil_test() != 0 && dynamic.stencil_write_mask != 0
     }

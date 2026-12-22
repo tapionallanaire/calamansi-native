@@ -88,19 +88,17 @@ fn what_a_draw_writes() {
     assert_eq!(build::final_color_write_mask(&state, false), 0xF);
 
     let mut dynamic = DynamicState::default();
-    assert!(!state.writes_depth(&dynamic));
+    assert!(!state.writes_depth(&dynamic, true));
     state.depth_stencil = 0b10;
-    assert!(!state.writes_depth(&dynamic), "written without the test");
+    assert!(!state.writes_depth(&dynamic, true), "written without the test");
     state.depth_stencil = 0b11;
-    assert!(state.writes_depth(&dynamic));
+    assert!(state.writes_depth(&dynamic, true));
     state.depth_stencil = 0b100;
     dynamic.stencil_write_mask = 1;
-    state.attachments[1] = PixelFormat::D24 as u32;
-    assert!(!state.writes_depth(&dynamic));
-    state.attachments[1] = PixelFormat::D24S8 as u32;
-    assert!(state.writes_depth(&dynamic));
+    assert!(!state.writes_depth(&dynamic, false));
+    assert!(state.writes_depth(&dynamic, true));
     dynamic.stencil_write_mask = 0;
-    assert!(!state.writes_depth(&dynamic));
+    assert!(!state.writes_depth(&dynamic, true));
 }
 
 #[test]

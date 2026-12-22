@@ -3,6 +3,8 @@
 //!
 //! The hints that need `clear_substitution` are kept from the renderer (see [`Plain`]).
 
+mod one_list;
+
 use super::vertices::upload_size;
 use super::*;
 use crate::Gfx;
@@ -535,9 +537,6 @@ fn draws_at_random_give_what_the_software_rasterizer_gives() {
             at_random(&mut bench, &mut random);
             bench.put(TARGET, &colour);
             bench.put(DEPTH, &depth);
-            // As in Azahar, whether a draw writes stencil is told by the depth format of the draw before (see
-            // `StaticPipelineState::writes_depth`), so one after a draw without a depth buffer is not noted as writing it.
-            bench.gpu.draw.state.attachments[1] = PixelFormat::D24S8 as u32;
             let on_gpu = !random.one_in(3);
             let (accelerated, shaded) = bench.draw(false, on_gpu, 0);
             assert_eq!(accelerated, u32::from(on_gpu));

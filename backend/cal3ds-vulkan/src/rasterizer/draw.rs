@@ -649,7 +649,7 @@ impl VulkanRasterizer {
         let state = &self.draw.state;
         let key = TargetKey::of(regs);
         let colour = is_shadow || state.final_color_write_mask(&self.runtime.gfx.device) != 0;
-        let depth = state.writes_depth(&self.draw.dynamic);
+        let depth = state.writes_depth(&self.draw.dynamic, has_stencil);
         let writes = Writes {
             is_shadow,
             colour,
