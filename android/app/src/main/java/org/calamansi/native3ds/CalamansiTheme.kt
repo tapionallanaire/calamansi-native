@@ -276,6 +276,11 @@ object CalamansiTheme {
         return row
     }
 
+    /** Changes the badge of a [settingRow] made with one. */
+    fun setBadge(row: LinearLayout, text: String) {
+        (row.getChildAt(row.childCount - 1) as TextView).text = text
+    }
+
     fun makeHorizontalProgressDrawable(ctx: Context): Drawable {
         val track = roundRect(ctx, SURFACE_PRESSED, null, 6)
         val fill = android.graphics.drawable.ClipDrawable(

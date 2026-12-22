@@ -60,4 +60,7 @@ object NativeBridge {
     external fun nativeSetAntiAliasing(mode: Int)
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
+
+    external fun nativeGetExtrasJson(saveRoot: String, titleId: String): String
+    external fun nativeSetExtra(saveRoot: String, dumpPath: String, titleId: String, extra: String, on: Boolean): String
 }

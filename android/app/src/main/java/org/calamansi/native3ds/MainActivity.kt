@@ -1401,6 +1401,8 @@ class MainActivity : AppCompatActivity() {
             },
         )
 
+        AwakeningExtras.row(this, item.tid, dumpPath, buildDirFor(item.tid), saveRootDir())?.let(container::addView)
+
         // Peanuts-style Profile & Baseline Gate summary + Reset to Tested Defaults
         val holdsNote = if (item.holds.isEmpty()) "" else " • Holds: ${item.holds.joinToString(", ")}"
         val envNote = if (item.envOverrides.isEmpty()) "" else " • Env: ${item.envOverrides.joinToString(" ") { "${it.first}=${it.second}" }}"

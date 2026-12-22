@@ -95,6 +95,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var sensorManager: SensorManager? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hudTickCount = 0
+    private var recallMessagesShown = 0
 
     private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
     private var keyMap: Map<Int, Int> = emptyMap()
@@ -107,6 +108,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 try {
                     val obj = JSONObject(json)
                     lastStatsObj = obj
+                    val recalls = obj.optInt("recall_messages", 0)
+                    if (recalls != recallMessagesShown) {
+                        recallMessagesShown = recalls
+                        Toast.makeText(this@GameActivity, obj.optString("recall_message"), Toast.LENGTH_SHORT).show()
+                    }
                     val fps = obj.optDouble("fps", 0.0)
                     val frameMs = obj.optDouble("frame_ms", 0.0)
                     val emuMs = obj.optDouble("emu_ms", 0.0)
