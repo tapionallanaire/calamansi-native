@@ -264,6 +264,9 @@ mod tests {
             assert_eq!(rig.call(&session, &command)[..3], [header(2, 2, 0), 0, 225_103]);
             let command = [header(6, 3, 2), 0xFE, 4, 5, mapped_buffer(4, 2), rig.memory().0];
             assert_eq!(rig.call(&session, &command)[..2], [header(6, 1, 0), 0]);
+            // Three programs at a time, not the ten of most services.
+            let _others = [rig.connect(service).unwrap(), rig.connect(service).unwrap()];
+            assert_eq!(rig.connect(service).err(), Some(cal3ds_kernel::errors::MAX_CONNECTIONS_REACHED));
         }
     }
 }

@@ -379,15 +379,23 @@ mod tests {
         let mut lle = LleModules::default();
         lle.load(&mut StateReader::new(&state, StateMode::SaveState)).unwrap();
         rig.m.ext.insert(lle);
+        // Asking for AC too starts nothing: only what the state has runs from the console's files.
+        let ask = |rig: &mut Rig| {
+            let lle_modules = [("ECHO".into(), true), ("AC".into(), true)].into();
+            rig.m.settings = Settings { lle_modules, ..Settings::default() }.into();
+            rig.m.ext.insert(Loaders { open: |_, _| panic!("a loader was asked") });
+        };
+        ask(&mut rig);
         install_all(&mut rig.m, TWO, 0, true, true);
         assert!(rig.m.module_id::<Echo>().is_none() && rig.m.module_id::<ac::Ac>().is_some());
         assert_eq!(rig.m.ext.get::<LleModules>().unwrap().0, [title(1)]);
         assert!(rig.m.kernel.memory.extended_sleep);
 
-        // A new start forgets them.
+        // A new start forgets them, and the Artic setup title gets ours whatever the settings say.
         let mut rig = Rig::new();
+        ask(&mut rig);
         rig.m.ext.insert(LleModules(vec![title(1)]));
-        install_all(&mut rig.m, TWO, 0, true, false);
+        install_all(&mut rig.m, TWO, 0, false, false);
         assert!(rig.m.ext.get::<LleModules>().unwrap().0.is_empty() && !rig.m.kernel.memory.extended_sleep);
         after_state_load(&mut rig.m);
         assert_eq!(seen(&mut rig.m), ["loaded ECHO"]);
