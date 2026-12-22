@@ -54,7 +54,9 @@ import org.calamansi.native3ds.settings.SettingsStore
 import org.calamansi.native3ds.settings.SettingsTable
 import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
+import org.calamansi.native3ds.ui.Haptics
 import org.calamansi.native3ds.ui.Icons
+import org.calamansi.native3ds.ui.Motion
 import org.calamansi.native3ds.ui.PadFocus
 import org.calamansi.native3ds.ui.Seams
 import org.calamansi.native3ds.ui.Sheet
@@ -204,6 +206,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
     private var edgeSwipedAt = -600L
     private var touchFinger = -1 // the pointer that is on the bottom screen
     private var followingMotion = false
+    private var shownLook: Any? = null
     private var pausedBeforeEditor = false
 
     private val hudUpdater = object : Runnable {
@@ -259,6 +262,8 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
                 }
 
                 if (!backgroundPaused.get()) capture.poll()
+            } else {
+                hud.starting(stoppedMessage == null)
             }
             uiHandler.postDelayed(this, HUD_MS)
         }
@@ -359,6 +364,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         root.addView(chips, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, CHIPS_DP)))
         touchControls = TouchControls(this, gameInput) { showChips() }.also { root.addView(it) }
         menus = Menus(this, this)
+        shownLook = look(resources.configuration)
         root.addView(menus, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         showChips()
         setContentView(root)
@@ -404,6 +410,8 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         backgroundPaused.set(false)
         runState.set("resumed", true)
         hideSystemBars()
+        Haptics.refresh(this) // the launcher's process reads these for itself only
+        Motion.refresh(this)
         applyMotion()
         followMotionSensors(true)
     }
@@ -460,8 +468,17 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         if (stale) return
         hideSystemBars()
         applyMotion()
+        val look = look(newConfig)
+        if (look != shownLook) {
+            shownLook = look
+            Themes.apply(this)
+            menus.restyle()
+        }
         displaysChanged()
     }
+
+    /** What the menus' colours and sizes depend on. */
+    private fun look(config: Configuration) = Triple(config.uiMode and Configuration.UI_MODE_NIGHT_MASK, config.densityDpi, config.fontScale)
 
     /** A display came or went, or the device was turned: other settings are of use. */
     private fun displaysChanged() {

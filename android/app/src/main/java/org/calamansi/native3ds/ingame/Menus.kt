@@ -98,6 +98,17 @@ class Menus(private val act: Activity, private val host: GameHost) : FrameLayout
         shown?.refresh()
     }
 
+    /** The colours or the size of the words changed: the menus are made anew, and an open one stays open. */
+    fun restyle() {
+        val game = gameMenu?.isOpen == true
+        val quick = quickMenu?.takeIf { it.isOpen }?.tab
+        close()
+        removeAllViews()
+        gameMenu = null
+        quickMenu = null
+        if (game) openGameMenu() else if (quick != null) openQuickMenu(quick, fromGameMenu)
+    }
+
     /** The game starts again, with every setting. */
     fun restarted() {
         waiting = false

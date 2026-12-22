@@ -106,7 +106,7 @@ class ButtonMap(private val act: Activity, private val tid: String, private val 
 
     private fun focusRow(dialog: AlertDialog, row: View) {
         dialog.window?.let(PadFocus::watch)
-        if ((act as? GameHost)?.menus?.byPad != false) row.requestFocusFromTouch()
+        if ((act as? GameHost)?.menus?.byPad ?: !act.window.decorView.isInTouchMode) row.requestFocusFromTouch()
     }
 
     private fun take(target: Int, done: () -> Unit) {

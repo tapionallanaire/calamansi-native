@@ -124,6 +124,8 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
         strokeWidth = Ui.dp(context, 1.5f).toFloat()
         color = Ui.col(context, R.color.pn_primary_deep)
     }
+    private val word = Ui.col(context, R.color.pn_text) // with the fill's colour: the theme may turn dark or light during a game
+    private val pressedWord = Ui.col(context, R.color.pn_on_primary)
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
@@ -193,7 +195,7 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
 
     private fun write(c: Canvas, name: String, x: Float, y: Float, size: Float, down: Boolean) {
         label.textSize = size
-        label.color = Ui.col(context, if (down) R.color.pn_on_primary else R.color.pn_text)
+        label.color = if (down) pressedWord else word
         c.drawText(name, x, y - (label.descent() + label.ascent()) / 2f, label)
     }
 

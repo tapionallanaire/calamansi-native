@@ -76,6 +76,12 @@ class Hud(context: Context) : LinearLayout(context) {
         text.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** While there are no numbers yet: the display is black until the game draws. */
+    fun starting(on: Boolean) {
+        text.text = "Starting the game…"
+        text.visibility = if (on) View.VISIBLE else View.GONE
+    }
+
     /** Moves to its place. The touch buttons need the corners, and it goes below the chips where those are at [chipsAt]. */
     fun place(touchControls: Boolean, chipsAt: Int?, chipsHeight: Int) {
         val at = gravity(place, touchControls)

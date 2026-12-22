@@ -50,7 +50,8 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
     private val upright get() = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
     private var tabs = emptyList<String>()
-    private var tab = SettingsTable.TAB_SESSION
+    var tab = SettingsTable.TAB_SESSION
+        private set
     private var rows: Rows? = null
 
     /** What the tabs were drawn for; they are drawn again when it is another. */
