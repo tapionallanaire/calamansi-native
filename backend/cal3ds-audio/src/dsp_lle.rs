@@ -12,6 +12,8 @@
 mod dma;
 mod peripherals;
 mod pipes;
+#[cfg(test)]
+mod tests;
 
 use crate::output::Output;
 use crate::teak::Teak;
