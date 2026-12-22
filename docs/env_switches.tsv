@@ -1,6 +1,7 @@
 name	class	epoch	old_default	meaning
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
+CALAMANSI_DEVICE_MOTION	switch	6	0	`1` gives the game the handheld's accelerometer and gyroscope as they read, calibrated at rest and turned with the display (`ctr_runtime::motion`); `0` keeps a tilt made from the accelerometer alone, as games with `baseline` below 6 get unless the player picks Gyroscope in the side panel
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)

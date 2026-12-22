@@ -1,10 +1,11 @@
 Third-Party Licenses
 ====================
 
-1. Zakuro & 3dsrecomp (MIT License)
-   Copyright (c) 2026 fearkov
+1. Zakuro, 3dsrecomp & 3comp (MIT License)
+   Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky
    https://github.com/fearkov/zakuro
    https://github.com/fearkov/3dsrecomp
+   https://github.com/teton-dev/3comp
 
 2. Pocket Native components (MIT License — code only; Pocket Native logos/icons are NOT used)
    Copyright (c) 2026 fearkov, Copyright (c) 2026 whovian

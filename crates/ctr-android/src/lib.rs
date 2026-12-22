@@ -5,6 +5,8 @@
 
 #![allow(non_snake_case)]
 
+mod input;
+
 use ctr_runtime::builder::{
     build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest,
 };
@@ -465,7 +467,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStepFrame
             touch_y: touch_y.clamp(0, 239) as u16,
             tilt_x,
             tilt_y,
+            motion: input::motion(sess.device_motion()),
         });
+        input::see_keyboard(sess.system.keyboard_request().is_some());
     }
 }
 
@@ -490,12 +494,17 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeAnswerKey
     _cls: JClass,
     text: JString,
     button: jint,
-) {
+) -> jboolean {
     let t = jstr(&mut env, &text);
     let mut holder = state().lock();
-    if let Some(sess) = holder.session.as_mut() {
-        sess.answer_keyboard(&t, button.max(0) as usize);
+    let taken = holder
+        .session
+        .as_mut()
+        .is_none_or(|sess| sess.answer_keyboard(&t, button.max(0) as usize));
+    if taken {
+        input::see_keyboard(false);
     }
+    taken.into()
 }
 
 #[unsafe(no_mangle)]
@@ -557,6 +566,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStopSessi
         sess.save_caches();
         drop(sess);
     }
+    input::see_keyboard(false);
     for w in &mut holder.windows {
         unsafe { android_window::release(*w) };
         *w = std::ptr::null_mut();

@@ -263,6 +263,7 @@ pub fn apply_profile_env(
 
     // What came with 3comp's engine: verified titles get the new way, the others keep the old one
     for (key, new_default) in [
+        ("CALAMANSI_DEVICE_MOTION", "1"),
         ("ZAKURO_SURFACE_REUSE", "1"),
         ("ZAKURO_DIRECT_TEXTURES", "1"),
         ("ZAKURO_DIRECT_SCREENS", "1"),
@@ -394,6 +395,7 @@ mod tests {
         assert_eq!(tile_sov.source, "default");
         assert_eq!(ENV_CURRENT_EPOCH, 6);
         for (key, new_default, old_default) in [
+            ("CALAMANSI_DEVICE_MOTION", "1", "0"),
             ("ZAKURO_SURFACE_REUSE", "1", "0"),
             ("ZAKURO_DIRECT_TEXTURES", "1", "0"),
             ("ZAKURO_DIRECT_SCREENS", "1", "0"),
