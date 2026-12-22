@@ -3,8 +3,8 @@
 pub mod audio;
 pub mod builder;
 pub mod gates;
-pub mod pokemon60;
 pub mod profiles;
+pub mod pokemon60;
 pub mod saves;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
