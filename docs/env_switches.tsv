@@ -120,7 +120,7 @@ ZAKURO_RECORD	path			File a run's inputs are recorded to from boot, with the clo
 ZAKURO_REPLAY	path			Input recording played back from boot with its clock, then live input, in the headless runner and the app (`ctr_runtime::run_inputs`); in the app a relative path is in the data folder
 ZAKURO_REQUEST_WAIT	switch	6	1	`1` puts a thread to sleep on every service request, `0` only when another thread is ready to run, which spares the idle core a wait for the GPU (`zakuro_core` `Config::request_wait_idle`, set by `ctr-runtime`); games with `baseline < 6` stay on `1`
 ZAKURO_RESOLUTION	switch			Headless runner internal resolution scale (`1` to `4`)
-ZAKURO_RIGHT_EYE	switch	6	1	`0` leaves out drawing and copying the right eye's picture, which no screen of ours shows (`zakuro_gpu` `Gpu::right_eye_shown`, set by `ctr-runtime` and the headless runner); games with `baseline < 6` stay on `1`
+ZAKURO_RIGHT_EYE	switch	6	1	`0` leaves out drawing and copying the right eye's picture, unless a 3D mode shows it (`zakuro_gpu` `Gpu::right_eye_shown`, set by `ctr-runtime` and the headless runner); games with `baseline < 6` stay on `1`
 ZAKURO_RIGHT_EYE_DRAWS	diagnostic			Headless runner `1` still draws the right eye's picture with `ZAKURO_RIGHT_EYE=0`, to compare the two
 ZAKURO_ROBUST	diagnostic			`1` makes shader reads past a buffer give zero instead of failing the GPU (`zakuro_gpu::raster::hardware`)
 ZAKURO_ROMFS_BUCKETS	diagnostic			Forces RomFS hash bucket count when building a synthetic RomFS (`zakuro_fs::romfs_build`)

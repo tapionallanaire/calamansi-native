@@ -118,7 +118,11 @@ pub(crate) fn detach_surface(slot: usize, generation: i32) {
     let mut holder = state().lock();
     if holder.windows[slot].as_ref().is_some_and(|(attached, _)| *attached == generation) {
         let detached = caught(|| match holder.session.as_mut() {
-            Some(session) => session.set_android_surface(slot, std::ptr::null_mut(), 0, 0),
+            Some(session) => {
+                let detached = session.set_android_surface(slot, std::ptr::null_mut(), 0, 0);
+                crate::screens::follow(session);
+                detached
+            }
             None => Ok(()),
         });
         if let Err(error) = detached {
@@ -164,6 +168,9 @@ pub(crate) fn turn(holder: &mut SessionHolder, run: impl FnOnce(&mut NativeTitle
         let Some(session) = holder.session.as_mut() else { return Ok(None) };
         for command in commands {
             command(session);
+        }
+        if changed {
+            crate::screens::follow(session);
         }
         let outcome = run(session, changed);
         publish(session, changed);
@@ -222,6 +229,7 @@ pub(crate) fn start(launch: impl FnOnce(*mut c_void, u32, u32) -> anyhow::Result
                 log::error!("could not attach the bottom screen: {error:#}");
             }
         }
+        crate::screens::start(&mut session);
         publish(&session, true);
         Ok(session)
     })?;

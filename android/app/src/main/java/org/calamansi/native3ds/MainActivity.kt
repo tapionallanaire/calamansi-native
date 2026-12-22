@@ -788,7 +788,7 @@ class MainActivity : AppCompatActivity() {
                     holds = holdsList,
                     envOverrides = envList,
                     defaultScale = obj.optInt("default_res_scale", 2).coerceIn(1, 4),
-                    defaultAntiAliasing = obj.optInt("default_anti_aliasing", 0).coerceIn(0, 3),
+                    defaultAntiAliasing = obj.optInt("default_anti_aliasing", 0).coerceIn(0, 4),
                     defaultSwap = obj.optBoolean("default_swap_screen", false),
                     dumpPath = dump,
                     isBuilt = isBuilt,
@@ -1229,7 +1229,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showGameSheet(item: TitleItem) {
         var resScale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
-        var antiAliasing = prefs.getInt("aa_${item.tid}", item.defaultAntiAliasing).coerceIn(0, 3)
+        var antiAliasing = prefs.getInt("aa_${item.tid}", item.defaultAntiAliasing).coerceIn(0, 4)
         var swapScreens = prefs.getBoolean("swap_${item.tid}", item.defaultSwap)
         val dumpPath = item.dumpPath
 
@@ -1401,7 +1401,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = CalamansiTheme.dp(this@MainActivity, 10) }
         }
-        val aaLabels = arrayOf("Off", "FXAA", "FXAA High", "Sharp")
+        val aaLabels = arrayOf("Off", "FXAA", "FXAA High", "Sharp", "Pixels")
         val aaViews = mutableListOf<TextView>()
         fun refreshAaPills() {
             for (idx in aaViews.indices) {
@@ -1536,6 +1536,7 @@ class MainActivity : AppCompatActivity() {
                     .remove("scale_${item.tid}")
                     .remove("aa_${item.tid}")
                     .remove("swap_${item.tid}")
+                    .remove(ScreenSettings.prefKey(item.tid))
                     .apply()
                 ShaderWarmup.reset(prefs, item.tid)
                 refreshShaderRows()
@@ -1672,7 +1673,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("save_root", saveRootDir(tid).absolutePath)
                 putExtra("custom_driver", GpuDriverDownloader.libraryFor(this@MainActivity, activeDriverPath()))
                 putExtra("res_scale", resScale)
-                putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 3))
+                putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 4))
                 putExtra("swap_screens", swapScreens)
             }
             // a precompile still running holds the game's shader cache

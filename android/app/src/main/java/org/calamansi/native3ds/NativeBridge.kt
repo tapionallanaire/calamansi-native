@@ -99,6 +99,12 @@ object NativeBridge {
     external fun nativeSetSound(volumePercent: Int, lowLatency: Boolean)
     external fun nativeSaveState(slot: Int): String
     external fun nativeLoadState(slot: Int, previous: Boolean, anyway: Boolean): String
+
+    /** [ScreenSettings.toJson]; before a session starts, what it starts with. */
+    external fun nativeSetScreens(json: String)
+
+    /** The touched pixel of the bottom screen (x, y shl 16), -1 for none, -2 to open or close the one-screen popup. */
+    external fun nativeMapTouch(slot: Int, x: Float, y: Float, width: Int, height: Int, dragging: Boolean): Int
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
 }

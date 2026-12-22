@@ -14,12 +14,11 @@ use zakuro_common::ConsoleModel;
 use zakuro_core::cheats::Cheat;
 use zakuro_core::services::mii_selector::ImportedMiis;
 use zakuro_core::{enhancements, Config, System};
-use zakuro_gpu::backend::{Presenter, TOP_WIDTH};
 
 /// The enhancement that widens a game's 3D, which only looks right on a top screen shown as wide.
 const WIDE: &str = "16:9";
-const WIDE_TOP: f32 = 240.0 * 16.0 / 9.0;
-/// What the engine's list tells a player to do by hand, which [`top_width`] does.
+pub(crate) const WIDE_TOP: f32 = 240.0 * 16.0 / 9.0;
+/// What the engine's list tells a player to do by hand, which `Screens::top_width` does.
 const SET_THE_SHAPE: [&str; 2] = [": set the top screen shape to 16:9 too", " Set the top screen shape to 16:9 too."];
 /// Left in the engine's list for its own tests, no choice for a player.
 const TEST_CODES: [&str; 1] = ["Combat 30 baseline test"];
@@ -216,9 +215,9 @@ pub fn enhancements_in_dump(dump: &Path, data_dir: &Path, chosen: Option<Vec<Str
     Ok(rows(&enhancements::cheats(title.program_id(), &enhancements::build(&title), &one_rate(on), 1)))
 }
 
-/// How wide the top screen shows: 16:9 while the game draws its 3D for it, else the console's shape.
-pub(crate) fn top_width(cheats: &[Cheat]) -> f32 {
-    if cheats.iter().any(|cheat| cheat.builtin && cheat.enabled && cheat.name == WIDE) { WIDE_TOP } else { TOP_WIDTH }
+/// Whether the game draws its 3D for a 16:9 top screen.
+pub(crate) fn widescreen(cheats: &[Cheat]) -> bool {
+    cheats.iter().any(|cheat| cheat.builtin && cheat.enabled && cheat.name == WIDE)
 }
 
 /// Turns on the enhancements named and the ones the resolution decides, and the others off.
@@ -243,10 +242,7 @@ impl NativeTitleSession {
     /// Turns on exactly these from the next frame on, and gives the top screen the shape that goes with them.
     pub fn set_enhancements(&mut self, names: Vec<String>) {
         turn_on(&mut self.system.cheats, &one_rate(names), self.system.gpu.scale());
-        if let Some(presenter) = self.presenter.as_mut() {
-            presenter.set_top_width(top_width(&self.system.cheats));
-        }
-        self.forget_presented();
+        self.apply_screens();
     }
 
     /// Whether this is the title whose data is in `data_dir`: a ROM hack has its original's title ID.
@@ -305,12 +301,12 @@ mod tests {
 
     #[test]
     fn the_top_screen_is_wide_only_with_the_code_for_it() {
-        let wide = |build| top_width(&enhancements::cheats(AWAKENING, build, &names(&["16:9"]), 2));
-        assert_eq!(wide("rev0"), WIDE_TOP);
-        assert_eq!(wide("rev9"), TOP_WIDTH, "a build with no widescreen code");
+        let wide = |build| widescreen(&enhancements::cheats(AWAKENING, build, &names(&["16:9"]), 2));
+        assert!(wide("rev0"));
+        assert!(!wide("rev9"), "a build with no widescreen code");
         let mut cheats = enhancements::cheats(AWAKENING, "rev0", &names(&["16:9"]), 2);
         turn_on(&mut cheats, &names(&["No glow"]), 2);
-        assert_eq!(top_width(&cheats), TOP_WIDTH);
+        assert!(!widescreen(&cheats));
         assert_eq!(rows(&cheats).iter().filter(|row| row.on).map(|row| row.name.as_str()).collect::<Vec<_>>(), ["No glow"]);
     }
 

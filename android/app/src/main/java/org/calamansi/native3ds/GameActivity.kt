@@ -5,6 +5,7 @@ import android.app.Presentation
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -58,6 +59,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         private const val STOPPED_MESSAGE = "stopped_message"
         private const val STOPPED_REBUILD = "stopped_rebuild"
         private const val SENSOR_PERIOD_US = 10_000
+        private const val TOUCH_POPUP = -2 // nativeMapTouch: open or close the one-screen popup
     }
 
     private val running = AtomicBoolean(false)
@@ -88,9 +90,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var saveGuard: SaveVault.Guard? = null
     private var customDriver = ""
     private var resScale = 2
-    private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
+    private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp, 4=Pixels
     private var swapScreens = false
     private var halfResBottom = false
+    private var screens = ScreenSettings.from(emptyMap())
     private var hudMode = 0 // 0=Full, 1=Compact, 2=Hidden, 3=Graph
     @Volatile private var allowBgPause = true
     @Volatile private var lastStatsObj: JSONObject? = null
@@ -235,8 +238,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         saveRoot = intent.getStringExtra("save_root") ?: ""
         customDriver = intent.getStringExtra("custom_driver") ?: ""
         resScale = intent.getIntExtra("res_scale", 2).coerceIn(1, 4)
-        antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 3)
+        antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 4)
         swapScreens = intent.getBooleanExtra("swap_screens", false)
+        screens = ScreenSettings.load(prefs, titleId)
+        requestedOrientation = screens.requestedOrientation()
+        NativeBridge.nativeSetScreens(screens.toJson())
         halfResBottom = prefs.getBoolean("half_bottom_$titleId", false)
         hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 3)
         pace = PaceControls(prefs, titleId)
@@ -265,8 +271,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 }
             })
             setOnTouchListener { v, ev ->
-                if (bottomPresentation == null && sidePanel?.isOpen() != true) {
-                    handleTouchEvent(v.width, v.height, ev)
+                if (sidePanel?.isOpen() != true) {
+                    handleTouchEvent(0, v.width, v.height, ev)
                 }
                 true
             }
@@ -391,12 +397,19 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
             override fun currentAntiAliasing(): Int = antiAliasing
             override fun setAntiAliasing(mode: Int) {
-                antiAliasing = mode.coerceIn(0, 3)
+                antiAliasing = mode.coerceIn(0, 4)
                 if (titleId.isNotBlank()) prefs.edit().putInt("aa_$titleId", antiAliasing).apply()
                 NativeBridge.nativeSetAntiAliasing(antiAliasing)
             }
             override fun isSwapScreens(): Boolean = swapScreens
             override fun setSwapScreens(swap: Boolean) = this@GameActivity.setSwapScreens(swap)
+            override fun screens(): ScreenSettings = screens
+            override fun setScreens(settings: ScreenSettings) {
+                screens = settings
+                settings.save(prefs, titleId)
+                NativeBridge.nativeSetScreens(settings.toJson())
+                requestedOrientation = settings.requestedOrientation()
+            }
             override fun currentHudMode(): Int = hudMode
             override fun setHudMode(mode: Int) {
                 hudMode = mode.coerceIn(0, 3)
@@ -515,6 +528,13 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         // Android may end the app from here on without another word; what the game saved is on disk already
         if (sessionStarted.get()) Thread({ NativeBridge.nativeSaveCaches() }, "CalamansiSaveCaches").start()
         super.onStop()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        hideSystemBars()
+        applyMotion()
+        sidePanel?.displaysChanged()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -853,7 +873,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         val now = SystemClock.uptimeMillis()
         val event = MotionEvent.obtain(now, now, action, x, y, 0)
-        handleTouchEvent(view.width, view.height, event)
+        handleTouchEvent(1, view.width, view.height, event)
         event.recycle()
     }
 
@@ -878,6 +898,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                         }
                         bottomPresentation = null
                         attachSecondaryDisplayIfPresent()
+                        sidePanel?.displaysChanged()
                     }
                 }
             }
@@ -907,7 +928,18 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         val secondary = BottomDisplayHelper.secondDisplay(this, dm)
         if (secondary != null) {
             try {
-                bottomPresentation = BottomScreenPresentation(this, secondary).apply { show() }
+                val presentation = BottomScreenPresentation(this, secondary)
+                // Android ends a Presentation whose display changed (its density, say): make another
+                presentation.setOnDismissListener {
+                    if (bottomPresentation === presentation) {
+                        bottomPresentation = null
+                        attachSecondaryDisplayIfPresent()
+                        sidePanel?.displaysChanged()
+                    }
+                }
+                presentation.show()
+                bottomPresentation = presentation
+                sidePanel?.displaysChanged()
                 Log.i(TAG, "Attached secondary display id=${secondary.displayId} \"${secondary.name}\"")
             } catch (e: Exception) {
                 retryBottomLater(secondary, "could not be shown: ${e.message}")
@@ -923,6 +955,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         } catch (_: RuntimeException) {
         }
         bottomPresentation = null
+        sidePanel?.displaysChanged()
         retryBottomLater(failed.display, "lost its surface")
     }
 
@@ -944,25 +977,20 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         uiHandler.removeCallbacks(retryBottom)
     }
 
-    private fun handleTouchEvent(viewW: Int, viewH: Int, ev: MotionEvent) {
+    /** [slot] is the display's, 0 the top one. The bottom screen can be on either, or be only part of a view. */
+    private fun handleTouchEvent(slot: Int, viewW: Int, viewH: Int, ev: MotionEvent) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                if (viewW > 0 && viewH > 0) {
-                    val dstAspect = viewW.toFloat() / viewH.toFloat()
-                    val srcAspect = 320f / 240f
-                    val (rx0, ry0, rw, rh) = if (dstAspect > srcAspect) {
-                        val w = viewH * srcAspect
-                        arrayOf((viewW - w) * 0.5f, 0f, w, viewH.toFloat())
-                    } else {
-                        val h = viewW / srcAspect
-                        arrayOf(0f, (viewH - h) * 0.5f, viewW.toFloat(), h)
-                    }
-                    val nx = ((ev.x - rx0) / rw).coerceIn(0f, 1f)
-                    val ny = ((ev.y - ry0) / rh).coerceIn(0f, 1f)
-                    touchX = (nx * 319f).toInt().coerceIn(0, 319)
-                    touchY = (ny * 239f).toInt().coerceIn(0, 239)
+                val dragging = ev.actionMasked == MotionEvent.ACTION_MOVE
+                if (dragging && !touchPressed) return
+                val hit = NativeBridge.nativeMapTouch(slot, ev.x, ev.y, viewW, viewH, dragging)
+                if (hit >= 0) {
+                    touchX = hit and 0xFFFF
+                    touchY = hit shr 16
                     if (!touchPressed) touchLatchFrames = 3
                     touchPressed = true
+                } else if (hit == TOUCH_POPUP) {
+                    setSwapScreens(!swapScreens)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

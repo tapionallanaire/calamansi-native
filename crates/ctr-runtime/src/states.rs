@@ -184,6 +184,7 @@ impl NativeTitleSession {
         self.system.load_state_with(bytes, files)?;
         self.run_inputs.stop("a save state was loaded");
         self.forget_presented();
+        self.system.set_slider_3d(self.system.config.slider_3d); // the player's, not the state's
         self.perf.state_loaded(self.system.cpu.cycles);
         Ok(())
     }

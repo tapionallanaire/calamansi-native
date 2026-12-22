@@ -18,6 +18,7 @@ pub mod precompile;
 mod presentation;
 pub mod profiles;
 pub mod run_inputs;
+pub mod screens;
 pub mod states;
 pub mod title_code;
 pub mod toolchain;
@@ -42,8 +43,7 @@ pub use zakuro_core::services::hid::MotionSample;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::backend::{Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout};
-
+use zakuro_gpu::backend::{Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, StereoMode};
 
 /// The game's native code is missing or not for this version: building the game again helps.
 #[derive(Debug)]
@@ -132,6 +132,10 @@ pub struct NativeTitleSession {
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
     pub perf: Performance,
+    pub screens: screens::Screens,
+    filter: ScreenFilter,
+    /// the right eye's picture is drawn even while nothing shows it (`ZAKURO_RIGHT_EYE`)
+    right_eye_always: bool,
     frame_count: u64,
     last_frame_ms: f32,
     last_emu_ms: f32,
@@ -142,13 +146,12 @@ pub struct NativeTitleSession {
     rebuilds: [u32; 2],
     second_failed: bool,
     failure: Option<String>,
-    anti_aliasing: u32,
     short_vsync: bool,
     repeats: Repeats,
     /// the pixels the presenter holds of the screens the CPU read
-    cpu_images: [Option<CpuImage>; 2],
+    cpu_images: [Option<CpuImage>; 3],
     /// the pictures of the last present, when both came straight from the GPU
-    last_pictures: Option<[Option<(u64, [u32; 4], u64)>; 2]>,
+    last_pictures: Option<[Option<(u64, [u32; 4], u64)>; 3]>,
     run_inputs: RunInputs,
 }
 
@@ -198,11 +201,9 @@ impl NativeTitleSession {
         let short_vsync = std::env::var("CALAMANSI_SHORT_VSYNC").is_ok_and(|v| v == "1");
 
         // Create shared Vulkan 1.3 presenter if primary ANativeWindow is already available
-        let mut presenter = if !primary_window.is_null() && primary_w > 0 && primary_h > 0 {
+        let presenter = if !primary_window.is_null() && primary_w > 0 && primary_h > 0 {
             let mut p = VulkanPresenter::from_android_window(primary_window, (primary_w, primary_h))
                 .map_err(|e| anyhow!("Vulkan presenter init failed: {e}"))?;
-            p.set_layout(ScreenLayout::LargeTop);
-            p.set_swap_screens(swap_screens);
             p.set_short_queue(short_vsync);
             Some(p)
         } else {
@@ -259,8 +260,9 @@ impl NativeTitleSession {
 
         options.apply_loaded(&mut system);
 
-        // No screen of ours shows the right eye
-        system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
+        // Only a 3D mode shows the right eye (`apply_screens`)
+        let right_eye_always = !switched("ZAKURO_RIGHT_EYE", "0");
+        system.gpu.right_eye_shown = right_eye_always;
 
         // Pre-warm all extracted GARC/BCH/DVLB vertex shaders BEFORE frame 1 (zero shader stutter!)
         let vertex_dir = PathBuf::from(&manifest.vertex_dir);
@@ -286,12 +288,7 @@ impl NativeTitleSession {
         );
 
         let audio = AudioEngine::start(switched("CALAMANSI_AUDIO_QUEUE", "1"));
-        if let Some(p) = presenter.as_mut() {
-            p.set_swap_screens(swap_screens);
-            p.set_top_width(options::top_width(&system.cheats));
-        }
-
-        Ok(Self {
+        let mut session = Self {
             manifest,
             build_dir: build_dir.to_path_buf(),
             data_dir: data_dir.to_path_buf(),
@@ -306,6 +303,9 @@ impl NativeTitleSession {
             ),
             perf: Performance::new(&resolved_env),
             resolved_env,
+            screens: screens::Screens::default(),
+            filter: ScreenFilter::default(),
+            right_eye_always,
             frame_count: 0,
             last_frame_ms: 0.0,
             last_emu_ms: 0.0,
@@ -318,12 +318,13 @@ impl NativeTitleSession {
             rebuilds: [0; 2],
             second_failed: false,
             failure: None,
-            anti_aliasing: 0,
             short_vsync,
-            cpu_images: [None, None],
+            cpu_images: [None, None, None],
             last_pictures: None,
             run_inputs,
-        })
+        };
+        session.apply_screens();
+        Ok(session)
     }
 
     /// Attach or detach Android `ANativeWindow*` (`slot`: 0 = primary top, 1 = secondary bottom).
@@ -337,8 +338,8 @@ impl NativeTitleSession {
         let window = (!native_window.is_null() && width > 0 && height > 0).then_some((native_window, width, height));
         self.windows[slot] = window;
         self.rebuilds[slot] = 0;
-        self.forget_presented();
         let attached = self.attach_window(slot, native_window, width, height);
+        self.apply_screens();
         if let (Some(_), Err(error)) = (window, &attached) {
             match slot {
                 0 => self.failure = Some(format!("The picture could not be shown: {error}")),
@@ -350,7 +351,7 @@ impl NativeTitleSession {
 
     /// The next present shows both screens again, whatever the last one did.
     fn forget_presented(&mut self) {
-        self.cpu_images = [None, None];
+        self.cpu_images = [None, None, None];
         self.last_pictures = None;
     }
 
@@ -363,11 +364,7 @@ impl NativeTitleSession {
             } else if !native_window.is_null() && width > 0 && height > 0 {
                 let mut p = VulkanPresenter::from_android_window(native_window, (width, height))
                     .map_err(|e| anyhow!("init primary surface: {e}"))?;
-                p.set_layout(ScreenLayout::LargeTop);
-                p.set_swap_screens(self.swap_screens);
-                p.set_scaling(screen_filter(self.anti_aliasing), false);
                 p.set_short_queue(self.short_vsync);
-                p.set_top_width(options::top_width(&self.system.cheats));
                 if let Some(dev) = p.shared_device().filter(|_| self.system.config.hardware_renderer) {
                     self.system.config.device = Some(dev.clone());
                     if self.system.gpu.draws_on_gpu() {
@@ -446,19 +443,13 @@ impl NativeTitleSession {
 
     pub fn set_swap_screens(&mut self, swap: bool) {
         self.swap_screens = swap;
-        self.forget_presented();
-        if let Some(p) = self.presenter.as_mut() {
-            p.set_swap_screens(swap);
-        }
+        self.apply_screens();
     }
 
-    /// 0 = Off (Linear), 1 = FXAA, 2 = FXAA High, 3 = Sharp-Bilinear
+    /// 0 = Off (Linear), 1 = FXAA, 2 = FXAA High, 3 = Sharp-Bilinear, 4 = Nearest pixel
     pub fn set_anti_aliasing(&mut self, mode: u32) {
-        self.anti_aliasing = mode;
-        self.forget_presented();
-        if let Some(p) = self.presenter.as_mut() {
-            p.set_scaling(screen_filter(mode), false);
-        }
+        self.filter = screen_filter(mode);
+        self.apply_screens();
     }
 
     /// Check if the 3DS game opened the software keyboard (e.g. Pokemon Trainer Name entry).
@@ -547,7 +538,6 @@ impl NativeTitleSession {
             self.audio.push(audio_samples);
         }
 
-        // Present zero-copy from Vulkan GPU images (fallback to CPU pixels for 2D/CPU LCD buffers)
         let t_pres = Instant::now();
         if self.perf.wants_present() && self.present_screens(self.repeats) == Shown::Picture {
             let waited = self.presenter.as_ref().is_some_and(VulkanPresenter::waits_for_display);
@@ -578,6 +568,7 @@ impl NativeTitleSession {
         p.set_vsync(self.perf.wants_vsync());
         // zero-copy from the renderer's images, or the CPU's pixels for what the GPU didn't draw
         let shows = p.shows();
+        let eyes = self.screens.settings.stereo != StereoMode::Off && self.system.gpu.right_eye_shown;
         let (system, perf) = (&mut self.system, &mut self.perf);
         let mut read = |screen: Screen, shown: bool| match shown.then(|| system.gpu_screen(screen)) {
             None => (None, None),
@@ -589,8 +580,10 @@ impl NativeTitleSession {
         };
         let top = read(Screen::Top, shows[0]);
         let bottom = read(Screen::Bottom, shows[1]);
-        let all_gpu = top.1.is_none() && bottom.1.is_none() && (top.0.is_some() || bottom.0.is_some());
-        let key = [top.0, bottom.0].map(|gpu| gpu.map(|gpu| gpu.picture_key()));
+        let right_gpu = if eyes { system.gpu_right_eye() } else { None };
+        let right_cpu = if eyes && right_gpu.is_none() { system.read_right_eye_scaled() } else { None };
+        let all_gpu = top.1.is_none() && bottom.1.is_none() && right_cpu.is_none() && (top.0.is_some() || bottom.0.is_some());
+        let key = [top.0, bottom.0, right_gpu].map(|gpu| gpu.map(|gpu| gpu.picture_key()));
         let skip = match repeats {
             Repeats::Show => false,
             Repeats::SkipWhileBehind => p.behind(),
@@ -599,13 +592,14 @@ impl NativeTitleSession {
         if skip && all_gpu && self.last_pictures == Some(key) {
             return Shown::Nothing;
         }
-        let [top_last, bottom_last] = &mut self.cpu_images;
+        let [top_last, bottom_last, right_last] = &mut self.cpu_images;
         let top_pixels = cpu_pixels(top_last, top.1.as_ref());
         let bottom_pixels = cpu_pixels(bottom_last, bottom.1.as_ref());
+        let right_pixels = cpu_pixels(right_last, right_cpu.as_ref());
         let result = p.present(
             screen_image(Screen::Top, top.0, top.1.as_ref(), top_pixels),
             screen_image(Screen::Bottom, bottom.0, bottom.1.as_ref(), bottom_pixels),
-            ScreenImage { width: 0, height: 0, pixels: &[], gpu: None },
+            screen_image(Screen::Top, right_gpu, right_cpu.as_ref(), right_pixels),
             &Overlay::default(),
         );
         self.last_pictures = (result.is_ok() && all_gpu && !p.missed_second()).then_some(key);
@@ -623,7 +617,7 @@ impl NativeTitleSession {
         match result {
             Ok(()) => Shown::Picture,
             Err(error) => {
-                self.cpu_images = [None, None];
+                self.cpu_images = [None, None, None];
                 if let PresentError::Backend(error) = error {
                     let (window, w, h) = window;
                     let again = rebuild(&mut self.rebuilds[0], "main display", error, || {
@@ -734,6 +728,7 @@ fn screen_filter(mode: u32) -> ScreenFilter {
         1 => ScreenFilter::Fxaa,
         2 => ScreenFilter::FxaaHigh,
         3 => ScreenFilter::Sharp,
+        4 => ScreenFilter::Pixels,
         _ => ScreenFilter::Smooth,
     }
 }
