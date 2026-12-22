@@ -633,6 +633,10 @@ fn depth_and_stencil_are_two_images_in_one_buffer() {
     let mut unknown = facts(false, false);
     unknown.regs.framebuffer.framebuffer_mut().set_depth_format(DepthFormat(1));
     assert_eq!(span(&step_of_draw(unknown).writes[1]), (DEPTH, DEPTH + SCREEN_BYTES));
+    // Nor does a draw with an unknown colour format count as one that writes nothing.
+    let mut unknown = facts(false, false);
+    unknown.regs.framebuffer.framebuffer_mut().set_color_format(ColorFormat(6));
+    assert_eq!(span(&step_of_draw(unknown).writes[0]), (LEFT, LEFT + SCREEN_BYTES));
 }
 
 #[test]

@@ -12,8 +12,8 @@ use cal3ds_pica::F24;
 use cal3ds_pica::draw_facts::sampled_units;
 use cal3ds_pica::facts::{DrawFacts, DrawTextureRows, Vote};
 use cal3ds_pica::regs::{
-    BlendEquation, BlendFactor, CubeFace, DepthFormat, DisplayTransferConfig, FragmentOperationMode, LogicOp,
-    MemoryFillConfig, PixelFormat, RasterizerRegs, RegsInternal, ScalingMode, ScissorMode, TextureConfig,
+    BlendEquation, BlendFactor, ColorFormat, CubeFace, DepthFormat, DisplayTransferConfig, FragmentOperationMode,
+    LogicOp, MemoryFillConfig, PixelFormat, RasterizerRegs, RegsInternal, ScalingMode, ScissorMode, TextureConfig,
     TextureFormat, TextureType, WrapMode,
 };
 use std::cmp::Ordering;
@@ -59,6 +59,10 @@ fn depth_bytes(format: DepthFormat) -> u32 {
         4
     }
 }
+/// The same. (`bytes_per_pixel` gives 0 for one: the draw would write nothing, and might be left out.)
+fn colour_bytes(format: ColorFormat) -> u32 {
+    if format.0 <= ColorFormat::RGBA4.0 { format.bytes_per_pixel() } else { 4 }
+}
 /// The same.
 fn pixel_bytes(format: PixelFormat) -> u32 {
     if format.0 <= PixelFormat::RGBA4.0 { format.bytes_per_pixel() } else { 4 }
@@ -92,7 +96,7 @@ struct Buffer {
 impl Buffer {
     fn colour(regs: &RegsInternal) -> Self {
         let target = regs.framebuffer.framebuffer();
-        let bytes = target.color_format().bytes_per_pixel();
+        let bytes = colour_bytes(target.color_format());
         Self::new(target.color_buffer_physical_address(), LayoutKind::Colour, target.width(), bytes)
     }
     fn depth(regs: &RegsInternal, kind: LayoutKind) -> Self {
