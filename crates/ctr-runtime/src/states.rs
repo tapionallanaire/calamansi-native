@@ -68,15 +68,15 @@ impl StateFiles {
         let kept = slot == QUICK && path.exists();
         if kept {
             fs::rename(&path, self.previous(STATE))?;
+            // straight after its state, so dying before the new one is in place mixes up no pictures
+            move_picture(&self.of(slot, PICTURE), &self.previous(PICTURE));
         }
         if let Err(error) = fs::rename(self.fresh(slot, STATE), &path) {
             if kept {
                 let _ = fs::rename(self.previous(STATE), &path);
+                move_picture(&self.previous(PICTURE), &self.of(slot, PICTURE));
             }
             return Err(error);
-        }
-        if kept {
-            move_picture(&self.of(slot, PICTURE), &self.previous(PICTURE));
         }
         move_picture(&self.fresh(slot, PICTURE), &self.of(slot, PICTURE));
         Ok(())
@@ -260,8 +260,12 @@ mod tests {
         for quick_set_aside in [false, true] {
             let folder = Folder::new(if quick_set_aside { "died-after" } else { "died-before" });
             folder.write(if quick_set_aside { "0.previous.state" } else { "0.state" }, b"old");
+            folder.write(if quick_set_aside { "0.previous.jpg" } else { "0.jpg" }, b"old picture");
             folder.write("0.new.state", b"new");
+            folder.write("0.new.jpg", b"new picture");
             folder.states().recover();
+            assert_eq!(folder.read("0.jpg").unwrap(), b"new picture");
+            assert_eq!(folder.read("0.previous.jpg").unwrap(), b"old picture");
             assert_eq!(folder.read("0.state").unwrap(), b"new");
             assert_eq!(folder.read("0.previous.state").unwrap(), b"old");
             assert_eq!(folder.read("0.new.state"), None);

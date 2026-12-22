@@ -215,12 +215,14 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(topSurface)
         stateMenu = StateMenu(this, topSurface, StateFiles(File(saveRoot), titleId), object : StateMenu.Host {
-            override fun holdGame(held: Boolean) = stateHeld.set(held)
+            override fun holdGame(held: Boolean) {
+                if (!held) releaseInputs() // presses and touches made while it was held are not the game's
+                stateHeld.set(held)
+            }
             override fun onGameThread(job: () -> Unit) {
                 gameThreadJobs.add(job)
             }
             override fun stateLoaded() {
-                releaseInputs()
                 paused.set(false)
                 bottomPresentation?.updateStripButtons(paused.get(), swapScreens, bottomDimmed)
             }
@@ -382,6 +384,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         cstickX = 0f
         cstickY = 0f
         touchPressed = false
+        touchLatchFrames = 0
     }
 
     private fun startNativeSessionAndLoop(surface: Surface, width: Int, height: Int) {

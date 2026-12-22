@@ -33,13 +33,13 @@ class StateMenu(
     private val host: Host,
 ) {
     interface Host {
-        /** Hold the game still for a question or a save, apart from the player's own pause. */
+        /** Hold the game still for a question or a save, apart from the player's own pause. Letting go drops held inputs. */
         fun holdGame(held: Boolean)
 
         /** Run [job] on the game thread between two frames, paused or not. */
         fun onGameThread(job: () -> Unit)
 
-        /** A state replaced the game: drop held inputs, and run on even if it was paused. */
+        /** A state replaced the game: run on even if it was paused. */
         fun stateLoaded()
     }
 
@@ -58,14 +58,19 @@ class StateMenu(
         return listOf(
             row("Quick Save", if (quick.exists) "Last saved ${savedAt(quick)}" else "No quick save yet") { quickSave() },
             row("Quick Load", "Go back to the quick save, or the one before it") { quickLoad() },
-            row("Save to Slot", "Nine slots, asked before one is overwritten") { slots(saving = true) },
-            row("Load from Slot", "Load or delete a saved slot") { slots(saving = false) },
+            row("Save to Slot", "Nine slots, asked before one is overwritten") { ifFree { slots(saving = true) } },
+            row("Load from Slot", "Load or delete a saved slot") { ifFree { slots(saving = false) } },
         )
     }
 
-    fun quickSave() = save(StateFiles.QUICK)
+    fun quickSave() = ifFree { save(StateFiles.QUICK) }
 
-    fun quickLoad() = askQuickLoad(older = false)
+    fun quickLoad() = ifFree { askQuickLoad(older = false) }
+
+    /** A second press while one is under way is left out: a double quick save would write over the older state too. */
+    private fun ifFree(action: () -> Unit) {
+        if (holds == 0) action()
+    }
 
     private fun name(slot: Int) = if (slot == StateFiles.QUICK) "Quick state" else "Slot $slot"
 
@@ -224,7 +229,7 @@ class StateMenu(
                 toast(if (files.delete(slot)) "Slot $slot deleted" else "Could not delete slot $slot")
             }
             .setNegativeButton("Cancel", null)
-        show(question).getButton(AlertDialog.BUTTON_NEGATIVE).requestFocusFromTouch()
+        show(question)
     }
 
     private fun picture(entry: StateFiles.Entry, heightDp: Int): ImageView? {
@@ -244,7 +249,7 @@ class StateMenu(
     /**
      * Shows [question] with the game held behind it. The mapped 3DS A and B confirm and cancel, as in the
      * side panel. Only a fresh press counts: the release of the key that opened it must not.
-     * [focus] is what A picks at first, the confirming button if null.
+     * [focus] is what A picks at first, Cancel if null: pressing A twice must not lose progress or a state.
      */
     private fun show(question: MaterialAlertDialogBuilder, focus: View? = null): AlertDialog {
         hold()
@@ -260,7 +265,7 @@ class StateMenu(
         }
         dialog.show()
         // from touch: in touch mode a plain requestFocus leaves nothing focused, and A would do nothing
-        (focus ?: dialog.getButton(AlertDialog.BUTTON_POSITIVE)).requestFocusFromTouch()
+        (focus ?: dialog.getButton(AlertDialog.BUTTON_NEGATIVE)).requestFocusFromTouch()
         return dialog
     }
 
