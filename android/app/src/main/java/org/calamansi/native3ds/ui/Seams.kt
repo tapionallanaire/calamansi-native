@@ -15,6 +15,7 @@ import org.calamansi.native3ds.home.Home
 import org.calamansi.native3ds.game.GamePage
 import org.calamansi.native3ds.ingame.InGame
 import org.calamansi.native3ds.screens.GameScreens
+import org.calamansi.native3ds.emulation.Emulation
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.SettingsPart
 import org.calamansi.native3ds.settings.SettingsStore
@@ -175,7 +176,7 @@ object Seams {
     val displays: GameDisplays = GameScreens
 
     // Part 7
-    val emulation: EmulationPart = Today.Emulation
+    val emulation: EmulationPart = Emulation
 
     private val parts: List<Part> get() = listOf(settings, home, game, inGame, displays, emulation)
 

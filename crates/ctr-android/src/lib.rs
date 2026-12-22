@@ -9,6 +9,7 @@
 mod log_level;
 mod awakening;
 mod content;
+mod emulation;
 mod input;
 mod performance;
 mod screens;
