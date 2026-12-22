@@ -2,9 +2,13 @@
 
 pub mod audio;
 pub mod builder;
+pub mod driver;
 pub mod gates;
+pub mod player;
+pub mod precompile;
 pub mod profiles;
 pub mod saves;
+pub mod warmup;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
@@ -69,6 +73,9 @@ pub struct RuntimeStats {
     pub frame_pace: String,
     pub bg_pause: bool,
     pub active_switches: Vec<ResolvedSwitch>,
+    /// Why the driver the player picked is not the one drawing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver_warning: Option<String>,
 }
 
 /// Active Play session for an AOT-recompiled 3DS title.
@@ -118,7 +125,7 @@ impl NativeTitleSession {
         // Resolve per-game profile switches & baseline epoch gates (never blindly apply new defaults to untested titles)
         let active_profile =
             profile_for_title(manifest.info.title_id).or_else(|| manifest.profile.clone());
-        let cache_path = build_dir.join("vk_pipeline_cache.bin");
+        let cache_path = precompile::pipeline_cache_path(build_dir);
         let resolved_env = apply_profile_env(
             &manifest.info.title_id_hex,
             active_profile.as_ref(),
@@ -526,6 +533,11 @@ impl NativeTitleSession {
             frame_pace: self.resolved_env.frame_pace.clone(),
             bg_pause: self.resolved_env.bg_pause,
             active_switches: self.resolved_env.active_switches.clone(),
+            driver_warning: self.resolved_env.driver_warning.clone().or_else(|| {
+                zakuro_gpu::CUSTOM_DRIVER_FAILED
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .then(|| "The graphics driver picked did not load on this device".to_owned())
+            }),
         }
     }
 }
