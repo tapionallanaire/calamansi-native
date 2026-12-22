@@ -709,6 +709,10 @@ mod tests {
 
         console.refuses(0x20, &[4], INVALID_ENUM);
         console.refuses(0x21, &[4], INVALID_ENUM);
+        // The setter takes a byte, the getter the whole word.
+        console.refuses(0x21, &[0x100], INVALID_ENUM);
+        console.set(0x20, &[0x101]);
+        assert_eq!(console.call(0x1F, &[])[2], 0x0193_0100);
         console.set(0x20, &[3]);
         let coefficients = console.call(0x1F, &[]);
         assert_eq!(coefficients[..6], [header(0x1F, 5, 0), 0, 0x01CA_012A, 0x0036_0088, 0xE0FC_021C, 0xDBDF_099C]);

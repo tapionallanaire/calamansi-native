@@ -577,3 +577,39 @@ fn a_process_that_is_gone_gets_no_picture() {
     assert_eq!(console.pixels(1), [GUARD]);
     assert!(console.is_finished(1));
 }
+
+/// Milliseconds from the request to the picture, by the number that `SetFrameRate` takes.
+#[test]
+fn a_picture_takes_as_long_as_the_frame_rate_says() {
+    let mut console = Console::with_camera();
+    console.set(1, &[1]);
+    for (rate, ms) in [67, 67, 67, 100, 118, 200, 50, 50, 33, 33, 67, 50, 33].into_iter().enumerate() {
+        console.set(0x20, &[1, rate as u32]);
+        console.receive(1, 0, 32);
+        let left = console.cam(|cam, m| m.timing.time_left(cam.completion, 0)).unwrap();
+        // The command itself takes less than a millisecond.
+        assert!(left <= ms_to_cycles(ms) && left > ms_to_cycles(ms - 1), "{rate}: {left}");
+    }
+}
+
+#[test]
+fn the_driver_starts_with_ports_as_new() {
+    let mut console = Console::with_camera();
+    console.set(0x10, &[3, 1, 2, 3, 4]);
+    console.set(0x0E, &[3, 1]);
+    console.set(0x0B, &[3, 512, 640, 480]);
+    console.receive(1, 0, 32);
+    console.rig.reply_after(FRAME);
+    assert_eq!(console.signalled(|port| &port.vsync), [true, false]);
+    console.set(0x39, &[]);
+    for port in [1, 2] {
+        assert_eq!(console.call(0x11, &[port])[..6], [header(0x11, 5, 0), 0, 0, 0, 0, 0]);
+        assert_eq!((console.get(0xF, &[port]), console.get(0xC, &[port])), (0, 256));
+    }
+    // Neither the request nor the camera of the port is left.
+    assert!(console.is_finished(1));
+    console.set(1, &[1]);
+    console.rig.reply_after(2 * FRAME);
+    assert_eq!((console.get(3, &[1]), console.pictures()), (0, 0));
+    assert_eq!(console.signalled(|port| &port.vsync), [false; 2]);
+}
