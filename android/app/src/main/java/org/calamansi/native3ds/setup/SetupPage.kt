@@ -105,7 +105,7 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
 
     private fun fill(text: LinearLayout, foot: LinearLayout) {
         fun say(question: String, line: String) {
-            if (step != Step.WELCOME && step != Step.DONE) text.addView(Ui.section(act, "Question ${steps.indexOf(step)} of ${steps.size - 2}"))
+            if (step != Step.WELCOME && step != Step.DONE && steps.size > 3) text.addView(Ui.section(act, "Question ${steps.indexOf(step)} of ${steps.size - 2}"))
             text.addView(Ui.text(act, question, if (step == Step.WELCOME) 32f else 26f, R.color.pn_text, 800).apply { isAccessibilityHeading = true })
             Ui.add(text, Ui.text(act, line, 15f, R.color.pn_text_2, 400), 8)
         }
@@ -113,7 +113,7 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
             foot.addView(Ui.button(act, says, kind) { run() }, Ui.wrap().apply { marginStart = dp(8) })
         when (step) {
             Step.WELCOME -> {
-                say("Welcome", "Play your own 3DS games on this device. A few short questions first.")
+                say("Welcome", "Play your own 3DS games on this device. ${if (steps.size > 3) "A few short questions" else "One short question"} first.")
                 button("Skip", Ui.Kind.TONAL, ::finish)
                 button("Start", Ui.Kind.PRIMARY) { go(1) }
             }

@@ -54,6 +54,9 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
         private set
     private var rows: Rows? = null
 
+    /** Taking out the row that has the focus hands it to the first tab: that is no choice of the player. */
+    private var drawing = false
+
     /** What the tabs were drawn for; they are drawn again when it is another. */
     private var drawnFor: Any? = null
     private val numbers = LinkedHashMap<String, TextView>()
@@ -79,7 +82,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
 
     private val follow = ViewTreeObserver.OnGlobalFocusChangeListener { _, now ->
         val at = items.indexOfChild(now)
-        if (at >= 0 && tabs[at] != tab) show(tabs[at])
+        if (at >= 0 && !drawing && tabs[at] != tab) show(tabs[at])
     }
     private val tick = object : Runnable {
         override fun run() {
@@ -139,6 +142,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
     }
 
     override fun build() {
+        drawing = true
         drawnFor = drawnFor()
         tabs = SettingsTable.TABS.filter {
             it == SettingsTable.TAB_SESSION || it == SettingsTable.TAB_CHEATS && host.way == Way.NATIVE || shown(it).isNotEmpty()
@@ -194,6 +198,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
 
     /** The rows of the tab in use. */
     private fun draw() {
+        drawing = true
         for (i in tabs.indices) (items.getChildAt(i) as ImageView).let {
             it.isSelected = tabs[i] == tab
             it.isFocusedByDefault = it.isSelected // where a controller goes on after a touch
@@ -215,6 +220,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
             }
         }
         restart.visibility = if (menus.waiting) View.VISIBLE else View.GONE
+        drawing = false
     }
 
     private fun card(title: String): LinearLayout {

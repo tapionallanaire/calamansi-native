@@ -497,19 +497,17 @@ pub fn load_build_manifest(build_dir: &Path) -> Result<BuildManifest> {
     let manifest: BuildManifest =
         serde_json::from_str(&raw).context("parse build manifest.json")?;
     if manifest.schema_version != BUILD_SCHEMA_VERSION {
-        return Err(anyhow!(
-            "this game was prepared by another version of Calamansi Native (build format {}, this one runs {BUILD_SCHEMA_VERSION}); prepare it again",
-            manifest.schema_version
-        ));
+        log::info!("build format {}, this one runs {BUILD_SCHEMA_VERSION}", manifest.schema_version);
+        return Err(anyhow!("Another version of the app built this game. Build it again."));
     }
     if manifest.sources.identity(manifest.info.title_id, Memory::here()) != manifest.identity {
-        return Err(out_of_date("Calamansi Native was updated"));
+        return Err(out_of_date("The app was updated"));
     }
     Ok(manifest)
 }
 
 fn out_of_date(why: &str) -> anyhow::Error {
-    anyhow!("this game's native code is out of date: {why}. Prepare it again; what did not change is reused")
+    anyhow!("{why}. Build it again; what did not change is used again.")
 }
 
 impl BuildManifest {
@@ -519,7 +517,7 @@ impl BuildManifest {
         let title_id = self.info.title_id;
         let now = CodeSources::read(title_id, self.sources.remaster_version, update, Some(data_dir))?;
         if now.identity(title_id, Memory::here()) != self.identity {
-            return Err(out_of_date("its update or a mod that changes its code was added, switched or removed"));
+            return Err(out_of_date("Its update or a mod that changes its code was added, switched or removed"));
         }
         Ok(())
     }
@@ -604,7 +602,7 @@ mod tests {
         manifest.schema_version = 2;
         save_build_manifest(&dir.0, &manifest).unwrap();
         let error = load_build_manifest(&dir.0).unwrap_err().to_string();
-        assert!(error.contains("prepare it again"), "{error}");
+        assert!(error.contains("Build it again"), "{error}");
     }
 
     #[test]

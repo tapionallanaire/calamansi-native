@@ -443,6 +443,7 @@ class HomePage(
         cell.addView(cover, Ui.fill())
         Ui.add(cell, Ui.text(act, game.name, 14f, if (GameStart.playable(game)) R.color.pn_text else R.color.pn_text_2, 700).apply {
             maxLines = 2
+            setPadding(dp(4), 0, dp(4), 0)   // the focus frame runs along the edge
             ellipsize = TextUtils.TruncateAt.END
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, 8)

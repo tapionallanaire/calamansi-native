@@ -629,7 +629,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
             val size = holds?.sizes?.firstOrNull { it.first == "Build" }?.let { " It takes ${Sizes.text(it.second)}." }.orEmpty()
             val needs = "A build needs about ${Sizes.text(BuildJob.WORK_BYTES)} free while it runs. ${Sizes.text(free)} are free."
             return when {
-                facts.outdated.isNotEmpty() -> "The build is out of date: ${facts.outdated.trimEnd('.')}. $needs"
+                facts.outdated.isNotEmpty() -> "The build is out of date. ${facts.outdated} $needs"
                 facts.built -> "Built for this device.$took$size"
                 facts.dump.isEmpty() -> "The game's file was not found. Choose it under Files first."
                 else -> "Not built yet. The first build takes some minutes, and you can use the app meanwhile. $needs"

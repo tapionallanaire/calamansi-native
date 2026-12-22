@@ -75,7 +75,7 @@ class LayoutPicture(context: Context, layout: String, private val upright: Boole
     companion object {
         /** The names of a choice of layouts with their pictures beside them, for a sheet's list. A null layout has none. */
         fun list(context: Context, choices: List<Pair<Any?, String>>, upright: Boolean): ListAdapter =
-            object : ArrayAdapter<String>(context, android.R.layout.select_dialog_singlechoice, choices.map { it.second }) {
+            object : ArrayAdapter<String>(context, R.layout.choice, choices.map { it.second }) {
                 override fun getView(position: Int, old: View?, parent: ViewGroup): View = super.getView(position, old, parent).also { view ->
                     val name = view as TextView
                     val picture = (choices[position].first as? String)?.let { LayoutPicture(context, it, upright) }

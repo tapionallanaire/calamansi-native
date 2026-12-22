@@ -142,7 +142,11 @@ public class Sheet extends AlertDialog.Builder {
         Window w = d.getWindow();
         if (w != null) PadFocus.watch(w);
         ListView l = d.getListView();
-        if (l != null) l.setSelector(PadFocus.frame(d.getContext()));
+        if (l != null) {
+            l.setSelector(PadFocus.frame(d.getContext()));
+            int chosen = l.getCheckedItemPosition();   // a pad starts on what is chosen: getting the focus put it on the first item
+            if (chosen >= 0) l.post(() -> { if (!l.isInTouchMode()) l.setSelection(chosen); });
+        }
         View f = d.getCurrentFocus();
         if (f != null && !f.isInTouchMode()) f.requestFocus();   // the frame shows on what the dialog focused first
         return d;

@@ -730,7 +730,7 @@ object SettingsTable {
         group(SAVES, "Save Sync") {
             // the hub's address, name and key are this device's and in the file save_sync
             row(
-                "save_sync", "Save Sync", "Keeps saves the same on all your devices through your own hub.", "sync", APP, Control.Opens(), applies = AT_ONCE,
+                "save_sync", "Save Sync", "Keeps saves the same on all your devices through your own PC.", "sync", APP, Control.Opens(), applies = AT_ONCE,
                 covers = setOf("save_sync", "api_key", "hub", "hub_name", "configured", "console"),
             )
         }

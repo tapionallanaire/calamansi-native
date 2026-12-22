@@ -119,7 +119,7 @@ class WirelessDialog(
     private fun RowSheet.outside() {
         note("Play local multiplayer with others on your network. One player opens a room and the others join it, best before the game starts: many games only look for other players then.")
         section("You")
-        row("user", "Nickname", nickname(), "What the others see") {
+        row("user", "Nickname", nickname(), "What the others see.") {
             ask(act, "Nickname", "The name other players see.", "OK", listOf(Field("Nickname", nickname(), most = PlayerOptions.MAX_NAME_LENGTH))) { (name) ->
                 SettingsStore.of(act).set(SettingsTable["nickname"], null, false, name.ifBlank { null })
                 setPlayer()
@@ -127,7 +127,7 @@ class WirelessDialog(
             }
         }
         section("Rooms")
-        row("link", "Join a room", "With the address on the host's screen") {
+        row("link", "Join a room", "With the address on the host's screen.") {
             val last = prefs.getString("wireless_address", "").orEmpty()
             ask(act, "Join a room", null, "Join", listOf(Field("Address", last, "192.168.0.10"), Field("Password", hint = "Only if the room has one", secret = true))) { (address, password) ->
                 prefs.edit().putString("wireless_address", address).apply()
@@ -135,7 +135,7 @@ class WirelessDialog(
                 null
             }
         }
-        row("add", "Open a room", "On this device, for up to 16 players") {
+        row("add", "Open a room", "On this device, for up to 16 players.") {
             ask(act, "Open a room", null, "Open", listOf(Field("Room name"), Field("Password", hint = "Leave empty for none", secret = true))) { (name, password) ->
                 work("Opening the room…") { NativeBridge.nativeWirelessHost(name, BuildConfig.ROOM_PORT, password) }
                 null
@@ -149,11 +149,11 @@ class WirelessDialog(
         section("Room")
         if (port != 0) {
             val at = addresses().joinToString(" or ") { if (port == DEFAULT_PORT) it else "$it:$port" }
-            row("users", status.optString("room"), if (at.isEmpty()) "Connect this device to a network first" else "Others join with the address $at", tag = "Yours")
+            row("users", status.optString("room"), if (at.isEmpty()) "Connect this device to a network first." else "Others join with the address $at.", tag = "Yours")
         } else {
-            row("users", status.optString("room"), "You joined this room")
+            row("users", status.optString("room"), "You joined this room.")
         }
-        row("unlink", if (port != 0) "Close the room" else "Leave the room", if (port != 0) "The others lose the connection" else null) {
+        row("unlink", if (port != 0) "Close the room" else "Leave the room", if (port != 0) "The others lose the connection." else null) {
             work("Leaving…") {
                 NativeBridge.nativeWirelessLeave()
                 ""
@@ -163,14 +163,14 @@ class WirelessDialog(
         val members = status.optJSONArray("members") ?: JSONArray()
         for (i in 0 until members.length()) {
             val member = members.getJSONObject(i)
-            row("user", member.optString("nickname"), member.optString("game").ifEmpty { "Not in a game" })
+            row("user", member.optString("nickname"), member.optString("game").ifEmpty { "Not in a game." })
         }
         if (onStart == null) return
 
         section("Download Play")
         val download = status.optString("download", "")
         if (download.isNotEmpty()) {
-            row("download", download, if (status.isNull("percent")) "Joined" else "${status.optInt("percent")} %", "Select to leave") { NativeBridge.nativeDownloadPlayJoin(-1) }
+            row("download", download, if (status.isNull("percent")) "Joined" else "${status.optInt("percent")} %", "Select to leave.") { NativeBridge.nativeDownloadPlayJoin(-1) }
             return
         }
         val offers = status.optJSONArray("offers") ?: JSONArray()

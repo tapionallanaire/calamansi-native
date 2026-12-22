@@ -311,6 +311,8 @@ public final class Ui {
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         frame.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
+        scrim.setAlpha(0f);   // only with something under the clock: at the page's top it would cut through the backdrop
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> scrim.setAlpha(Math.min(1f, y / (float) dp(a, 16))));
         // set fallback centered padding immediately and re-request insets on attach so recreate/theme switch never leaves zero margins
         int w0 = a.getResources().getDisplayMetrics().widthPixels;
         int gutter0 = dp(a, a.getResources().getConfiguration().screenWidthDp < 360 ? 16 : 20);

@@ -1,10 +1,10 @@
 //! JNI for the screens' layout, picture and touch (`ctr_runtime::screens`).
 
-use super::{jstr, ret_jstr, session};
+use super::{jstr, session};
 use ctr_runtime::screens::{ScreenSettings, Screens, Touch};
 use ctr_runtime::NativeTitleSession;
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jfloat, jint, jstring};
+use jni::sys::{jboolean, jfloat, jint};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 use std::sync::LazyLock;
