@@ -112,11 +112,13 @@ impl PlayerOptions {
         }
     }
 
-    /// What can only be set once the game is loaded, as loading takes the region from the game.
+    /// What can only be set once the game is loaded, as loading takes the region from the game and the renderer that
+    /// started decides the resolution.
     pub(crate) fn apply_loaded(&self, system: &mut System) {
         if let Some(region) = self.region {
             system.config.region = region;
         }
+        follow_resolution(system);
     }
 }
 
@@ -207,6 +209,12 @@ fn turn_on(cheats: &mut [Cheat], names: &[String], scale: u32) {
     }
 }
 
+/// Turns on and off the enhancements that go with the resolution, by the one the game draws at now.
+pub(crate) fn follow_resolution(system: &mut System) {
+    let names: Vec<String> = system.cheats.iter().filter(|cheat| cheat.builtin && cheat.enabled).map(|cheat| cheat.name.clone()).collect();
+    turn_on(&mut system.cheats, &names, system.gpu.scale());
+}
+
 impl NativeTitleSession {
     /// The running build's enhancements, as they are now.
     pub fn enhancements(&self) -> Vec<EnhancementRow> {
@@ -227,12 +235,6 @@ impl NativeTitleSession {
         let mut cheats = zakuro_core::cheats::load(&path);
         cheats.extend(std::mem::take(&mut self.system.cheats).into_iter().filter(|cheat| cheat.builtin));
         self.system.cheats = cheats;
-    }
-
-    /// Enhancements that go with the resolution, once it changed.
-    pub(crate) fn follow_resolution(&mut self) {
-        let names: Vec<String> = self.system.cheats.iter().filter(|cheat| cheat.builtin && cheat.enabled).map(|cheat| cheat.name.clone()).collect();
-        turn_on(&mut self.system.cheats, &names, self.system.gpu.scale());
     }
 }
 

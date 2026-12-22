@@ -4,6 +4,7 @@
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Serialize;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use zakuro_core::services::{mii_selector, shared_font};
 use zakuro_fs::RomImage;
@@ -42,7 +43,9 @@ pub(crate) fn replace_file(path: &Path, data: &[u8]) -> Result<()> {
     let partial = path.with_extension("part");
     path.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&partial, data))
+        .and_then(|()| std::fs::File::create(&partial))
+        // on the disk before it takes the old one's place
+        .and_then(|mut file| file.write_all(data).and_then(|()| file.sync_all()))
         .and_then(|()| std::fs::rename(&partial, path))
         .with_context(|| format!("write {}", path.display()))
 }

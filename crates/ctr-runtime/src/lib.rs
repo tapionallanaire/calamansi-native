@@ -287,7 +287,7 @@ impl NativeTitleSession {
         let clamped = scale.clamp(1, 4);
         if clamped != self.system.gpu.scale() {
             self.restart_renderer(clamped);
-            self.follow_resolution();
+            options::follow_resolution(&mut self.system);
         }
     }
 

@@ -5,6 +5,7 @@
 use crate::console_files::replace_file;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use zakuro_core::cheats::{self, Cheat};
@@ -41,11 +42,16 @@ pub struct CheatAnswer {
     pub cheats: Vec<CheatRow>,
 }
 
+/// The app asks from its main thread and from its file thread; a request reads the file, changes it and writes it whole.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 /// Does what the app asked and gives the list as it is afterwards.
 pub fn run(data_dir: &Path, title_id: u64, request: CheatRequest) -> Result<CheatAnswer> {
+    let _turn = ONE_AT_A_TIME.lock();
+    let path = cheats::path(data_dir, title_id);
     let mut game = GameCheats {
-        path: cheats::path(data_dir, title_id),
-        file: cheats::load(&cheats::path(data_dir, title_id)),
+        file: saved(&path)?,
+        path,
         database: from_database(data_dir, title_id)?,
     };
     let said = match request {
@@ -67,13 +73,24 @@ fn database_path(data_dir: &Path) -> PathBuf {
     data_dir.join("cheats").join("database.json")
 }
 
+/// A file's contents, none when there is no file.
+fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+/// The game's cheat file. Unlike the engine's load, one that can't be read is an error: taken for empty, the next
+/// change would write over it.
+fn saved(path: &Path) -> Result<Vec<Cheat>> {
+    Ok(read_if_there(path)?.map_or_else(Vec::new, |text| cheats::parse(&String::from_utf8_lossy(&text))))
+}
+
 fn from_database(data_dir: &Path, title_id: u64) -> Result<Vec<Cheat>> {
     let path = database_path(data_dir);
-    let text = match std::fs::read(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
-    };
+    let Some(text) = read_if_there(&path)? else { return Ok(Vec::new()) };
     let mut all: Database = serde_json::from_slice(&text).with_context(|| format!("read {}", path.display()))?;
     let found = all.remove(&format!("{title_id:016X}")).unwrap_or_default();
     Ok(found.into_iter().map(|(name, lines)| Cheat::new(&name, lines, Vec::new())).collect())
@@ -83,6 +100,9 @@ fn import_database(data_dir: &Path, title_id: u64, text: &str) -> Result<String>
     let all: Database = serde_json::from_str(text).context("This is not a cheat database: title IDs, each with cheat names and their code lines")?;
     let is_title = |id: &String| id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b));
     ensure!(!all.is_empty() && all.keys().all(is_title), "This is not a cheat database: its entries are not title IDs.");
+    // one turned on goes in a cheat file, where a line's end would end its name or code
+    let one_line = |text: &String| !text.contains(['\n', '\r']);
+    ensure!(all.values().flatten().all(|(name, lines)| one_line(name) && lines.iter().all(one_line)), "This cheat database has a name or code of more than one line.");
     replace_file(&database_path(data_dir), text.as_bytes())?;
     let here = all.get(&format!("{title_id:016X}")).map_or(0, BTreeMap::len);
     Ok(format!("The database was imported: {} games, {here} cheats for this one, all off.", all.len()))
@@ -251,7 +271,14 @@ mod tests {
         assert!(answer.cheats.iter().all(|cheat| !cheat.on));
         assert!(import("nothing here").is_err());
         assert!(import(r#"{"settings": {}}"#).is_err(), "some other JSON");
+        assert!(import(r#"{"0004000000123400": {"Two\nlines": ["00100000 00000001"]}}"#).is_err());
         assert_eq!(ask(&data, r#"{"do": "list"}"#).unwrap().cheats.len(), 4, "a refused file changes nothing");
+
+        // a folder in the file's place can't be read, as a file of another owner can't
+        let path = cheats::path(&data, GAME);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(ask(&data, r#"{"do": "add", "name": "Mine", "code": "00100010 00000005"}"#).is_err(), "not taken for no cheats");
         std::fs::remove_dir_all(&data).unwrap();
     }
 }
