@@ -292,6 +292,10 @@ impl Ir {
             Some(Command::Poll { period: ms }) => {
                 let user = &mut self.user;
                 user.report_period = ms;
+                if m.timing.time_left(user.report, 0).is_none() {
+                    // The first one. What was pressed before does not count, as in `Initialize` of `ir:rst`.
+                    read_host(m);
+                }
                 m.timing.unschedule(user.report, 0);
                 m.timing.schedule(period(ms.into()), user.report, 0, None);
             }

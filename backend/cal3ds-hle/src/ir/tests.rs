@@ -300,6 +300,29 @@ fn a_game_with_a_circle_pad_pro() {
     assert!(!console.signalled(|ir| &ir.user.status_signal));
 }
 
+/// `hid` keeps a short press of ZL or ZR until `ir` asks for it, which may be never before the game looks for the device.
+#[test]
+fn an_old_press_is_not_in_the_first_report() {
+    let mut console = Console::new("ir:USER");
+    let press = |console: &mut Console| {
+        console.hold(button::ZL, [0.0, 0.0]);
+        console.rig.m.with::<Hid, _>(|hid, m| hid.read_host(m, 0));
+        console.hold(0, [0.0, 0.0]);
+    };
+    press(&mut console);
+    let memory = console.share(0x100, 6);
+    assert_eq!(console.call(0x06, &[header(0x06, 1, 0), 1]), 0);
+    assert_eq!(console.send(&[1, 5, 0]), 0);
+    console.rig.reply_after(6 * MS);
+    // From now on it counts, also if only the period changes.
+    press(&mut console);
+    assert_eq!(console.send(&[1, 5, 0]), 0);
+    console.rig.reply_after(11 * MS);
+    let reports = take_packets(&console.read(&memory), 6, 0x100);
+    let buttons: Vec<u8> = reports.iter().map(|report| report[7]).collect();
+    assert_eq!(buttons, [0xFF, 0xDF, 0xFF]);
+}
+
 #[test]
 fn finalize_ends_the_reports() {
     let mut console = Console::new("ir:USER");
