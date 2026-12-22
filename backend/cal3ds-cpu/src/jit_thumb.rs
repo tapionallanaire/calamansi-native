@@ -22,7 +22,8 @@
 //! - `Shift [value, amount]` is that of ARM, for amounts up to 255. With `carry_out` it sets C and nothing else, and leaves
 //!   it if the amount is 0. `Rrx` goes by one and takes in C.
 //! - `Mul` with `long` is the upper word of the product. `HalfReverse` is `rev16`. `ExtendByte` and `ExtendHalf` look at
-//!   the low bits only. `Saturate [value, Imm]` clamps to so many bits.
+//!   the low bits only. `Saturate [value, Imm]` clamps a number with a sign to so many bits. Without `signed` that is the
+//!   result only, and the bits may be 0.
 //! - `Load [address]` extends with zeroes and `Store [address, value]` takes the low bits, both in little endian whatever
 //!   the block is. An exclusive store gives 0 if it was made, else 1.
 //! - Operations of the VFP go by the modes in the block's [`Location`] and raise the exceptions in FPSCR. `NegMul` negates the
@@ -33,7 +34,9 @@
 //!   argument, which is an [`Exception`], dynarmic raises that. The interpreter comes to the same for all but unpredictable
 //!   instructions, which it makes something of.
 //! - Terminals have no other effect on the state than its location, all of which may change: Thumb, big endian, IT and
-//!   [`PASSED`]. From a block of a single step ([`Location::single_step`]) nothing may be linked or looked up, and the
+//!   [`PASSED`]. That one is for the block it leads to and nothing behind it: whatever leaves such a block, also a jump by
+//!   the entry table, has to find the upper half of the state without it, or a condition elsewhere is taken for true.
+//!   Such a location is not for [`jit_direct::translate`] either, whose exits would keep the bit. From a block of a single step ([`Location::single_step`]) nothing may be linked or looked up, and the
 //!   locations it names are without that bit.
 
 mod arm;
@@ -83,7 +86,7 @@ pub fn translate(cx: &TranslateContext<'_>, location: Location) -> IrBlock {
         insts: translator.insts,
         terminal,
         ticks: translator.ticks,
-        guest: if length == 0 { vec![] } else { vec![(location.pc(), length)] },
+        guest: vec![(location.pc(), length)],
     }
 }
 
@@ -148,7 +151,15 @@ impl Translator<'_> {
         let (config, thumb, step) = (self.cx.config, self.at.thumb(), self.start.single_step());
         let Some((word, size)) = self.fetch() else {
             // The block before it is good whatever comes to be there.
-            return if self.count == 0 { self.interpret(Some(Exception::NoExecute)) } else { self.go(self.at) };
+            if self.count != 0 {
+                return self.go(self.at);
+            }
+            self.interpret(Some(Exception::NoExecute));
+            // It belongs to the block, which has to go when something is mapped there.
+            self.size = if thumb { 2 } else { 4 };
+            self.ticks += 1;
+            self.at = self.next();
+            return;
         };
         let direct = self.cx.fastmem && !thumb && !step && (!self.at.big_endian() || config.always_little_endian);
         if self.count == config.most_instructions
@@ -162,13 +173,13 @@ impl Translator<'_> {
         let again = self.count == 0 && self.start.0 & PASSED != 0;
         let condition = match thumb {
             false => (word >> 28) as u8,
-            // `bkpt` breaks in any case.
-            true if self.at.it().in_block() && word >> 8 != 0xBE => self.at.it().condition(),
+            // `bkpt` breaks in any case, and `hlt` is undefined in any.
+            true if self.at.it().in_block() && word >> 8 != 0xBE && word >> 6 != 0x2EA => self.at.it().condition(),
             true => ALWAYS,
         };
         // The interpreter looks at it itself, and to do nothing or to raise an exception it does not matter.
         let is_tested = condition < ALWAYS
-            && (thumb || !matches!(op, Op::Udf | Op::Missing | Op::Bkpt | Op::Interpret | Op::Coprocessor | Op::Nop));
+            && (thumb || !matches!(op, Op::Udf | Op::Missing | Op::Interpret | Op::Coprocessor | Op::Nop));
         let cost = if thumb { ticks_of_thumb(word) } else { ticks_of_arm(word) };
         // The block that came here has counted it.
         self.ticks += if again { 0 } else { cost };

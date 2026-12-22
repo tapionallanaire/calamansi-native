@@ -790,6 +790,12 @@ fn it_blocks() {
     assert_eq!(inside(0xBF08), unpredictable()); // it
     assert_eq!(inside(0xD000), unpredictable()); // beq
     assert_eq!(inside(0xBE00), Err(Exception::Breakpoint));
+    // These two do not look at the condition.
+    for (half, exception) in [(0xBE00, Exception::Breakpoint), (0xBA80, Exception::Undefined)] {
+        let mut machine = Machine::thumb(&[0xBF08, half, 0xE7FE]); // it eq, and Z is clear
+        machine.block().unwrap();
+        assert_eq!(machine.block(), Err(exception), "{half:04X}");
+    }
 }
 
 #[test]
@@ -862,11 +868,13 @@ fn instructions_of_armv7() {
         (0xE1A0_0090, Exception::Undefined),     // nothing
         (0xF080_0000, Exception::Unpredictable), // the condition "never"
         (0xE090_F001, Exception::Unpredictable), // adds pc, r0, r1
-        (0x0120_0070, Exception::Unpredictable), // bkpteq
+        (0xF120_0070, Exception::Unpredictable), // bkpt with it
         (0xE120_0070, Exception::Breakpoint),
+        (0x1120_0070, Exception::Breakpoint), // bkptne, and Z is clear
     ] {
         assert_eq!(Machine::arm(&[word]).block(), Err(exception), "{word:08X}");
     }
+    assert_eq!(Machine::arm(&[0x0120_0070, 0xEAFF_FFFE]).blocks(1).state.ctx.r[15], CODE + 4); // bkpteq
 }
 
 /// Those of dynarmic, with the program and its data where there is memory here.
@@ -1032,7 +1040,7 @@ fn conditions_and_where_blocks_end() {
     machine.space.write(VAddr(CODE + end - 4), 0xE350_0000_u32);
     assert_eq!(machine.translate(at(end - 4)).terminal, Terminal::Next(at(end)));
     let nothing = machine.translate(at(end));
-    assert_eq!((nothing.insts.len(), nothing.guest.len()), (1, 0));
+    assert_eq!((nothing.insts.len(), &nothing.guest[..]), (1, &[(VAddr(CODE + end), 4)][..]));
 }
 
 #[test]

@@ -48,7 +48,7 @@ impl Translator<'_> {
         }
         match op {
             Op::Udf | Op::Missing => return Err(Exception::Undefined),
-            Op::Bkpt if word >> 28 != ALWAYS.into() => return unpredictable(),
+            // With a condition it is unpredictable. azahar-rf has dynarmic look at the condition.
             Op::Bkpt => return Err(Exception::Breakpoint),
             Op::Interpret => self.interpret(None),
             Op::Coprocessor if bits(word, 9, 3) == 0b101 => return Err(Exception::Undefined),
