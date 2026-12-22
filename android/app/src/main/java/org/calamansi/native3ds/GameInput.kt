@@ -34,6 +34,7 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
     }
 
     private var map: Map<Int, Int> = emptyMap()
+    private var combo = 0
     private var settings = InputSettings()
 
     /** Key codes held, as keys and as axes, each with the target its press had. */
@@ -60,6 +61,7 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
     fun configure(map: Map<Int, Int>, settings: InputSettings) {
         this.map = map
         this.settings = settings
+        combo = Controls.combo(map).fold(0) { bits, bit -> bits or (1 shl bit) }
     }
 
     /** False when the key does nothing. A held key's repeats are taken and ignored. */
@@ -160,6 +162,13 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
         gap = 0
     }
 
+    /** The 3DS buttons a target presses. */
+    private fun bits(target: Int): Int = when (target) {
+        in 0 until BUTTON_COUNT -> 1 shl target
+        AppAction.COMBO.target -> combo
+        else -> 0
+    }
+
     private fun holds(target: Int) = keys.containsValue(target) || axes.containsValue(target)
 
     /** The action to start, if the press started one. */
@@ -173,9 +182,11 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
         val first = !holds(target)
         into[code] = target
         if (!first) return null
-        if (target in 0 until BUTTON_COUNT) {
-            if (latch[target] > 0) gap = gap or (1 shl target)
-            latch[target] = LATCH_FRAMES
+        val pressed = bits(target)
+        for (bit in 0 until BUTTON_COUNT) {
+            if (pressed and (1 shl bit) == 0) continue
+            if (latch[bit] > 0) gap = gap or (1 shl bit)
+            latch[bit] = LATCH_FRAMES
         }
         return AppAction.of(target)
     }
@@ -189,8 +200,8 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
     fun step(): Frame {
         val f = frame
         var buttons = 0
-        for (target in keys.values) if (target in 0 until BUTTON_COUNT) buttons = buttons or (1 shl target)
-        for (target in axes.values) if (target in 0 until BUTTON_COUNT) buttons = buttons or (1 shl target)
+        for (target in keys.values) buttons = buttons or bits(target)
+        for (target in axes.values) buttons = buttons or bits(target)
         for (bit in 0 until BUTTON_COUNT) {
             val flag = 1 shl bit
             if (gap and flag != 0) {
@@ -207,12 +218,18 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
         f.stickX = lx
         f.stickY = ly
         if (settings.leftStickDpad) {
+            val pad = buttons
+            buttons = buttons and (RIGHT or LEFT or UP or DOWN).inv()
             if (lx > 0.5f) buttons = buttons or RIGHT
             if (lx < -0.5f) buttons = buttons or LEFT
             if (ly > 0.5f) buttons = buttons or UP
             if (ly < -0.5f) buttons = buttons or DOWN
-            f.stickX = 0f
-            f.stickY = 0f
+            fun way(plus: Int, minus: Int) = (if (pad and plus != 0) 1f else 0f) - (if (pad and minus != 0) 1f else 0f)
+            val x = way(RIGHT, LEFT)
+            val y = way(UP, DOWN)
+            val length = if (x != 0f && y != 0f) DIAGONAL else 1f
+            f.stickX = x * length
+            f.stickY = y * length
         }
 
         f.cstickX = rx
@@ -254,6 +271,9 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
         private const val UP = 1 shl 6
         private const val DOWN = 1 shl 7
         private const val ZR = 1 shl 15
+
+        /** How far the stick is out each way when the D-pad pushes it into a corner. */
+        private const val DIAGONAL = 0.7071f
 
         /** A game that reads the buttons every second or third frame still sees a tap. */
         private const val LATCH_FRAMES = 3

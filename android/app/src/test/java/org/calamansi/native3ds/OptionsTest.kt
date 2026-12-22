@@ -63,7 +63,7 @@ class OptionsTest {
             mapOf("custom_driver_path" to "/x"), mapOf("api_key" to "x"), mapOf("controls_map" to "96:16"), mapOf("controls_map" to ""),
             mapOf("console_name" to "far too long a name"), mapOf("console_country" to 60), mapOf("console_language" to 12),
             mapOf("console_birth_month" to 2, "console_birth_day" to 30), mapOf("console_birth_day" to 3), mapOf("enhancements_$tid" to "a\n\nb"),
-            mapOf("fg_$tid" to 3), mapOf("screens_$tid" to 1), mapOf("scale_$tid-../x" to 2), mapOf("controls_map_$tid" to "96:40"),
+            mapOf("fg_$tid" to 3), mapOf("screens_$tid" to 1), mapOf("scale_$tid-../x" to 2), mapOf("controls_map_$tid" to "96:${AppAction.entries.maxOf { it.target } + 1}"),
         )
         for (settings in bad) {
             assertThrows(settings.toString(), IllegalArgumentException::class.java) { SettingsTransfer.validate(mapOf("aa_$tid" to 1) + settings) }

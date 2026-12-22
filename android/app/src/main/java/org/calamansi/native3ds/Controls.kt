@@ -5,15 +5,21 @@ import android.view.KeyEvent
 
 /** What a button can do in the app instead of on the console. [target] sits past the 3DS's button bits. */
 enum class AppAction(val target: Int, val label: String) {
-    PANEL(32, "Open side panel"),
-    PAUSE(33, "Pause / resume"),
+    /** The game menu, or held the quick menu. */
+    MENU(32, "Menu"),
+    PAUSE(33, "Pause"),
     SWAP_SCREENS(34, "Swap screens"),
     QUICK_SAVE(35, "Quick save"),
     QUICK_LOAD(36, "Quick load"),
     FAST_FORWARD(37, "Fast forward"),
-    FAST_FORWARD_DOWN(38, "Fast forward: slower"),
+    FAST_FORWARD_DOWN(38, "Fast forward slower"),
     /** Held, the right stick tilts the console ([InputSettings.stickMotion]). */
     MOTION_GATE(39, "Tilt with right stick"),
+    NEXT_LAYOUT(40, "Next layout"),
+    CLOSE_GAME(41, "Stop game"),
+    /** Presses the buttons of [Controls.combo] together, for the game. */
+    COMBO(42, "Several buttons at once"),
+    SWAP_STICK(43, "Swap left stick and D-pad"),
     ;
 
     companion object {
@@ -45,6 +51,12 @@ object Controls {
 
     private const val KEY_MAP = "controls_map"
     private const val KEY_LAYOUT = "controls_layout"
+
+    /**
+     * What [AppAction.COMBO] presses is kept in the map as well: the pair (COMBO_KEYS + bit, bit) for each button. No
+     * device has a key with such a code, and a version from before combos leaves the pairs alone.
+     */
+    private const val COMBO_KEYS = 9000
 
     fun thorDefaults(nintendo: Boolean): Map<Int, Int> = mapOf(
         (if (nintendo) KeyEvent.KEYCODE_BUTTON_A else KeyEvent.KEYCODE_BUTTON_B) to 0,
@@ -96,30 +108,47 @@ object Controls {
 
     /** [map] with [keyCode] bound to [bit]; the key's old binding and the bit's old key are dropped. */
     fun rebound(map: Map<Int, Int>, bit: Int, keyCode: Int): Map<Int, Int> =
-        (map - FIXED.keys).filter { (k, b) -> k != keyCode && b != bit } + (keyCode to bit)
+        cleared(map, bit).filterKeys { it != keyCode } + (keyCode to bit)
 
     /** [map] with nothing bound to [target]. */
-    fun cleared(map: Map<Int, Int>, target: Int): Map<Int, Int> = (map - FIXED.keys).filterValues { it != target }
+    fun cleared(map: Map<Int, Int>, target: Int): Map<Int, Int> =
+        (map - FIXED.keys).filter { (key, bit) -> key >= COMBO_KEYS || bit != target }
+
+    /** The buttons [AppAction.COMBO] presses, as HID bits. */
+    fun combo(map: Map<Int, Int>): Set<Int> = map.filterKeys { it >= COMBO_KEYS }.values.filter { it in 0..15 }.toSet()
+
+    fun withCombo(map: Map<Int, Int>, bits: Set<Int>): Map<Int, Int> =
+        (map - FIXED.keys).filterKeys { it < COMBO_KEYS } + bits.associateBy { COMBO_KEYS + it }
+
+    /** The buttons of [layout], with the shortcuts and the combo of [map] where they don't get in its way. */
+    fun relaid(map: Map<Int, Int>, layout: Map<Int, Int>): Map<Int, Int> {
+        val buttons = layout.filterValues { it < 16 }
+        return map.filter { (key, target) -> key !in FIXED && key !in buttons && (key >= COMBO_KEYS || target >= 32) } + buttons
+    }
 
     /** [map] with A and B, and X and Y, the other way round. */
     fun faceSwapped(map: Map<Int, Int>): Map<Int, Int> {
         val other = mapOf(0 to 1, 1 to 0, 10 to 11, 11 to 10)
-        return (map - FIXED.keys).mapValues { (_, target) -> other[target] ?: target }
+        return (map - FIXED.keys).mapValues { (key, target) -> if (key >= COMBO_KEYS) target else other[target] ?: target }
     }
 
     /** "Nintendo", "Xbox", "Custom" or null when never configured. */
     fun layoutName(prefs: SharedPreferences, titleId: String = ""): String? =
         prefs.getString(scopedKey(prefs, titleId, KEY_LAYOUT), null)
 
-    /** One-shot: replace the whole map for the detected Thor button mode. */
+    /** One-shot: every button for the detected Thor button mode. */
     fun applyThor(prefs: SharedPreferences, titleId: String, nintendo: Boolean) =
-        save(prefs, titleId, thorDefaults(nintendo), if (nintendo) "Nintendo" else "Xbox")
+        save(prefs, titleId, relaid(load(prefs, titleId), thorDefaults(nintendo)), if (nintendo) "Nintendo" else "Xbox")
 
     fun rebind(prefs: SharedPreferences, titleId: String, target: Int, keyCode: Int) =
         save(prefs, titleId, rebound(load(prefs, titleId), target, keyCode), "Custom")
 
     fun clear(prefs: SharedPreferences, titleId: String, target: Int) =
         save(prefs, titleId, cleared(load(prefs, titleId), target), "Custom")
+
+    /** Keeps the layout's name: no button changes. */
+    fun setCombo(prefs: SharedPreferences, titleId: String, bits: Set<Int>) =
+        save(prefs, titleId, withCombo(load(prefs, titleId), bits), layoutName(prefs, titleId))
 
     fun swapFaceButtons(prefs: SharedPreferences, titleId: String) =
         save(prefs, titleId, faceSwapped(load(prefs, titleId)), "Custom")
@@ -133,14 +162,20 @@ object Controls {
 
     /** Key currently bound to [bit] (first match), for labels and panel navigation. */
     fun keyFor(map: Map<Int, Int>, bit: Int): Int? =
-        map.entries.firstOrNull { it.value == bit && it.key !in FIXED }?.key
+        map.entries.firstOrNull { it.value == bit && it.key !in FIXED && it.key < COMBO_KEYS }?.key
 
-    fun keyLabel(keyCode: Int?): String =
-        keyCode?.let { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_").removePrefix("BUTTON_") } ?: "Unbound"
+    /** What the menus call the button of the device. */
+    fun keyLabel(keyCode: Int?): String = when (keyCode) {
+        null -> "Nothing"
+        KeyEvent.KEYCODE_BUTTON_THUMBL -> "Left stick press"
+        KeyEvent.KEYCODE_BUTTON_THUMBR -> "Right stick press"
+        else -> KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_").removePrefix("BUTTON_")
+            .replace('_', ' ').lowercase().replaceFirstChar(Char::uppercase)
+    }
 
     fun isFixed(keyCode: Int) = keyCode in FIXED
 
-    private fun save(prefs: SharedPreferences, titleId: String, map: Map<Int, Int>, layout: String) {
+    private fun save(prefs: SharedPreferences, titleId: String, map: Map<Int, Int>, layout: String?) {
         prefs.edit()
             .putString(scopedKey(prefs, titleId, KEY_MAP), encode(map))
             .putString(scopedKey(prefs, titleId, KEY_LAYOUT), layout)

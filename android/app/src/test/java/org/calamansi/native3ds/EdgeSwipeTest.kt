@@ -14,16 +14,19 @@ import org.junit.Test
 
 class EdgeSwipeTest {
     private var opened = 0
-    private val swipe = EdgeSwipe(1f) { opened++ }
+    private var fromLeft: Boolean? = null
+    private val swipe = EdgeSwipe(1f) { opened++; fromLeft = it }
     private fun touch(action: Int, x: Float, y: Float = 100f) = swipe.onTouch(action, x, y, 1000)
 
     @Test
     fun aSwipeInFromEitherEdgeOpensOnce() {
         assertEquals(listOf(HELD, HELD, HELD, HELD), listOf(touch(ACTION_DOWN, 995f), touch(ACTION_MOVE, 920f), touch(ACTION_MOVE, 800f), touch(ACTION_UP, 800f)))
         assertEquals(1, opened)
+        assertEquals(false, fromLeft)
         touch(ACTION_DOWN, 3f)
         assertEquals(HELD, touch(ACTION_CANCEL, 20f)) // the system's own gesture
         assertEquals(2, opened)
+        assertEquals(true, fromLeft)
     }
 
     @Test

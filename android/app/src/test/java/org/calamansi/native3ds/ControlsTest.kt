@@ -85,4 +85,19 @@ class ControlsTest {
         assertEquals(Controls.thorDefaults(nintendo = true), Controls.faceSwapped(map))
         assertEquals(emptyMap<Int, Int>(), Controls.parse(Controls.encode(emptyMap())))
     }
+
+    @Test
+    fun aComboAndTheShortcutsOutliveEveryOtherChange() {
+        val menu = KeyEvent.KEYCODE_BUTTON_THUMBR
+        val map = Controls.withCombo(Controls.thorDefaults(nintendo = false), setOf(9, 8)) + (menu to AppAction.MENU.target)
+        assertEquals(setOf(8, 9), Controls.combo(Controls.parse(Controls.encode(map))!!))
+        val nintendo = Controls.relaid(map, Controls.thorDefaults(nintendo = true))
+        assertEquals(0, nintendo[KeyEvent.KEYCODE_BUTTON_A])
+        for (changed in listOf(nintendo, Controls.faceSwapped(map), Controls.rebound(map, 0, KeyEvent.KEYCODE_BUTTON_L1), Controls.cleared(map, 9))) {
+            assertEquals(setOf(8, 9), Controls.combo(changed))
+            assertEquals(menu, Controls.keyFor(changed, AppAction.MENU.target))
+        }
+        assertNull(Controls.keyFor(Controls.cleared(map, 9), 9)) // L has no key, and is still part of the combo
+        assertEquals(emptySet<Int>(), Controls.combo(Controls.withCombo(map, emptySet())))
+    }
 }

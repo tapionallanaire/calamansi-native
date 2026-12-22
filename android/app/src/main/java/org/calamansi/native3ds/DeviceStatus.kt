@@ -1,9 +1,12 @@
 package org.calamansi.native3ds
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -33,6 +36,12 @@ class DeviceStatus(private val context: Context) {
         /** A zone's reading in degrees: most give thousandths. Null for one that makes no sense. */
         fun degrees(raw: String): Int? =
             raw.trim().toLongOrNull()?.let { if (it >= 1000) it / 1000 else it }?.takeIf { it in 1..149 }?.toInt()
+
+        /** The memory in use from `/proc/self/statm`, whose second number counts pages. */
+        fun residentMb(statm: String, pageSize: Long): Long? =
+            statm.trim().split(' ').getOrNull(1)?.toLongOrNull()?.let { it * pageSize / MB }
+
+        private const val MB = 1024L * 1024L
     }
 
     /** "82% charging 31.4°C 4.2 W", what the device doesn't say left out. */
@@ -40,6 +49,13 @@ class DeviceStatus(private val context: Context) {
         private set
     /** "CPU 61° GPU 55°", empty where the zones can't be read. */
     @Volatile var temperatures = ""
+        private set
+    /** "31.4°C" */
+    @Volatile var batteryTemperature: String? = null
+        private set
+    @Volatile var appMemoryMb: Long? = null
+        private set
+    @Volatile var freeMemoryMb: Long? = null
         private set
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
@@ -57,6 +73,9 @@ class DeviceStatus(private val context: Context) {
             temperatures = Zone.entries.mapNotNull { zone ->
                 zones[zone]?.mapNotNull { file -> read(file)?.let(::degrees) }?.maxOrNull()?.let { "$zone $it°" }
             }.joinToString(" ")
+            appMemoryMb = read(File("/proc/self/statm"))?.let { residentMb(it, Os.sysconf(OsConstants._SC_PAGESIZE)) }
+            freeMemoryMb = context.getSystemService(ActivityManager::class.java)
+                ?.let { manager -> ActivityManager.MemoryInfo().also(manager::getMemoryInfo).availMem / MB }
         }
     }
 
@@ -77,13 +96,14 @@ class DeviceStatus(private val context: Context) {
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Int.MIN_VALUE
         // ponytail: a device that reports milliamps never shows watts, ask for its unit if one matters
         if (readsMicroamps(current)) microamps = true
+        batteryTemperature = if (tenths != Int.MIN_VALUE) String.format(Locale.ROOT, "%.1f°C", tenths / 10f) else null
         return listOfNotNull(
             if (level >= 0 && scale > 0) "${(level * 100f / scale).roundToInt()}%" else null,
             when (status.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
                 BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> "charging"
                 else -> null
             },
-            if (tenths != Int.MIN_VALUE) String.format(Locale.ROOT, "%.1f°C", tenths / 10f) else null,
+            batteryTemperature,
             if (microamps && volts > 0 && current != Int.MIN_VALUE) {
                 String.format(Locale.ROOT, "%.1f W", abs(current.toLong()) / 1e6f * volts)
             } else {
