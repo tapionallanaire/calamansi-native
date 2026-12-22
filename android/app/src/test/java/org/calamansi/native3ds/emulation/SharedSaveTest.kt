@@ -43,6 +43,13 @@ class SharedSaveTest {
         assertNull(start(Way.EMULATION))
         vault.lock().use { vault.undo(TID) }
         assertEquals("native" to "native", save.readText() to box.readText())
+
+        // and so can the next try after Undo, however often the game was started
+        repeat(2) { assertNull(start(Way.EMULATION)) }
+        put("emulation broke it again")
+        assertNull(start(Way.EMULATION))
+        vault.lock().use { vault.undo(TID) }
+        assertEquals("native" to "native", save.readText() to box.readText())
     }
 
     @Test
@@ -53,5 +60,13 @@ class SharedSaveTest {
         put("native")
         vault.lock().use { vault.undo(TID) }
         assertEquals("emulation", save.readText())
+    }
+
+    @Test
+    fun startsWithoutASaveDoNotCount() {
+        for (way in listOf(Way.NATIVE, Way.EMULATION, Way.NATIVE)) assertNull(start(way))
+        put("native")
+        assertNull(start(Way.NATIVE))
+        assertNotNull(start(Way.EMULATION))
     }
 }
