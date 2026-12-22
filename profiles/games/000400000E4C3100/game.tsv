@@ -17,5 +17,6 @@ swap_screens	0
 texture_packs	1
 
 # ---- Build & Discovery ----
+overrides	native60.c
 search_tokens	pokemon x legacy
 notes	ROM hack on X 1.5's code under a title ID of its own; native 60 fps off until verified on hardware
