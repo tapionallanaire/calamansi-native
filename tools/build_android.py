@@ -47,9 +47,10 @@ def main():
     assets_titles = ROOT / "android" / "app" / "src" / "main" / "assets" / "titles"
     if assets_titles.exists():
         shutil.rmtree(assets_titles)
-    for ov in titles_src.glob("*/overrides/*"):
+    # overrides-update<remaster version> holds the ones written for a game's update
+    for ov in titles_src.glob("*/overrides*/*"):
         tid = ov.parent.parent.name
-        dst = assets_titles / tid / "overrides" / ov.name
+        dst = assets_titles / tid / ov.parent.name / ov.name
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ov, dst)
         print(f"Bundled override {ov} -> {dst}")

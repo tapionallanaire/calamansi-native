@@ -12,6 +12,11 @@ parking_lot.workspace = true
 recomp3ds.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 zakuro-common.workspace = true
 zakuro-core.workspace = true
+zakuro-fs.workspace = true
 zakuro-gpu = { workspace = true, features = ["vulkan"] }
+
+[dev-dependencies]
+zakuro-fs = { workspace = true, features = ["testing"] }

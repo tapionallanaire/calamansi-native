@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod builder;
+pub mod content;
 pub mod gates;
 pub mod profiles;
 pub mod saves;
@@ -113,6 +114,8 @@ impl NativeTitleSession {
         primary_h: u32,
     ) -> Result<Self> {
         let manifest = load_build_manifest(build_dir)?;
+        let laid = content::laid(data_dir, manifest.info.title_id)?;
+        laid.check_built(&manifest.content_identity)?;
         let scale = res_scale.clamp(1, 4);
 
         // Resolve per-game profile switches & baseline epoch gates (never blindly apply new defaults to untested titles)
@@ -129,7 +132,10 @@ impl NativeTitleSession {
 
         std::fs::create_dir_all(data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;
-        maybe_import_existing_save(manifest.info.title_id, data_dir);
+        // a ROM hack's saves are its own, never the original's from another emulator
+        if laid.hack.is_none() {
+            maybe_import_existing_save(manifest.info.title_id, data_dir);
+        }
 
         // Create shared Vulkan 1.3 presenter if primary ANativeWindow is already available
         let mut presenter = if !primary_window.is_null() && primary_w > 0 && primary_h > 0 {
@@ -158,13 +164,14 @@ impl NativeTitleSession {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
-            if !names.is_empty() {
+            // they are written for the game's own code, which a ROM hack's may not be
+            if !names.is_empty() && laid.hack.is_none() {
                 enhancements.insert(manifest.info.title_id, names);
             }
         }
         let config = Config {
-            model: ConsoleModel::New3ds,
-            new3ds: true,
+            model: if laid.old3ds() { ConsoleModel::Old3ds } else { ConsoleModel::New3ds },
+            new3ds: !laid.old3ds(),
             // a library this engine can't run stops the launch with why (loader::load),
             // rather than the whole game crawling in the interpreter
             require_recompiled: recompiled.is_some(),
@@ -178,6 +185,8 @@ impl NativeTitleSession {
             enhancements,
             request_wait_idle: !switched("ZAKURO_REQUEST_WAIT", "0"),
             username: "Cal".to_owned(),
+            update: laid.update,
+            dlc: laid.dlc,
             ..Config::default()
         };
 

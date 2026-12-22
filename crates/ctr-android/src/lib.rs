@@ -5,6 +5,8 @@
 
 #![allow(non_snake_case)]
 
+mod content;
+
 use ctr_runtime::builder::{
     build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest,
 };
@@ -256,6 +258,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     dump_path: JString,
     build_dir: JString,
     titles_dir: JString,
+    save_root: JString,
     llvm_dir: JString,
     jobs: jint,
     progress_cb: JObject,
@@ -266,6 +269,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     let dump_s = jstr(&mut env, &dump_path);
     let out_s = jstr(&mut env, &build_dir);
     let titles_s = jstr(&mut env, &titles_dir);
+    let data_s = jstr(&mut env, &save_root);
     let llvm_s = jstr(&mut env, &llvm_dir);
 
     let titles_pb = if titles_s.is_empty() {
@@ -290,6 +294,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     let build_res = build_title_package(
         &PathBuf::from(&dump_s),
         &PathBuf::from(&out_s),
+        &PathBuf::from(&data_s),
         titles_pb.as_deref(),
         llvm_pb.as_deref(),
         jobs_opt,

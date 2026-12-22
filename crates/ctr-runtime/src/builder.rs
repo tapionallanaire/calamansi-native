@@ -39,6 +39,9 @@ pub struct BuildManifest {
     pub override_count: usize,
     pub vertex_shaders_extracted: usize,
     pub build_secs: f32,
+    /// The update and code mods compiled in (`content::Laid::identity`), empty for the game alone.
+    #[serde(default)]
+    pub content_identity: String,
 }
 
 #[derive(Debug, Clone)]
@@ -105,10 +108,13 @@ pub fn inspect_ctr_dump(dump_path: &Path) -> Result<DumpInfo> {
 ///
 /// If `android_llvm_dir` is provided (Android on-device build), configures `recomp3ds` to invoke
 /// the unpacked freestanding LLVM 18.1.8 toolchain via `/system/bin/linker64`.
+///
+/// `data_dir` is where the game's update, DLC and mods are; what they change in its code is compiled in.
 #[allow(clippy::too_many_arguments)]
 pub fn build_title_package<F>(
     dump_path: &Path,
     out_dir: &Path,
+    data_dir: &Path,
     overrides_dir: Option<&Path>,
     android_llvm_dir: Option<&Path>,
     jobs: Option<usize>,
@@ -126,6 +132,8 @@ where
 
     let info = inspect_ctr_dump(dump_path)?;
     let profile = profile_for_title(info.title_id);
+    let laid = crate::content::laid(data_dir, info.title_id)?;
+    let changes = laid.changes(dump_path, info.title_id, data_dir)?;
     fs::create_dir_all(out_dir)
         .with_context(|| format!("create build dir {}", out_dir.display()))?;
 
@@ -162,8 +170,12 @@ where
 
     // Resolve per-title overrides (e.g. Pokemon Omega Ruby's LZ10/LZ11 decompressor override)
     let resolved_overrides = overrides_dir
-        .map(|d| d.join(&info.title_id_hex).join("overrides"))
+        .map(|d| d.join(&info.title_id_hex).join(laid.overrides_folder()))
         .filter(|p| p.is_dir());
+    let resolved_overrides = match (&resolved_overrides, &changes) {
+        (Some(folder), Some(changes)) => laid.overrides_that_fit(folder, dump_path, changes, &work_dir.join("overrides"))?,
+        _ => resolved_overrides,
+    };
 
     on_progress(BuildProgress {
         pct: 8,
@@ -177,11 +189,20 @@ where
     let gen_bytes = std::sync::atomic::AtomicUsize::new(0);
     let gen_overrides = std::sync::atomic::AtomicUsize::new(0);
 
+    let module = |path: &str| changes.as_ref().and_then(|c| c.module(path));
+    let mods = changes.as_ref().map_or_else(recomp3ds::Mods::default, |changes| {
+        log::info!("compiling in the update's and mods' {}", changes.describe());
+        recomp3ds::Mods {
+            code: changes.code.as_deref(),
+            exheader: changes.exheader.as_deref(),
+            romfs: Some(&module),
+        }
+    });
     let options = Options {
         dir: Some(&work_dir),
         overrides: resolved_overrides.as_deref(),
         cancel,
-        mods: recomp3ds::Mods::default(),
+        mods,
         compiler: None,
         // built on the device that runs it, so whatever it can give (views, or page tables on 16 KiB pages)
         memory: None,
@@ -281,6 +302,7 @@ where
         override_count: gen_overrides.load(Ordering::Relaxed),
         vertex_shaders_extracted,
         build_secs: started.elapsed().as_secs_f32(),
+        content_identity: laid.identity,
     };
     save_build_manifest(out_dir, &manifest)?;
 
@@ -341,6 +363,7 @@ mod tests {
             override_count: 0,
             vertex_shaders_extracted: 0,
             build_secs: 0.0,
+            content_identity: String::new(),
         };
         save_build_manifest(&dir, &manifest).unwrap();
         assert!(load_build_manifest(&dir).is_ok());

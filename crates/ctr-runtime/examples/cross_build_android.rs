@@ -125,6 +125,7 @@ fn main() -> Result<()> {
         override_count: gen_overrides.load(Ordering::Relaxed),
         vertex_shaders_extracted,
         build_secs: started.elapsed().as_secs_f32(),
+        content_identity: String::new(),
     };
     save_build_manifest(&out_dir, &manifest)?;
     println!(
