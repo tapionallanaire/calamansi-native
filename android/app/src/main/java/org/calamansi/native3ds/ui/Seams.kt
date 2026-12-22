@@ -11,6 +11,7 @@ import org.calamansi.native3ds.LogExport
 import org.calamansi.native3ds.PlayerOptions
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.home.Home
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.SettingsStore
 import org.calamansi.native3ds.settings.SettingsTable
@@ -158,7 +159,7 @@ object Seams {
     val settings: SettingsPages = Today.Settings
 
     // Part 3
-    val home: HomePages = Today.Home
+    val home: HomePages = Home
 
     // Part 4
     val game: GamePages = Today.Game
