@@ -175,6 +175,15 @@ fn replacements() {
         assert!(open(title, Some(7)).is_ok());
         assert_eq!(code(open(title, Some(2))), errors::NOT_FOUND);
     }
+    // It takes the place of whatever could not be read, not only of the RomFS.
+    let mii = whole(&*open(0x0004_009B_0001_0202, None).unwrap());
+    let archive = factory.open(&archive_path(0x0004_009B_0001_0202, MediaType::Nand), 0).unwrap();
+    for kind in [1, 2, 9] {
+        let mut path = file_path(false, 0, NcchPart::RomFs, section("icon")).as_binary();
+        path[8] = kind;
+        let file = archive.open_file(&ArchivePath::Binary(path), Mode::READ_ONLY, 0).unwrap();
+        assert!(whole(&*file) == mii, "{kind}");
+    }
     for title in [0x0004_009B_0001_4002, 0x0004_009B_0001_4102, 0x0004_009B_0001_4202, 0x0004_009B_0001_4302] {
         assert_eq!(code(open(title, None)), errors::NOT_FOUND);
         *sources.shared_font.write() = Some(Arc::new(vec![1, 2]));
