@@ -316,11 +316,15 @@ fn run(shared: &Shared, options: JoinOptions) {
     host.send(server, &game_packet(&game));
     host.flush();
 
+    let mut is_gone = false;
     while shared.is_busy() {
         match host.service(enet::ROUND) {
             Some(EventNoRef::Receive { packet, .. }) => receive(shared, packet.data()),
             // The C++ looks at it only in a room, and joins forever if the room goes away before it answers.
-            Some(EventNoRef::Disconnect { .. }) => shared.fail(MemberError::LostConnection),
+            Some(EventNoRef::Disconnect { .. }) => {
+                is_gone = true;
+                shared.fail(MemberError::LostConnection);
+            }
             Some(EventNoRef::Connect { .. }) => {
                 log::error!("Received unexpected connect event while already connected")
             }
@@ -337,6 +341,9 @@ fn run(shared: &Shared, options: JoinOptions) {
         view.members.clear();
         view.room.member_slots = 0;
         view.room.name.clear();
+    }
+    if is_gone {
+        return; // Nobody answers a goodbye any more. The C++ waits for it, and so would the next `join`.
     }
     host.disconnect(server);
     let deadline = Instant::now() + CONNECTION_TIMEOUT;
@@ -680,6 +687,22 @@ mod tests {
         let started = Instant::now();
         anna.0.leave();
         assert!(started.elapsed() < CONNECTION_TIMEOUT / 2, "the room answers the goodbye");
+    }
+
+    #[test]
+    fn a_room_that_hangs_up_is_not_waited_for() {
+        let mut room = Host::new("127.0.0.1:0".parse().unwrap(), 1).unwrap();
+        let player = Player::new(JoinOptions { port: room.port(), ..Default::default() });
+        // It hangs up instead of an answer.
+        while player.0.state() == MemberState::Joining {
+            if let Some(EventNoRef::Receive { peer, .. }) = room.service(enet::ROUND) {
+                room.disconnect(peer);
+            }
+        }
+        assert_eq!(player.error(), MemberError::LostConnection);
+        let started = Instant::now();
+        player.0.leave();
+        assert!(started.elapsed() < CONNECTION_TIMEOUT / 2);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! Unit `applets-misc-multiplayer-rooms`: ENet as rooms use it. `rusty_enet` is ENet 1.3.18, the version of the C++, but it
 //! never waits; the waiting is here.
 
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
@@ -95,6 +96,9 @@ impl Host {
             channel_limit: CHANNELS,
             // The default is the time of day, which can jump.
             time: Box::new(move || started.elapsed()),
+            // The default is the address of the host plus that clock, which is 0 here. The numbers of connections would repeat,
+            // and a room takes the same one from the same port for the connection it still has.
+            seed: Some(RandomState::new().hash_one(0) as u32),
             ..Default::default()
         };
         let socket = Socket { udp: UdpSocket::bind(address)?, pause: false };
@@ -173,4 +177,26 @@ pub fn resolve(host: &str, port: u16) -> Option<SocketAddrV4> {
         SocketAddr::V4(address) => Some(address),
         SocketAddr::V6(_) => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connections_have_different_numbers() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let SocketAddr::V4(address) = server.local_addr().unwrap() else { unreachable!() };
+        let number = || {
+            let mut host = Host::new("127.0.0.1:0".parse().unwrap(), 1).unwrap();
+            host.connect(address).unwrap();
+            host.flush();
+            let mut buffer = [0; MTU_MAX];
+            let length = server.recv(&mut buffer).unwrap();
+            // The request to connect ends with the number and 32 bits of our own.
+            buffer[length - 8..length - 4].to_vec()
+        };
+        let numbers: std::collections::HashSet<_> = (0..4).map(|_| number()).collect();
+        assert_eq!(numbers.len(), 4);
+    }
 }
