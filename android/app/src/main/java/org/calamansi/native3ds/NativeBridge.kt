@@ -53,6 +53,12 @@ object NativeBridge {
         tiltY: Float,
     )
 
+    external fun nativePaceFrame(): Long
+    external fun nativeHintThreads(): IntArray?
+    external fun nativeSetPace(speedPercent: Int, frameCap: Int, interpolate: Boolean)
+    external fun nativePictureTimes(count: Int): IntArray?
+    external fun nativeSaveCaches()
+
     external fun nativeGetKeyboardPromptJson(): String
     external fun nativeAnswerKeyboard(text: String, button: Int)
     external fun nativeSetResScale(scale: Int)

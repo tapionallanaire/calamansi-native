@@ -6,7 +6,7 @@ CALAMANSI_DISPLAY_PACE	switch	6	0	`1` lets vsync (FIFO) pace the game at normal 
 CALAMANSI_FAST_FORWARD	player			Top fast forward speed, `2` or `3` times the normal one; default `3` (`PaceControls.kt`)
 CALAMANSI_FAST_FORWARD_MODE	player			`0` each press of the fast forward button goes one speed up and from the top one back to normal, `1` the top speed while it is held; default `0`
 CALAMANSI_FRAME_CAP	player			Most pictures shown a second, `60` (default), `30` or `20`; the game's own speed stays the same
-CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
+CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`ctr_runtime::performance`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden, `3` Graph (frame times, worst frame, battery and temperatures)
 CALAMANSI_INTERPOLATE	player			`1` draws a picture between every two of a game that draws at 30 fps, resting while the device runs late (`zakuro_gpu` interpolation, `ctr_runtime::pacing::TwinRest`); default `0`, as some games show artefacts and slow drivers lose speed
 CALAMANSI_PACE_DEBT	switch	6	0	`1` keeps up to one frame of lateness, so alternating heavy and light frames hold the timeline; `0` starts the timeline over once a frame is late (`ctr_runtime::pacing::next_deadline`); games with `baseline < 6` stay on `0`
@@ -90,7 +90,7 @@ ZAKURO_NO_SHADER_REUSE	diagnostic			`1` compiles both stages of every OpenGL ES 
 ZAKURO_OVERWRITE_DISCARD	switch	3	0	`1` skips synchronous GPU-to-CPU writeback and memory upload of overlapping surfaces when a full-surface opaque quad provably overwrites every pixel without reading the target (`zakuro_gpu::raster::hardware`); default `1` at epoch >= 3 eliminates multi-pass SSAA/shadow readback stalls in games like Fire Emblem Echoes; games with `baseline < 3` stay on `0`
 ZAKURO_PIPELINE_CACHE	path			Path to per-title Vulkan `VkPipelineCache` binary (`zakuro_gpu::raster::hardware`); Android runtime sets `<build_dir>/vk_pipeline_cache.bin`
 ZAKURO_PRESENT	switch			Headless runner `direct` shares a Vulkan device for GPU-direct presentation
-ZAKURO_PRESENT_MODE	switch	1	fifo	Vulkan swapchain present mode (`mailbox`, `fifo`, `fifo_relaxed`, `immediate`) read by `zakuro_gpu::backend::vulkan`; default `mailbox` at epoch >= 1 eliminates FIFO double-VSync stalls behind the 59.8312 Hz pacer while staying tear-free; games with `baseline < 1` or `hold ZAKURO_PRESENT_MODE` stay on `fifo`
+ZAKURO_PRESENT_MODE	switch	1	fifo	Vulkan swapchain present mode (`mailbox`, `fifo`, `fifo_relaxed`, `immediate`) read by `zakuro_gpu::backend::vulkan`; default `mailbox` at epoch >= 1 eliminates FIFO double-VSync stalls behind the 59.8312 Hz pacer while staying tear-free; `mailbox` gives way to `fifo` where `CALAMANSI_DISPLAY_PACE` lets vsync pace; games with `baseline < 1` or `hold ZAKURO_PRESENT_MODE` stay on `fifo`
 ZAKURO_PROFILE	diagnostic			Headless runner `1` enables CPU profiling output
 ZAKURO_PROFILE_FROM	diagnostic			Headless runner frame number after which CPU profiling starts
 ZAKURO_PROGRAMS	test			File of saved vertex programs that the ignored shader tests run (`zakuro_gpu` tests)
