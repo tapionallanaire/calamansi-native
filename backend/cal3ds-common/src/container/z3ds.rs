@@ -258,7 +258,8 @@ struct Reader {
     file: Arc<dyn RandomRead>,
     len: u64,
     table: SeekTable,
-    /// Streams that nobody uses now, the one that was used last at the end.
+    /// Streams that nobody uses now, the one that was used last at the end. Those that are through with their frame come
+    /// first: there is nothing to go on with.
     idle: Mutex<Vec<Stream>>,
 }
 impl Reader {
@@ -274,7 +275,7 @@ impl Reader {
         if let Some((best, _)) = fitting.max_by_key(|(_, stream)| stream.position) {
             return Ok(idle.remove(best));
         }
-        if idle.len() >= Self::MAX_IDLE {
+        if idle.len() >= Self::MAX_IDLE || idle.first().is_some_and(|stream| stream.ended) {
             return Ok(idle.remove(0));
         }
         drop(idle);
@@ -282,10 +283,11 @@ impl Reader {
     }
     fn give_back(&self, stream: Stream) {
         let mut idle = self.idle.lock();
-        if idle.len() >= Self::MAX_IDLE {
+        let at = if stream.ended { 0 } else { idle.len() };
+        idle.insert(at, stream);
+        if idle.len() > Self::MAX_IDLE {
             idle.remove(0);
         }
-        idle.push(stream);
     }
 }
 impl RandomRead for Reader {

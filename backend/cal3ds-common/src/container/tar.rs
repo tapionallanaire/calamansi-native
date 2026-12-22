@@ -164,7 +164,9 @@ pub fn create_tar(
     metadata.add("bundler", program_name());
     metadata.add("date", utc_now());
     let metadata = metadata.to_bytes();
-    let total = files.iter().map(|(path, _)| files::size(path)).sum::<io::Result<u64>>()?;
+    // Not `files::size`, which does not know `fd://`.
+    let size = |path: &PathBuf| files::HostFile::open(path, OpenMode::Read).map(|file| file.len());
+    let total = files.iter().map(|(path, _)| size(path)).sum::<io::Result<u64>>()?;
     write_whole(to, |out| {
         let pad = |size: u64| vec![0; (size.next_multiple_of(BLOCK as u64) - size) as usize];
         out.write_all(&TarHeader::write("metadata", metadata.len() as u64)?)?;

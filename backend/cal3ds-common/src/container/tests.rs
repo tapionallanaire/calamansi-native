@@ -339,6 +339,25 @@ fn z3ds_goes_on_where_it_was() {
     assert!(counted.1.load(Ordering::Relaxed) < 2 * counted.len());
 }
 
+#[test]
+fn z3ds_goes_on_although_another_reads_many_frames() {
+    let data = noise(1 << 20, 9);
+    let counted = Arc::new(Counted(z3ds(&data, 1 << 16), AtomicU64::new(0)));
+    let file = open_z3ds(counted.clone()).unwrap().unwrap();
+    let read = |at: usize, len: usize| {
+        let mut out = vec![0; len];
+        file.read_exact_at(at as u64, &mut out).unwrap();
+        assert!(out == data[at..at + len]);
+    };
+    let paused = [0, 1, 2].map(|frame| (frame << 16) + 1000);
+    paused.iter().for_each(|at| read(*at, 1000));
+    (4 << 16..data.len()).step_by(4096).for_each(|at| read(at, 4096));
+    // Each still has the rest of its frame in memory.
+    counted.1.store(0, Ordering::Relaxed);
+    paused.iter().for_each(|at| read(at + 1000, 1000));
+    assert_eq!(counted.1.load(Ordering::Relaxed), 0);
+}
+
 /// "Z3DSReadIOFile concurrent OpenCopy over dup'd fd:// handles" of the C++ tests.
 #[test]
 fn z3ds_with_many_readers() {
