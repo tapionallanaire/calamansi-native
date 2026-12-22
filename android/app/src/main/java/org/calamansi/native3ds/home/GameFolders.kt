@@ -1,0 +1,114 @@
+package org.calamansi.native3ds.home
+
+import android.content.Context
+import org.calamansi.native3ds.DumpHeader
+import org.calamansi.native3ds.appPrefs
+import java.io.File
+import java.util.Locale
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
+
+/** The folders the app looks for games in, and what is in them. */
+object GameFolders {
+    /** The folders, one a line. Not set until the player changes them: then [defaults] is asked each time, so a new card counts. */
+    const val PREF = "game_folders"
+    private const val DEPTH = 3
+
+    /** A 3DS game file. [titleId] is null when its header doesn't say. */
+    class Found(val path: String, val bytes: Long, val changed: Long, val titleId: String?, val encrypted: Boolean)
+
+    /** A game with a profile, and the words its file's name has when the header doesn't help. */
+    class Known(val tid: String, val words: List<String>)
+
+    class Matched(
+        /** By title ID, the files of each game with a profile: the likeliest first. */
+        val known: Map<String, List<Found>>,
+        /** By title ID, the files of games without one. */
+        val others: Map<String, List<Found>>,
+    )
+
+    fun list(context: Context): List<File> =
+        appPrefs(context).getString(PREF, null)?.lines()?.filter { it.isNotBlank() }?.map(::File) ?: defaults(volumes(context))
+
+    fun add(context: Context, folder: File) = write(context, (list(context) + folder).distinctBy(::real))
+
+    /** Forgets a folder, and with it the files found there for games that have no build. */
+    fun remove(context: Context, folder: File, builds: File) {
+        write(context, list(context).filter { real(it) != real(folder) })
+        val under = real(folder) + "/"
+        val prefs = appPrefs(context)
+        val gone = prefs.all.filter { (key, path) ->
+            key.startsWith("dump_") && path is String && real(File(path)).startsWith(under) && !File(builds, "${key.removePrefix("dump_")}/manifest.json").isFile
+        }
+        prefs.edit().apply { gone.keys.forEach(::remove) }.apply()
+    }
+
+    private fun write(context: Context, folders: List<File>) =
+        appPrefs(context).edit().putString(PREF, folders.joinToString("\n") { it.path }).apply()
+
+    /** The device's own storage, each card and each USB drive (which Android names only in /storage), the device's own last. */
+    fun volumes(context: Context): List<File> {
+        val named = context.getExternalFilesDirs(null).filterNotNull().map { File(it.path.substringBefore("/Android/")) }
+        val mounted = File("/storage").listFiles().orEmpty().filter { it.isDirectory && it.name != "self" && it.name != "emulated" }
+        return (named + mounted).distinct().sortedBy { "/emulated/" in it.path }
+    }
+
+    /** Roms/3ds and Roms/n3ds, however they are written. */
+    fun defaults(volumes: List<File>): List<File> = volumes.flatMap { it.under("roms") }.flatMap { it.under("3ds", "n3ds") }
+
+    private fun File.under(vararg names: String) = listFiles().orEmpty().filter { it.isDirectory && it.name.lowercase(Locale.ROOT) in names }.sorted()
+
+    /** One name for a file that is reached by two (/sdcard and /storage/emulated/0). */
+    fun real(file: File): String = runCatching { file.canonicalPath }.getOrDefault(file.path)
+
+    private val read = ConcurrentHashMap<String, Optional<Found>>()
+
+    /** The games' files in [folders] and the folders in them. Reads their headers: not on the main thread. */
+    fun scan(folders: List<File>): List<Found> = folders.asSequence()
+        .flatMap { root ->
+            root.walkTopDown().maxDepth(DEPTH).onEnter { it == root || !it.name.startsWith(".") && it.name != "Android" }
+        }
+        .filter { it.isFile && isGameFile(it.name) }
+        .distinctBy(::real)
+        .mapNotNull(::found)
+        .toList()
+
+    fun isGameFile(name: String) = !name.startsWith(".") && name.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf("3ds", "cci", "cxi", "cia")
+
+    /** What [file] is; null for an update or DLC. */
+    fun found(file: File): Found? = read.getOrPut("${file.path}|${file.length()}|${file.lastModified()}") {
+        Optional.ofNullable(
+            if (file.extension.equals("cia", ignoreCase = true)) {
+                DumpHeader.cia(file)?.takeIf { it.isGame }?.let { Found(file.path, file.length(), file.lastModified(), it.titleId, it.encrypted) }
+            } else {
+                Found(file.path, file.length(), file.lastModified(), DumpHeader.titleId(file), false)
+            },
+        )
+    }.orElse(null)
+
+    /**
+     * Which file is which game. The header decides; the name only for a file whose header names no game with a profile, as
+     * another region's copy does. A file that names another game with a profile is never taken by its name.
+     */
+    fun match(files: List<Found>, known: List<Known>): Matched {
+        val ids = known.mapTo(HashSet()) { it.tid }
+        val taken = HashSet<String>()
+        val games = known.associate { game ->
+            val own = files.filter { it.titleId == game.tid }
+            val named = files.filter { f ->
+                f.titleId !in ids && game.words.isNotEmpty() && File(f.path).name.lowercase(Locale.ROOT).let { n -> game.words.all(n::contains) }
+            }
+            named.mapTo(taken) { it.path }
+            game.tid to own.sortedByDescending { it.changed } + named.sortedByDescending { it.changed }
+        }
+        val others = files.filter { f -> f.titleId != null && f.titleId !in ids && f.path !in taken && f.titleId.startsWith("00040000") }
+        return Matched(games.filterValues { it.isNotEmpty() }, others.sortedByDescending { it.changed }.groupBy { it.titleId!! })
+    }
+
+    /** A game's name from its file's: without its ending, numbers in front and what stands in brackets. */
+    fun nameOf(path: String): String {
+        val file = File(path).name.substringBeforeLast('.')
+        return file.replace(Regex("\\[[^]]*]|\\([^)]*\\)"), " ").replace('_', ' ').replace(Regex("^\\s*\\d{3,4}\\s*-\\s*"), "")
+            .replace(Regex("\\s+"), " ").trim().ifEmpty { file }
+    }
+}

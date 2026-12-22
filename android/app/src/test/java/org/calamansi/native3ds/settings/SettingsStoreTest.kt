@@ -194,6 +194,7 @@ class SettingsStoreTest {
         fun shows(id: String, tid: String? = game, way: Way? = Way.NATIVE) = store.shows(SettingsTable[id], tid, false, way)
         assertFalse("no emulation row before the backend reads it", SettingsTable.rows.any { it.native == Use.No && store.shows(it, game, false, null) })
         assertFalse("no row before its part is there", SettingsTable.rows.any { it.native is Use.Needs && !Seams.ready(it.id) && store.shows(it, game, false, null) })
+        assertTrue("a row whose part is there", store.shows(SettingsTable["home_view"], null, false, null))
         assertFalse(shows("fg_flow"))
         store.set(SettingsTable["fg"], game, false, 2)
         assertTrue(shows("fg_flow"))
