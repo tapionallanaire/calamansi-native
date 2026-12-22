@@ -254,7 +254,8 @@ struct Shared {
 
 /// An open camera. The pointers are null for what is not made yet.
 struct CaptureSession {
-    shared: Box<Shared>,
+    /// Not a `Box`, which would claim it for itself while callbacks use it.
+    shared: Arc<Shared>,
     /// The NDK keeps pointers to them.
     device_callbacks: Box<DeviceCallbacks>,
     session_callbacks: Box<SessionCallbacks>,
@@ -343,7 +344,7 @@ impl Shared {
 
 impl CaptureSession {
     fn new(system: Arc<System>) -> Self {
-        let shared = Box::new(Shared {
+        let shared = Arc::new(Shared {
             system,
             size: Mutex::default(),
             latest: Mutex::default(),
@@ -351,7 +352,7 @@ impl CaptureSession {
             disconnected: AtomicBool::new(false),
             failed: AtomicBool::new(false),
         });
-        let context = (&raw const *shared).cast_mut().cast();
+        let context = Arc::as_ptr(&shared).cast_mut().cast();
         Self {
             shared,
             device_callbacks: Box::new(DeviceCallbacks { context, disconnected: on_disconnected, error: on_error }),
@@ -457,7 +458,8 @@ impl OpenCamera for CaptureSession {
         (self.orientation, self.front)
     }
     fn is_disconnected(&self) -> bool {
-        self.shared.disconnected.load(Ordering::Relaxed)
+        // After an error the camera gives nothing more, either.
+        self.shared.disconnected.load(Ordering::Relaxed) || self.shared.failed.load(Ordering::Relaxed)
     }
 }
 

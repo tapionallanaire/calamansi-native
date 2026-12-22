@@ -223,6 +223,7 @@ impl AndroidHost {
 
 impl Host for AndroidHost {
     fn input(&self) -> InputState {
+        self.cameras.close_unused(camera::IDLE); // Here because it is called again and again.
         let touch = self.touch_reader.lock().read();
         let devices = self.devices.lock();
         let mut input = devices.input.state(touch);

@@ -10,6 +10,7 @@ use parking_lot::{Condvar, Mutex};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Facing {
@@ -71,7 +72,8 @@ enum Opened {
     NotYet,
     /// Not tried again before the app comes back to the foreground.
     Failed,
-    Yes(Box<dyn OpenCamera>),
+    /// And when the last frame was taken.
+    Yes(Box<dyn OpenCamera>, Instant),
 }
 
 struct Device {
@@ -108,6 +110,10 @@ pub struct Cameras {
     /// The session ends, and nobody will answer any more.
     closed: AtomicBool,
 }
+
+/// How long a camera of the device stays on after the last frame. The C++ closes it when the capture stops, which the
+/// host does not hear. The slowest rate of a game is 5 frames per second.
+pub const IDLE: Duration = Duration::from_secs(3);
 
 /// The settings for "any camera on this side".
 const FRONT: &str = "_front";
@@ -174,6 +180,8 @@ impl Cameras {
             // A chooser that is on the screen stays, too, and its answer is for whoever asks next.
             if !matches!(state.picture, Answer::Asked(true)) {
                 state.picture = Answer::None;
+                // Other settings can have a camera that still waits for it, which has to ask again.
+                self.answered.notify_all();
             }
         }
         let unused = if state.open == [0; 3] {
@@ -191,6 +199,21 @@ impl Cameras {
         };
         drop(state);
         drop(unused); // Closes them, which takes its time.
+    }
+
+    /// Closes the cameras of the device that gave no frame for `idle`. The next frame opens them again.
+    pub fn close_unused(&self, idle: Duration) {
+        let state = self.state.lock();
+        let is_idle = |camera: &Opened| matches!(camera, Opened::Yes(_, used) if used.elapsed() >= idle);
+        let unused: Vec<_> = state
+            .devices
+            .values()
+            .filter_map(|device| device.camera.try_lock()) // A worker is at the others.
+            .filter(|camera| is_idle(camera))
+            .map(|mut camera| std::mem::replace(&mut *camera, Opened::NotYet))
+            .collect();
+        drop(state);
+        drop(unused);
     }
 
     /// The app is in the foreground again, and has priority with the cameras: opens those that were taken away.
@@ -235,18 +258,21 @@ impl Cameras {
         }
         let chosen = picture.map(|picture| Arc::new(Chosen { picture, scaled: Mutex::default() }));
         let mut state = self.state.lock();
-        // Nobody may want it any more.
-        state.picture = if state.open == [0; 3] { Answer::None } else { Answer::Given(chosen) };
+        // Nobody may want it any more. Without a list it is not known yet whether one does.
+        let is_wanted = state.wants_picture() || (state.open != [0; 3] && state.list.is_none());
+        state.picture = if is_wanted { Answer::Given(chosen) } else { Answer::None };
         self.answered.notify_all();
     }
 
     /// Asks the user, unless that was done before, and waits for what they say.
-    fn ask<T: Clone>(&self, question: fn(&mut State) -> &mut Answer<T>) -> Option<T> {
+    fn ask<T: Clone>(&self, which: usize, question: fn(&mut State) -> &mut Answer<T>) -> Option<T> {
         let mut state = self.state.lock();
         while !self.closed.load(Ordering::Relaxed) {
+            let is_open = state.open[which] != 0;
             match question(&mut state) {
                 Answer::Given(answer) => return answer.clone(),
                 Answer::Asked(_) => {}
+                Answer::None if !is_open => return None,
                 unasked => *unasked = Answer::Asked(false),
             }
             self.answered.wait(&mut state);
@@ -274,7 +300,7 @@ impl Cameras {
         }
         if state.gives_picture(which) {
             drop(state);
-            let chosen = self.ask(|state| &mut state.picture)?;
+            let chosen = self.ask(which, |state| &mut state.picture)?;
             let mut scaled = chosen.scaled.lock();
             if (scaled.0, scaled.1) != (width, height) || scaled.2.is_empty() {
                 *scaled = (width, height, chosen.picture.to_rgb565(width as usize, height as usize)?);
@@ -283,24 +309,27 @@ impl Cameras {
         }
         let camera = choose(&setting.config, state.list.as_ref()?.as_ref().ok()?).cloned();
         drop(state);
-        self.ask(|state| &mut state.permission)?;
-        self.device_frame(&camera?.id, width, height, rotation)
+        self.ask(which, |state| &mut state.permission)?;
+        self.device_frame(which, &camera?.id, width, height, rotation)
     }
 
-    fn device_frame(&self, id: &str, width: u32, height: u32, rotation: u8) -> Option<Vec<u16>> {
-        let device = self
-            .state
-            .lock()
+    fn device_frame(&self, which: usize, id: &str, width: u32, height: u32, rotation: u8) -> Option<Vec<u16>> {
+        let mut state = self.state.lock();
+        if state.open[which] == 0 {
+            return None; // Closed while the user was asked. Nobody would close the device after this.
+        }
+        let device = state
             .devices
             .entry(id.to_owned())
             .or_insert_with(|| Arc::new(Device { camera: Mutex::new(Opened::NotYet), reload: AtomicBool::new(false) }))
             .clone();
+        drop(state);
         let mut camera = device.camera.lock();
         if device.reload.swap(false, Ordering::Relaxed) {
             let is_gone = match &*camera {
                 Opened::NotYet => false,
                 Opened::Failed => true,
-                Opened::Yes(camera) => camera.is_disconnected(),
+                Opened::Yes(camera, _) => camera.is_disconnected(),
             };
             if is_gone {
                 log::info!("Reloading camera session");
@@ -308,9 +337,11 @@ impl Cameras {
             }
         }
         if matches!(*camera, Opened::NotYet) {
-            *camera = self.system.open(id, &self.closed).map_or(Opened::Failed, Opened::Yes);
+            *camera =
+                self.system.open(id, &self.closed).map_or(Opened::Failed, |open| Opened::Yes(open, Instant::now()));
         }
-        let Opened::Yes(open) = &*camera else { return None };
+        let Opened::Yes(open, used) = &mut *camera else { return None };
+        *used = Instant::now();
         let (frame, (sensor, front)) = (open.frame(), open.mounting());
         drop(camera);
         frame.to_rgb565(upright(sensor, front, rotation), width as usize, height as usize)
@@ -333,7 +364,6 @@ impl DeviceCameras for NoCameras {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     /// What happens to the cameras of a made-up phone.
     #[derive(Default)]
@@ -486,6 +516,72 @@ mod tests {
         cameras.picture(red());
         cameras.in_use(0, true);
         assert_eq!(frame_with(&cameras, 0, |_| cameras.picture(None)), (None, 1));
+    }
+
+    #[test]
+    fn a_picture_that_only_a_closed_camera_wanted_is_dropped() {
+        let (cameras, _) = cameras(phone());
+        let setting = |name: &str| CameraSettings { name: name.into(), ..Default::default() };
+        cameras.configure(&[setting("image"), setting("ndk"), setting("image")]);
+        cameras.permission(true);
+        cameras.in_use(0, true);
+        cameras.in_use(1, true);
+        assert!(cameras.frame(1, 2, 1, 0).is_some());
+        // Closed while the chooser is there. The worker gets its end and does not ask once more.
+        let answer = |_| {
+            cameras.in_use(0, false);
+            cameras.picture(red());
+        };
+        assert_eq!(frame_with(&cameras, 0, answer), (None, 1));
+        cameras.in_use(0, true);
+        assert_eq!(frame_with(&cameras, 0, |_| cameras.picture(None)), (None, 1));
+    }
+
+    #[test]
+    fn a_question_that_is_taken_back_leaves_nobody_waiting() {
+        let (cameras, _) = cameras(phone());
+        let setting = |name: &str| CameraSettings { name: name.into(), ..Default::default() };
+        cameras.configure(&[setting("image"), setting("image"), setting("image")]);
+        cameras.in_use(0, true);
+        cameras.in_use(1, true);
+        let worker = std::thread::spawn({
+            let cameras = cameras.clone();
+            move || cameras.frame(0, 2, 1, 0)
+        });
+        while !matches!(cameras.state.lock().picture, Answer::Asked(false)) {
+            std::thread::yield_now();
+        }
+        // Before the app has seen it, the settings change and another camera closes.
+        cameras.configure(&[setting("ndk"), setting("ndk"), setting("ndk")]);
+        cameras.in_use(1, false);
+        let start = Instant::now();
+        while cameras.next_request() != Some(CameraRequest::Picture) {
+            assert!(start.elapsed() < Duration::from_secs(20), "the camera waits for ever");
+            std::thread::yield_now();
+        }
+        // The game closes the camera while the chooser is there.
+        cameras.in_use(0, false);
+        cameras.picture(red());
+        assert_eq!(worker.join().unwrap(), None);
+    }
+
+    #[test]
+    fn a_camera_goes_off_when_no_frame_is_taken() {
+        let (cameras, phone) = cameras(phone());
+        cameras.permission(true);
+        cameras.in_use(0, true);
+        assert!(cameras.frame(0, 2, 1, 0).is_some());
+        cameras.close_unused(Duration::from_secs(1000));
+        assert_eq!(*phone.log.lock(), ["open 0"]);
+        cameras.close_unused(Duration::ZERO);
+        cameras.close_unused(Duration::ZERO);
+        assert_eq!(*phone.log.lock(), ["open 0", "close 0"]);
+        assert!(cameras.frame(0, 2, 1, 0).is_some());
+        assert_eq!(*phone.log.lock(), ["open 0", "close 0", "open 0"]);
+        // A frame that comes after the end does not turn it on.
+        cameras.in_use(0, false);
+        assert_eq!(cameras.frame(0, 2, 1, 0), None);
+        assert_eq!(phone.log.lock().len(), 4);
     }
 
     #[test]
