@@ -370,13 +370,7 @@ impl<S: Send + Sync + 'static> DiskCache<S> {
             return Ok(());
         }
         let (stage, profile) = (vk::ShaderStageFlags::GEOMETRY, self.profile);
-        let make = |config: &GsConfig| {
-            if profile.use_spirv_generator {
-                Some(vs_spirv::fixed_geometry(config, profile.clip_planes))
-            } else {
-                compiled(&glsl::fixed_geometry(config, profile.clip_planes), stage)
-            }
-        };
+        let make = |config: &GsConfig| Some(vs_spirv::fixed_geometry(config, profile.clip_planes));
         let shaders = self.load_simple(loading, kinds, stage, make)?;
         self.geometry = shaders.into_iter().map(|(id, shader)| (id, Some(shader))).collect();
         Ok(())

@@ -314,3 +314,57 @@ fn shaders_of_the_cpp() {
     }
     assert!(count > 10);
 }
+
+/// What the generators write: fragment shaders of draws that only GLSL has, and vertex shaders of a game's program.
+#[test]
+fn shaders_of_the_generators() {
+    use cal3ds_pica::regs::{BlendEquation, FragmentOperationMode, ProcTexFilter, RegsInternal, TextureType};
+    use cal3ds_pica::{fs_config::FsConfig, glsl, shader_gen::Profile, shader_gen::VsConfig, shader_gen::VsExtra};
+    type Set = fn(&mut RegsInternal);
+    let draws: [(Set, u32); 5] = [
+        (|regs| regs.framebuffer.output_merger_mut().set_fragment_operation_mode(FragmentOperationMode::SHADOW), 0),
+        (|regs| regs.texturing.texture0_mut().set_texture_type(TextureType::SHADOW_CUBE), 0),
+        (
+            |regs| {
+                let merger = regs.framebuffer.output_merger_mut();
+                merger.set_alphablend_enable(true);
+                merger.alpha_blending_mut().set_blend_equation_rgb(BlendEquation::MIN);
+            },
+            95, // OpImageFetch, of what is behind
+        ),
+        (
+            |regs| {
+                regs.texturing.main_config_mut().set_texture3_enable(true);
+                regs.texturing.proctex_mut().set_noise_enable(true);
+                regs.texturing.proctex_lut_mut().set_filter(ProcTexFilter::LINEAR);
+            },
+            0,
+        ),
+        (|regs| regs.lighting.set_disable(false), 0),
+    ];
+    for shader_interlock in [false, true] {
+        for (set, code) in draws {
+            let mut regs = RegsInternal::default();
+            set(&mut regs);
+            let profile = Profile { shader_interlock, geometry_shader: true, ..Default::default() };
+            let mut config = FsConfig::new(&regs);
+            config.apply_profile(&profile);
+            let words = fragment(&glsl::fragment(&config, false, &profile), &[]);
+            assert!(code == 0 || !all(&words, code).is_empty());
+        }
+    }
+    let mut game = crate::disk_cache::tests::pica(2);
+    for n in 0..8 {
+        let mut config = VsConfig::new(&mut game.state);
+        config.used_attributes = 1;
+        config.attributes[0] = [0, 3, 4, 0];
+        let [clip_planes, geometry_shader, accurate_mul] = [1, 2, 4].map(|bit| n & bit != 0);
+        let extra = VsExtra { clip_planes, geometry_shader, accurate_mul, ..Default::default() };
+        let source = glsl::vertex(&game.state.vs, &config, &extra).unwrap();
+        let words = compile(&source, vk::ShaderStageFlags::VERTEX, &[]).unwrap();
+        assert!(is_valid(&words), "{source}");
+        // The renderer draws the depth of some draws first, and compares with it.
+        let decorated = |what: &[u32]| all(&words, 71).iter().any(|decoration| decoration[1..] == *what);
+        assert_eq!((decorated(&[18]), decorated(&[11, 3])), (!geometry_shader, clip_planes && !geometry_shader));
+    }
+}

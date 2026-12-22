@@ -18,6 +18,7 @@
 //! - Built pipelines are kept by `PipelineCache`. Those of the last session are in [`DiskCache::take_stored_pipelines`].
 //! - A vertex shader that comes from GLSL is compiled before it is handed out. If it does not compile, the CPU shades.
 //!   The C++ hands it out before.
+//! - Geometry shaders are SPIR-V from the generator, whatever the setting says: naga has none, and the two are the same.
 //! - A configuration without a usable vertex shader is not tried again, also when nothing is made in the background.
 //! - Shaders with normals from a texture pack have keys of their own and are made from GLSL. In the C++ they share the key
 //!   of those without, and the SPIR-V generator leaves the normals out.
@@ -368,27 +369,15 @@ impl<S: Send + Sync + 'static> DiskCache<S> {
                 }
             };
             let stage = vk::ShaderStageFlags::GEOMETRY;
-            if self.profile.use_spirv_generator {
-                let begun = Instant::now();
-                let spirv = vs_spirv::fixed_geometry(&config, clip_planes);
-                let shader = self.make().compile(id, stage, &spirv);
-                log_timing("GS", begun, None, &spirv);
-                match shader {
-                    Some(_) => store(&spirv),
-                    None => log::error!(target: LOG, "Failed to retrieve fixed geometry shader"),
-                }
-                shader
-            } else {
-                let make = move || {
-                    let _trace = trace("Vulkan::CompileGS");
-                    let _hitch = hitch_scope(Category::ShaderCompile, ScopeMode::Exclusive);
-                    trace_count(Counter::ShaderCompiles, 1);
-                    let spirv = compiled(&glsl::fixed_geometry(&config, clip_planes), stage)?;
-                    store(&spirv);
-                    Some(spirv)
-                };
-                Some(self.make().compile_later(id, stage, Box::new(make)))
+            let begun = Instant::now();
+            let spirv = vs_spirv::fixed_geometry(&config, clip_planes);
+            let shader = self.make().compile(id, stage, &spirv);
+            log_timing("GS", begun, None, &spirv);
+            match shader {
+                Some(_) => store(&spirv),
+                None => log::error!(target: LOG, "Failed to retrieve fixed geometry shader"),
             }
+            shader
         };
         self.geometry.insert(id, shader.clone());
         Some((id, shader))

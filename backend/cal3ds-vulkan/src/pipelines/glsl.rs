@@ -4,8 +4,10 @@
 //! naga reads less than glslang does. What it lacks and the shaders of the emulator or of post-processing presets use
 //! is taken care of in three places:
 //!
-//! - Combined image samplers are rewritten in the source to a texture and a sampler ([`Rewritten`]).
-//! - Arrays of them, `textureGather` and functions that end without a value are mended in naga's module ([`mend`]).
+//! - Combined image samplers are rewritten in the source to a texture and a sampler ([`Rewritten`]), tables get their
+//!   size, and flags in uniform blocks become numbers.
+//! - Arrays of them, `textureGather`, functions that end without a value or call one that comes later, and an invariant
+//!   position are mended in naga's module ([`mend`]).
 //! - Texel buffers, input attachments, atomic compare-and-swap on images, interlocks and barycentric coordinates become
 //!   calls of functions that naga sees an empty shell of. [`super::spirv`] writes their bodies.
 //!
@@ -15,6 +17,7 @@
 use super::spirv::{Place, Shell, ShellKind, fill_shells};
 use ash::vk;
 use naga::{AddressSpace, Expression, Handle, Module, Type, TypeInner};
+use std::collections::HashMap;
 use std::fmt::Write;
 
 pub(super) fn compile(source: &str, stage: vk::ShaderStageFlags, defines: &[(&str, &str)]) -> Result<Vec<u32>, String> {
@@ -24,7 +27,7 @@ pub(super) fn compile(source: &str, stage: vk::ShaderStageFlags, defines: &[(&st
         vk::ShaderStageFlags::COMPUTE => naga::ShaderStage::Compute,
         other => return Err(format!("naga compiles no {other:?} shaders")),
     };
-    let result = Rewritten::new(source, defines).and_then(|rewritten| {
+    let result = Rewritten::new(source, stage, defines).and_then(|rewritten| {
         // It panics on some faulty shaders.
         std::panic::catch_unwind(|| to_spirv(&rewritten, stage)).unwrap_or_else(|_| Err("naga panicked".into()))
     });
@@ -41,7 +44,7 @@ fn to_spirv(shader: &Rewritten, stage: naga::ShaderStage) -> Result<Vec<u32>, St
     let mut module = naga::front::glsl::Frontend::default()
         .parse(&options, &shader.source)
         .map_err(|error| error.emit_to_string(&shader.source))?;
-    mend(&mut module)?;
+    mend(&mut module, &shader.position)?;
     // A texture and its sampler are at one binding, which naga takes for a mistake.
     let info = Validator::new(ValidationFlags::all() - ValidationFlags::BINDINGS, Capabilities::all())
         .validate(&module)
@@ -60,8 +63,10 @@ fn to_spirv(shader: &Rewritten, stage: naga::ShaderStage) -> Result<Vec<u32>, St
     fill_shells(words, &shader.shells)
 }
 
-fn mend(module: &mut Module) -> Result<(), String> {
+fn mend(module: &mut Module, position: &Position) -> Result<(), String> {
     let arrays = mend_arrays(module);
+    mend_order(module)?;
+    mend_position(module, position);
     let Module { functions, entry_points, .. } = module;
     let functions = functions.iter_mut().map(|(_, function)| function);
     for function in functions.chain(entry_points.iter_mut().map(|entry| &mut entry.function)) {
@@ -98,6 +103,102 @@ fn mend_arrays(module: &mut Module) -> Vec<Handle<naga::GlobalVariable>> {
         }
     }
     arrays
+}
+/// naga's front end has functions in the order in which they are declared, and the rest of it wants each behind those that
+/// it calls.
+fn mend_order(module: &mut Module) -> Result<(), String> {
+    use naga::Function;
+    type Placed = HashMap<Handle<Function>, Option<Handle<Function>>>;
+    fn place(
+        handle: Handle<Function>,
+        from: &naga::Arena<Function>,
+        to: &mut naga::Arena<Function>,
+        placed: &mut Placed,
+    ) -> Result<(), String> {
+        match placed.get(&handle) {
+            Some(Some(_)) => return Ok(()),
+            Some(None) => return Err("a function calls itself".into()),
+            None => drop(placed.insert(handle, None)),
+        }
+        let mut function = from[handle].clone();
+        let mut result = Ok(());
+        each_callee(&mut function, &mut |callee| {
+            if result.is_ok() {
+                result = place(*callee, from, to, placed);
+            }
+            if let Some(Some(now)) = placed.get(callee) {
+                *callee = *now;
+            }
+        });
+        result?;
+        placed.insert(handle, Some(to.append(function, from.get_span(handle))));
+        Ok(())
+    }
+    let (from, mut to, mut placed) = (std::mem::take(&mut module.functions), naga::Arena::new(), Placed::new());
+    for (handle, _) in from.iter() {
+        place(handle, &from, &mut to, &mut placed)?;
+    }
+    for entry in &mut module.entry_points {
+        each_callee(&mut entry.function, &mut |callee| *callee = placed[callee].expect("all have a place"));
+    }
+    module.functions = to;
+    Ok(())
+}
+fn each_callee(function: &mut naga::Function, f: &mut dyn FnMut(&mut Handle<naga::Function>)) {
+    use naga::Statement;
+    fn in_block(block: &mut naga::Block, f: &mut dyn FnMut(&mut Handle<naga::Function>)) {
+        for statement in block.iter_mut() {
+            match statement {
+                Statement::Call { function, .. } => f(function),
+                Statement::Block(block) => in_block(block, f),
+                Statement::If { accept, reject, .. } => {
+                    in_block(accept, f);
+                    in_block(reject, f);
+                }
+                Statement::Switch { cases, .. } => cases.iter_mut().for_each(|case| in_block(&mut case.body, f)),
+                Statement::Loop { body, continuing, .. } => {
+                    in_block(body, f);
+                    in_block(continuing, f);
+                }
+                _ => {}
+            }
+        }
+    }
+    in_block(&mut function.body, f);
+    let handles: Vec<_> = function.expressions.iter().map(|(handle, _)| handle).collect();
+    for handle in handles {
+        if let Expression::CallResult(function) = &mut function.expressions[handle] {
+            f(function);
+        }
+    }
+}
+/// Puts back what [`Position`] took out of the source.
+fn mend_position(module: &mut Module, position: &Position) {
+    let types: Vec<_> = module.types.iter().map(|(handle, ty)| (handle, ty.clone())).collect();
+    for (handle, mut ty) in types {
+        let was = ty.clone();
+        match &mut ty.inner {
+            // What the shader puts out. The clip distances come before it in the list, and take more room now.
+            TypeInner::Struct { members, span } if members.iter().all(|member| member.binding.is_some()) => {
+                *span = 0;
+                for member in members {
+                    if let Some(naga::Binding::BuiltIn(naga::BuiltIn::Position { invariant })) = &mut member.binding {
+                        *invariant = position.is_invariant;
+                    }
+                    member.offset = *span;
+                    *span += module.types[member.ty].inner.size(module.to_ctx());
+                }
+            }
+            // naga gives the clip distances no size.
+            TypeInner::Array { size: size @ naga::ArraySize::Dynamic, .. } => {
+                *size = position.clip_distances.map_or(*size, naga::ArraySize::Constant);
+            }
+            _ => {}
+        }
+        if ty != was {
+            module.types.replace(handle, ty);
+        }
+    }
 }
 /// An element of such an array is a texture, where an element of the ordinary array is a pointer that is loaded.
 fn mend_element(
@@ -172,7 +273,33 @@ fn mend_returns(block: &mut naga::Block, zero: Handle<Expression>) {
 
 struct Rewritten {
     source: String,
+    position: Position,
     shells: Vec<Shell>,
+}
+/// What `out gl_PerVertex { invariant vec4 gl_Position; float gl_ClipDistance[2]; };` says. naga takes the block for one
+/// like any other, and has the two without it.
+#[derive(Default)]
+struct Position {
+    is_invariant: bool,
+    clip_distances: Option<std::num::NonZeroU32>,
+}
+impl Position {
+    fn take(tokens: &mut Vec<&str>) -> Result<Self, String> {
+        let words: Vec<_> = (0..tokens.len()).filter(|&at| !is_space(tokens[at])).collect();
+        let is_block = |words: &[usize]| [0, 1, 2].map(|n| tokens[words[n]]) == ["out", "gl_PerVertex", "{"];
+        let Some(begin) = words.windows(3).position(is_block) else { return Ok(Self::default()) };
+        let length = words[begin..].iter().position(|&at| tokens[at] == "}").ok_or("a block is not closed")?;
+        let block: Vec<_> = words[begin..begin + length].iter().map(|&at| tokens[at]).collect();
+        let count = block.iter().position(|word| *word == "gl_ClipDistance").and_then(|at| block.get(at + 2));
+        let position = Self {
+            is_invariant: block.contains(&"invariant"),
+            clip_distances: count.and_then(|count| count.parse().ok()),
+        };
+        // With the semicolon.
+        let end = words.get(begin + length + 1).ok_or("a block has no end")?;
+        tokens.drain(words[begin]..=*end);
+        Ok(position)
+    }
 }
 
 /// A sampler that became a texture and a sampler.
@@ -184,7 +311,7 @@ struct Sampler {
 }
 
 impl Rewritten {
-    fn new(source: &str, defines: &[(&str, &str)]) -> Result<Self, String> {
+    fn new(source: &str, stage: naga::ShaderStage, defines: &[(&str, &str)]) -> Result<Self, String> {
         let mut tokens = tokens(source);
         let mut version = "#version 450 core\n".to_owned();
         // Extensions say nothing to naga, and have to come before any code: the shells are.
@@ -203,6 +330,19 @@ impl Rewritten {
             }
         }
 
+        let position = Position::take(&mut tokens)?;
+        let counts = table_sizes(&tokens)?;
+        for (at, count) in counts.iter().rev() {
+            tokens.insert(*at, count);
+        }
+        if stage == naga::ShaderStage::Vertex && !tokens.contains(&"gl_Position") {
+            // A geometry shader comes after it. naga wants a position all the same.
+            let main = tokens.iter().position(|token| *token == "main").ok_or("there is no main")?;
+            let body = tokens[main..].iter().position(|token| *token == "{").ok_or("main has no body")?;
+            tokens.insert(main + body + 1, "gl_Position = vec4(0.0);");
+        }
+        let tokens = flags_as_numbers(&tokens);
+        let tokens: Vec<_> = tokens.iter().map(String::as_str).collect();
         let (body, samplers, mut shells) = take_declarations(&tokens)?;
         let mut uses = Uses { samplers, shells, ..Default::default() };
         let body = uses.replace(&self::tokens(&body))?;
@@ -215,8 +355,59 @@ impl Rewritten {
             source += &shell.glsl();
         }
         source += &body;
-        Ok(Self { source, shells })
+        Ok(Self { source, position, shells })
     }
+}
+
+/// `bool` in uniform blocks without a name, where naga has only numbers.
+fn flags_as_numbers(tokens: &[&str]) -> Vec<String> {
+    let (mut result, mut flags): (Vec<String>, _) = (tokens.iter().map(|&token| token.into()).collect(), Vec::new());
+    let words: Vec<_> = (0..tokens.len()).filter(|&at| !is_space(tokens[at])).collect();
+    let mut in_block = false;
+    for words in words.windows(3) {
+        match [tokens[words[0]], tokens[words[1]], tokens[words[2]]] {
+            ["uniform", _, "{"] => in_block = true,
+            [_, _, "}"] => in_block = false,
+            ["bool", name, ";"] if in_block => {
+                result[words[0]] = "uint".into();
+                flags.push((name, words[1]));
+            }
+            _ => {}
+        }
+    }
+    for &at in &words {
+        let Some((name, declared)) = flags.iter().find(|(name, _)| *name == tokens[at]) else { continue };
+        if at == *declared {
+            result[at] = format!("{name}_cal3ds_n");
+        } else if previous(tokens, at).is_none_or(|before| tokens[before] != ".") {
+            result[at] = format!("({name}_cal3ds_n != 0u)");
+        }
+    }
+    result
+}
+/// What is missing in `int table[] = int[](1, 2, 3)`, and where. naga wants to be told.
+fn table_sizes(tokens: &[&str]) -> Result<Vec<(usize, String)>, String> {
+    let mut sizes = Vec::new();
+    // The empty brackets of a name, until its value comes.
+    let mut named = None;
+    for at in 0..tokens.len() {
+        if tokens[at] == ";" {
+            named = None;
+        }
+        let Some(close) = next(tokens, at).filter(|&close| tokens[at] == "[" && tokens[close] == "]") else {
+            continue;
+        };
+        match next(tokens, close).map(|after| (after, tokens[after])) {
+            Some((_, "=")) => named = Some(close),
+            Some((open, "(")) => {
+                let count = split_arguments(&tokens[open + 1..closing(tokens, open)?]).count().to_string();
+                sizes.extend(named.take().map(|name| (name, count.clone())));
+                sizes.push((close, count));
+            }
+            _ => {}
+        }
+    }
+    Ok(sizes)
 }
 
 /// Words, runs of white space, and everything else one by one. Comments become white space.
