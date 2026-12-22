@@ -1,7 +1,9 @@
 //! The precompile of a built game on this machine's own Vulkan driver, in a process of its own
 //! as the app has it.
 
+use ctr_runtime::build_identity::CodeSources;
 use ctr_runtime::precompile::{pipeline_cache_path, run};
+use recomp3ds::abi::Memory;
 use std::sync::atomic::AtomicBool;
 
 #[test]
@@ -18,6 +20,7 @@ fn a_game_is_precompiled_once_per_driver_and_can_be_stopped() {
         "info": { "title_id": 1, "title_id_hex": "0000000000000001", "app_title": "", "product_code": "", "is_new3ds": false },
         "profile": null, "generated_files": 0, "generated_bytes": 0, "override_count": 0,
         "vertex_shaders_extracted": 0, "build_secs": 0.0,
+        "identity": CodeSources::default().identity(1, Memory::here()),
     });
     std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
     let go = |build: &str, stop: bool, seen: &mut (usize, usize)| {
