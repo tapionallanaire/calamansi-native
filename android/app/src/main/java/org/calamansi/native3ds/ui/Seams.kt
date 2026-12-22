@@ -11,6 +11,7 @@ import org.calamansi.native3ds.LogExport
 import org.calamansi.native3ds.PlayerOptions
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.screens.GameScreens
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.SettingsStore
 import org.calamansi.native3ds.settings.SettingsTable
@@ -167,7 +168,7 @@ object Seams {
     val inGame: InGameMenus = Today.InGame
 
     // Part 6
-    val displays: GameDisplays = Today.Displays
+    val displays: GameDisplays = GameScreens
 
     // Part 7
     val emulation: EmulationPart = Today.Emulation
@@ -237,12 +238,6 @@ internal object Today {
         override fun openQuickMenu(game: Activity, tab: String?) = openGameMenu(game)
         override val openButtonMap: ((Activity, String?) -> Unit)? = null
         override fun playTime(context: Context, tid: String): Long? = null
-    }
-
-    object Displays : GameDisplays {
-        override fun attach(game: Activity) {}
-        override fun docked() = false
-        override fun detach() {}
     }
 
     object Emulation : EmulationPart {
