@@ -42,7 +42,8 @@ cal3ds-jitfuzz MODE COUNT SEED REFERENCE TEST [LENGTH] [OPTION...]
         ir (nothing translated directly), mixed (half of it), slow (the IR without the MMU), checked (direct code looks
         before each access), fold (loads from the program are constants), ahead (some translated ahead of time, some of
         that from code that has changed), stored (the IR's code by way of its form in a file), passes (the IR's passes
-        and its allocator), nolink, noconstants, noaddresses, nomerge, nocold, most=N
+        and its allocator), nolink, noconstants, noaddresses, nomerge, nocold, noreturns, most=N,
+        faults=N (so many of an access until it is made in another way)
     LENGTH: most instructions of a program, 24
     thumb; spoil: some programs begin differently, to see that it is found; modes=0: no changes of the floating point
         mode; slice=N: time in pieces of at most N; time=N: how much in all; from=N: begins at program N; skip=A-B;

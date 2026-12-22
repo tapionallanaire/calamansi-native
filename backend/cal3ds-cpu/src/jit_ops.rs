@@ -37,6 +37,9 @@
 //! `Svc`, `Interpret` and [`IrOp::Raise`] may change every register, so no value lives across them, and the block goes to
 //! the dispatcher next. No value lives across [`IrOp::CondBegin`] and [`IrOp::CondEnd`] either: there are two ways there.
 //!
+//! The code of an operation reads all of its arguments before it writes its result: `jit_ir::allocate` may give the
+//! result the register of an argument that nothing needs any more.
+//!
 //! # What of the C++ is not here
 //!
 //! - Vector instructions (`emit_arm64_vector_floating_point.cpp`, values of 128 bits): the ARM11 has no NEON, and nothing

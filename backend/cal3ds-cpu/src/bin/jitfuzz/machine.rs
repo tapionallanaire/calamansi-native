@@ -9,7 +9,7 @@ use cal3ds_cpu::fast_exec_arm::FastInterpreter;
 use cal3ds_cpu::jit_asm::{Fpscr, Location};
 use cal3ds_cpu::jit_direct::{self, Config, Guest, Origin, Region};
 use cal3ds_cpu::jit_ir::{self, IrBlock, Operand, Place};
-use cal3ds_cpu::jit_runtime::{JitRuntime, TranslateContext, Translated, stored};
+use cal3ds_cpu::jit_runtime::{Block, JitRuntime, TranslateContext, Translated, Tuning, stored};
 use cal3ds_cpu::ref_decode::decode_arm;
 use cal3ds_cpu::ref_exec::{self, RefInterpreter};
 use cal3ds_cpu::{CpuCore, CpuEnv, ExclusiveMonitor, RunContext, jit_ops, jit_thumb};
@@ -68,13 +68,15 @@ pub struct JitOptions {
     /// `passes`: the passes over the IR and the allocator of registers. Without it values are put anywhere.
     pub passes: bool,
     /// `nolink`, `noconstants`, `noaddresses`, `nomerge`, `nocold` and `most=N`: see `jit_direct::Config`.
-    /// (Not `host_returns`: the runtime finds out where such code goes in its own way, and is only made for one of them.)
     pub link_blocks: bool,
     pub literal_constants: bool,
     pub literal_addresses: bool,
     pub merge_time: bool,
     pub cold_apart: bool,
     pub most_instructions: usize,
+    /// `noreturns` and `faults=N`: see `jit_runtime::Tuning`.
+    pub host_returns: bool,
+    pub faults: Option<u32>,
 }
 
 impl Default for JitOptions {
@@ -95,6 +97,8 @@ impl Default for JitOptions {
             merge_time: config.merge_time,
             cold_apart: config.cold_apart,
             most_instructions: config.most_instructions,
+            host_returns: config.host_returns,
+            faults: None,
         }
     }
 }
@@ -108,7 +112,19 @@ impl JitOptions {
             merge_time: self.merge_time,
             cold_apart: self.cold_apart,
             most_instructions: self.most_instructions,
+            host_returns: self.host_returns,
             ..of_runtime.clone()
+        }
+    }
+}
+
+impl JitOptions {
+    fn tuning(&self) -> Tuning {
+        let usual = Tuning::default();
+        Tuning {
+            faults_before_check: self.faults.unwrap_or(usual.faults_before_check),
+            faults_before_slow_way: self.faults.unwrap_or(usual.faults_before_slow_way),
+            host_returns: self.host_returns,
         }
     }
 }
@@ -154,9 +170,14 @@ impl FromStr for EngineKind {
                 "noaddresses" => options.literal_addresses = false,
                 "nomerge" => options.merge_time = false,
                 "nocold" => options.cold_apart = false,
+                "noreturns" => options.host_returns = false,
                 _ => {
-                    let most = option.strip_prefix("most=").and_then(|most| most.parse().ok()).filter(|&most| most > 0);
-                    options.most_instructions = most.ok_or_else(|| format!("no option {option} of the recompiler"))?;
+                    let number = |name| option.strip_prefix(name)?.parse().ok().filter(|&number: &u32| number > 0);
+                    match (number("most="), number("faults=")) {
+                        (Some(most), _) => options.most_instructions = most as usize,
+                        (_, Some(faults)) => options.faults = Some(faults),
+                        _ => return Err(format!("no option {option} of the recompiler")),
+                    }
                 }
             }
         }
@@ -447,8 +468,8 @@ fn translate(
     let mut block = jit_thumb::translate(&front, location);
     let back = TranslateContext { fastmem: fastmem && !options.slow, ..front };
     let made = if options.passes {
-        jit_ir::optimize(&mut block);
-        jit_ops::emit(&back, &block)
+        let constants = jit_ir::optimize_for(&back, &mut block);
+        Block { constants, ..jit_ops::emit(&back, &block) }
     } else {
         jit_ops::emit_placed(&back, &block, &anywhere(&block, rng))
     };
@@ -518,8 +539,10 @@ impl Machine {
                     !mode.has_view() || !JIT_RUNS || memory.space.host_view().is_some(),
                     "no view of the guest's memory"
                 );
+                let mut runtime = JitRuntime::new(CODE_BYTES)?;
+                runtime.tune(options.tuning());
                 Engine::Jit(Box::new(Recompiler {
-                    runtime: JitRuntime::new(CODE_BYTES)?,
+                    runtime,
                     options: options.clone(),
                     mode,
                     ahead: Ahead::default(),

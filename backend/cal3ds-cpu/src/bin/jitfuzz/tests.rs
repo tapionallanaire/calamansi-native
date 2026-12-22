@@ -176,6 +176,8 @@ fn what_a_command_says() {
     let of = |text: &str| text.parse::<EngineKind>();
     let expected = JitOptions { ir: true, most_instructions: 7, ..JitOptions::default() };
     assert_eq!(of("jit:ir,most=7"), Ok(EngineKind::Jit(expected)));
+    let expected = JitOptions { host_returns: false, faults: Some(1), ..JitOptions::default() };
+    assert_eq!(of("jit:noreturns,faults=1"), Ok(EngineKind::Jit(expected)));
     assert!(
         ["", "jit:", "jit:most=0", "jit:x", "jitty"].map(|text| of(text).is_ok()) == [false, true, false, false, false]
     );
@@ -259,6 +261,29 @@ mod on_arm {
             is_same(&format!("{mode} 1000 12 ref jit:ir thumb"));
         }
         is_same("fm 800 13 ref jit:ir,slow slice=40");
+    }
+    #[test]
+    fn the_passes() {
+        for mode in ["cb", "pt", "fm", "ff"] {
+            is_same(&format!("{mode} 1500 14 ref jit:ir,passes"));
+            is_same(&format!("{mode} 1000 15 ref jit:ir,passes,fold thumb"));
+        }
+        is_same("fm 2000 16 jit:ir jit:ir,passes,fold,stored 80");
+        is_same("ff 2000 17 jit:ir,passes jit:mixed,passes,ahead slice=30");
+    }
+    #[test]
+    fn accesses_made_in_another_way() {
+        is_same("ff 1500 18 jit:ir jit:faults=1");
+        is_same("ff 1500 19 jit jit:ir,passes,faults=1");
+        is_same("fm 1500 20 ref jit:mixed,faults=2");
+    }
+    #[test]
+    fn returns_without_those_of_the_host() {
+        is_same("fm 2000 26 ref jit:noreturns");
+        is_same("ff 1500 27 jit:ir jit:noreturns,ahead,mixed");
+        let kind: EngineKind = "jit:noreturns".parse().unwrap();
+        tools::calls(&kind).unwrap();
+        tools::stuck(&kind).unwrap();
     }
     #[test]
     fn direct_code_against_the_interpreter() {

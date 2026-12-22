@@ -340,6 +340,7 @@ struct Runtime {
     slow_accesses: SlowAccesses,
     slow_access_faults: HashMap<(Location, u32), u32>,
     counters: Counters,
+    tuning: Tuning,
 
     faults: Arc<CodeFaults>,
     client: Arc<dyn FaultClient>,
@@ -359,15 +360,29 @@ pub(crate) struct Frame {
 // SAFETY: the pointers in it lead to what it owns, or are used during `enter` only, which has it by `&mut`.
 unsafe impl Send for JitRuntime {}
 
-/// An access of direct code that faults this often within a second is made to look before from then on.
-const FAULTS_BEFORE_CHECK: u32 = 16;
 const FAULTS_WITHIN: Duration = Duration::from_secs(1);
-/// An access of an IR block that has faulted this often goes the slow way. One fault says little: a page is protected
-/// for a moment while something else is going on with it, and the instructions that run into that are the ones that
-/// read and write everything (a copy loop, a list walk). A fault is a few microseconds, but the slow way costs every
-/// later run of the access. With the first fault deciding, 3% of the time in recompiled code was in blocks with such an
-/// access after 18 seconds of a game, and it only ever grew.
-const FAULTS_BEFORE_SLOW_WAY: u32 = 8;
+
+/// What a test may want otherwise. See [`JitRuntime::tune`].
+#[derive(Clone, Copy, Debug)]
+pub struct Tuning {
+    /// An access of direct code that faults this often within a second is made to look before from then on.
+    pub faults_before_check: u32,
+    /// An access of an IR block that has faulted this often goes the slow way. One fault says little: a page is
+    /// protected for a moment while something else is going on with it, and the instructions that run into that are the
+    /// ones that read and write everything (a copy loop, a list walk). A fault is a few microseconds, but the slow way
+    /// costs every later run of the access. With the first fault deciding, 3% of the time in recompiled code was in
+    /// blocks with such an access after 18 seconds of a game, and it only ever grew.
+    pub faults_before_slow_way: u32,
+    /// [`jit_direct::Config::host_returns`]. All direct code of a runtime has to be made with the same.
+    pub host_returns: bool,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self { faults_before_check: 16, faults_before_slow_way: 8, host_returns: true }
+    }
+}
+
 /// What the direct translator needs of `HostView::guard`.
 const NEEDED_GUARD: usize = 1 << 20;
 
@@ -383,6 +398,11 @@ impl JitRuntime {
         let runtime = Runtime::new(code_bytes, tables)?;
         add_fault_client(runtime.client.clone());
         Some(Self(runtime))
+    }
+    /// Before there is any code.
+    pub fn tune(&mut self, tuning: Tuning) {
+        self.0.config.host_returns = tuning.host_returns && self.0.config.entry_table;
+        self.0.tuning = tuning;
     }
     /// All entries of a region that have no code yet get it. Its `read_only_words` are watched like code: a write to one of
     /// them drops the region.
@@ -551,6 +571,7 @@ impl Runtime {
             slow_accesses: SlowAccesses::default(),
             slow_access_faults: HashMap::new(),
             counters: Counters::default(),
+            tuning: Tuning::default(),
             client: faults.clone(),
             faults,
             watchdog,
@@ -614,7 +635,7 @@ impl Runtime {
             (*since, *count) = (now, 0);
         }
         *count += 1;
-        if *count >= FAULTS_BEFORE_CHECK && self.direct_checked.insert(pc.0) {
+        if *count >= self.tuning.faults_before_check && self.direct_checked.insert(pc.0) {
             self.counters.checked += 1;
             // If it is still the code of its location.
             let at = self.faults.at.load(Relaxed);
@@ -881,7 +902,7 @@ callees! {
                 let runtime = &mut *called.runtime;
                 let count = runtime.slow_access_faults.entry((location, number)).or_insert(0);
                 *count += 1;
-                if *count >= FAULTS_BEFORE_SLOW_WAY && runtime.slow_accesses.insert((location, number)) {
+                if *count >= runtime.tuning.faults_before_slow_way && runtime.slow_accesses.insert((location, number)) {
                     runtime.code.throw_away(&[location]);
                 }
                 slow_path as u64
