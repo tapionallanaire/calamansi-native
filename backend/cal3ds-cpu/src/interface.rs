@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-interface-state`: CPU core trait, thread context, save state, exclusive monitor, CP15 coprocessor and ARM11 tick table.
 
+pub mod exception;
 pub mod ticks;
 
 pub use ticks::{ticks_of_arm, ticks_of_thumb};
