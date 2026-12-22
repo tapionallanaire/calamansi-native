@@ -1,25 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/hle/service/fs (archive, directory, file, fs_user). Copyright Citra / Azahar Emulator
+// Project contributors.
 //! Unit `fs-user-service`: fs:USER service, archive manager, FSFile and FSDirectory sessions.
 //!
 //! `fs:USER` and the sessions of the files and directories it opens. `Target::object` of a `File` or `Directory`
 //! session is its key in the module. Formats and archives are in `cal3ds-fs`.
+//!
+//! # Workers
+//!
+//! With `async_fs_operations`, or if an archive or file is slow, work goes to the one worker of [`Lane::Files`]. It gets
+//! its own references to the archive or file when the request comes in, so the module is not needed there. Requests on
+//! one thread stay in order, as in the C++.
+//!
+//! # States
+//!
+//! A state has for each open file where it came from. One that is still open under its key stays, and any other is opened
+//! again, without creating it.
+//!
+//! [`Lane::Files`]: cal3ds_kernel::ipc::Lane::Files
 
-use cal3ds_api::ObjId;
-use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
-use cal3ds_fs::archive::{
-    ArchiveDirectory, ArchiveFactory, ArchiveFile, ArchiveId, ArchivePath, FormatInfo, MediaType, Mode,
-};
-use cal3ds_fs::ncch_archive::SelfNcch;
-use cal3ds_fs::save::SecureValueBackend;
+mod archives;
+mod sessions;
+#[cfg(test)]
+mod tests;
+mod user;
+
+pub use archives::ArchiveManager;
+pub use sessions::SessionFile;
+
+use cal3ds_api::{KResult, ObjId, State, StateError, StateReader, StateWriter};
+use cal3ds_common::files::{UserDirs, UserPath};
+use cal3ds_fs::archive::{ArchiveFile, MediaType};
+use cal3ds_fs::save::{SecureValueBackend, default_secure_values};
 use cal3ds_kernel::Machine;
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
-use cal3ds_kernel::ipc::Request;
+use cal3ds_kernel::errors::{INVALID_HANDLE, SESSION_CLOSED};
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy, Target};
+use cal3ds_kernel::ipc::{ClientSession, ServerSession};
+use sessions::{DIRECTORY_PORT, Directory, FILE_PORT, File, Slot};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct ProgramInfo {
     pub program_id: u64,
+    /// [`Fs::media_of`] its path.
     pub media: MediaType,
     pub path: PathBuf,
 }
@@ -31,45 +56,33 @@ pub struct ProductInfo {
     pub remaster: u16,
 }
 
-/// Open archives and the factories behind their ids.
-pub struct ArchiveManager {
-    _private: (),
-}
-
-impl ArchiveManager {
-    /// Titles register their own content here for `SelfNCCH`.
-    pub fn self_ncch(&self) -> &Arc<SelfNcch> {
-        todo!("fs-user-service")
-    }
-    /// Replaces the factory of an id; Artic does.
-    pub fn register(&mut self, id: ArchiveId, factory: Arc<dyn ArchiveFactory>) {
-        todo!("fs-user-service")
-    }
-    pub fn open(&mut self, id: ArchiveId, path: &ArchivePath, program_id: u64) -> KResult<u64> {
-        todo!("fs-user-service")
-    }
-    pub fn close(&mut self, archive: u64) -> KResult {
-        todo!("fs-user-service")
-    }
-    pub fn open_file(
-        &mut self,
-        archive: u64,
-        path: &ArchivePath,
-        mode: Mode,
-        attributes: u32,
-    ) -> KResult<Box<dyn ArchiveFile>> {
-        todo!("fs-user-service")
-    }
-    pub fn open_directory(&mut self, archive: u64, path: &ArchivePath) -> KResult<Box<dyn ArchiveDirectory>> {
-        todo!("fs-user-service")
-    }
-    pub fn format(&mut self, id: ArchiveId, path: &ArchivePath, info: &FormatInfo, program_id: u64) -> KResult {
-        todo!("fs-user-service")
+/// Where an installed title is, by its file; `None` for a file from elsewhere (`IsInstalledApplication`). The app asks this
+/// before there is a machine.
+pub fn installed_on(dirs: &UserDirs, path: &Path) -> Option<MediaType> {
+    if path.starts_with(dirs.path(UserPath::Nand).join("title")) {
+        Some(MediaType::Nand)
+    } else if path.starts_with(dirs.path(UserPath::Sdmc).join("Nintendo 3DS")) {
+        Some(MediaType::Sdmc)
+    } else {
+        None
     }
 }
 
 pub struct Fs {
-    _private: (),
+    archives: ArchiveManager,
+    secure_values: Arc<dyn SecureValueBackend>,
+    programs: BTreeMap<u32, ProgramInfo>,
+    products: BTreeMap<u32, ProductInfo>,
+    gamecard: Option<PathBuf>,
+    registered_gamecard: Option<PathBuf>,
+    priority: u32,
+    run_ahead: bool,
+    /// The title behind each session of `fs:USER`.
+    clients: BTreeMap<ObjId, u64>,
+    next_object: u32,
+    files: BTreeMap<u32, File>,
+    slots: BTreeMap<ObjId, Slot>,
+    directories: BTreeMap<u32, Directory>,
 }
 impl Module for Fs {
     const NAME: &'static str = "FS";
@@ -81,48 +94,159 @@ impl Module for Fs {
     const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: false, keeps_host_state: true };
 
     fn create(m: &mut Machine) -> Self {
-        todo!("fs-user-service")
+        Self {
+            archives: ArchiveManager::new(m),
+            secure_values: default_secure_values(&m.dirs),
+            programs: BTreeMap::new(),
+            products: BTreeMap::new(),
+            gamecard: None,
+            registered_gamecard: None,
+            priority: u32::MAX,
+            run_ahead: false,
+            clients: BTreeMap::new(),
+            next_object: 1,
+            files: BTreeMap::new(),
+            slots: BTreeMap::new(),
+            directories: BTreeMap::new(),
+        }
+    }
+    fn closed(&mut self, _m: &mut Machine, target: Target, session: ObjId) {
+        match target.port {
+            FILE_PORT => {
+                self.slots.remove(&session);
+                if !self.slots.values().any(|slot| slot.object == target.object) {
+                    self.files.remove(&target.object);
+                }
+            }
+            DIRECTORY_PORT => drop(self.directories.remove(&target.object)),
+            _ => drop(self.clients.remove(&session)),
+        }
     }
 }
+/// Not in it: the card in the slot, secure values, and what the loader registers in [`ArchiveManager`].
 impl State for Fs {
     fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("fs-user-service")
+        w.pod(&self.priority);
+        w.pod(&(self.programs.len() as u32));
+        for (process, info) in &self.programs {
+            w.pod(&[*process, info.media as u32]);
+            w.pod(&info.program_id);
+            w.text(&info.path.to_string_lossy());
+        }
+        w.pod(&(self.products.len() as u32));
+        for (process, product) in &self.products {
+            w.pod(process);
+            w.pod(&product.code);
+            w.pod(&[product.maker, product.remaster]);
+        }
+        w.flag(self.registered_gamecard.is_some());
+        if let Some(path) = &self.registered_gamecard {
+            w.text(&path.to_string_lossy());
+        }
+        w.pod(&(self.clients.len() as u32));
+        for (session, program_id) in &self.clients {
+            w.pod(session);
+            w.pod(program_id);
+        }
+        self.archives.save(w);
+        self.save_sessions(w);
     }
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("fs-user-service")
+        self.priority = r.pod()?;
+        let programs = (0..r.pod::<u32>()?).map(|_| {
+            let [process, media] = r.pod()?;
+            let media = archives::media_type(media).ok_or(StateError::Invalid("unknown media type"))?;
+            Ok((process, ProgramInfo { program_id: r.pod()?, media, path: r.text()?.into() }))
+        });
+        self.programs = programs.collect::<Result<_, StateError>>()?;
+        let products = (0..r.pod::<u32>()?).map(|_| {
+            let (process, code) = (r.pod()?, r.pod()?);
+            let [maker, remaster] = r.pod()?;
+            Ok((process, ProductInfo { code, maker, remaster }))
+        });
+        self.products = products.collect::<Result<_, StateError>>()?;
+        self.registered_gamecard = if r.flag()? { Some(r.text()?.into()) } else { None };
+        let clients = (0..r.pod::<u32>()?).map(|_| Ok((r.pod()?, r.pod()?)));
+        self.clients = clients.collect::<Result<_, StateError>>()?;
+        self.archives.load(r)?;
+        self.load_sessions(r)
     }
 }
 impl Fs {
     pub fn archives(&mut self) -> &mut ArchiveManager {
-        todo!("fs-user-service")
+        &mut self.archives
+    }
+    /// Where a title is, by its file (`RegisterProgramInfo` and `GetMediaTypeFromPath`). One that is not installed is a
+    /// game card.
+    pub fn media_of(&self, path: &Path) -> MediaType {
+        let is_in_slot = self.gamecard.as_deref() == Some(path);
+        installed_on(&self.archives.dirs, path).filter(|_| !is_in_slot).unwrap_or(MediaType::GameCard)
     }
     /// The loader tells which title a process runs, before it runs.
     pub fn register_program(&mut self, process_id: u32, info: ProgramInfo) {
-        todo!("fs-user-service")
+        if info.media == MediaType::GameCard {
+            self.registered_gamecard = Some(info.path.clone());
+        }
+        self.programs.insert(process_id, info);
     }
     pub fn program(&self, process_id: u32) -> Option<&ProgramInfo> {
-        todo!("fs-user-service")
+        self.programs.get(&process_id)
+    }
+    /// The file that content of [`MediaType::GameCard`] is read from: the last title that ran and is not installed
+    /// (`GetRegisteredGamecardPath`). There need not be a card in the slot.
+    pub fn registered_gamecard(&self) -> Option<&Path> {
+        self.registered_gamecard.as_deref()
     }
     pub fn register_product(&mut self, process_id: u32, product: ProductInfo) {
-        todo!("fs-user-service")
+        self.products.insert(process_id, product);
     }
     /// The card in the slot, or none.
     pub fn set_gamecard(&mut self, path: Option<PathBuf>) {
-        todo!("fs-user-service")
+        *self.archives.ncch_sources().game_card.write() = path.clone();
+        self.gamecard = path;
     }
     pub fn gamecard(&self) -> Option<&Path> {
-        todo!("fs-user-service")
+        self.gamecard.as_deref()
     }
     pub fn set_secure_values(&mut self, store: Arc<dyn SecureValueBackend>) {
-        todo!("fs-user-service")
+        self.secure_values = store;
     }
-    /// A session on an open file, for `am` (CIA and content imports) and other services that hand files out.
+    /// Whether Run-Ahead runs, in real frames as well. Small reads of slow files then end at once, because a checkpoint
+    /// cannot be taken while one is under way.
+    pub fn set_run_ahead(&mut self, active: bool) {
+        self.run_ahead = active;
+    }
+
+    /// A session on an open file, for `am` (CIA and content imports) and other services that hand files out. The caller
+    /// takes a reference with [`Kernel::strong`](cal3ds_kernel::Kernel::strong) before the next collection.
+    ///
+    /// A save state cannot open such a file again.
     pub fn open_file_session(&mut self, m: &mut Machine, file: Box<dyn ArchiveFile>) -> KResult<ObjId> {
-        todo!("fs-user-service")
+        let module = m.module_id::<Self>().ok_or(INVALID_HANDLE)?;
+        Ok(self.serve_file(m, module, File::new(file.into(), None)).id())
     }
-    /// Takes back a file from the session a guest passed in.
+    /// Takes back a file from the session a guest passed in. Fails while a worker uses the file;
+    /// [`session_file`](Self::session_file) does not, and tells which part of the file the session has.
     pub fn file_of_session(&mut self, m: &mut Machine, session: ObjId) -> KResult<&mut dyn ArchiveFile> {
-        todo!("fs-user-service")
+        let object = self.slot_of_client(m, session)?.object;
+        let file = self.files.get_mut(&object).ok_or(INVALID_HANDLE)?;
+        Arc::get_mut(&mut file.file).ok_or(INVALID_HANDLE)
+    }
+    /// What `am` does with a file session of the guest (`GetSessionFileOffset`, `GetSessionFileSize`).
+    pub fn session_file(&self, m: &Machine, session: ObjId) -> KResult<SessionFile> {
+        let slot = self.slot_of_client(m, session)?;
+        let file = self.files.get(&slot.object).ok_or(INVALID_HANDLE)?;
+        Ok(SessionFile { file: file.file.clone(), offset: slot.offset, size: slot.size })
+    }
+    fn slot_of_client(&self, m: &Machine, session: ObjId) -> KResult<&Slot> {
+        let client = m.kernel.get::<ClientSession>(session).ok_or(INVALID_HANDLE)?;
+        let server = client.server.ok_or(SESSION_CLOSED)?;
+        let target = m.kernel.get::<ServerSession>(server).ok_or(SESSION_CLOSED)?.hle;
+        if target.is_none_or(|target| Some(target.module) != m.module_id::<Self>() || target.port != FILE_PORT) {
+            log::error!(target: "Service.FS", "Session {session:?} is not one of a file");
+            return Err(INVALID_HANDLE);
+        }
+        self.slots.get(&server).ok_or(INVALID_HANDLE)
     }
 }
 
@@ -189,7 +313,7 @@ static FS_USER: &[Command<Fs>] = &[
     Command { id: 0x083A, name: "GetSpecialContentIndex", run: Some(Fs::get_special_content_index) },
     Command { id: 0x083B, name: "GetLegacyRomHeader", run: None },
     Command { id: 0x083C, name: "GetLegacyBannerData", run: None },
-    Command { id: 0x083D, name: "CheckAuthorityToAccessExtSaveData", run: None },
+    Command { id: 0x083D, name: "CheckAuthorityToAccessExtSaveData", run: Some(Fs::check_authority) },
     Command { id: 0x083E, name: "QueryTotalQuotaSize", run: None },
     Command { id: 0x083F, name: "GetExtDataBlockSize", run: None },
     Command { id: 0x0840, name: "AbnegateAccessRight", run: None },
@@ -232,7 +356,7 @@ static FS_USER: &[Command<Fs>] = &[
     Command { id: 0x0865, name: "SetSaveDataSecureValue", run: Some(Fs::obsoleted_set_save_data_secure_value) },
     Command { id: 0x0866, name: "GetSaveDataSecureValue", run: Some(Fs::obsoleted_get_save_data_secure_value) },
     Command { id: 0x0867, name: "ControlSecureSave", run: Some(Fs::control_secure_save) },
-    Command { id: 0x0868, name: "GetMediaType", run: None },
+    Command { id: 0x0868, name: "GetMediaType", run: Some(Fs::get_media_type) },
     Command { id: 0x0869, name: "GetNandEraseCount", run: None },
     Command { id: 0x086A, name: "ReadNandReport", run: None },
     Command { id: 0x086E, name: "SetThisSaveDataSecureValue", run: Some(Fs::set_this_save_data_secure_value) },
@@ -265,199 +389,3 @@ static DIRECTORY: &[Command<Fs>] = &[
     Command { id: 0x0801, name: "Read", run: Some(Fs::directory_read) },
     Command { id: 0x0802, name: "Close", run: Some(Fs::directory_close) },
 ];
-
-// Handlers of the tables above.
-impl Fs {
-    fn initialize(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn open_file(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn open_file_directly(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn delete_file(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn rename_file(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn delete_directory(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn delete_directory_recursively(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn create_file(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn create_directory(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn rename_directory(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn open_directory(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn open_archive(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn control_archive(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn close_archive(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn format_this_user_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn create_legacy_system_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_free_bytes(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_card_type(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_sdmc_archive_resource(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_nand_archive_resource(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn is_sdmc_detected(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn is_sdmc_writeable(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn card_slot_is_inserted(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_product_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_program_launch_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn obsoleted_create_ext_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn obsoleted_delete_ext_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_special_content_index(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_format_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_archive_resource(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn export_integrity_verification_seed(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn format_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn create_ext_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn delete_ext_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn create_system_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn delete_system_save_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn initialize_with_sdk_version(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn set_priority_user(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_set_priority(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_priority_user(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_get_priority(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn obsoleted_set_save_data_secure_value(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn obsoleted_get_save_data_secure_value(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn control_secure_save(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn set_this_save_data_secure_value(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_this_save_data_secure_value(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn set_save_data_secure_value(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_save_data_secure_value(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn add_seed(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_seed(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn delete_seed(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_num_seeds(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn set_unknown0x80_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn get_unknown0x80_data(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_open_sub_file(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_read(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn directory_read(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_write(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_get_size(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_set_size(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_close(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn directory_close(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_flush(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-    fn file_open_link_file(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("fs-user-service")
-    }
-}
