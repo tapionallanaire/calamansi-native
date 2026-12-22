@@ -99,6 +99,7 @@ fn cia(ticket: &[u8], tmd: &[u8], contents: &[(u16, &[u8])], present: &[usize]) 
     let contents = present.iter().map(|i| contents[*i].1).collect::<Vec<_>>().concat();
     let mut metadata = vec![0; 0x3AC0];
     put(&mut metadata, 0, &UPDATE.to_le_bytes());
+    put(&mut metadata, 0x2F8, &DLC.to_le_bytes());
     put(&mut metadata, 0x300, &2u32.to_le_bytes());
     put(&mut metadata, 0x400, b"SMDH");
     for (at, size) in
@@ -589,10 +590,17 @@ fn a_cia_of_the_guest() {
     assert_eq!(game.words(0x413, &[], &handle), [OK, 0x3AC0]);
 
     let target = game.at(OUT);
-    game.rig.receive_static(0, 0x180, target);
+    game.rig.receive_static(0, 0x300, target);
     let reply = game.call(0x40A, &[], &handle);
-    assert_eq!(reply[..4], [header(0x40A, 1, 2), OK, static_buffer(0x180, 0), target.0]);
-    assert_eq!(game.get::<u64>(OUT, 0x30), [vec![UPDATE], vec![0; 0x2F]].concat());
+    assert_eq!(reply[..4], [header(0x40A, 1, 2), OK, static_buffer(0x300, 0), target.0]);
+    // The reserved half comes along.
+    assert_eq!(game.get::<u64>(OUT, 0x60), [vec![UPDATE], vec![0; 0x5E], vec![DLC]].concat());
+    let mut bare = cia[..metadata].to_vec();
+    put(&mut bare, 0x14, &[0; 4]);
+    let bare = open(&mut game, bare);
+    let bare = [copy_handles(1), game.rig.give(&bare)];
+    assert_eq!(game.call(0x40A, &[], &bare)[1..3], [OK, static_buffer(0x300, 0)]);
+    assert_eq!(game.get::<u64>(OUT, 0x60), [0; 0x60]);
 
     let icon = |game: &mut Game, handle: [u32; 2]| {
         let out = game.output(8);

@@ -15,7 +15,8 @@ use std::io;
 /// In the metadata of a CIA, before the icon.
 const METADATA_SIZE: u64 = 0x400;
 const SMDH_SIZE: u32 = 0x36C0;
-const DEPENDENCIES_SIZE: usize = 0x180;
+/// Of the list that the guest gets: 0x30 title ids, and as much again that is reserved.
+const DEPENDENCIES_SIZE: u32 = 0x300;
 
 struct Part(SessionFile);
 impl RandomRead for Part {
@@ -94,9 +95,12 @@ impl Am {
     }
     pub(super) fn get_dependency_list_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let session = r.args().object()?;
-        let (_, cia) = open(m, session)?;
-        let mut data = bytemuck::cast_slice::<u64, u8>(&cia.dependencies).to_vec();
-        data.resize(DEPENDENCIES_SIZE, 0);
+        let (file, cia) = open(m, session)?;
+        // Zeros if the file has no metadata.
+        let data = match cia.layout.metadata.1 {
+            0 => vec![0; DEPENDENCIES_SIZE as usize],
+            _ => read_metadata(&*file, &cia, 0, DEPENDENCIES_SIZE)?,
+        };
         r.reply(ResultCode::SUCCESS, 1, 2).static_buffer(0, data);
         Ok(())
     }
