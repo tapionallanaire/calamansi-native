@@ -14,6 +14,8 @@ use cal3ds_api::VAddr;
 
 mod alloc;
 mod passes;
+#[cfg(test)]
+mod tests;
 
 /// Result of an instruction in the same block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
