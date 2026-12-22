@@ -17,6 +17,13 @@ class OptionsTest {
     }
 
     @Test
+    fun aSummarySaysWhatItDoes() {
+        fun summary(note: String) = Enhancement("", note, on = false, rate = false).summary
+        assertEquals("Widens the scene", summary("Version 1.1.7 update only. Widens the scene. The clock moves."))
+        assertEquals("Leaves out the glow", summary("Leaves out the glow. On battles only. More."))
+    }
+
+    @Test
     fun countriesHaveTheConsolesNumbers() {
         assertEquals("US", PlayerOptions.AMERICAS.toMap()[49]) // cfg.rs COUNTRY_UNITED_STATES
         assertEquals("GB", PlayerOptions.EUROPE_AND_AUSTRALIA.toMap()[110]) // COUNTRY_UNITED_KINGDOM

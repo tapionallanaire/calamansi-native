@@ -698,6 +698,11 @@ class SidePanel(
     /** The game's enhancements and cheats, which it takes from its next frame on. */
     private fun buildGameTab() {
         val tid = host.titleId()
+        if (host.readStats() == null) {
+            // a game that is starting holds the native side until it is up, and this would wait for it
+            bodyBox.addView(CalamansiTheme.settingRow(act, "Not Available", "The game is still starting. Open this tab again once it runs."))
+            return
+        }
         try {
             val enhancements = Enhancement.list(OptionsBridge.nativeLiveEnhancements(null))
             enhancementRows(bodyBox, enhancements) { names ->
@@ -715,7 +720,7 @@ class SidePanel(
                 rebuildKeepFocus()
             }
         } catch (e: java.io.IOException) {
-            bodyBox.addView(CalamansiTheme.settingRow(act, "Not Available", e.message ?: "The game is still starting"))
+            bodyBox.addView(CalamansiTheme.settingRow(act, "Not Available", e.message ?: e.toString()))
         }
     }
 

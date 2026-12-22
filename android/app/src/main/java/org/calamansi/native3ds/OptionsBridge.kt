@@ -35,10 +35,12 @@ fun nativeAnswer(json: String): JSONObject {
 data class Enhancement(val name: String, val note: String, val on: Boolean, val rate: Boolean) {
     val label: String get() = if (name == "16:9") "16:9 Widescreen" else name
 
-    /** The first sentence, as some notes go on about how the code was made. */
-    val summary: String get() = note.substringBefore(". ")
+    /** What it does: the note's first sentence after the one naming its build, as some go on about how it was made. */
+    val summary: String get() = note.replace(BUILD, "").substringBefore(". ")
 
     companion object {
+        private val BUILD = Regex("^(Version|Cartridge|Ultra)[^,:;]{1,40} only\\. ")
+
         fun list(answer: String): List<Enhancement> {
             val rows = nativeAnswer(answer).getJSONArray("enhancements")
             return (0 until rows.length()).map {

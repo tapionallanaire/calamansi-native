@@ -18,5 +18,5 @@ swap_screens	0
 texture_packs	1
 
 # ---- Build & Discovery ----
-search_tokens	fire emblem awakening europe
+search_tokens	fire emblem awakening
 notes	16:9, no glow and 60 fps combat at the original speed; not run on a device yet

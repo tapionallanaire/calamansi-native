@@ -138,25 +138,23 @@ class OptionsSheets(
 
     /** [new3dsDefault] is the console model of the game's profile. */
     fun showGame(tid: String, name: String, dump: String, buildDir: File, new3dsDefault: Boolean) {
-        val chosen = { prefs.getString(PlayerOptions.enhancementsKey(tid), null) }
-        // read off the main thread, as the dump is opened for its build
-        var enhancements: List<Enhancement>? = null
-        fun reload(redraw: () -> Unit) {
-            val names = chosen()
-            work({ Enhancement.list(OptionsBridge.nativeEnhancementsInDump(dump, names)) }) {
-                enhancements = it
-                redraw()
-            }
-        }
+        var enhancements: List<Enhancement> = emptyList()
         var asked = dump.isEmpty()
         sheet("Game Options", "$name • Used from its next start") { box, redraw ->
             if (!asked) {
                 asked = true
-                reload(redraw)
+                val names = prefs.getString(PlayerOptions.enhancementsKey(tid), null)
+                // read off the main thread, as the dump is opened for its build
+                work({ Enhancement.list(OptionsBridge.nativeEnhancementsInDump(dump, names)) }) {
+                    enhancements = it
+                    redraw()
+                }
             }
-            enhancementRows(box, enhancements.orEmpty()) { names ->
+            enhancementRows(box, enhancements) { names ->
                 prefs.edit().putString(PlayerOptions.enhancementsKey(tid), names).apply()
-                reload(redraw)
+                val on = names.lines()
+                enhancements = enhancements.map { it.copy(on = it.name in on) }
+                redraw()
             }
             box.header("Cheats")
             box.row("Cheats", "Action Replay and Gateway codes: turn on, add, import") { showCheats(tid, name) }
