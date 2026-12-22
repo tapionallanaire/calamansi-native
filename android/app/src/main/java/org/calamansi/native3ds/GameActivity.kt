@@ -40,8 +40,15 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import org.calamansi.native3ds.saves.SaveTransfer
 import org.calamansi.native3ds.saves.SaveVault
+import org.calamansi.native3ds.settings.LiveSettings
+import org.calamansi.native3ds.settings.Row
+import org.calamansi.native3ds.settings.Scope
+import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.SettingsTable
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.textures.TexturePackManager
+import org.calamansi.native3ds.ui.RunningGame
+import org.calamansi.native3ds.ui.Seams
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -54,7 +61,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * Dual-screen native arm64 AOT + Vulkan 1.3 direct-swapchain + AAudio WSOLA game host
  * with Peanuts-caliber slide-in SidePanel overlay.
  */
-class GameActivity : AppCompatActivity(), SensorEventListener {
+class GameActivity : AppCompatActivity(), SensorEventListener, RunningGame {
 
     companion object {
         private const val TAG = "CalamansiNative"
@@ -128,6 +135,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var stoppedMessage: String? = null
     private var stoppedRebuild = false
     private var bottomDimmed = false
+    private var topView: SurfaceView? = null
     private val capture by lazy { PhoneCapture(this) }
     private var sensorManager: SensorManager? = null
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -264,15 +272,17 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         hideSystemBars()
 
         titleId = intent.getStringExtra("title_id") ?: ""
+        Seams.displays.attach(this) // before the first look at a setting: it says whether the docked ones count
         FrameGeneration.configure(this, titleId)
-        FrameGeneration.preferPanel(this, titleId, window, display, null)
+        FrameGeneration.preferPanel(this, titleId, window, BottomDisplayHelper.displayOf(this), null)
         titleName = intent.getStringExtra("title_name") ?: titleId.ifBlank { "Calamansi Native" }
         buildDir = intent.getStringExtra("build_dir") ?: ""
         saveRoot = intent.getStringExtra("save_root") ?: ""
         customDriver = intent.getStringExtra("custom_driver") ?: ""
-        resScale = intent.getIntExtra("res_scale", 2).coerceIn(1, 4)
-        antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 4)
-        swapScreens = intent.getBooleanExtra("swap_screens", false)
+        readSettings()
+        // a start that was asked to go another way than the settings say (MainActivity.handleAutomationIntent)
+        resScale = intent.getIntExtra("res_scale", resScale).coerceIn(1, 4)
+        swapScreens = intent.getBooleanExtra("swap_screens", swapScreens)
         saveSyncStatus = intent.getStringExtra("save_sync_status") ?: ""
         GameSession.begin(this, titleId, titleName, customDriver.isNotBlank())
         FlightLog.start(
@@ -281,11 +291,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         )
         FlightLog.watch(this)
         keepLauncherAlive()
-        screens = ScreenSettings.load(prefs, titleId)
         requestedOrientation = screens.requestedOrientation()
         NativeBridge.nativeSetScreens(screens.toJson())
-        halfResBottom = prefs.getBoolean("half_bottom_$titleId", false)
-        hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 3)
         pace = PaceControls(prefs, titleId)
         deviceStatus = DeviceStatus(applicationContext)
         applyControls()
@@ -298,7 +305,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {}
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                    FrameGeneration.preferPanel(this@GameActivity, titleId, window, display, holder.surface)
+                    FrameGeneration.preferPanel(this@GameActivity, titleId, window, BottomDisplayHelper.displayOf(this@GameActivity), holder.surface)
                     runState.set("surface", true)
                     NativeBridge.nativeSetSurface(0, topGeneration, holder.surface, width, height)
                     if (sessionStarted.compareAndSet(false, true)) {
@@ -318,6 +325,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         root.addView(topSurface)
+        topView = topSurface
         topCursor = CursorView(this).also { root.addView(it) }
         stateMenu = StateMenu(this, topSurface, StateFiles(File(saveRoot), titleId), object : StateMenu.Host {
             override fun holdGame(held: Boolean) {
@@ -421,10 +429,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun saveRoot(): String = saveRoot
             override fun isDualScreen(): Boolean = bottomPresentation != null
             override fun isBottomDimmed(): Boolean = bottomDimmed
-            override fun setBottomDimmed(dimmed: Boolean) {
-                bottomDimmed = dimmed
-                bottomPresentation?.setDimmed(dimmed)
-            }
+            override fun setBottomDimmed(dimmed: Boolean) = this@GameActivity.setBottomDimmed(dimmed)
             override fun texturePackStatus(): String {
                 val info = if (titleId.isNotBlank()) TexturePackManager.inspect(this@GameActivity, titleId) else null
                 return when {
@@ -440,19 +445,19 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun currentResScale(): Int = resScale
             override fun setResScale(scale: Int) {
                 resScale = scale.coerceIn(1, 4)
-                if (titleId.isNotBlank()) prefs.edit().putInt("scale_$titleId", resScale).apply()
+                keep("scale", resScale)
                 NativeBridge.nativeSetResScale(resScale)
             }
             override fun isHalfResBottom(): Boolean = halfResBottom
             override fun setHalfResBottom(on: Boolean) {
                 halfResBottom = on
-                if (titleId.isNotBlank()) prefs.edit().putBoolean("half_bottom_$titleId", on).apply()
+                keep("half_bottom", on)
                 NativeBridge.nativeSetHalfResBottom(on)
             }
             override fun currentAntiAliasing(): Int = antiAliasing
             override fun setAntiAliasing(mode: Int) {
                 antiAliasing = mode.coerceIn(0, 4)
-                if (titleId.isNotBlank()) prefs.edit().putInt("aa_$titleId", antiAliasing).apply()
+                if (titleId.isNotBlank()) settings.setPictureMode(titleId, docked, antiAliasing)
                 NativeBridge.nativeSetAntiAliasing(antiAliasing)
             }
             override fun isSwapScreens(): Boolean = swapScreens
@@ -460,41 +465,31 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun screens(): ScreenSettings = screens
             override fun setScreens(settings: ScreenSettings) {
                 screens = settings
-                settings.save(prefs, titleId)
+                if (titleId.isNotBlank()) this@GameActivity.settings.setScreens(titleId, docked, settings)
                 NativeBridge.nativeSetScreens(settings.toJson())
                 requestedOrientation = settings.requestedOrientation()
             }
             override fun currentHudMode(): Int = hudMode
             override fun setHudMode(mode: Int) {
                 hudMode = mode.coerceIn(0, 3)
-                prefs.edit().putInt("hud_mode", hudMode).apply()
-                hudView?.visibility = if (hudMode == 2) View.GONE else View.VISIBLE
-                perfGraph?.visibility = if (hudMode == 3) View.VISIBLE else View.GONE
+                keep("hud_mode", hudMode)
+                showHud()
             }
             override fun pace(): PaceControls = pace
             override fun paceChanged() = showFastForward()
             override fun deviceStatus(): DeviceStatus = deviceStatus
             override fun readStats(): JSONObject? = lastStatsObj
             override fun releaseGameInputs() = this@GameActivity.releaseGameInputs()
-            override fun controlsChanged() {
-                applyControls()
-                touchControls?.refresh()
-                showPauseButton()
-            }
+            override fun controlsChanged() = this@GameActivity.controlsChanged()
             override fun restartGame(clearShaders: Boolean) = confirmRestart(clearShaders)
             override fun appActions(): Set<AppAction> = this@GameActivity.appActions.keys
-            override fun recalibrateMotion() {
-                NativeBridge.nativeMotionReset()
-                Toast.makeText(this@GameActivity, "Hold the handheld still for a second", Toast.LENGTH_SHORT).show()
-            }
+            override fun recalibrateMotion() = centreMotion()
             override fun editTouchControls() = this@GameActivity.editTouchControls()
             override fun frameGenerationChanged() {
                 FrameGeneration.configure(this@GameActivity, titleId)
-                FrameGeneration.preferPanel(this@GameActivity, titleId, window, display, topSurface.holder.surface)
+                FrameGeneration.preferPanel(this@GameActivity, titleId, window, BottomDisplayHelper.displayOf(this@GameActivity), topSurface.holder.surface)
             }
-            override fun exitGame() {
-                askToLeave("Exit $titleName?", "Exit") { finish() }
-            }
+            override fun exitGame() = stopGame()
         })
         root.addView(
             sidePanel,
@@ -827,9 +822,78 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     private fun setSwapScreens(swap: Boolean) {
         swapScreens = swap
-        if (titleId.isNotBlank()) prefs.edit().putBoolean("swap_$titleId", swap).apply()
+        keep("swap", swap)
         NativeBridge.nativeSetSwapScreens(swap)
         bottomPresentation?.updateStripButtons(paused.get(), swap, bottomDimmed)
+    }
+
+    // ---- settings ----
+
+    private val settings get() = SettingsStore.of(this)
+    private val docked get() = settings.docked(titleId)
+
+    private fun keep(id: String, value: Any) {
+        val row = SettingsTable[id]
+        if (titleId.isNotBlank() || row.scope == Scope.APP) settings.set(row, titleId, docked, value)
+    }
+
+    private fun readSettings() {
+        val store = settings
+        val docked = store.docked(titleId)
+        resScale = store.nativeScale(titleId, docked)
+        antiAliasing = store.pictureMode(titleId, docked)
+        swapScreens = store.on("swap", titleId)
+        halfResBottom = store.on("half_bottom", titleId)
+        screens = store.screens(titleId, docked)
+        hudMode = store.number("hud_mode")
+        bottomDimmed = store.on("bottom_dim")
+    }
+
+    override fun settingChanged(row: Row?) {
+        if (stale) return
+        readSettings()
+        LiveSettings.send(this, titleId, docked, row)
+        if (row == null || row.group == "Speed") {
+            pace.reload()
+            showFastForward()
+            FrameGeneration.preferPanel(this, titleId, window, BottomDisplayHelper.displayOf(this), topView?.holder?.surface)
+        }
+        if (row == null || row.section == SettingsTable.CONTROLS) controlsChanged()
+        requestedOrientation = screens.requestedOrientation()
+        showHud()
+        bottomPresentation?.setDimmed(bottomDimmed)
+        bottomPresentation?.updateStripButtons(paused.get(), swapScreens, bottomDimmed)
+    }
+
+    private fun controlsChanged() {
+        applyControls()
+        touchControls?.refresh()
+        showPauseButton()
+    }
+
+    private fun showHud() {
+        hudView?.visibility = if (hudMode == 2) View.GONE else View.VISIBLE
+        perfGraph?.visibility = if (hudMode == 3) View.VISIBLE else View.GONE
+    }
+
+    private fun setBottomDimmed(dimmed: Boolean) {
+        bottomDimmed = dimmed
+        keep("bottom_dim", dimmed)
+        bottomPresentation?.setDimmed(dimmed)
+    }
+
+    // ---- what the menus ask for (ui/Seams.kt) ----
+
+    override fun titleId(): String = titleId
+    override fun openPanel() { sidePanel?.open() }
+    override fun togglePause() = setPaused(!paused.get())
+    override fun restartGame() = confirmRestart(false)
+    override fun stopGame() = askToLeave("Exit $titleName?", "Exit") { finish() }
+    override fun editTouchButtons() = editTouchControls()
+
+    override fun centreMotion() {
+        NativeBridge.nativeMotionReset()
+        Toast.makeText(this, "Hold the handheld still for a second", Toast.LENGTH_SHORT).show()
     }
 
     /** Whether the bottom screen comes over the top one here, which swapping opens and closes. */
@@ -1230,8 +1294,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
             dimBtn = stripPill(if (bottomDimmed) "Bright" else "Dim", CalamansiTheme.TEXT_SECONDARY) {
                 runOnUiThread {
-                    bottomDimmed = !bottomDimmed
-                    setDimmed(bottomDimmed)
+                    setBottomDimmed(!bottomDimmed)
                     updateStripButtons(paused.get(), swapScreens, bottomDimmed)
                 }
             }
@@ -1393,6 +1456,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         keyboard.dismiss()
         uiHandler.removeCallbacksAndMessages(null)
         deviceStatus.close()
+        Seams.displays.detach()
         stoppedDialog?.dismiss()
         endGame()
         displayListener?.let { l ->

@@ -36,7 +36,8 @@ class FastForward {
 
 /**
  * How fast the game runs and what it shows: the speed limit, frame cap, fast forward and frame interpolation.
- * A choice of the player goes first, then the game's profile (`env CALAMANSI_...` in game.tsv), then the default.
+ * A choice of the player for the game goes first, then their choice for all games, then the game's profile
+ * (`env CALAMANSI_...` in game.tsv), then the default.
  * The game loop hands changes to the runtime ([applyChanges]), so the UI thread never waits for a frame.
  */
 class PaceControls(private val prefs: SharedPreferences, private val titleId: String) {
@@ -116,8 +117,14 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
         return frameNs(speed)
     }
 
-    private fun value(pref: String, switch: String, default: Int): Int =
-        if (prefs.contains(pref)) prefs.getInt(pref, default) else profile[switch] ?: default
+    /** Takes changes made elsewhere, by the menus or another set of settings. */
+    fun reload() = configure()
+
+    private fun value(pref: String, switch: String, default: Int): Int = when {
+        prefs.contains(pref) -> prefs.getInt(pref, default)
+        prefs.contains(pref.removeSuffix("_$titleId")) -> prefs.getInt(pref.removeSuffix("_$titleId"), default) // for all games
+        else -> profile[switch] ?: default
+    }
 
     private fun save(pref: String, value: Int) {
         prefs.edit().putInt(pref, value).apply()

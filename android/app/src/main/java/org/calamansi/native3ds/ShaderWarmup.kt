@@ -41,10 +41,12 @@ object ShaderWarmup {
     )
     private val CHOICES = listOf(HOLD, SYSMEM)
 
-    /** The player's switches for a game, as the native side takes them. Only what they turned on is there. */
+    /** The player's switches for a game, as the native side takes them: the game's own choice, or the one for all games. */
     fun switches(prefs: SharedPreferences, tid: String): String {
-        val on = CHOICES.filter { prefs.getBoolean("${it.key}_$tid", false) }
-        return JSONObject(on.associate { it.switch to "1" }).toString()
+        val chosen = CHOICES.mapNotNull { choice ->
+            listOf("${choice.key}_$tid", choice.key).firstOrNull(prefs::contains)?.let { choice.switch to if (prefs.getBoolean(it, false)) "1" else "0" }
+        }
+        return JSONObject(chosen.toMap()).toString()
     }
 
     /** Hands the game's switches over; before its session starts. */
@@ -60,10 +62,11 @@ object ShaderWarmup {
         for (choice in CHOICES) {
             if (choice === SYSMEM && !custom) continue
             val key = "${choice.key}_$tid"
-            fun label() = if (prefs.getBoolean(key, false)) "ON" else "OFF"
+            fun on() = prefs.getBoolean(key, prefs.getBoolean(choice.key, false))
+            fun label() = if (on()) "ON" else "OFF"
             lateinit var badge: TextView
             val row = CalamansiTheme.settingRow(context, choice.title, choice.subtitle, label()) {
-                prefs.edit().putBoolean(key, !prefs.getBoolean(key, false)).apply()
+                prefs.edit().putBoolean(key, !on()).apply()
                 badge.text = label()
             }
             badge = row.getChildAt(row.childCount - 1) as TextView

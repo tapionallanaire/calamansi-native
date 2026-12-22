@@ -12,6 +12,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.SettingsTable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -84,7 +86,7 @@ class WirelessDialog(
     }
 
     /** What the player called themselves here, or else on the console. */
-    private fun nickname() = prefs.getString("wireless_nickname", "").orEmpty().ifEmpty { PlayerOptions.name(prefs) }
+    private fun nickname() = SettingsStore.of(act).value("nickname") as String
 
     /** Tells the room who plays here, and looks through the folders for Download Play programs. */
     private fun setPlayer() {
@@ -142,7 +144,7 @@ class WirelessDialog(
         header("You")
         row("Nickname", "What the others see", nickname()) {
             ask("Nickname", listOf(Field("Nickname", nickname(), length = 10))) { (name) ->
-                prefs.edit().putString("wireless_nickname", name).apply()
+                SettingsStore.of(act).set(SettingsTable["nickname"], null, false, name.ifBlank { null })
                 setPlayer()
             }
         }

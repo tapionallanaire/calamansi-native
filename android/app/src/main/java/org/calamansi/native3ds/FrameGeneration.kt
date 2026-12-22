@@ -13,6 +13,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.SettingsTable
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -30,14 +32,11 @@ object FrameGeneration {
 
     @Volatile private var importing = false
 
-    private fun prefs(ctx: Context) = appPrefs(ctx)
     private fun dir(ctx: Context) = File(ctx.filesDir, "lsfg")
 
-    fun multiplier(ctx: Context, titleId: String): Int =
-        prefs(ctx).getInt("fg_$titleId", 0).takeIf { it in MULTIPLIERS } ?: 0
+    fun multiplier(ctx: Context, titleId: String): Int = SettingsStore.of(ctx).run { number("fg", titleId, docked(titleId)) }
 
-    private fun flow(ctx: Context, titleId: String): Int =
-        prefs(ctx).getInt("fg_flow_$titleId", 100).takeIf { it in FLOWS } ?: 100
+    private fun flow(ctx: Context, titleId: String): Int = SettingsStore.of(ctx).run { number("fg_flow", titleId, docked(titleId)) }
 
     /** Tells the renderer what the player chose for this game, before it starts or while it runs. */
     fun configure(ctx: Context, titleId: String) {
@@ -83,8 +82,8 @@ object FrameGeneration {
         val ready = NativeBridge.nativeFrameGenerationReady(dir(act).path)
         val multiplier = multiplier(act, titleId)
         val flow = flow(act, titleId)
-        fun put(key: String, value: Int) {
-            prefs(act).edit().putInt(key, value).apply()
+        fun put(id: String, value: Int) {
+            SettingsStore.of(act).run { set(SettingsTable[id], titleId, docked(titleId), value) }
             changed()
             rebuild()
         }
@@ -96,14 +95,14 @@ object FrameGeneration {
                 if (multiplier == 4) "Smoother top screen, with more input delay. 4× needs the panel at 120 Hz"
                 else "Smoother top screen in 30 FPS games, with more input delay. Text can smear",
                 if (multiplier == 0) "OFF" else "$multiplier×",
-            ) { put("fg_$titleId", next(MULTIPLIERS, multiplier)) }
+            ) { put("fg", next(MULTIPLIERS, multiplier)) }
             if (multiplier != 0) {
                 rows += CalamansiTheme.settingRow(
                     act,
                     "Motion Detail",
                     "Lower takes less of the GPU and follows fast motion less closely",
                     "$flow%",
-                ) { put("fg_flow_$titleId", next(FLOWS, flow)) }
+                ) { put("fg_flow", next(FLOWS, flow)) }
             }
         }
         rows += CalamansiTheme.settingRow(
@@ -123,7 +122,8 @@ object FrameGeneration {
 
     fun next(choices: IntArray, current: Int): Int = choices[(choices.indexOf(current) + 1) % choices.size]
 
-    private fun pick(act: ComponentActivity, done: () -> Unit) {
+    /** Asks for the player's Lossless.dll and reads it. */
+    fun pick(act: ComponentActivity, done: () -> Unit) {
         var launcher: ActivityResultLauncher<Array<String>>? = null
         launcher = act.activityResultRegistry.register("lossless", ActivityResultContracts.OpenDocument()) { uri ->
             launcher?.unregister()

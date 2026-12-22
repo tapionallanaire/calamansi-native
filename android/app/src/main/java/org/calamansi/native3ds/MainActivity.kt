@@ -42,12 +42,15 @@ import org.calamansi.native3ds.content.ContentSheet
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.content.ModManager
 import org.calamansi.native3ds.content.RomHacks
+import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.SettingsTable
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.movies.HdMovies
 import org.calamansi.native3ds.movies.HdMoviesSheet
 import org.calamansi.native3ds.textures.KnownTexturePacks
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.calamansi.native3ds.textures.TexturePackSheet
+import org.calamansi.native3ds.ui.Launcher
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -59,7 +62,7 @@ import java.util.concurrent.Executors
  * recompiled Nintendo 3DS titles (3dsrecomp v9 + CRO + GARC/BCH vertex shader
  * extraction + Zakuro v0.2.33 Dual-Screen Vulkan 1.3 + AAudio WSOLA).
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), Launcher {
 
     companion object {
         private const val TAG = "CalamansiNative"
@@ -81,9 +84,6 @@ class MainActivity : AppCompatActivity() {
         val maxEpoch: Int,
         val holds: List<String>,
         val envOverrides: List<Pair<String, String>>,
-        val defaultScale: Int,
-        val defaultAntiAliasing: Int,
-        val defaultSwap: Boolean,
         val dumpPath: String,
         val isBuilt: Boolean,
         /** why a game that was built has to be built again before it starts, "" when it doesn't */
@@ -94,7 +94,6 @@ class MainActivity : AppCompatActivity() {
         val buildSecs: Double,
         val lastPlayedMs: Long,
         val notes: String,
-        val rawProfile: JSONObject,
     ) {
         val hasDump: Boolean get() = dumpPath.isNotBlank() && File(dumpPath).isFile
         val isPokemon: Boolean get() = name.contains("Pok", ignoreCase = true)
@@ -149,17 +148,19 @@ class MainActivity : AppCompatActivity() {
     private var focusedTid: String? = null
 
     private val prefs get() = appPrefs(this)
+    private val settings get() = SettingsStore.of(this)
     private val buildQueue get() = BuildQueue.get(this)
 
     private val openFrontendFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree != null) exportFrontendFiles(tree)
     }
 
-    private val optionsSheets = OptionsSheets(
+    private val consoleSheets = ConsoleSheets(
         this,
         dumps = { allItems.filter { it.hasDump }.map { it.dumpPath } },
         onImported = { refreshLibrary() },
     )
+    private val gameSheets = GameSheets(this)
 
     private var pickingForTitleId: String? = null
     private var pickingTextureForTitleId: String? = null
@@ -520,10 +521,7 @@ class MainActivity : AppCompatActivity() {
             CalamansiTheme.STROKE,
             12,
         ) {
-            CalamansiNativeSaveSync.get(this).showSettings(this) {
-                refreshSaveSyncChip()
-                pushBottomSnapshot()
-            }
+            showSaveSync()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -626,10 +624,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleAutomationIntent(intent: Intent?) {
         val action = intent?.getStringExtra("action") ?: return
         if (action.equals("save_sync", ignoreCase = true)) {
-            CalamansiNativeSaveSync.get(this).showSettings(this) {
-                refreshSaveSyncChip()
-                pushBottomSnapshot()
-            }
+            showSaveSync()
             return
         }
         if (action.equals("exit", ignoreCase = true)) {
@@ -670,11 +665,11 @@ class MainActivity : AppCompatActivity() {
             "play" -> {
                 val buildDir = buildDirFor(tid)
                 val item = allItems.firstOrNull { it.tid.equals(tid, ignoreCase = true) }
-                val defaultScale = item?.defaultScale ?: 2
-                val scale = intent.getIntExtra("res_scale", prefs.getInt("scale_$tid", defaultScale)).coerceIn(1, 4)
-                val swap = intent.getBooleanExtra("swap_screens", prefs.getBoolean("swap_$tid", false))
+                // only what is asked for: the rest is what the player set, which the game reads itself
+                val scale = intent.getIntExtra("res_scale", 0).takeIf { intent.hasExtra("res_scale") }?.coerceIn(1, 4)
+                val swap = intent.getBooleanExtra("swap_screens", false).takeIf { intent.hasExtra("swap_screens") }
                 val name = intent.getStringExtra("title_name") ?: item?.name ?: tid
-                launchTitle(tid, name, buildDir, scale, swap, noPrompt = intent.getBooleanExtra("no_prompt", false))
+                launchTitle(tid, name, buildDir, noPrompt = intent.getBooleanExtra("no_prompt", false), scale, swap)
             }
         }
     }
@@ -697,11 +692,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun playItem(item: TitleItem) = launchTitle(
-        item.tid, item.name, buildDirFor(item.tid),
-        prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4),
-        prefs.getBoolean("swap_${item.tid}", item.defaultSwap),
-    )
+    private fun playItem(item: TitleItem) = launchTitle(item.tid, item.name, buildDirFor(item.tid))
 
     /** A game that crashed or hung while it started: its page, and the system driver when a custom one was in use. */
     private fun offerSystemDriver(failed: ExitReports.FailedStart) {
@@ -771,11 +762,9 @@ class MainActivity : AppCompatActivity() {
     private fun showToolsMenu() {
         val atStart = prefs.getBoolean(AppUpdater.AT_START, true)
         val rows = listOf<Pair<String, () -> Unit>>(
-            "Console settings…" to optionsSheets::showConsole,
+            "Console settings…" to consoleSheets::showConsole,
             "Local wireless…" to ::showWirelessDialog,
-            "Storage: sizes, delete, memory card" to {
-                StorageSheet(this, allItems.associate { it.tid to it.name }, { activeBuild?.failed == false }, ::refreshLibrary).show()
-            },
+            "Storage: sizes, delete, memory card" to ::showStorage,
             "Launch files for a frontend…" to { openFrontendFolder.launch(null) },
             "Save log" to { LogExport.saveInBackground(this, null) },
             "Check for an update" to { AppUpdater.check(this) },
@@ -788,7 +777,10 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showCredits() {
+    override fun showStorage() =
+        StorageSheet(this, allItems.associate { it.tid to it.name }, { activeBuild?.failed == false }, ::refreshLibrary).show()
+
+    override fun showCredits() {
         val licences = runCatching { assets.open("licenses/THIRD_PARTY_LICENSES.txt").bufferedReader().use { it.readText() } }
             .getOrDefault("This build has no licence texts.")
         AlertDialog.Builder(this).setTitle("Credits and licences")
@@ -978,9 +970,6 @@ class MainActivity : AppCompatActivity() {
                     maxEpoch = obj.optInt("max_epoch", 0),
                     holds = holdsList,
                     envOverrides = envList,
-                    defaultScale = obj.optInt("default_res_scale", 2).coerceIn(1, 4),
-                    defaultAntiAliasing = obj.optInt("default_anti_aliasing", 0).coerceIn(0, 4),
-                    defaultSwap = obj.optBoolean("default_swap_screen", false),
                     dumpPath = dump,
                     isBuilt = isBuilt,
                     outdated = manifest?.optString("outdated", "") ?: "",
@@ -990,7 +979,6 @@ class MainActivity : AppCompatActivity() {
                     buildSecs = manifest?.optDouble("build_secs", 0.0) ?: 0.0,
                     lastPlayedMs = prefs.getLong("last_played_$tid", 0L),
                     notes = obj.optString("notes", ""),
-                    rawProfile = obj,
                 ),
             )
         }
@@ -1385,7 +1373,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         // Compact metadata subtitle
-        val scale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
+        val scale = settings.nativeScale(item.tid)
         val hasActiveTex = TexturePackManager.activeDir(this, item.tid).isDirectory
         val hdTag = if (hasActiveTex) " • HD" else ""
         val sub = when {
@@ -1415,9 +1403,7 @@ class MainActivity : AppCompatActivity() {
         tile.setOnClickListener {
             CalamansiTheme.confirmHaptic(it)
             if (item.isBuilt) {
-                val resScale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
-                val swap = prefs.getBoolean("swap_${item.tid}", item.defaultSwap)
-                launchTitle(item.tid, item.name, buildDirFor(item.tid), resScale, swap)
+                playItem(item)
             } else {
                 showGameSheet(item)
             }
@@ -1436,9 +1422,9 @@ class MainActivity : AppCompatActivity() {
      * dual-screen swap switch, and Play / Build / Rebuild actions.
      */
     private fun showGameSheet(item: TitleItem) {
-        var resScale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
-        var antiAliasing = prefs.getInt("aa_${item.tid}", item.defaultAntiAliasing).coerceIn(0, 4)
-        var swapScreens = prefs.getBoolean("swap_${item.tid}", item.defaultSwap)
+        var resScale = settings.nativeScale(item.tid)
+        var antiAliasing = settings.pictureMode(item.tid)
+        var swapScreens = settings.on("swap", item.tid)
         val dumpPath = item.dumpPath
 
         val container = LinearLayout(this).apply {
@@ -1584,7 +1570,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     CalamansiTheme.tick(it)
                     resScale = i + 1
-                    prefs.edit().putInt("scale_${item.tid}", resScale).apply()
+                    settings.set(SettingsTable["scale"], item.tid, false, resScale)
                     refreshScalePills()
                 }
             }
@@ -1645,7 +1631,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     CalamansiTheme.tick(it)
                     antiAliasing = i
-                    prefs.edit().putInt("aa_${item.tid}", antiAliasing).apply()
+                    settings.setPictureMode(item.tid, false, antiAliasing)
                     refreshAaPills()
                 }
             }
@@ -1664,7 +1650,7 @@ class MainActivity : AppCompatActivity() {
             if (swapScreens) "SWAPPED" else "NORMAL",
         ) {
             swapScreens = !swapScreens
-            prefs.edit().putBoolean("swap_${item.tid}", swapScreens).apply()
+            settings.set(SettingsTable["swap"], item.tid, false, swapScreens)
             swapBadge.text = if (swapScreens) "SWAPPED" else "NORMAL"
         }
         swapBadge = swapRow.getChildAt(swapRow.childCount - 1) as TextView
@@ -1695,8 +1681,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(
             CalamansiTheme.settingRow(this, "Game Options", "16:9 and other enhancements, cheats, console model, language, shader cache", "OPEN") {
                 dialog.dismiss()
-                val new3ds = item.rawProfile.optBoolean("new_3ds", true) && !RomHacks.old3ds(this, item.tid)
-                optionsSheets.showGame(item.tid, item.name, if (item.hasDump) dumpPath else "", buildDirFor(item.tid), new3ds)
+                showGameOptions(item.tid)
             },
         )
 
@@ -1752,9 +1737,9 @@ class MainActivity : AppCompatActivity() {
             CalamansiTheme.settingRow(this, "Game Profile & Tested Defaults", profileSub, profileBadge) {
                 SettingsTransfer.resetGame(prefs, item.tid)
                 refreshShaderRows()
-                resScale = item.defaultScale
-                antiAliasing = item.defaultAntiAliasing
-                swapScreens = item.defaultSwap
+                resScale = settings.nativeScale(item.tid)
+                antiAliasing = settings.pictureMode(item.tid)
+                swapScreens = settings.on("swap", item.tid)
                 refreshScalePills()
                 refreshAaPills()
                 swapBadge.text = if (swapScreens) "SWAPPED" else "NORMAL"
@@ -1837,7 +1822,7 @@ class MainActivity : AppCompatActivity() {
         ) {
             if (item.isBuilt) {
                 dialog.dismiss()
-                launchTitle(item.tid, item.name, buildDirFor(item.tid), resScale, swapScreens)
+                playItem(item)
             }
         }.apply {
             isEnabled = item.isBuilt
@@ -1882,14 +1867,14 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun launchTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean, noPrompt: Boolean = false) {
+    /** [resScale] and [swapScreens] only for a start that is to go another way than the settings say. */
+    private fun launchTitle(tid: String, name: String, buildDir: File, noPrompt: Boolean = false, resScale: Int? = null, swapScreens: Boolean? = null) {
         ContentSheet.beforeLaunch(this, tid, name, buildDir, rebuild = {
             allItems.firstOrNull { it.tid == tid }?.let { startBuildForTitle(tid, name, it.dumpPath) }
-        }) { startTitle(tid, name, buildDir, resScale, swapScreens, noPrompt) }
+        }) { startTitle(tid, name, buildDir, noPrompt, resScale, swapScreens) }
     }
 
-    private fun startTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean, noPrompt: Boolean) {
-        val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
+    private fun startTitle(tid: String, name: String, buildDir: File, noPrompt: Boolean, resScale: Int?, swapScreens: Boolean?) {
         fun start(room: String = "") {
             HdMovies.recover(this, tid)
             // written now, not later: the game's process reads the same file
@@ -1900,9 +1885,8 @@ class MainActivity : AppCompatActivity() {
                 putExtra("build_dir", buildDir.absolutePath)
                 putExtra("save_root", saveRootDir(tid).absolutePath)
                 putExtra("custom_driver", GpuDriverDownloader.libraryFor(this@MainActivity, activeDriverPath()))
-                putExtra("res_scale", resScale)
-                putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 4))
-                putExtra("swap_screens", swapScreens)
+                if (resScale != null) putExtra("res_scale", resScale)
+                if (swapScreens != null) putExtra("swap_screens", swapScreens)
                 putExtra("save_sync_status", CalamansiNativeSaveSync.get(this@MainActivity).statusBadgeText())
                 putExtra("keep_launcher", activeBuild?.failed == false || HdMovies.importing != null || room.isNotEmpty())
                 if (room.isNotEmpty()) putExtra(WirelessRoom.EXTRA, room)
@@ -1948,7 +1932,7 @@ class MainActivity : AppCompatActivity() {
         WirelessDialog(
             this,
             folders,
-            onStart = { tid, name, dir -> launchTitle(tid, name, dir, prefs.getInt("scale_$tid", 2), false) },
+            onStart = { tid, name, dir -> launchTitle(tid, name, dir) },
             onPrepare = { tid, name, path -> startBuildForTitle(tid, name, path) },
         ).show()
     }
@@ -2020,9 +2004,7 @@ class MainActivity : AppCompatActivity() {
                     override fun onBottomPlay(tid: String) {
                         val item = allItems.firstOrNull { it.tid == tid } ?: return
                         if (!item.isBuilt) return
-                        val scale = prefs.getInt("scale_$tid", item.defaultScale).coerceIn(1, 4)
-                        val swap = prefs.getBoolean("swap_$tid", item.defaultSwap)
-                        launchTitle(item.tid, item.name, buildDirFor(item.tid), scale, swap)
+                        playItem(item)
                     }
 
                     override fun onBottomBuild(tid: String) {
@@ -2056,22 +2038,17 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     override fun onBottomScaleChanged(tid: String, scale: Int) {
-                        prefs.edit().putInt("scale_$tid", scale.coerceIn(1, 4)).apply()
+                        settings.set(SettingsTable["scale"], tid, false, scale.coerceIn(1, 4))
                         renderFiltersAndGrid()
                     }
 
                     override fun onBottomSwapToggled(tid: String) {
-                        val item = allItems.firstOrNull { it.tid == tid }
-                        val cur = prefs.getBoolean("swap_$tid", item?.defaultSwap ?: false)
-                        prefs.edit().putBoolean("swap_$tid", !cur).apply()
+                        settings.set(SettingsTable["swap"], tid, false, !settings.on("swap", tid))
                         pushBottomSnapshot()
                     }
 
                     override fun onBottomSaveSync() {
-                        CalamansiNativeSaveSync.get(this@MainActivity).showSettings(this@MainActivity) {
-                            refreshSaveSyncChip()
-                            pushBottomSnapshot()
-                        }
+                        showSaveSync()
                     }
 
                     override fun onBottomScreensOff() {
@@ -2106,8 +2083,8 @@ class MainActivity : AppCompatActivity() {
             ?: return
         val sync = CalamansiNativeSaveSync.get(this)
         val b = activeBuild
-        val scale = prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4)
-        val swap = prefs.getBoolean("swap_${item.tid}", item.defaultSwap)
+        val scale = settings.nativeScale(item.tid)
+        val swap = settings.on("swap", item.tid)
         val drv = activeDriverPath()
         val drvLabel = if (drv.isNotBlank() && File(drv).isFile) File(drv).name.take(18) else "System Vk 1.3"
         bottom.update(
@@ -2228,6 +2205,38 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Close", null)
             .show()
     }
+
+    // ---- the old sheets, for the pages that take their place (ui/Seams.kt) ----
+
+    private fun withItem(tid: String, run: (TitleItem) -> Unit) { allItems.firstOrNull { it.tid == tid }?.let(run) }
+
+    override fun rescan() = refreshLibrary()
+    override fun play(tid: String) = withItem(tid) { if (it.isBuilt) playItem(it) else showGameSheet(it) }
+    override fun build(tid: String) = withItem(tid) {
+        if (it.hasDump) startBuildForTitle(tid, it.name, it.dumpPath) else showPickDumpDialog(tid, it.dumpPath)
+    }
+    override fun showGame(tid: String) = withItem(tid, ::showGameSheet)
+    override fun showConsole() = consoleSheets.showConsole()
+    override fun showGameOptions(tid: String) = withItem(tid) { gameSheets.showGame(tid, it.name, if (it.hasDump) it.dumpPath else "", buildDirFor(tid)) }
+    override fun showCheats(tid: String) = withItem(tid) { gameSheets.showCheats(tid, it.name) }
+    override fun pickDump(tid: String) = withItem(tid) { showPickDumpDialog(tid, it.dumpPath) }
+    override fun pickDriver() = showDriverDialog()
+    override fun showSaveSync() = CalamansiNativeSaveSync.get(this).showSettings(this) {
+        refreshSaveSyncChip()
+        pushBottomSnapshot()
+    }
+    override fun showWireless() = showWirelessDialog()
+    override fun writeFrontendFiles() = openFrontendFolder.launch(null)
+    override fun showContent(tid: String) = withItem(tid, ::openContentSheet)
+    override fun showTextures(tid: String) = withItem(tid) { openTexturePackSheet(tid, it.name) }
+    override fun hasMovies(tid: String) = HdMovies.supports(tid)
+    override fun showMovies(tid: String) = withItem(tid, ::openHdMoviesSheet)
+    override fun showSaves(tid: String) = withItem(tid) { saveSheet.show(tid, it.name) }
+    override fun precompile(tid: String) = withItem(tid) { ShaderPrecompile.show(this, ShaderPrecompile.game(this, tid, it.name)) }
+    override fun clearShaders(tid: String) = gameSheets.clearShaders(buildDirFor(tid)) {}
+    override fun removeBuild(tid: String) = withItem(tid, ::askRemoveBuild)
+    override fun isBuilt(tid: String) = allItems.any { it.tid == tid && it.isBuilt }
+    override fun pin(tid: String) = withItem(tid) { Toast.makeText(this, FrontendFiles.pin(this, tid, it.name), Toast.LENGTH_LONG).show() }
 
     private fun resolveUriToPath(uri: Uri): String? {
         if (uri.scheme == "file") return uri.path

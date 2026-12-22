@@ -7,6 +7,7 @@ import android.content.Context
 import android.database.ContentObserver
 import android.graphics.Color
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -57,12 +58,17 @@ object BottomDisplayHelper {
         return map.values
     }
 
+    /** The display [activity] is on. */
+    @Suppress("DEPRECATION") // Activity.getDisplay came with Android 11
+    fun displayOf(activity: Activity): Display? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else activity.windowManager.defaultDisplay
+
     /**
      * Returns the first valid secondary display that is not the activity's own display and does not share
      * the primary display's name (matching Peanuts Native's Companion.secondDisplay).
      */
     fun secondDisplay(activity: Activity, dm: DisplayManager): Display? {
-        val mine = activity.display
+        val mine = displayOf(activity)
         val ownId = mine?.displayId ?: Display.DEFAULT_DISPLAY
         val ownName = mine?.name
         for (d in allDisplays(dm)) {

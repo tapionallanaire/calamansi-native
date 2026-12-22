@@ -1,13 +1,12 @@
 package org.calamansi.native3ds
 
-import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
-import org.json.JSONException
 import org.json.JSONObject
 
 /**
  * How a game's two screens are laid out and shown, one choice of [Option.values] per [Option].
- * Kept per title as the JSON that `ctr_runtime::screens::ScreenSettings` reads.
+ * [toJson] is what `ctr_runtime::screens::ScreenSettings` reads; [org.calamansi.native3ds.settings.SettingsStore.screens]
+ * gives a game's.
  */
 class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
 
@@ -31,10 +30,6 @@ class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
     }
 
     fun toJson(): String = JSONObject(chosen).toString()
-
-    fun save(prefs: SharedPreferences, titleId: String) {
-        if (titleId.isNotBlank()) prefs.edit().putString(prefKey(titleId), toJson()).apply()
-    }
 
     companion object {
         private val LAYOUTS = arrayOf<Pair<Any, String>>(
@@ -126,15 +121,6 @@ class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
                 option.key to (option.values.firstOrNull { same(it.first, stored[option.key]) }?.first ?: option.initial)
             },
         )
-
-        fun load(prefs: SharedPreferences, titleId: String): ScreenSettings {
-            val json = try {
-                JSONObject(prefs.getString(prefKey(titleId), null) ?: "{}")
-            } catch (_: JSONException) {
-                JSONObject()
-            }
-            return from(ALL.associate { it.key to json.opt(it.key) })
-        }
 
         fun prefKey(titleId: String) = "screens_$titleId"
 

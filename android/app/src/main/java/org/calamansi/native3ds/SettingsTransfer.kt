@@ -2,6 +2,15 @@ package org.calamansi.native3ds
 
 import android.content.SharedPreferences
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.settings.OldKeys
+import org.calamansi.native3ds.settings.Place
+import org.calamansi.native3ds.settings.Row
+import org.calamansi.native3ds.settings.Scope
+import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.SettingsTable
+import org.calamansi.native3ds.settings.Use
+import org.calamansi.native3ds.settings.Way
+import org.calamansi.native3ds.ui.Seams
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -13,7 +22,8 @@ import org.json.JSONObject
 object SettingsTransfer {
     const val MAX_BYTES = 1 shl 20
     private const val FORMAT = "calamansi-native-settings"
-    private const val VERSION = 1
+    /** 1: before the settings for all games and for Docked; read as [OldKeys] reads what the app itself kept then. */
+    private const val VERSION = 2
 
     private fun ints(range: IntRange): (Any?) -> Boolean = { it is Int && it in range }
     private val flag: (Any?) -> Boolean = { it is Boolean }
@@ -30,16 +40,15 @@ object SettingsTransfer {
     }
     private val controlsLayout = text { it in setOf("Nintendo", "Xbox", "Custom") }
 
+    /** Settings that are not one value of a row, or that files of earlier versions have with other values. */
     private val GLOBAL: Map<String, (Any?) -> Boolean> = mapOf(
         "hud_mode" to ints(0..3),
         "device_bar" to ints(0..1),
-        "fast_forward_max" to ints(2..3),
         "fast_forward_mode" to ints(0..1),
         "audio_volume" to ints(0..100),
         "audio_muted" to flag,
         "audio_low_latency" to flag,
         "microphone" to flag,
-        "camera" to ints(0..2),
         "controls_map" to controlsMap,
         "controls_layout" to controlsLayout,
         InputSettings.KEY to lenient,
@@ -64,11 +73,9 @@ object SettingsTransfer {
 
     /** Each followed by a game's key: its title ID, and for a ROM hack its own name after it. */
     private val PER_GAME: Map<String, (Any?) -> Boolean> = mapOf(
-        "scale_" to ints(1..4),
         "aa_" to ints(0..4),
         "swap_" to flag,
         ScreenSettings.prefKey("") to lenient,
-        "half_bottom_" to flag,
         "speed_limit_" to oneOf(PaceControls.SPEEDS),
         "frame_cap_" to oneOf(PaceControls.FRAME_CAPS),
         "interpolate_" to ints(0..1),
@@ -90,11 +97,36 @@ object SettingsTransfer {
 
     /** How a setting's value is checked, or null for a key that is not a setting to share. */
     private fun ruleFor(key: String): ((Any?) -> Boolean)? = GLOBAL[key]
-        ?: PER_GAME.entries.firstOrNull { (prefix, _) -> key.startsWith(prefix) && key.removePrefix(prefix).let { GameKey.isKey(it) && it == GameKey.normalize(it) } }?.value
+        ?: PER_GAME.entries.firstOrNull { (prefix, _) -> gameOf(key, prefix) != null }?.value
+        ?: tableRule(key)
+        ?: tableRule(key.removePrefix(SettingsStore.DOCKED), docked = true).takeIf { key.startsWith(SettingsStore.DOCKED) }
+
+    /** The game a key that starts with [prefix] is for, null when none is. */
+    private fun gameOf(key: String, prefix: String): String? = key.removePrefix(prefix)
+        .takeIf { key.startsWith(prefix) && GameKey.isKey(it) && it == GameKey.normalize(it) }
+
+    /** Any other key a shared row of [SettingsTable] is kept under. */
+    private fun tableRule(key: String, docked: Boolean = false): ((Any?) -> Boolean)? {
+        if (key == SettingsStore.SCREENS || docked && gameOf(key, ScreenSettings.prefKey("")) != null) return lenient
+        val row = SettingsTable.rows.firstOrNull { row ->
+            val place = row.place as? Place.Pref
+            place != null && row.shared && (row.docked || !docked) &&
+                (row.scope != Scope.GAME && key == place.app || row.scope != Scope.APP && gameOf(key, place.key + "_") != null)
+        } ?: return null
+        return { value -> takes(row, value) }
+    }
+
+    /** A choice only emulation has is none in an app without it. */
+    private fun takes(row: Row, value: Any?): Boolean {
+        val read = row.read(value) ?: return false
+        val option = row.options.firstOrNull { Row.same(it.value, read) }
+        return Row.same(row.write(read), value) &&
+            (option == null || Way.NATIVE in option.ways || row.native == Use.No || Seams.emulation.features().isNotEmpty())
+    }
 
     /** The settings of [stored] that a game's profile and the console decide without: all of its own but the controls. */
     fun resettable(stored: Set<String>, tid: String): List<String> =
-        PER_GAME.keys.filterNot { it.startsWith("controls_") }.map { it + tid }.filter { it in stored }
+        stored.filter { it.endsWith("_$tid") && !it.startsWith("controls_") && ruleFor(it) != null }
 
     /** Gives the game back to its profile and the console. */
     fun resetGame(prefs: SharedPreferences, tid: String) =
@@ -124,10 +156,12 @@ object SettingsTransfer {
 
     /** Returns how many settings the file had. Nothing changes unless all of it is valid. */
     fun import(prefs: SharedPreferences, json: String): Int {
+        val version: Int
         val settings = try {
             val root = JSONObject(json)
             require(root.optString("format") == FORMAT) { "This is not a Calamansi Native settings file." }
-            require(root.optInt("version") == VERSION) { "This settings file is from another version of the app." }
+            version = root.optInt("version")
+            require(version in 1..VERSION) { "This settings file is from another version of the app." }
             val entries = root.getJSONObject("settings")
             entries.keys().asSequence().associateWith { entries.get(it) }
         } catch (e: JSONException) {
@@ -135,9 +169,17 @@ object SettingsTransfer {
         }
         validate(settings)
         val edit = prefs.edit()
-        for ((key, value) in settings) {
+        var kept: Map<String, Any?> = settings
+        if (version == 1) {
+            // its anti-aliasing said all there was to say about the upscaler
+            for (key in settings.keys) if (key.startsWith("aa_")) edit.remove("upscaler_" + key.removePrefix("aa_"))
+            kept = settings + OldKeys.changes(settings)
+        }
+        for ((key, value) in kept) {
             when (value) {
+                null -> edit.remove(key)
                 is Int -> edit.putInt(key, value)
+                is Long -> edit.putLong(key, value)
                 is Boolean -> edit.putBoolean(key, value)
                 is String -> edit.putString(key, value)
             }
