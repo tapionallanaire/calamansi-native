@@ -43,7 +43,7 @@ object TexturePackSheet {
             }
         }
         val known = KnownTexturePacks.packsFor(titleIdHex)
-        working(activity, "HD texture packs", job = { TexturePackManager.inspect(activity, titleIdHex) }) { first ->
+        working(activity, "HD texture packs", job = { it.unlessStopped(TexturePackManager.inspect(activity, titleIdHex)) }) { first ->
             var installed = first
             RowSheet(activity, "HD texture packs") {
                 val pack = installed
@@ -52,8 +52,8 @@ object TexturePackSheet {
                     val by = if (pack.author.isNotBlank()) ", by ${pack.author}" else ""
                     val skipped = if (pack.unsupportedCount > 0) " ${pack.unsupportedCount} files of kinds that can't be used are left out." else ""
                     switch("picture", pack.packName, "${pack.pngCount} textures, ${size(activity, pack.totalBytes)}$by.$skipped", pack.enabled) { on ->
-                        TexturePackManager.setEnabled(activity, titleIdHex, on)
-                        installed = pack.copy(enabled = on)
+                        if (TexturePackManager.setEnabled(activity, titleIdHex, on)) installed = pack.copy(enabled = on)
+                        else toast(activity, "The pack could not be switched ${if (on) "on" else "off"}.")
                         draw()
                         onChanged()
                     }
@@ -121,8 +121,7 @@ object TexturePackSheet {
     }
 
     private fun found(activity: Activity, titleIdHex: String, query: String, titleName: String, onChanged: () -> Unit) =
-        working(activity, "Searching GameBanana", job = { it to TexturePackManager.searchGameBananaMods(titleIdHex, query).take(25) }) { (state, mods) ->
-            if (state.cancelled) return@working
+        working(activity, "Searching GameBanana", job = { it.unlessStopped(TexturePackManager.searchGameBananaMods(titleIdHex, query).take(25)) }) { mods ->
             if (mods.isEmpty()) return@working tell(activity, "Search GameBanana", "There are no texture packs for $titleName.")
             val labels = mods.map { listOf(it.name, listOf(it.author, it.category).filter(String::isNotBlank).joinToString(", ")).filter(String::isNotBlank).joinToString("\n") }
             Sheet(activity).setTitle("Packs for $titleName").setItems(labels.toTypedArray()) { _, i ->
@@ -131,9 +130,7 @@ object TexturePackSheet {
         }
 
     private fun files(activity: Activity, titleIdHex: String, modId: Long, name: String, author: String, page: String, onChanged: () -> Unit) =
-        working(activity, name, job = { it.say("Looking at its files…"); it to TexturePackManager.fetchGameBananaFiles(modId) }) { (state, answer) ->
-            if (state.cancelled) return@working
-            val (files, links) = answer
+        working(activity, name, job = { it.say("Looking at its files…"); it.unlessStopped(TexturePackManager.fetchGameBananaFiles(modId)) }) { (files, links) ->
             fun take(file: TexturePackManager.GbFile) = offer(activity, titleIdHex, Offer(name, author, file.size, size(activity, file.size), listOf(file.downloadUrl), file.md5), onChanged)
             when {
                 files.size == 1 -> take(files[0])
@@ -169,7 +166,7 @@ object TexturePackSheet {
     // ---- the player's own ----
 
     private fun downloads(activity: Activity, titleIdHex: String, titleName: String, onChanged: () -> Unit) =
-        working(activity, "Looking through your downloads", job = { TexturePackManager.findDownloadedArchives() }) { archives ->
+        working(activity, "Looking through your downloads", job = { it.unlessStopped(TexturePackManager.findDownloadedArchives()) }) { archives ->
             if (archives.isEmpty()) return@working tell(activity, "From your downloads", "There are no .zip or .7z files in Downloads or texture folders. Use From a file.")
             Sheet(activity).setTitle("For $titleName")
                 .setItems(archives.map { "${it.name} (${size(activity, it.length())})\n${it.parentFile?.name.orEmpty()}" }.toTypedArray()) { _, i ->
@@ -197,7 +194,8 @@ object TexturePackSheet {
         val direct = directPath?.let(::File)?.takeIf { it.isFile }
         val (file, name) = if (direct != null) direct to direct.name else TexturePackManager.copyUriToCache(activity, uri, state::cancelled, state::progress)
         try {
-            Staged(file, name, direct == null, titleIdHex?.ifBlank { null } ?: TexturePackManager.detectTitleId(name, TexturePackManager.listArchiveEntries(file)))
+            val title = titleIdHex?.ifBlank { null } ?: TexturePackManager.detectTitleId(name, TexturePackManager.listArchiveEntries(file))
+            state.unlessStopped(Staged(file, name, direct == null, title))
         } catch (e: Throwable) {
             if (direct == null) file.delete()
             throw e

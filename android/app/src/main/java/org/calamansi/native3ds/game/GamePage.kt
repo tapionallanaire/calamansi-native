@@ -129,7 +129,6 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         super.onCreate(saved)
         Themes.apply(context)
         setTitle(facts.name)
-        root.setBackgroundColor(Ui.col(act, R.color.pn_bg))
         root.addView(backdrop, FrameLayout.LayoutParams(FILL, FILL))
         setContentView(root)
         window?.run {
@@ -137,11 +136,6 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
             WindowCompat.setDecorFitsSystemWindows(this, false)
             // also beside the camera when held sideways, as the start screen is
             attributes = attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-            val light = Themes.light(act, Themes.current(act))
-            WindowCompat.getInsetsController(this, root).run {
-                isAppearanceLightStatusBars = light
-                isAppearanceLightNavigationBars = light
-            }
             PadFocus.watch(this)
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, now ->
@@ -287,6 +281,13 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     private fun draw(enter: Boolean = false, focus: String? = null) {
         val at = focus ?: root.findFocus()?.tag as? String
+        // each time: Android's dark mode can change while the page shows
+        root.setBackgroundColor(Ui.col(act, R.color.pn_bg))
+        window?.let { WindowCompat.getInsetsController(it, root) }?.run {
+            val light = Themes.light(act, Themes.current(act))
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
         val scrolled = if (enter) 0 else pane?.scrollY ?: 0
         rows?.closed()
         rows = null
@@ -294,6 +295,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         while (root.childCount > 1) root.removeViewAt(1)
 
         val column = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        if (enter) ViewCompat.setAccessibilityPaneTitle(column, inside ?: area ?: facts.name)
         val scroll = ScrollView(act).apply {
             isFocusable = false // else a pad's first focus is the whole page
             isFillViewport = true
@@ -322,11 +324,21 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         if (now == null) tiles(column) else areaPage(column, now)
         pad()
 
-        val target = at?.let { root.findViewWithTag<View>(it) } ?: root.findViewWithTag<View>(PLAY).takeIf { now == null } ?: PadFocus.first(PadFocus.focusables(column))
+        val target = at?.let { root.findViewWithTag<View>(it) } ?: first(column)
+        // where a controller starts when it is picked up after a finger; Android would take the first view, Back
+        target?.isFocusedByDefault = true
         // a finger needs no focus, and asking for it then would only make the keyboard's frame flash
         if (!root.isInTouchMode) target?.post { target.requestFocus() }
         if (scrolled > 0) scroll.post { scroll.scrollTo(0, scrolled) }
         if (enter) Motion.enterPage(column, 0)
+    }
+
+    /** Where the focus starts: on the first tile, or on an area's first row and not on Back over it. */
+    private fun first(column: ViewGroup): View? {
+        if (area == null) return column.findViewWithTag(GameAreas.shown(tid, probe()::has).first().name)
+        val all = PadFocus.focusables(column)
+        if (!wide && all.size > 1) all.removeAt(0)
+        return PadFocus.first(all)
     }
 
     /** The bars and the camera, and a page that stays readable on a very wide display. */
@@ -430,7 +442,11 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     private fun tile(area: GameAreas.Area, probe: Rows): View {
         val line = tileLine(area, probe)
-        val icon = Ui.tile(act, area.name, 36)
+        val icon = Ui.text(act, "", 17f, R.color.pn_text, 400).apply {
+            gravity = Gravity.CENTER
+            background = ThemeParts.surface(act, ThemeParts.Part.TILE, Ui.col(act, R.color.pn_tint), dp(11).toFloat(), 0, 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         Icons.tile(icon, area.icon)
         val words = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -459,7 +475,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         val words = when (area.name) {
             SettingsTable.AREA_GRAPHICS -> listOfNotNull(says("scale"), says("aa").takeIf { it != "Off" })
             SettingsTable.AREA_SCREENS -> listOfNotNull(says("layout"))
-            SettingsTable.AREA_LOCAL -> listOfNotNull(says("nickname"))
+            SettingsTable.AREA_LOCAL -> listOfNotNull(says("nickname")?.let { "Your name: $it" })
             SettingsTable.AREA_MODS -> listOfNotNull(
                 held?.update?.let { "Update $it" },
                 held?.dlc?.takeIf { it > 0 }?.let { "$it DLC" },
@@ -525,7 +541,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
     private fun own(column: LinearLayout, title: String?, icon: String, name: String, value: String, tag: String, run: (() -> Unit)?) {
         if (title != null && title != name) Ui.add(column, Ui.section(act, title), 14)
         val row = Ui.Setting(act, "", name, run?.let { View.OnClickListener { _ -> it() } }).value(value)
-        if (run != null) row.chevron(act)
+        if (run != null) row.chevron(act) else row.onlyTells()
         Icons.tile(row.tile, icon)
         row.view.tag = tag
         Ui.add(column, Ui.listCard(act).apply { addView(row.view, Ui.fill()) }, if (title != null && title == name) 14 else 6)

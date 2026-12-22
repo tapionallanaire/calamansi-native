@@ -14,7 +14,7 @@ internal object GameAreas {
         Area(SettingsTable.AREA_SCREENS, "display", "Where the two screens go"),
         Area(SettingsTable.AREA_MODS, "mods", "Updates, DLC, mods and textures"),
         Area(SettingsTable.AREA_SAVES, "saves", "Copies of your save"),
-        Area(SettingsTable.AREA_OPTIONS, "language", "Language, region and sound"),
+        Area(SettingsTable.AREA_OPTIONS, "language", "Language, region and console"),
         Area(SettingsTable.AREA_CONTROLS, "controller", "Buttons, sticks and motion"),
         Area(SettingsTable.AREA_LOCAL, "users", "Play with others nearby"),
         Area(SettingsTable.AREA_BUILD, "build", "The game made for this device"),

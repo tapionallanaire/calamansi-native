@@ -18,6 +18,7 @@ import org.calamansi.native3ds.ui.PadFocus
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Toasts
 import org.calamansi.native3ds.ui.Ui
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -73,7 +74,7 @@ internal class RowSheet(private val act: Activity, private val title: String, pr
     /** A row; without [run] it only tells something. */
     fun row(icon: String, name: String, value: CharSequence?, note: CharSequence? = null, tag: String? = null, run: (() -> Unit)? = null): Ui.Setting {
         val row = Ui.Setting(act, "", name, run?.let { View.OnClickListener { _ -> it() } }).value(value).note(note).tag(act, tag, false)
-        if (run != null) row.chevron(act)
+        if (run != null) row.chevron(act) else row.onlyTells()
         return add(icon, name, row)
     }
 
@@ -92,13 +93,24 @@ internal class RowSheet(private val act: Activity, private val title: String, pr
     }
 }
 
+/** A row that does nothing when pressed: a screen reader must not offer it, and a controller still stops at it to scroll the page. */
+internal fun Ui.Setting.onlyTells() {
+    view.isClickable = false
+    view.isFocusable = true
+}
+
 /** What a job says while it runs. From any thread. */
 internal class Working(private val act: Activity) {
     private val stop = AtomicBoolean()
     internal lateinit var words: TextView
     internal lateinit var bar: ProgressBar
 
-    val cancelled: Boolean get() = stop.get()
+    /** Also when its screen is gone: nobody could stop it any more, and it would hold up what the next screen asks for. */
+    val cancelled: Boolean get() = stop.get() || act.isDestroyed
+
+    /** For a job that only looks something up: once stopped, what it found must not open. */
+    fun <T> unlessStopped(found: T): T = if (cancelled) throw CancellationException() else found
+
     fun cancel() = stop.set(true)
 
     fun say(text: String) = act.runOnUiThread { words.text = text }

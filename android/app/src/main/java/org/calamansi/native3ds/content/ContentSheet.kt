@@ -9,6 +9,7 @@ import android.util.Log
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.calamansi.native3ds.CalamansiTheme
+import org.calamansi.native3ds.GameSession
 import org.calamansi.native3ds.game.Field
 import org.calamansi.native3ds.game.RowSheet
 import org.calamansi.native3ds.game.Working
@@ -291,6 +292,8 @@ object ContentSheet {
                 note("A game of its own, made from the original's file. Its saves are kept apart and are not part of Save Sync.")
                 row("trash", "Remove ${game.name}", "Deletes its files, its saves and its build") {
                     free {
+                        // it would write its saves again, or lose them halfway
+                        if (GameSession.playing(activity)) return@free toast(activity, "Close the running game first.")
                         Ui.confirmDanger(activity, "Remove ${game.name}?", "Its saves are deleted too. The original game stays.", "Remove") {
                             working(activity, "Removing ${game.name}", stops = false, { RomHacks.remove(activity, key) }) {
                                 close()
@@ -327,7 +330,7 @@ object ContentSheet {
         }
 
         fun search(gameId: Long, query: String, page: Int, chosen: (TexturePackManager.GbMod) -> Unit) {
-            working(activity, "Searching GameBanana", job = { ModSearch.search(gameId, query, page) }) { found ->
+            working(activity, "Searching GameBanana", job = { it.unlessStopped(ModSearch.search(gameId, query, page)) }) { found ->
                 val labels = found.map { "${it.name}\n${listOf(it.author, it.category).filter(String::isNotBlank).joinToString(", ")}" }
                 val more = if (found.isEmpty()) emptyList() else listOf("More")
                 Sheet(activity)
@@ -342,7 +345,7 @@ object ContentSheet {
         }
 
         fun chooseFile(mod: TexturePackManager.GbMod, chosen: (TexturePackManager.GbFile) -> Unit) {
-            working(activity, mod.name, job = { TexturePackManager.fetchGameBananaFiles(mod.id).first }) { files ->
+            working(activity, mod.name, job = { it.unlessStopped(TexturePackManager.fetchGameBananaFiles(mod.id).first) }) { files ->
                 val dialog = Sheet(activity).setTitle(mod.name)
                     .setNeutralButton("Its page") { _, _ ->
                         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gamebanana.com/mods/${mod.id}"))) }
