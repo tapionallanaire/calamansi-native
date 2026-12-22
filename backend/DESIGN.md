@@ -7,7 +7,7 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** wave 1 is merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
+**State:** waves 1 and 2 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
 
 ## 1. Crates
 
@@ -62,6 +62,8 @@ There are 130 units. A unit is one agent's work, in one worktree.
   address, because `ring` is the only crypto provider and `ureq` does not find it by itself.
 - **Format** with `cargo fmt -p <crate>`; `backend/rustfmt.toml` allows 120 columns.
 - **Android check:** `aarch64-linux-android` needs `CC` and `AR` of the NDK, because `ring` and `zstd-sys` compile C.
+- **AES on the phone:** `.cargo/config.toml` sets `--cfg aes_armv8`, without which the `aes` crate decrypts in software. A
+  build that sets `RUSTFLAGS` itself replaces that and has to pass it on.
 
 `#![allow(unused_variables, dead_code)]` in each `lib.rs` is for the stubs. It goes away with the last one, so do not
 rely on it to hide mistakes in finished code.
@@ -134,6 +136,27 @@ Threads:
   loaded; frame advance off before shutdown.
 - The presenter writes `Pacing::pacing_scale` and `Pacing::pacing_active`.
 - The limiter reports to `hitch_tracker`, which is a stub until wave 4: nothing may run the limiter before that.
+- `Settings::frame_limit` is the limit in force. For turbo the host sends settings with the turbo speed in it.
+  `svcKernelSetState` sets `Machine::frame_limit_override`, which `Backend` puts into the settings between frames.
+
+**Kernel objects and scheduler** (`cal3ds-kernel`)
+
+- Boot: `Kernel::new`, `init_memory`, `init_resource_limits`, then `Machine::register_kernel_events` once, before a
+  service registers an event. Timers and sleeps panic without it.
+- A core's turn: `set_running_core`, its events, `run_deferred`, `reschedule`, the slice, and `reschedule` again right
+  after it, before any event and any other core. `run_deferred` also after each SVC. In another order a woken thread loses
+  its result registers.
+- After every `reschedule`, whatever it returns, clear the reservation of the core. `process_on(core)` gives the page
+  table. The kernel only sets the flag `Kernel::reschedule`; the run loop clears it. After `set_unscheduled` sets it, every
+  core reschedules.
+- State load: kernel and timing first, then `Kernel::after_load`, then the page table of each core again.
+- `apply_memory_layout` has no timing: its caller also calls `set_running_804mhz` on a New 3DS.
+- `kernel-svc` waits with `wait_on` and `resolve_waitable`, and sets `limit` on each object it creates for a process.
+- Loaders use `create_main_thread`, `apply_app_max_cpu` and `set_process_on`. `MemoryState::extended_sleep` is only for
+  `delay_start_for_lle_modules`.
+- `Kernel::reserve` never fails: as in the C++, going over a limit is only logged.
+- `Request::save_state` and `load_state` (`kernel-ipc`) are what a state with a sleeping request needs.
+- `Backend` sets `Scheduler::on_thread_waits` to `hitch_tracker::note_guest_thread_waits`.
 
 **Processor** (`cal3ds-cpu`)
 
@@ -142,8 +165,68 @@ Threads:
   conditional ARM `BKPT` runs conditionally.
 - The run loop calls `ExceptionHandler::begin_run` at the start of each run, `monitor.clear(core)` at each thread
   switch, and after a load `clear_all`, after a save state also `clear_code`.
+- The reference interpreter uses `ref_decode::BlockCache` and clears it when the process changes. Not every instruction
+  that writes the PC ends a block (`ldrb pc`, SVC), so look whether it changed. The first half of a Thumb `bl` has 0 ticks.
+  `lsr` and `asr` by 32 arrive as 32, which a Rust shift cannot do. An undefined instruction faults only if its condition
+  holds.
+- Fast interpreter: `FastOp::ticks` counts from the start of the block, so only the op where the block is left adds them.
+  The table on `FastOp` says what each handler finds in the fields. Its ticks are those of the C++ fast interpreter, not of
+  the table the other cores share: compare registers and memory between the cores, not ticks. The ARMv6 instructions it
+  decodes as `Invalid` (`swp`, `umaal`, `smlad`, `setend` and others) go to `ref_exec::execute`; the C++ steps over them.
+- JIT: the state has r0 to r14 at most 204 bytes in, and S0 to S23 at most 164. `add_sub_imm` takes what
+  `is_add_sub_imm` accepts. `Assembler::finish` comes last and may fail; NEON, CRC32 and exclusive bytes and halfwords are
+  written with `Assembler::word`.
 - `svcBreak` calls `hooks.guest_error` and returns `SvcExit::Stop`. The kernel does not know `cal3ds-cpu`, so `Backend`
   calls `ExceptionHandler::raise` before it reschedules.
+
+**Shaders and draws** (`cal3ds-pica`)
+
+- An engine's `prepare` sets `ShaderSetup::entry`, since one engine serves two shaders. The JIT keeps its program in
+  `cached_shader` and overrides `prepare_if_ready`; on `false` the caller runs the batch with `Interpreter`.
+- `pica-core` calls `GeometryPipeline::setup` after `reconfigure` and before each run of vertices.
+- Registers that contradict each other and entry points past the program panic, where the C++ ends the program. `pica-core`
+  checks them first and leaves the draw out.
+- `UniformSync::shaping_hash` comes before anyone clears the dirty bits. `analyze_vertex_array` gives `None` if nothing is
+  to be drawn, which counts as drawn.
+- `Gpu` calls `frame_state::on_vblank` and `on_game_start`, which call those of `logging::diagnostics`. Text about a draw
+  comes from the functions `frame_state::line` and `draw`.
+
+**Surfaces and Vulkan**
+
+- `raster-cache-core` owns `validity_epoch` and counts it beside each `mark_*` call and each change of `invalid`. For
+  `InvalidateRows` it uses `Regions::of_rows` with `set_all`, `remove_all` and `insert_all`: the owner's tick counts
+  always, the rest only if something changed. `DrawAreas::written` is what `finish_draw` invalidates.
+- `create_buffer` for the host prefers cached memory. A stream buffer that should be the GPU's own and visible to the host
+  chooses with `find_memory_type`.
+- `Renderer::set_visible` has an empty default; the Vulkan renderer implements it, or the second window is always drawn.
+
+**Sound**
+
+- `DspHle` mixes with `Output::produce`, not `frame`. `mix_ahead` runs with the output's lock held: it calls no `Output`
+  and locks with `output::lock_briefly`. The DSP does not call `Output` with its own lock held.
+- `Source::tick_ahead` may decode a whole buffer and allocate. That is the exception to rule 8, as in the C++.
+- `Backend` gives `hitch_tracker::note_audio_output` to `output::on_report`, and tells `DspPort` of movies
+  (`allow_mix_ahead`) and of the video dumper (`set_recording`).
+
+**Console files and keys** (`cal3ds-fs`)
+
+- At start: `init_keys`, then `UniqueData::load` before any NCCH is opened, and again after console files were installed.
+- There is no `generatorConstant` in the program: it comes from `keys.txt`, and without it only normal keys work.
+- `create_dir_all` makes the last part of a path too. Two threads must not replace the same file at once.
+
+**The app's side**
+
+- The session sets `files::set_storage_provider(JavaStorage)` at start. The Java class with the functions of the C++
+  `NativeLibrary` is not written yet, and `content://` paths do not work without it. The root of `UserDirs` is a host path.
+- `AndroidHost::input` keeps a press until a read of the pad has seen it, and `layout::TouchState` a tap. It puts the
+  values of the sensors over those of `HostInput`, for which the engine `motion_emu` is the pointer.
+- The still camera asks for a picture at the first `Host::camera`, and forgets it when `camera_in_use` says the last camera
+  is closed.
+- The GameCube adapter is opened with `UsbManager` and fed: `fed`, `feed`, and `disconnect` after 20 failures in a row.
+- The manifest needs `RECORD_AUDIO`. `portrait` of `GpuPort::resize` is `IsPortraitMode` of the C++.
+- `web`, `Room::create`, `leave` and `join` may block for seconds: not on the UI or emulation thread. Who subscribes to a
+  `RoomMember` empties the queue. `is_connected` means in the room, not joining.
+- Artic events: bit 32 says on or off. `Client::send` gives `None` also for a method that failed.
 
 **Video, sound, files**
 
@@ -257,6 +340,15 @@ Each point is what the C++ callers needed.
 29. The speed the sound is made at changes once per VBlank instead of once per DSP tick.
 30. A full log holds a caller up for 250 ms at most. After that lines are dropped and counted.
 31. `ResolutionScale` counts quarters, as in the C++.
+
+**Found in wave 2**
+
+32. The shader interpreter keeps the loop counter of the outer loop, as the JIT does. The one of the C++ loses it, so its
+    picture could change once the JIT had compiled a shader.
+33. `create_unique_crypto` gives a writer that can seek, and `Z3dsWriter` goes around it, for titles that are installed
+    compressed.
+34. The fast interpreter does not decode ahead into unmapped pages. The C++ does, and logs a fault that did not happen.
+35. The host hears when cameras are in use (`Host::camera_in_use`), which was the lifetime of an object in the C++.
 
 **Not ported** (106 rows in `port_map.tsv`, each with its reason)
 
