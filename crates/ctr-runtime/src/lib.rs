@@ -9,7 +9,9 @@ pub mod pacing;
 pub mod performance;
 mod presentation;
 pub mod profiles;
+pub mod run_inputs;
 pub mod saves;
+pub mod states;
 pub mod title_code;
 pub mod toolchain;
 
@@ -20,7 +22,9 @@ use crate::performance::{PerfStats, Performance};
 pub use crate::presentation::clear_shader_cache;
 use crate::presentation::{cpu_pixels, rebuild, CpuImage, Repeats};
 use crate::profiles::profile_for_title;
+use crate::run_inputs::RunInputs;
 use crate::saves::maybe_import_existing_save;
+use crate::states::StateFiles;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use std::ffi::c_void;
@@ -134,6 +138,7 @@ pub struct NativeTitleSession {
     cpu_images: [Option<CpuImage>; 2],
     /// the pictures of the last present, when both came straight from the GPU
     last_pictures: Option<[Option<(u64, [u32; 4], u64)>; 2]>,
+    run_inputs: RunInputs,
 }
 
 // SAFETY: Session is accessed exclusively under a mutex from the game thread / JNI surface lifecycle.
@@ -172,6 +177,7 @@ impl NativeTitleSession {
         std::fs::create_dir_all(data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;
         maybe_import_existing_save(manifest.info.title_id, data_dir);
+        StateFiles::new(data_dir, manifest.info.title_id).recover();
 
         let short_vsync = std::env::var("CALAMANSI_SHORT_VSYNC").is_ok_and(|v| v == "1");
 
@@ -211,7 +217,9 @@ impl NativeTitleSession {
                 enhancements.insert(manifest.info.title_id, names);
             }
         }
+        let (run_inputs, clock) = RunInputs::from_env(data_dir);
         let config = Config {
+            clock,
             model: ConsoleModel::New3ds,
             new3ds: true,
             // a library this engine can't run stops the launch with why (loader::load),
@@ -306,6 +314,7 @@ impl NativeTitleSession {
             short_vsync,
             cpu_images: [None, None],
             last_pictures: None,
+            run_inputs,
         })
     }
 
@@ -484,7 +493,7 @@ impl NativeTitleSession {
             buttons.insert(PadState::C_STICK_DOWN);
         }
 
-        self.system.set_input(InputState {
+        let input = self.run_inputs.next(InputState {
             buttons,
             circle_x: input.stick_x.clamp(-1.0, 1.0),
             circle_y: input.stick_y.clamp(-1.0, 1.0),
@@ -494,6 +503,7 @@ impl NativeTitleSession {
             tilt: [input.tilt_x, input.tilt_y],
             motion: None,
         });
+        self.system.set_input(input);
 
         self.perf.begin(&mut self.system);
         let outcome = self.system.run_frame();

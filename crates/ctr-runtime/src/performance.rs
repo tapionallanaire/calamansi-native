@@ -386,6 +386,12 @@ impl Performance {
         self.wants_vsync() && self.settings.normal()
     }
 
+    /// The console's clock jumped, which says nothing about the game's speed.
+    pub fn state_loaded(&mut self, cycles: u64) {
+        self.cycles = cycles;
+        self.restart_second(Instant::now());
+    }
+
     fn restart_second(&mut self, now: Instant) {
         self.second = Second::new(now, Counters::now(self.cycles));
         self.measured_speed = None;

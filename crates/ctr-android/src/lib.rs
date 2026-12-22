@@ -9,6 +9,7 @@
 mod log_level;
 mod performance;
 mod session;
+mod states;
 
 use ctr_runtime::builder::{
     build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest, outdated, BuildRequest,
