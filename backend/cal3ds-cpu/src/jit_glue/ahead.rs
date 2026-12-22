@@ -171,6 +171,11 @@ impl AheadTranslation {
         });
     }
 
+    #[cfg(test)]
+    pub fn copies(&self) -> usize {
+        self.copied.len()
+    }
+
     /// Puts what is new into the file, soon.
     pub fn flush(&self) {
         self.shared.want(|wanted| wanted.flush = true);

@@ -196,6 +196,7 @@ impl KeptBlocks {
 
     /// `false` if the end was cut off.
     fn parse(&mut self) -> bool {
+        let in_file = self.data.len();
         let mut at = 0;
         while let Some((record, rest)) = self.data[at..].split_first_chunk::<RECORD>() {
             let [location @ .., _, _, _, _, _, _, _, _] = record;
@@ -208,11 +209,12 @@ impl KeptBlocks {
             at = block.end.next_multiple_of(ALIGNMENT);
             self.add(Location(u64::from_le_bytes(*location)), Entry { block, check, checked: false });
             if at > self.data.len() {
-                // The padding of the last record is missing, which is all that is.
+                // The padding of the last record is missing, which is all that is. The file is written anew all the same:
+                // what is added to it would not be at a multiple of 8. (The C++ adds it, and loses it in the next session.)
                 self.data.resize(at, 0);
             }
         }
-        let complete = at == self.data.len();
+        let complete = at == in_file;
         self.data.truncate(at);
         complete
     }
@@ -278,7 +280,8 @@ impl KeptBlocks {
         if self.full || block.is_empty() {
             return;
         }
-        if self.data.len() + block.len() > MAX_SIZE {
+        // With all that goes with it: a larger file is not read again.
+        if self.data.len() + (RECORD + block.len()).next_multiple_of(ALIGNMENT) > MAX_SIZE {
             log::warn!(
                 "The recompiled code kept for title {:016X} reached {} MB, not keeping more",
                 self.program_id,

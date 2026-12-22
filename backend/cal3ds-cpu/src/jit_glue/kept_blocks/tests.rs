@@ -82,7 +82,9 @@ fn cut_off_and_damaged() {
     std::fs::write(path(&folder), &good[..good.len() - 3]).unwrap();
     let mut kept = open(&folder);
     assert_eq!(blocks(&mut kept, B), [[3; 13]]);
+    kept.store(B, b"added");
     drop(kept);
+    assert_eq!(blocks(&mut open(&folder), B), [&b"added"[..], &[3; 13]], "what is added is found again");
 
     std::fs::write(path(&folder), &good[..good.len() - 4]).unwrap();
     let mut kept = open(&folder);

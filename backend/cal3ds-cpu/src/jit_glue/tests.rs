@@ -106,6 +106,7 @@ fn options() {
     let all = Options { without: 0, take: 0..=u32::MAX, alone: false, verify: false };
     assert_eq!(Options::parse(0, ""), all);
     assert_eq!(Options::parse(0, "100000-1fFffc"), Options { take: 0x10_0000..=0x1F_FFFC, ..all.clone() });
+    assert_eq!(Options::parse(0, "0x10-0X20"), Options { take: 0x10..=0x20, ..all.clone() });
     let both = Options { take: 0x10..=0x20, alone: true, verify: true, ..all };
     assert_eq!(Options::parse(0, "10-20 alone verify"), both);
     let config = Options { without: 2 | 8, ..both }.config(&config());
@@ -311,6 +312,20 @@ mod runs {
         assert_eq!(machine.call(0), 8);
         write(&machine.space, LITERALS, &[9]);
         assert_eq!(machine.call(0), 9, "it is read from memory now");
+    }
+
+    #[test]
+    fn a_title_that_is_named_late() {
+        let mut machine = Machine::new(JitCore::new(None).unwrap(), &chain(3));
+        machine.announce();
+        assert_eq!(machine.call(0), 3);
+        assert!(machine.core.glue().title.ahead.is_none());
+        machine.core = machine.core.clone().for_title(PROGRAM);
+        machine.core.clear_code();
+        assert_eq!(machine.call(0), 3);
+        assert_ne!(machine.figures()[1], 0);
+        // Its code was announced before, and is copied when it is missed there.
+        assert_eq!(machine.core.glue().title.ahead.as_ref().unwrap().copies(), 1);
     }
 
     #[test]

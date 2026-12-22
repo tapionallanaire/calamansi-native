@@ -179,6 +179,7 @@ impl Options {
     fn parse(without: u32, take: &str) -> Self {
         let number = |text: &str| {
             let text = text.trim_start();
+            let text = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
             let end = text.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(text.len());
             u32::from_str_radix(&text[..end], 16).unwrap_or(0)
         };
@@ -243,6 +244,8 @@ fn new_runtime(options: &Options) -> Option<JitRuntime> {
 impl Glue {
     /// Makes the process of the address space the current one.
     fn select(&mut self, space: &AddressSpace) -> &mut Process {
+        // Not only for a new process: the title may have been named after this one was made.
+        self.title.open(space);
         let is_its = |process: &Process| process.table.as_ptr() == Arc::as_ptr(&space.table);
         if !self.processes.get(self.current).is_some_and(is_its) {
             self.current = self.processes.iter().position(is_its).unwrap_or_else(|| self.add_process(space));
@@ -250,7 +253,6 @@ impl Glue {
         &mut self.processes[self.current]
     }
     fn add_process(&mut self, space: &AddressSpace) -> usize {
-        self.title.open(space);
         // Those that have ended.
         self.processes.retain(|process| process.table.strong_count() != 0);
         let runtime = self.spare.take().or_else(|| new_runtime(&self.options)).or_else(|| {
