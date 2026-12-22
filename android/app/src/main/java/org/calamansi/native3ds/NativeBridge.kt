@@ -3,7 +3,8 @@ package org.calamansi.native3ds
 import android.view.Surface
 
 interface BuildProgressCallback {
-    fun onProgress(pct: Int, message: String)
+    /** secondsLeft is -1 while there is nothing to tell it by. */
+    fun onProgress(pct: Int, message: String, secondsLeft: Int)
 }
 
 object NativeBridge {
@@ -15,14 +16,16 @@ object NativeBridge {
     external fun nativeGetEnvSwitchesJson(): String
     external fun nativeJudgeDeviceJson(): String
     external fun nativeInspectDumpJson(dumpPath: String): String
+    /** The build's manifest, {"outdated": why} for one that has to be built again, "" for none. */
     external fun nativeGetBuildManifestJson(buildDir: String): String
     external fun nativeCancelBuild()
 
     external fun nativeBuildTitle(
         dumpPath: String,
         buildDir: String,
-        titlesDir: String,
+        titleId: String,
         llvmDir: String,
+        sysrootDir: String,
         jobs: Int,
         progressCb: BuildProgressCallback?,
     ): String

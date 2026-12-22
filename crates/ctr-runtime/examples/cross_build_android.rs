@@ -1,138 +1,71 @@
-//! Cross-compile a 3DS ROM into an Android arm64 Calamansi Native build package
-//! (`lib<TID>.so`, `vertex/`, `manifest.json`) on a host PC using NDK Clang + LLD.
+//! Builds a 3DS game into an Android arm64 build package (`code-*/lib<TID>.so`, `code-*/vertex/`,
+//! `manifest.json`) on a PC with an installed NDK, the way the app builds it on the device.
 //!
-//! Usage:
-//!   cross_build_android <local_rom> <out_dir> <device_dump_path> <titles_dir> <clang_exe> <lld_exe> <include_dir> [jobs]
+//! Push what is in <out_dir>, except `code-cache`, to the device's build folder of the title. Building
+//! into the same <out_dir> again compiles only what changed.
 
-use anyhow::{anyhow, Context, Result};
-use ctr_runtime::builder::{inspect_ctr_dump, save_build_manifest, BuildManifest, BUILD_SCHEMA_VERSION};
-use ctr_runtime::profiles::profile_for_title;
-use recomp3ds::build::{Event, Options};
-use recomp3ds::rom::Title;
-use std::fs;
+use anyhow::{anyhow, bail, Context, Result};
+use ctr_runtime::builder::{build_title_package, inspect_ctr_dump, BuildRequest, InstalledAt};
+use ctr_runtime::toolchain::Toolchain;
+use recomp3ds::abi::Memory;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const USAGE: &str = "usage: cross_build_android <rom> <out_dir> <rom path on the device> <ndk_dir> [options]
+  --update <update.cia> <its path on the device>   build the game's decrypted update's code
+  --mods <data_dir> <its path on the device>       build in the code of data_dir/mods/<title id>
+  --page-tables                                    for a device with 16 KiB pages
+  --jobs <n>                                       compilers at once, 12 when not given";
 
 fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() < 8 {
-        return Err(anyhow!(
-            "usage: {} <local_rom> <out_dir> <device_dump_path> <titles_dir> <clang_exe> <lld_exe> <include_dir> [jobs]",
-            args[0]
-        ));
-    }
-    let rom_path = PathBuf::from(&args[1]);
-    let out_dir = PathBuf::from(&args[2]);
-    let device_dump_path = args[3].clone();
-    let titles_dir = PathBuf::from(&args[4]);
-    let clang_exe = PathBuf::from(&args[5]);
-    let lld_exe = PathBuf::from(&args[6]);
-    let include_dir = PathBuf::from(&args[7]);
-    let jobs: usize = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(12);
-
-    let started = Instant::now();
-    let info = inspect_ctr_dump(&rom_path)?;
-    let profile = profile_for_title(info.title_id);
-    fs::create_dir_all(&out_dir)?;
-
-    let work_dir = out_dir.join(".work");
-    let _ = fs::remove_dir_all(&work_dir);
-    fs::create_dir_all(&work_dir)?;
-
-    let cflags = format!(
-        "-fPIC -fvisibility=hidden -ffreestanding -nostdlibinc -mno-outline-atomics -isystem {}",
-        include_dir.display()
-    );
-    unsafe {
-        std::env::remove_var("RECOMP_LOADER");
-        std::env::set_var("CC", &clang_exe);
-        std::env::set_var("RECOMP_LD", &lld_exe);
-        std::env::set_var("RECOMP_TARGET", "aarch64-linux-gnu");
-        std::env::set_var("RECOMP_CFLAGS", &cflags);
-        std::env::set_var("RECOMP_JOBS", jobs.max(1).to_string());
-    }
-
-    let overrides_dir = titles_dir.join(&info.title_id_hex).join("overrides");
-    let resolved_overrides = overrides_dir.is_dir().then_some(overrides_dir);
-
-    let gen_files = AtomicUsize::new(0);
-    let gen_bytes = AtomicUsize::new(0);
-    let gen_overrides = AtomicUsize::new(0);
-
-    let options = Options {
-        dir: Some(&work_dir),
-        overrides: resolved_overrides.as_deref(),
-        cancel: None,
-        mods: recomp3ds::Mods::default(),
-        compiler: None,
-        // the handhelds this builds for have 4 KiB pages, which views need
-        memory: Some(recomp3ds::abi::Memory::Views),
-        background: false,
-    };
-
-    let built_lib = recomp3ds::build::build(&rom_path, &options, &|event| match event {
-        Event::Generated { files, bytes, overrides } => {
-            gen_files.store(files, Ordering::Relaxed);
-            gen_bytes.store(bytes, Ordering::Relaxed);
-            gen_overrides.store(overrides, Ordering::Relaxed);
-            println!(
-                "[{}] generated {} files ({:.1} MiB, {} overrides)",
-                info.title_id_hex,
-                files,
-                bytes as f64 / (1024.0 * 1024.0),
-                overrides
-            );
+    let mut args = std::env::args().skip(1);
+    let mut next = |what: &str| args.next().with_context(|| format!("{what} is missing\n{USAGE}"));
+    let rom = PathBuf::from(next("the rom")?);
+    let out_dir = std::path::absolute(next("the output folder")?)?;
+    let device_rom = next("the rom's path on the device")?;
+    let toolchain = Toolchain::ndk(&PathBuf::from(next("the NDK folder")?))?;
+    let (mut update, mut mods, mut memory, mut jobs) = (None, None, Memory::Views, 12);
+    while let Ok(option) = next("") {
+        match option.as_str() {
+            "--update" => update = Some((PathBuf::from(next("the update")?), next("the update's path on the device")?)),
+            "--mods" => mods = Some((PathBuf::from(next("the mods' data folder")?), next("its path on the device")?)),
+            "--page-tables" => memory = Memory::PageTables,
+            "--jobs" => jobs = next("the number of jobs")?.parse().context("--jobs takes a number")?,
+            other => bail!("{other} is not an option\n{USAGE}"),
         }
-        Event::Compiled { done, total } => {
-            if done == total || done % 50 == 0 {
-                println!("[{}] compiled {done}/{total}", info.title_id_hex);
+    }
+
+    let info = inspect_ctr_dump(&rom)?;
+    let title = info.title_id_hex;
+    std::fs::create_dir_all(&out_dir)?;
+    let shown = AtomicU32::new(0);
+    let manifest = build_title_package(
+        &BuildRequest {
+            update: update.as_ref().map(|(path, _)| path.as_path()),
+            mods_dir: mods.as_ref().map(|(path, _)| path.as_path()),
+            memory: Some(memory),
+            toolchain: Some(&toolchain),
+            jobs: Some(jobs),
+            installed_at: Some(InstalledAt {
+                dump: device_rom,
+                update: update.as_ref().map(|(_, at)| at.clone()).unwrap_or_default(),
+                mods_dir: mods.as_ref().map(|(_, at)| at.clone()).unwrap_or_default(),
+                out_dir: format!("/data/user/0/org.calamansi.native3ds/files/builds/{title}"),
+            }),
+            ..BuildRequest::new(&rom, &out_dir)
+        },
+        |progress| {
+            if shown.swap(progress.pct, Ordering::Relaxed) != progress.pct {
+                println!("[{title}] {}% {}", progress.pct, progress.detail);
             }
-        }
-        Event::Built { took, .. } => {
-            println!("[{}] linked in {:.1}s", info.title_id_hex, took.as_secs_f32());
-        }
-        _ => {}
-    })
-    .map_err(|e| anyhow!("AOT cross-build failed: {e}"))?;
-
-    let final_lib_name = format!("lib{}.so", info.title_id_hex);
-    let final_lib = out_dir.join(&final_lib_name);
-    let _ = fs::remove_file(&final_lib);
-    fs::copy(&built_lib, &final_lib).with_context(|| format!("copy {} -> {}", built_lib.display(), final_lib.display()))?;
-    let _ = fs::remove_dir_all(&work_dir);
-
-    let vertex_dir = out_dir.join("vertex");
-    let _ = fs::remove_dir_all(&vertex_dir);
-    let vertex_shaders_extracted = match Title::load(&rom_path) {
-        Ok(title) => {
-            let found = recomp3ds::shaders::find(&title);
-            recomp3ds::shaders::write_vertex_list(&found, &vertex_dir).unwrap_or(0)
-        }
-        Err(_) => 0,
-    };
-
-    let device_build_root = format!("/data/user/0/org.calamansi.native3ds/files/builds/{}", info.title_id_hex);
-    let manifest = BuildManifest {
-        schema_version: BUILD_SCHEMA_VERSION,
-        dump_path: device_dump_path,
-        library_path: format!("{device_build_root}/{final_lib_name}"),
-        vertex_dir: format!("{device_build_root}/vertex"),
-        info,
-        profile,
-        generated_files: gen_files.load(Ordering::Relaxed),
-        generated_bytes: gen_bytes.load(Ordering::Relaxed),
-        override_count: gen_overrides.load(Ordering::Relaxed),
-        vertex_shaders_extracted,
-        build_secs: started.elapsed().as_secs_f32(),
-    };
-    save_build_manifest(&out_dir, &manifest)?;
+        },
+    )?;
+    if mods.is_some() && manifest.sources.mods_hash.is_empty() {
+        return Err(anyhow!("built, but no mod in the --mods folder changes this game's code"));
+    }
     println!(
-        "[{}] DONE in {:.1}s ({} VS, {:.1} MiB .so)",
-        manifest.info.title_id_hex,
-        manifest.build_secs,
-        manifest.vertex_shaders_extracted,
-        fs::metadata(&final_lib)?.len() as f64 / (1024.0 * 1024.0)
+        "[{title}] DONE in {:.1}s ({} overrides, remaster version {}, {memory:?})",
+        manifest.build_secs, manifest.override_count, manifest.info.remaster_version
     );
     Ok(())
 }

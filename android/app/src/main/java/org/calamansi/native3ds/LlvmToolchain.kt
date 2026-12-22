@@ -10,7 +10,7 @@ import java.util.zip.ZipInputStream
 
 /**
  * Unpacks the bundled freestanding Android LLVM 18.1.8 multicall toolchain (`clang` + `ld.lld`)
- * and per-title override sources from APK assets into app-internal read-only files so on-device
+ * and the C library headers it builds against from APK assets into app-internal read-only files so on-device
  * AOT recompilation works cleanly under Android 11-15+ W^X / SELinux via `/system/bin/linker64`.
  */
 object LlvmToolchain {
@@ -19,6 +19,12 @@ object LlvmToolchain {
     private const val LLVM_DIR = "llvm-18.1.8"
     private const val LLVM_SHA256 =
         "081ace64ec1d34f510e39cac291d2a42f6bfe98e775d0bff76002d3d3b876614"
+
+    private const val SYSROOT_ASSET = "android-sysroot.zip"
+    private const val SYSROOT_DIR = "android-sysroot"
+
+    /** Read by crates/ctr-runtime/src/toolchain.rs too. */
+    private const val SYSROOT_STAMP = ".stamp"
 
     @Synchronized
     fun ensureLlvm(ctx: Context): File {
@@ -31,47 +37,7 @@ object LlvmToolchain {
         }
 
         val tmp = File(ctx.filesDir, "$LLVM_DIR.part")
-        tmp.deleteRecursively()
-        tmp.mkdirs()
-
-        val md = MessageDigest.getInstance("SHA-256")
-        ctx.assets.open(LLVM_ASSET).use { raw ->
-            DigestInputStream(raw, md).use { dig ->
-                ZipInputStream(dig).use { zin ->
-                    val buf = ByteArray(1 shl 16)
-                    while (true) {
-                        val entry = zin.nextEntry ?: break
-                        val out = File(tmp, entry.name)
-                        if (!out.canonicalPath.startsWith(tmp.canonicalPath)) {
-                            throw SecurityException("Invalid zip entry: ${entry.name}")
-                        }
-                        if (entry.isDirectory) {
-                            out.mkdirs()
-                        } else {
-                            out.parentFile?.mkdirs()
-                            FileOutputStream(out).use { fout ->
-                                while (true) {
-                                    val n = zin.read(buf)
-                                    if (n <= 0) break
-                                    fout.write(buf, 0, n)
-                                }
-                            }
-                            if (entry.name == "bin/llvm") {
-                                out.setExecutable(true, false)
-                            }
-                            out.setReadOnly()
-                        }
-                        zin.closeEntry()
-                    }
-                    // Drain any trailing bytes so digest covers the whole asset
-                    while (dig.read(buf) > 0) {
-                        // no-op
-                    }
-                }
-            }
-        }
-
-        val gotHex = md.digest().joinToString("") { "%02x".format(it) }
+        val gotHex = unpack(ctx, LLVM_ASSET, tmp)
         if (!gotHex.equals(LLVM_SHA256, ignoreCase = true)) {
             tmp.deleteRecursively()
             throw IllegalStateException("LLVM toolchain SHA-256 mismatch: $gotHex")
@@ -91,32 +57,73 @@ object LlvmToolchain {
         return root
     }
 
-    /** Copies bundled `assets/titles/<tid>/overrides/...` into `filesDir/titles/`. */
+    /**
+     * The C library headers and link stubs title overrides compile against (tools/android_sysroot.py),
+     * unpacked again whenever an app update brings others.
+     */
     @Synchronized
-    fun ensureTitles(ctx: Context): File {
-        val dst = File(ctx.filesDir, "titles")
-        copyAssetTree(ctx, "titles", dst)
-        return dst
+    fun ensureSysroot(ctx: Context): File {
+        val root = File(ctx.filesDir, SYSROOT_DIR)
+        val stamp = File(root, SYSROOT_STAMP)
+        val bundled = ctx.assets.open(SYSROOT_ASSET).use { input ->
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+            hex(md.digest())
+        }
+        if (stamp.isFile && stamp.readText() == bundled) return root
+
+        val tmp = File(ctx.filesDir, "$SYSROOT_DIR.part")
+        unpack(ctx, SYSROOT_ASSET, tmp)
+        File(tmp, SYSROOT_STAMP).writeText(bundled)
+        root.deleteRecursively()
+        // the overrides an older app copied out, now part of the native library
+        File(ctx.filesDir, "titles").deleteRecursively()
+        check(tmp.renameTo(root)) { "Failed to finalize the C library headers" }
+        return root
     }
 
-    private fun copyAssetTree(ctx: Context, assetPath: String, outDir: File) {
-        val list = try {
-            ctx.assets.list(assetPath)
-        } catch (_: Exception) {
-            null
-        } ?: return
-        if (list.isEmpty()) {
-            outDir.parentFile?.mkdirs()
-            ctx.assets.open(assetPath).use { input ->
-                FileOutputStream(outDir).use { output ->
-                    input.copyTo(output)
+    /** Unpacks a bundled zip into a fresh [dir], read-only, and gives the zip's SHA-256. */
+    private fun unpack(ctx: Context, asset: String, dir: File): String {
+        dir.deleteRecursively()
+        dir.mkdirs()
+        val root = dir.canonicalPath + File.separator
+        val md = MessageDigest.getInstance("SHA-256")
+        ctx.assets.open(asset).use { raw ->
+            DigestInputStream(raw, md).use { dig ->
+                ZipInputStream(dig).use { zin ->
+                    while (true) {
+                        val entry = zin.nextEntry ?: break
+                        val out = File(dir, entry.name)
+                        if (!(out.canonicalPath + File.separator).startsWith(root)) {
+                            throw SecurityException("Invalid zip entry: ${entry.name}")
+                        }
+                        if (entry.isDirectory) {
+                            out.mkdirs()
+                        } else {
+                            out.parentFile?.mkdirs()
+                            FileOutputStream(out).use { zin.copyTo(it) }
+                            if (entry.name == "bin/llvm") {
+                                out.setExecutable(true, false)
+                            }
+                            out.setReadOnly()
+                        }
+                        zin.closeEntry()
+                    }
+                    // Drain any trailing bytes so digest covers the whole asset
+                    val buf = ByteArray(1 shl 16)
+                    while (dig.read(buf) > 0) {
+                        // no-op
+                    }
                 }
             }
-        } else {
-            outDir.mkdirs()
-            for (child in list) {
-                copyAssetTree(ctx, "$assetPath/$child", File(outDir, child))
-            }
         }
+        return hex(md.digest())
     }
+
+    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 }

@@ -1011,8 +1011,10 @@ dependencies = [
  "recomp3ds",
  "serde",
  "serde_json",
+ "sha2",
  "zakuro-common",
  "zakuro-core",
+ "zakuro-fs",
  "zakuro-gpu",
 ]
 

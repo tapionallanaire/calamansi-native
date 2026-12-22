@@ -1,11 +1,15 @@
 //! `ctr-runtime`: Standalone Calamansi Native 3DS AOT + Vulkan 1.3 + Dual-Screen + AAudio runtime.
 
 pub mod audio;
+pub mod build_identity;
 pub mod builder;
 pub mod gates;
+mod object_cache;
 mod presentation;
 pub mod profiles;
 pub mod saves;
+pub mod title_code;
+pub mod toolchain;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};

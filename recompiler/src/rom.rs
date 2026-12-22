@@ -83,6 +83,8 @@ pub struct ExHeader {
     pub title: String,
     /// ExeFS .code is compressed
     pub compress_code: bool,
+    /// which revision of the title's code this is
+    pub remaster_version: u16,
     pub text: CodeSetInfo,
     pub rodata: CodeSetInfo,
     pub data: CodeSetInfo,
@@ -96,6 +98,7 @@ impl ExHeader {
         ExHeader {
             title: ascii(&ex[..8]),
             compress_code: ex[0x0D] & 1 != 0,
+            remaster_version: u16::from_le_bytes([ex[0x0E], ex[0x0F]]),
             text: CodeSetInfo::read(ex, 0x10),
             rodata: CodeSetInfo::read(ex, 0x20),
             data: CodeSetInfo::read(ex, 0x30),

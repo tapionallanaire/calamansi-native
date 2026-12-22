@@ -40,6 +40,7 @@ class LauncherBottomPresentation(
         val productCode: String,
         val statusLabel: String,
         val isBuilt: Boolean,
+        val outdated: String,
         val hasDump: Boolean,
         val dumpFileName: String,
         val libSizeMb: Double,
@@ -263,7 +264,7 @@ class LauncherBottomPresentation(
         buildMsg = TextView(context).apply {
             setTextColor(CalamansiTheme.TEXT_SECONDARY)
             textSize = 11.5f
-            maxLines = 2
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
         }
         bTextCol.addView(buildTitle)
@@ -677,6 +678,7 @@ class LauncherBottomPresentation(
         val (badgeText, badgeBg, badgeFg) = when {
             isThisBuilding -> Triple("${s.activeBuildPct}%", CalamansiTheme.CITRUS_GOLD, CalamansiTheme.ON_GOLD)
             s.isBuilt -> Triple("READY", CalamansiTheme.EMERALD, CalamansiTheme.ON_EMERALD)
+            s.outdated.isNotBlank() -> Triple("REBUILD", CalamansiTheme.CORAL_SOFT, CalamansiTheme.CORAL)
             s.hasDump -> Triple("ON SD", CalamansiTheme.CITRUS_GOLD_SOFT, CalamansiTheme.CITRUS_GOLD)
             else -> Triple("NO DUMP", CalamansiTheme.SURFACE_PRESSED, CalamansiTheme.TEXT_MUTED)
         }
@@ -692,6 +694,7 @@ class LauncherBottomPresentation(
                 "%.1f MiB native arm64 .so • %d C units • %d VS • built in %.0fs",
                 s.libSizeMb, s.generatedFiles, s.vertexShaders, s.buildSecs,
             )
+            s.outdated.isNotBlank() -> s.outdated.replaceFirstChar { it.uppercase() }
             s.hasDump -> "ROM ready: ${s.dumpFileName}"
             else -> "Select a decrypted .cci / .3ds dump to build natively on-device"
         }
@@ -731,7 +734,7 @@ class LauncherBottomPresentation(
                     alpha = 1f
                 }
                 s.hasDump -> {
-                    text = "Build On-Device"
+                    text = if (s.outdated.isNotBlank()) "Rebuild On-Device" else "Build On-Device"
                     setTextColor(CalamansiTheme.ON_GOLD)
                     background = CalamansiTheme.roundRect(context, CalamansiTheme.CITRUS_GOLD, null, 14, 1)
                     isEnabled = true

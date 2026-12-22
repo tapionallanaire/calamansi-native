@@ -10,9 +10,10 @@ mod log_level;
 mod session;
 
 use ctr_runtime::builder::{
-    build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest,
+    build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest, outdated, BuildRequest,
 };
 use ctr_runtime::profiles::supported_titles;
+use ctr_runtime::toolchain::Toolchain;
 use ctr_runtime::{CtrInputState, NativeTitleSession, NeedsBuild};
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
@@ -241,9 +242,11 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeGetBuildM
 ) -> jstring {
     android_log::init();
     let dir_s = jstr(&mut env, &build_dir);
-    let out = match session::caught(|| load_build_manifest(&PathBuf::from(&dir_s))) {
+    let dir = PathBuf::from(&dir_s);
+    let out = match session::caught(|| load_build_manifest(&dir)) {
         Ok(m) => serde_json::to_string(&m).unwrap_or_default(),
-        Err(_) => String::new(),
+        // built, but not to be started: the launcher says why and offers a rebuild
+        Err(_) => outdated(&dir).map(|why| serde_json::json!({ "outdated": why }).to_string()).unwrap_or_default(),
     };
     ret_jstr(&env, &out)
 }
@@ -262,30 +265,20 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     _cls: JClass,
     dump_path: JString,
     build_dir: JString,
-    titles_dir: JString,
+    title_id: JString,
     llvm_dir: JString,
+    sysroot_dir: JString,
     jobs: jint,
     progress_cb: JObject,
 ) -> jstring {
     android_log::init();
     BUILD_CANCEL.store(false, Ordering::Relaxed);
 
-    let dump_s = jstr(&mut env, &dump_path);
-    let out_s = jstr(&mut env, &build_dir);
-    let titles_s = jstr(&mut env, &titles_dir);
-    let llvm_s = jstr(&mut env, &llvm_dir);
-
-    let titles_pb = if titles_s.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(&titles_s))
-    };
-    let llvm_pb = if llvm_s.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(&llvm_s))
-    };
-    let jobs_opt = if jobs > 0 { Some(jobs as usize) } else { None };
+    let dump = PathBuf::from(jstr(&mut env, &dump_path));
+    let out_dir = PathBuf::from(jstr(&mut env, &build_dir));
+    let title_id = u64::from_str_radix(&jstr(&mut env, &title_id), 16).ok();
+    let llvm = PathBuf::from(jstr(&mut env, &llvm_dir));
+    let toolchain = Toolchain::on_device(&llvm, &PathBuf::from(jstr(&mut env, &sysroot_dir)));
 
     let vm = env.get_java_vm().ok();
     let cb_ref = if !progress_cb.is_null() {
@@ -294,29 +287,36 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
         None
     };
 
-    let build_res = build_title_package(
-        &PathBuf::from(&dump_s),
-        &PathBuf::from(&out_s),
-        titles_pb.as_deref(),
-        llvm_pb.as_deref(),
-        jobs_opt,
-        Some(&BUILD_CANCEL),
-        |p| {
-            if let (Some(vm), Some(cb)) = (&vm, &cb_ref) {
-                if let Ok(mut guard) = vm.attach_current_thread() {
-                    if let Ok(jmsg) = guard.new_string(&p.detail) {
-                        let _ = guard.call_method(
-                            cb.as_obj(),
-                            "onProgress",
-                            "(ILjava/lang/String;)V",
-                            &[JValue::Int(p.pct as i32), JValue::Object(&jmsg)],
-                        );
-                        let _ = guard.exception_clear();
+    let build_res = session::caught(|| {
+        build_title_package(
+            &BuildRequest {
+                title_id,
+                toolchain: Some(&toolchain),
+                jobs: usize::try_from(jobs).ok().filter(|&jobs| jobs > 0),
+                cancel: Some(&BUILD_CANCEL),
+                ..BuildRequest::new(&dump, &out_dir)
+            },
+            |p| {
+                if let (Some(vm), Some(cb)) = (&vm, &cb_ref) {
+                    if let Ok(mut guard) = vm.attach_current_thread() {
+                        if let Ok(jmsg) = guard.new_string(&p.detail) {
+                            let _ = guard.call_method(
+                                cb.as_obj(),
+                                "onProgress",
+                                "(ILjava/lang/String;I)V",
+                                &[
+                                    JValue::Int(p.pct as i32),
+                                    JValue::Object(&jmsg),
+                                    JValue::Int(p.seconds_left.map_or(-1, |seconds| seconds as i32)),
+                                ],
+                            );
+                            let _ = guard.exception_clear();
+                        }
                     }
                 }
-            }
-        },
-    );
+            },
+        )
+    });
 
     let out_json = match build_res {
         Ok(manifest) => serde_json::to_string(&manifest).unwrap_or_else(|_| "{}".to_owned()),

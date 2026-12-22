@@ -57,3 +57,13 @@ permission notice below, as that license requires.
    https://github.com/syncthing/syncthing
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
+
+5. 3comp (MIT License)
+   Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky
+   https://github.com/teton-dev/3comp
+   The object cache of on-device builds (`crates/ctr-runtime/src/object_cache.rs`).
+
+6. Android NDK sysroot: bionic and Linux kernel headers, libc/libm/libdl link stubs
+   (BSD, Apache License v2.0, and the notices in its NOTICE file)
+   https://android.googlesource.com/platform/ndk
+   Bundled inside `assets/android-sysroot.zip` with its full NOTICE.

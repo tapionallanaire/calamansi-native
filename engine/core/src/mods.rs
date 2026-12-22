@@ -82,6 +82,37 @@ pub fn present(data_dir: &Path, program_id: u64) -> bool {
     files || CODE.iter().any(|name| find(&dir, name).is_some()) || ips_patches(&dir).is_ok_and(|patches| !patches.is_empty()) || dir.join(EXHEADER).is_file()
 }
 
+/// the files of the title's mods that change what gets recompiled: its code, its
+/// exheader and the modules in its RomFS, each once, in the order of their paths.
+pub fn code_files(data_dir: &Path, program_id: u64) -> std::io::Result<Vec<PathBuf>> {
+    let dir = dir(data_dir, program_id);
+    let mut files: Vec<PathBuf> = CODE.iter().filter_map(|name| find(&dir, name)).collect();
+    files.extend(ips_patches(&dir).map_err(|error| std::io::Error::other(error.to_string()))?);
+    files.extend(Some(dir.join(EXHEADER)).filter(|path| path.is_file()));
+    for part in ["romfs", "romfs_ext"] {
+        let root = dir.join(part);
+        let mut pending = Vec::from_iter(root.is_dir().then(|| root.clone()));
+        while let Some(folder) = pending.pop() {
+            for entry in std::fs::read_dir(&folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                let Ok(inside) = path.strip_prefix(&root) else { continue };
+                let inside = inside.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+                // a patch is named after the file it changes
+                let changes = inside.strip_suffix(".ips").or_else(|| inside.strip_suffix(".bps")).unwrap_or(&inside);
+                if crate::recompile_changes::is_module(changes) {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
 /// the .ips files in the title's ips folder, in the order they apply. an
 /// error when the folder is there but can't be read.
 fn ips_patches(dir: &Path) -> Result<Vec<PathBuf>, FsError> {
