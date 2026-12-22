@@ -9,6 +9,10 @@
 //!   reservation of 8 bytes per core here, which no other core can break, and which survives a thread switch.
 //! - `smlald` adds two products of 0x40000000 in 64 bits. The C++ overflows an `int`.
 //! - The second register of `ldrd` and its like is left out if the first is r15. The C++ goes on behind its array.
+//! - Unpredictable, and not worth the special cases: `umull` and `smull` with one register for both halves keep the high
+//!   one, as `umlal` does (the C++ keeps the low one), and a write-back to r15 after an access with an immediate of 8 bits
+//!   (`ldrh`, `strd`) starts at the instruction (in the C++ 8 bytes later).
+//! - An SVC sees r15 behind it already, as in the recompiler. The C++ moves it when the kernel is done.
 //!
 //! Writing the PC with an instruction for data does not change between ARM and Thumb. That is what an ARMv6 does; the
 //! recompiler does change (`alu_interworks`).
