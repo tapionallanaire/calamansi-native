@@ -1,0 +1,141 @@
+use_artic_base_controller	bool	global	false
+enable_gamemode	bool	title	true
+use_cpu_jit	bool	global	true
+use_fastinterp	bool	global	true
+use_native_execution	bool	global	false
+cpu_clock_percentage	s32	title	100	5	400
+is_new_3ds	bool	title	true
+lle_applets	bool	title	true
+deterministic_async_operations	bool	title	false
+enable_required_online_lle_modules	bool	title	false
+use_virtual_sd	bool	global	true
+use_custom_storage	bool	global	false
+compress_cia_installs	bool	global	false
+async_fs_operations	bool	global	true
+region_value	s32	title	-1
+init_clock	enum 2	global	0
+init_time	u64	global	946681277
+init_time_offset	s64	global	0
+init_ticks_type	enum 2	global	0
+init_ticks_override	s64	global	0
+battery_state_source	enum 2	global	0
+battery_charging	bool	global	true
+battery_level	u8	title	0	0	4
+plugin_loader	bool	global	false
+allow_plugin_loader	bool	global	true
+steps_per_hour	u16	global	0
+apply_region_free_patch	bool	global	true
+graphics_api	enum 3	title	2	0	2
+physical_device	u32	title	0
+use_gles	bool	global	false
+renderer_debug	bool	global	false
+pica_debugging	bool	global	false
+dump_command_buffers	bool	global	false
+spirv_shader_gen	bool	title	true
+disable_spirv_optimizer	bool	title	true
+async_shader_compilation	bool	title	true
+stand_in_shaders	enum 3	title	1
+async_presentation	bool	title	true
+use_hw_shader	bool	title	true
+use_disk_shader_cache	bool	title	true
+use_limit_frames_ahead_of_gpu	bool	title	false
+latency_mode	enum 3	title	0
+run_ahead_frames	int	title	0
+use_skip_duplicate_frames	bool	title	false
+shaders_accurate_mul	bool	title	true
+use_vsync	bool	title	true
+use_display_refresh_rate_detection	bool	title	true
+use_shader_jit	bool	global	true
+resolution_factor	float	title	1	0	18
+bottom_resolution_factor	float	title	0	0	18
+dynamic_resolution	bool	title	false
+antialiasing	enum 5	title	0
+use_integer_scaling	bool	title	false
+frame_limit	double	title	100	0	1000
+turbo_limit	double	title	200	0	1000
+texture_filter	enum 6	title	0
+texture_sampling	enum 3	title	0
+fps_mod	string	global	""
+external_mods	string	global	""
+delay_game_render_thread_us	u16	title	0	0	65000
+simulate_3ds_gpu_timings	bool	title	false
+layout_option	enum 6	title	0
+swap_screen	bool	title	false
+upright_screen	bool	title	false
+secondary_display_layout	enum 8	title	4
+layouts_to_cycle	vector<LayoutOption>	title	"0,1,2,3,4,5"
+large_screen_proportion	float	title	4	1	16
+screen_gap	int	title	0
+small_screen_position	enum 8	title	2
+custom_top_x	u16	global	0
+custom_top_y	u16	global	0
+custom_top_width	u16	global	800
+custom_top_height	u16	global	480
+custom_bottom_x	u16	global	80
+custom_bottom_y	u16	global	500
+custom_bottom_width	u16	global	640
+custom_bottom_height	u16	global	480
+custom_second_layer_opacity	u16	global	100
+aspect_ratio	enum 6	title	0
+wide_top_screen	bool	title	false
+screen_top_stretch	bool	title	false
+screen_top_leftright_padding	u16	global	0
+screen_top_topbottom_padding	u16	global	0
+screen_bottom_stretch	bool	title	false
+screen_bottom_leftright_padding	u16	global	0
+screen_bottom_topbottom_padding	u16	global	0
+portrait_layout_option	enum 3	title	0
+custom_portrait_top_x	u16	global	0
+custom_portrait_top_y	u16	global	0
+custom_portrait_top_width	u16	global	800
+custom_portrait_top_height	u16	global	480
+custom_portrait_bottom_x	u16	global	80
+custom_portrait_bottom_y	u16	global	500
+custom_portrait_bottom_width	u16	global	640
+custom_portrait_bottom_height	u16	global	480
+bg_red	float	title	0
+bg_green	float	title	0
+bg_blue	float	title	0
+render_3d	enum 7	title	0
+factor_3d	u32	title	0
+swap_eyes_3d	bool	title	false
+render_3d_which_display	enum 4	title	0
+mono_render_option	enum 2	title	0
+cardboard_screen_size	u32	global	85
+cardboard_x_shift	s32	global	0
+cardboard_y_shift	s32	global	0
+filter_mode	bool	title	true
+screen_upscaling	enum 5	title	0
+screen_upscaling_sharpness	u32	title	100	0	200
+screen_upscaling_bottom	bool	title	false
+screen_supersampling	bool	title	false
+output_resolution	u32	title	100	30	100
+pp_shader_name	string	title	"None (builtin)"
+anaglyph_shader_name	string	title	"Dubois (builtin)"
+shader_preset	string	title	""
+dump_textures	bool	title	false
+custom_textures	bool	title	false
+preload_textures	bool	title	false
+async_custom_loading	bool	title	true
+disable_right_eye_render	bool	title	true
+audio_emulation	enum 3	title	0
+enable_audio_stretching	bool	title	false
+enable_realtime_audio	bool	title	true
+volume	float	title	1	0	1
+output_type	enum 5	global	0
+output_device	string	global	"Auto"
+input_type	enum 5	global	0
+input_device	string	global	"Auto"
+simulate_headphones_plugged	bool	title	false
+delay_start_for_lle_modules	bool	global	true
+use_gdbstub	bool	global	false
+gdbstub_port	u16	global	24689
+instant_debug_log	bool	global	false
+game_card_read_timing	bool	global	false
+enable_rpc_server	bool	global	false
+toggle_unique_data_console_type	bool	global	false
+enable_exception_handler	bool	global	false
+web_api_url	string	global	""
+network_token	string	global	""
+log_filter	string	global	"*:Info"
+log_regex_filter	string	global	""
