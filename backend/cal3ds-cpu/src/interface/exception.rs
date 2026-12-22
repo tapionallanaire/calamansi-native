@@ -22,8 +22,9 @@ impl ExceptionType {
             // A 32-bit instruction has its first halfword in the high 16 bits.
             instruction & 0xFFFF_FF00 == 0xBE00
         } else {
-            // With a condition it is unpredictable.
-            instruction & 0xFFF0_00F0 == 0xE120_0070
+            // With a condition it is unpredictable, and the C++ lets the recompiler run it conditionally. The condition
+            // "never" makes it undefined.
+            instruction & 0x0FF0_00F0 == 0x0120_0070 && instruction >> 28 != 15
         };
         if breakpoint { Self::Break } else { Self::UndefinedInstruction }
     }
@@ -218,7 +219,8 @@ mod tests {
     fn a_fault_is_a_break_only_at_a_breakpoint_instruction() {
         assert_eq!(ExceptionType::of_fault(false, 0xE120_0070), ExceptionType::Break);
         assert_eq!(ExceptionType::of_fault(false, 0xE12F_FF7F), ExceptionType::Break);
-        assert_eq!(ExceptionType::of_fault(false, 0x0120_0070), ExceptionType::UndefinedInstruction);
+        assert_eq!(ExceptionType::of_fault(false, 0x0120_0070), ExceptionType::Break);
+        assert_eq!(ExceptionType::of_fault(false, 0xF120_0070), ExceptionType::UndefinedInstruction);
         assert_eq!(ExceptionType::of_fault(false, 0xE7F0_00F0), ExceptionType::UndefinedInstruction);
         assert_eq!(ExceptionType::of_fault(true, 0xBE12), ExceptionType::Break);
         assert_eq!(ExceptionType::of_fault(true, 0xDE00), ExceptionType::UndefinedInstruction);
