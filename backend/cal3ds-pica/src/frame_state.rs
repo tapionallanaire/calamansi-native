@@ -489,15 +489,24 @@ fn write_draw(
     Ok(())
 }
 
-/// A float as fmt writes it: with an exponent if it is very small or large. The last digit can differ where two texts are
-/// equally near.
+/// A float as fmt writes it: the shortest text that gives the same float, with an exponent if it is very small or large.
 fn float_text(value: f32) -> String {
-    let text = format!("{value:e}");
+    let mut text = format!("{value:e}");
+    // Half way between two shortest texts fmt takes the even one, and so does Rust if it is told how many digits.
+    let decimals = text.split_once('e').map_or(0, |(digits, _)| digits.split_once('.').map_or(0, |(_, d)| d.len()));
+    let even = format!("{value:.decimals$e}");
+    if even.parse() == Ok(value) {
+        text = even;
+    }
     match text.split_once('e').and_then(|(digits, exponent)| Some((digits, exponent.parse::<i32>().ok()?))) {
         Some((digits, exponent)) if !(-4..MOST_DIGITS).contains(&exponent) => {
             format!("{digits}e{}{:02}", if exponent < 0 { '-' } else { '+' }, exponent.abs())
         }
-        Some(_) => value.to_string(),
+        Some((digits, exponent)) => {
+            // Rust writes a number of decimals to the even side as well.
+            let decimals = digits.split_once('.').map_or(0, |(_, d)| d.len()) as i32 - exponent;
+            format!("{value:.0$}", decimals.max(0) as usize)
+        }
         None if value.is_nan() => if value.is_sign_negative() { "-nan" } else { "nan" }.into(),
         None => text,
     }

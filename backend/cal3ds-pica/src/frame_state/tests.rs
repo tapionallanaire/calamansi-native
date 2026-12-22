@@ -13,7 +13,7 @@ fn registers(seed: u64) -> (RegsInternal, Random) {
     for size in [0x41, 0x43] {
         words[size] = words[size] & 0x87_FFFF | 0x40_0000;
     }
-    // Depth scale and offset. (fmt and Rust round a float half way between two shortest texts differently)
+    // Depth scale and offset.
     let floats = [0, 0x80_0000, 0xBF_0000, 0x3E_8000, 0x2A_1234, 0xD6_1234, 0x7F_0000, 1];
     for id in [0x4D, 0x4E] {
         words[id] = floats[random.next() as usize % 8];
@@ -53,6 +53,19 @@ fn floats_like_fmt() {
         [0.0, -0.0, 1.0, 0.0001, 0.00001, 999999.0, 9999999.0, 1e7, -2.5e-20, f32::INFINITY, f32::NAN, -f32::NAN];
     let texts = ["0", "-0", "1", "0.0001", "1e-05", "999999", "9999999", "1e+07", "-2.5e-20", "inf", "nan", "-nan"];
     assert_eq!(cases.map(float_text), texts);
+    // Half way between two shortest texts.
+    assert_eq!([1.0 / 4096.0, 17.0 / 1024.0].map(float_text), ["0.00024414062", "0.016601562"]);
+}
+/// Every 128th positive float24, written by fmt 12.0, the version of the C++.
+#[test]
+fn depths_match_fmt() {
+    const CPP: u64 = 0xD793_85FD_7764_3349;
+    let mut hash = Hash::new();
+    for raw in (0..0x80_0000).step_by(128) {
+        let text = float_text(F24::from_raw(raw).get()) + "\n";
+        text.bytes().for_each(|byte| hash.word(byte.into()));
+    }
+    assert_eq!(hash.0, CPP);
 }
 
 const VBLANK: Duration = Duration::from_micros(16_743);

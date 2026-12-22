@@ -158,8 +158,8 @@ pub fn add_triangles(batch: &mut Vec<HardwareVertex>, triangles: &[OutputVertex]
 
 /// Registers that do not say how a draw is shaped, first and last. Data only passes through them on its way elsewhere
 /// (uniform values, shader code, lookup tables, a fixed attribute), or they say where the command list is, or start a
-/// draw. The values of the lights, which reach the shader as uniforms, are left out in [`SHAPING`]. A register that is not certain to be one of these counts as shaping: left out wrongly, it makes a draw use the
-/// pipeline of another.
+/// draw. The values of the lights, which reach the shader as uniforms, are left out in [`SHAPING`]. A register that is
+/// not certain to be one of these counts as shaping: left out wrongly, it makes a draw use the pipeline of another.
 const NOT_SHAPING: [(u32, u32); 15] = [
     (0x000, 0x03F), // Interrupts and the end of a list
     (0x0AF, 0x0B7), // Procedural texture tables
