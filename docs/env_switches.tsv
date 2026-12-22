@@ -1,5 +1,9 @@
 name	class	epoch	old_default	meaning
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
+CALAMANSI_AUDIO_LOW_LATENCY	player			`1` asks Android for its low-latency output and keeps 70 ms of sound queued instead of 140, falling back to the normal output when refused; `0` default, set from SidePanel Sound
+CALAMANSI_AUDIO_MUTE	player			`1` silences the game; set from SidePanel Sound
+CALAMANSI_AUDIO_QUEUE	switch	6	0	`1` trims playback by up to 1% to hold the sound queue on its target, fades out and refills when it runs dry, and matches stretched pieces by shape instead of loudness (`ctr_runtime::audio`); `0` keeps the plain WSOLA pacer
+CALAMANSI_AUDIO_VOLUME	player			Game volume in percent (`0` to `100`, default `100`); set from SidePanel Sound
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden
