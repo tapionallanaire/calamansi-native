@@ -466,6 +466,7 @@ class MainActivity : ComponentActivity() {
 
     private fun pushBottomSnapshot() {
         val bottom = launcherBottom ?: return
+        if (setup != null) return // no game to start beside a question
         val game = home.game ?: return
         val build = BuildJob.current
         bottom.update(

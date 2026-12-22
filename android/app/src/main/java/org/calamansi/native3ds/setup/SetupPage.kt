@@ -105,7 +105,7 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
 
     private fun fill(text: LinearLayout, foot: LinearLayout) {
         fun say(question: String, line: String) {
-            if (step != Step.WELCOME && step != Step.DONE && steps.size > 3) text.addView(Ui.section(act, "Question ${steps.indexOf(step)} of ${steps.size - 2}"))
+            if (step != Step.WELCOME && step != Step.DONE && steps.size > 3) text.addView(Ui.section(act, "Question ${steps.indexOf(step)} of ${steps.size - 2}").apply { setPadding(0, paddingTop, 0, paddingBottom) })
             text.addView(Ui.text(act, question, if (step == Step.WELCOME) 32f else 26f, R.color.pn_text, 800).apply { isAccessibilityHeading = true })
             Ui.add(text, Ui.text(act, line, 15f, R.color.pn_text_2, 400), 8)
         }

@@ -2,12 +2,12 @@
 package org.calamansi.native3ds.settings
 
 import android.app.Activity
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -173,7 +173,7 @@ class SettingsPage(
                 setPadding(Ui.dp(act, 10f), 0, Ui.dp(act, 10f), 0)
                 compoundDrawablePadding = Ui.dp(act, 10f)
                 if (now) {
-                    background = ThemeParts.pressable(act, ThemeParts.Part.ROW, Ui.col(act, R.color.pn_primary), Ui.dp(act, 12f).toFloat(), 0, 0)
+                    background = ThemeParts.pressable(act, ThemeParts.Part.ROW, Ui.col(act, R.color.pn_primary), Ui.dp(act, 16f).toFloat(), 0, 0) // round as the frame of a pad's focus
                     setTextColor(Ui.col(act, R.color.pn_on_primary))
                 }
                 contentDescription = if (now) "${section.name}, open" else section.name
@@ -186,6 +186,7 @@ class SettingsPage(
             side.addView(entry, Ui.fill())
         }
         if (had) entry(name)?.requestFocus()
+        side.post { entry(name)?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) } } // a touched one can be half under the edge
         rows?.closed()
         lastInPane = null
         pane.removeAllViews()
