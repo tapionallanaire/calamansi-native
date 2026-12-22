@@ -215,10 +215,13 @@ impl<R: Runtime> RasterizerCache<R> {
             surfaces = self.params(colour_id).scaled_rect(0);
         }
 
+        // Where the draw goes in a picture that is upside down. (The C++ brings what lies at the mirrored place, and the draw
+        // then goes into what was not brought.)
+        let drawn = if is_flipped { clamped.vertical_mirror(height) } else { clamped };
         let own_screen = self.screens_differ() && !shadow_rendering;
         let mut levels = [0; 2];
         if colour_id.is_some() {
-            let reach = colour.interval_of_rect(&clamped, 0);
+            let reach = colour.interval_of_rect(&drawn, 0);
             // Where the screens have scales of their own, a buffer both are drawn into has an image at each, and what one
             // screen's draws find in theirs to bring up to date is the other screen's picture, from the other image. A game
             // begins each screen by clearing its part of the buffer with a draw: the picture brought for that was drawn over
@@ -237,7 +240,7 @@ impl<R: Runtime> RasterizerCache<R> {
         }
         if depth_id.is_some() {
             // The other screen's depth is no more this screen's than its picture.
-            let reach = depth.interval_of_rect(&clamped, 0);
+            let reach = depth.interval_of_rect(&drawn, 0);
             let how = How { contents: !overwrites.1, own_screen, download: true };
             levels[1] = self.prepare(runtime, depth_id, &depth, &reach, how);
         }

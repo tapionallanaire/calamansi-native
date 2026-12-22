@@ -298,7 +298,7 @@ impl Runtime for Mock {
         let mut from = Surface { base: surface.base.clone(), levels: surface.levels.clone() };
         self.copy(&mut from, surface, copies)
     }
-    /// Takes the nearest pixel, whatever is asked for.
+    /// Takes the nearest pixel. The average of two or four at the console's scale, of pixels with a byte for a channel.
     fn blit(&mut self, from: &mut Surface, to: &mut Surface, blit: &TextureBlit) -> bool {
         self.count("blit");
         self.blits.push(*blit);
@@ -310,15 +310,27 @@ impl Runtime for Mock {
                 let src_x = src.left + x * src.width() / dst.width();
                 let src_y = y * src.height() / dst.height();
                 let src_y = if src.top > src.bottom { src.bottom + src_y } else { src.bottom - 1 - src_y };
-                *to.texel(blit.dst_level, 0, dst.left + x, dst.bottom + y) =
-                    *from.texel(blit.src_level, 0, src_x, src_y);
+                let (columns, rows) = (src.width() / dst.width(), src.height() / dst.height());
+                let texel = if blit.averages && columns <= 2 && from.base.params.scale == to.base.params.scale {
+                    let first_y = if src.top > src.bottom { src_y } else { src_y + 1 - rows };
+                    let boxed: Vec<Texel> = (0..rows * columns)
+                        .map(|at| *from.texel(blit.src_level, 0, src_x + at % columns, first_y + at / columns))
+                        .collect();
+                    let sum = |channel: usize| boxed.iter().map(|texel| u32::from(texel[channel])).sum::<u32>();
+                    std::array::from_fn(|channel| (sum(channel) / boxed.len() as u32) as u8)
+                } else {
+                    *from.texel(blit.src_level, 0, src_x, src_y)
+                };
+                *to.texel(blit.dst_level, 0, dst.left + x, dst.bottom + y) = texel;
             }
         }
         true
     }
     fn reinterpret(&mut self, from: &mut Surface, to: &mut Surface, copy: &TextureCopy) -> bool {
         // These have blocks and not pixels.
-        if [from.base.params.format, to.base.params.format].contains(&PixelFormat::Etc1A4) {
+        let has_blocks =
+            |surface: &Surface| matches!(surface.base.params.format, PixelFormat::Etc1 | PixelFormat::Etc1A4);
+        if has_blocks(from) || has_blocks(to) {
             return false;
         }
         self.count("reinterpret");
@@ -690,8 +702,7 @@ fn compare_with_software(seed: u64, scale: u32, steps: u32) -> BTreeMap<&'static
                     PixelFormat::of_colour_buffer(target.color_format().0),
                     PixelFormat::of_depth_buffer(target.depth_format().0),
                 ];
-                // Not upside down: what is brought for the draw goes by the viewport as it is, as in the C++.
-                if random.below(3) == 0 && !flipped {
+                if random.below(3) == 0 {
                     set_viewport(&mut regs, 8, 16, width / 2, height / 4);
                 }
                 let area = regs.rasterizer.viewport_rect().map(|edge| edge as u32);
@@ -729,6 +740,18 @@ fn compare_with_software(seed: u64, scale: u32, steps: u32) -> BTreeMap<&'static
                 config.set_flip_vertically(random.below(2) == 0);
                 config.set_input_linear(random.below(3) == 0);
                 config.set_dont_swizzle(random.below(3) == 0);
+                match random.below(4) {
+                    // The left part of each row.
+                    0 => {
+                        config.set_output_width(config.input_width() / 2);
+                        config.set_crop_input_lines(random.below(2) == 0);
+                    }
+                    // The mock takes averages at this scale only, and the software renderer of tiles.
+                    1 if scale == 1 && format != GuestFormat::RGB565 && !config.input_linear() => {
+                        config.set_scaling(random.of(&[ScalingMode::SCALE_X, ScalingMode::SCALE_XY]));
+                    }
+                    _ => {}
+                }
                 let size = config.input_width() * config.input_height() * format.bytes_per_pixel();
                 if config.physical_input_address().0.abs_diff(config.physical_output_address().0) < size {
                     continue;
@@ -815,7 +838,8 @@ fn compare_with_software(seed: u64, scale: u32, steps: u32) -> BTreeMap<&'static
                 let surface = &bench.cache.surfaces[id];
                 let params = &surface.base.params;
                 assert_eq!((params.addr, params.width, params.height), (addr, size.0, size.1));
-                for level in 0..params.levels {
+                // One with more levels does too, but the others need not be up to date.
+                for level in 0..params.levels.min(max_level + 1) {
                     let part = params.from_interval(params.level_interval(level));
                     let expected = decoded(&part, &dump(&model, part.addr, part.size));
                     for (at, texel) in expected.iter().enumerate() {
@@ -1016,6 +1040,51 @@ fn columns_leave_the_gaps_to_who_has_them() {
     assert_eq!(bench.read(picture.offset(0x3800), 0x400), red);
     // Blue in the old format.
     assert_eq!(bench.read(picture.offset(0x3C00), 0x400), [0x1F, 0].repeat(0x200));
+}
+
+/// What is brought into the gaps can raise the scale of the destination. The columns, at the console's, do not fit then.
+#[test]
+fn columns_do_not_go_into_an_image_that_was_enlarged_for_the_gaps() {
+    let mut bench = Bench::scaled(2, 2);
+    let (strip, picture) = (BASE, BASE.offset(0x8000));
+    bench.texture(PixelFormat::Rgba8, strip, (32, 128), 0);
+    // The upper half of the picture.
+    bench.draw(&target_regs(picture, NOWHERE, (64, 64)), Some(BLUE), None);
+    let config = copy_config(strip, picture, 0x4000, (0, 0), (0x400, 0x400));
+    assert!(!bench.cache.texture_copy(&mut bench.runtime, &config));
+    assert!(bench.runtime.take("scale up") != 0);
+    assert!(bench.read(picture, 0x4000) == color::encode_rgba8([0, 0, 255, 255]).repeat(0x1000));
+}
+
+/// The rows of a level are counted from its own height.
+#[test]
+fn a_draw_into_a_level_owns_that_level() {
+    let mut bench = Bench::new();
+    let texture = bench.texture(PixelFormat::Rgba8, BASE, (64, 64), 1);
+    let level = BASE.offset(0x4000);
+    let found = bench.draw(&target_regs(level, NOWHERE, (32, 32)), Some(RED), None);
+    assert_eq!((found.colour, found.colour_level), (texture, 1));
+    assert!(bench.cache.dirty.iter().eq([(level..level.offset(0x1000), texture)]));
+    assert!(bench.read(level, 0x1000) == color::encode_rgba8([255, 0, 0, 255]).repeat(0x400));
+}
+
+#[test]
+fn a_fill_is_no_colour_of_blocks() {
+    let mut bench = Bench::new();
+    assert!(bench.cache.fill(&mut bench.runtime, &fill_config(BASE, BASE.offset(0x1000), 2, 0xA0A0)));
+    bench.texture(PixelFormat::Etc1A4, BASE, (64, 64), 0);
+    assert_eq!((bench.runtime.take("clear"), bench.runtime.take("upload")), (0, 1));
+    // Pixels of two bytes are.
+    bench.texture(PixelFormat::Rgb565, BASE, (32, 64), 0);
+    assert_eq!(bench.runtime.take("upload"), 0);
+}
+
+#[test]
+fn a_transfer_of_more_than_its_rows_is_refused() {
+    let mut bench = Bench::new();
+    let mut config = transfer_config(BASE, BASE.offset(0x8000), (64, 64));
+    config.set_input_width(32);
+    assert!(!bench.cache.display_transfer(&mut bench.runtime, &config));
 }
 
 /// The same bookkeeping as with a search for each row.

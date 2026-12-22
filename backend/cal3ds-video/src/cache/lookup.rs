@@ -115,6 +115,8 @@ impl<R: Runtime> RasterizerCache<R> {
                 Want::TexCopy => (own.can_tex_copy(params)
                     && (params.width == params.stride || contains(&own.level_interval(0), &whole)))
                 .then(|| own.interval()),
+                // A fill does not come to one colour in blocks. (The C++ looks at ETC1 only, and not at ETC1A4.)
+                Want::Copy(_) if own.kind == SurfaceType::Fill && params.format == PixelFormat::Etc1A4 => None,
                 Want::Copy(range) => copyable(range).filter(|found| {
                     base.can_copy(params, found) && fits_in_level(own, &params.from_interval(found.clone()))
                 }),
@@ -199,7 +201,14 @@ impl<R: Runtime> RasterizerCache<R> {
         if !id.is_some() && scale != ScaleMatch::Ignore {
             let like = self.find_match(params, ScaleMatch::Ignore, Want::SubRect);
             if like.is_some() {
-                let new = SurfaceParams { scale: params.scale, samples: params.samples, ..self.params(like).clone() };
+                // Guest pixels go into it, also if the other has a pack's picture. (The C++ keeps the format, and can then be
+                // given such a picture that was given up.)
+                let new = SurfaceParams {
+                    scale: params.scale,
+                    samples: params.samples,
+                    custom_format: None,
+                    ..self.params(like).clone()
+                };
                 id = self.create(runtime, &new, new_flags);
                 self.register(id);
             }

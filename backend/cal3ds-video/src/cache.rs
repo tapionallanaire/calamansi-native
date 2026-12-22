@@ -456,7 +456,14 @@ impl<R: Runtime> RasterizerCache<R> {
             [(params.colour, params.colour_level, wrote_colour), (params.depth, params.depth_level, wrote_depth)]
         {
             if surface.is_some() && wrote {
-                let written = target.areas.written(&scale, self.params(surface), level);
+                let has = self.params(surface);
+                let written = if level == 0 {
+                    target.areas.written(&scale, has, 0)
+                } else {
+                    // The level as a surface of its own. (`interval_of_rect`, as the C++, counts the rows of any level from
+                    // the height of the first, and a draw into a smaller one would claim the memory behind it.)
+                    target.areas.written(&scale, &has.from_interval(has.level_interval(level)), 0)
+                };
                 self.invalidate(runtime, written.start, crate::surface::length(&written), surface);
             }
         }

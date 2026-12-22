@@ -52,6 +52,11 @@ impl<R: Runtime> RasterizerCache<R> {
             return false;
         }
 
+        if width > config.input_width() {
+            // The rows run on into the next ones. (The C++ takes what is beside the image.)
+            return false;
+        }
+
         let mut source = SurfaceParams {
             addr: config.physical_input_address(),
             width,
@@ -182,7 +187,7 @@ impl<R: Runtime> RasterizerCache<R> {
             return false;
         }
 
-        let mut dest = from.clone();
+        let mut dest = SurfaceParams { custom_format: None, ..from.clone() };
         dest.addr = config.physical_output_address();
         dest.width = width;
         dest.height = height;
@@ -211,19 +216,15 @@ impl<R: Runtime> RasterizerCache<R> {
         if is_shrunk {
             scale_match = ScaleMatch::Exact;
         }
-        let (mut dest_id, mut dst_rect) = match tall {
-            Some(id) => (id, self.params(id).scaled_sub_rect(&dest)),
-            None => self.surface_sub_rect(runtime, &dest, scale_match, false),
+        let mut dest_id = match tall {
+            Some(id) => id,
+            None => self.surface_sub_rect(runtime, &dest, scale_match, false).0,
         };
         if !dest_id.is_some() {
             return false;
         }
         if output_gap != 0 {
-            let first = self.first_of_columns(dest_id, &dest, row_height);
-            if first != dest_id {
-                dest_id = first;
-                dst_rect = self.params(first).scaled_sub_rect(&dest);
-            }
+            dest_id = self.first_of_columns(dest_id, &dest, row_height);
         }
 
         // A copy with an output gap writes rows of the destination and leaves the bytes between them as they are. To hand
@@ -243,7 +244,11 @@ impl<R: Runtime> RasterizerCache<R> {
             !self.validate_as(runtime, dest_id, dest.addr, dest.size, how)
         };
 
+        // What was brought can have raised the scale. (The C++ goes on with the rectangle of before, and writes to the wrong
+        // place.) Pixels of two scales are not copied: the caller then does without the GPU.
+        let dst_rect = self.params(dest_id).scaled_sub_rect(&dest);
         let (now, to) = (self.params(source_id), self.params(dest_id));
+        let src_rect = now.scale.rect(&src_rect);
         if to.kind == SurfaceType::Texture || !now.format.is_blittable_to(to.format) {
             return false;
         }
@@ -255,7 +260,7 @@ impl<R: Runtime> RasterizerCache<R> {
             if !self.copy_strips(runtime, ends, &strips, &dest, is_shrunk) {
                 return false;
             }
-        } else if !self.copy_part(runtime, ends, (from.scale.rect(&src_rect), dst_rect), (width, height), is_shrunk) {
+        } else if !self.copy_part(runtime, ends, (src_rect, dst_rect), (width, height), is_shrunk) {
             return false;
         }
 
