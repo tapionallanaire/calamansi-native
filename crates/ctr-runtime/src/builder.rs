@@ -282,7 +282,7 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
 
     let overrides = title_code::overrides(title_id, sources.build());
     for (name, source) in &overrides {
-        fs::write(hand.join(name), source).with_context(|| format!("write the override {name}"))?;
+        fs::write(hand.join(name), source.as_bytes()).with_context(|| format!("write the override {name}"))?;
     }
     if overrides.is_empty() && title_code::has_overrides(title_id) {
         log::warn!("no overrides are made for {:?} of {title_id:016X}, it is built without any", sources.build());

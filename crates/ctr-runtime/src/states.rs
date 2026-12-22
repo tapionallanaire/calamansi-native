@@ -182,11 +182,16 @@ impl NativeTitleSession {
     pub fn load_state(&mut self, bytes: &[u8], anyway: bool) -> Result<(), LoadError> {
         let files = if anyway { Files::Trust } else { Files::Check };
         self.system.load_state_with(bytes, files)?;
-        self.run_inputs.stop("a save state was loaded");
+        self.state_loaded("a save state was loaded");
+        Ok(())
+    }
+
+    /// The console is another moment's now.
+    pub(crate) fn state_loaded(&mut self, why: &str) {
+        self.run_inputs.stop(why);
         self.forget_presented();
         self.system.set_slider_3d(self.system.config.slider_3d); // the player's, not the state's
         self.perf.state_loaded(self.system.cpu.cycles);
-        Ok(())
     }
 }
 

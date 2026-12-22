@@ -156,4 +156,25 @@ class ModsTest {
         assertFalse(GameKey.isKey("0004000000179800-../x"))
         assertThrows(IllegalArgumentException::class.java) { GameKey.hack(tid, "???") }
     }
+
+    @Test
+    fun theGamesExtrasStayWhereTheyAreAndNoModTakesTheirPlace() {
+        val mods = File(tmp.root, "extras-mods")
+        fun put(path: String, text: String) = File(mods, path).also { it.parentFile!!.mkdirs() }.writeText(text)
+        put("romfs/b/feet.lz", "feet")
+        put("romfs/UI/menu.arc", "by hand")
+        put("extras/feet.files", "4\tromfs/b/feet.lz\n")
+        val added = zip("Hats.zip", "luma/titles/$tid/romfs/b/hat.lz" to "hat")
+        ModManager.import(mods, added, "Hats.zip", tid, "CTR-P-AMKE", { rom })
+        fun text(path: String) = File(mods, path).takeIf { it.exists() }?.readText()
+        assertEquals(listOf("feet", "hat", "by hand"), listOf(text("romfs/b/feet.lz"), text("romfs/b/hat.lz"), text("romfs/UI/menu.arc")))
+        assertEquals(listOf("Earlier mod", "Hats"), ModManager.list(mods).map { it.name })
+        ModManager.setEnabled(mods, "Hats", false)
+        ModManager.remove(mods, "Earlier mod")
+        assertEquals(listOf("feet", null, null), listOf(text("romfs/b/feet.lz"), text("romfs/b/hat.lz"), text("romfs/UI/menu.arc")))
+        val rival = zip("Feet.zip", "luma/titles/$tid/romfs/B/Feet.lz" to "other")
+        assertTrue(ModManager.import(mods, rival, "Feet.zip", tid, "CTR-P-AMKE", { rom }).any { "extras" in it })
+        assertEquals("feet", text("romfs/b/feet.lz"))
+        assertFalse(ModManager.list(mods).first { it.name == "Feet" }.enabled)
+    }
 }

@@ -144,4 +144,7 @@ object NativeBridge {
     external fun nativeWirelessStatusJson(): String
     external fun nativeDownloadPlayChildrenJson(): String
     external fun nativeDownloadPlayJoin(offer: Int)
+
+    external fun nativeGetExtrasJson(saveRoot: String, titleId: String): String
+    external fun nativeSetExtra(saveRoot: String, dumpPath: String, titleId: String, extra: String, on: Boolean): String
 }

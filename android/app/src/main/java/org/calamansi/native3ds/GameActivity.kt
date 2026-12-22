@@ -136,6 +136,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var fastForwardView: TextView? = null
     private lateinit var pace: PaceControls
     private lateinit var deviceStatus: DeviceStatus
+    private var recallMessagesShown = -1 // none looked at yet
 
     private val prefs get() = appPrefs(this)
     private var saveSyncStatus = ""
@@ -183,6 +184,12 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     val obj = JSONObject(json)
                     lastStatsObj = obj
                     FrameGeneration.tell(this@GameActivity, obj)
+                    val recalls = obj.optInt("recall_messages", 0)
+                    val newRecall = recallMessagesShown in 0 until recalls
+                    recallMessagesShown = recalls
+                    if (newRecall) {
+                        Toast.makeText(this@GameActivity, obj.optString("recall_message"), Toast.LENGTH_SHORT).show()
+                    }
                     val fps = obj.optDouble("fps", 0.0)
                     val speed = obj.optDouble("speed_pct", 0.0)
                     val frameMs = obj.optDouble("frame_ms", 0.0)

@@ -24,6 +24,8 @@ permission notice below, as that license requires.
    Copyright (c) 2026 fearkov
    Copyright (c) 2026 Sekyleky
    https://github.com/teton-dev/3comp
+   Also Fire Emblem Awakening's Recall Fate, Naga's Tear, feet and Bonus Box (crates/awakening-mods,
+   crates/ctr-runtime/src/recall.rs and recall_pages.rs, titles/00040000000A0500/overrides).
 
    Zakuroishi
    Copyright (c) 2026 Sekyleky
@@ -32,6 +34,8 @@ permission notice below, as that license requires.
    Fire Emblem: Awakening recompilation project
    Copyright (c) 2026 the authors of the Fire Emblem: Awakening recompilation project
    https://github.com/Zelkin1/fe-awakening-recomp
+   Also, from its 1.0.17, the feet mod's model builder and foot placement and the LZ code
+   (crates/awakening-mods, see its NOTICE.md).
 
    MIT License
 

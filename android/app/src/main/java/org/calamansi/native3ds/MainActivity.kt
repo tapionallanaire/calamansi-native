@@ -1699,6 +1699,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         val refreshShaderRows = ShaderWarmup.addRows(this, prefs, item.tid, container)
+        AwakeningExtras.row(this, item.tid, dumpPath, buildDirFor(item.tid), saveRootDir(item.tid))?.let(container::addView)
 
         // Peanuts-style Profile & Baseline Gate summary + Reset to Tested Defaults
         val holdsNote = if (item.holds.isEmpty()) "" else " • Holds: ${item.holds.joinToString(", ")}"

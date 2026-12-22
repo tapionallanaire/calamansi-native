@@ -4,6 +4,8 @@
 //! Each cartridge revision and each update has its code elsewhere, so an override only goes into the
 //! build it was made for, and a build nobody made overrides for gets none.
 
+use std::borrow::Cow;
+
 /// A build of a title's code, by the remaster version in its exheader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeBuild {
@@ -40,14 +42,22 @@ struct OverrideFile {
 
 include!(concat!(env!("OUT_DIR"), "/title_code_gen.rs"));
 
-/// The overrides for a build of a title, as (file name, C source).
-pub fn overrides(title_id: u64, build: CodeBuild) -> Vec<(&'static str, &'static str)> {
-    chosen(OVERRIDES, title_id, build)
+/// The overrides for a build of a title, as (file name, C source). Awakening's European release has the American
+/// one's with every address moved to its place there.
+pub fn overrides(title_id: u64, build: CodeBuild) -> Vec<(&'static str, Cow<'static, str>)> {
+    if title_id == awakening_mods::EUR && build == CodeBuild::Cartridge(0) {
+        let moved = |(name, source)| {
+            let source = awakening_mods::relocate_source(title_id, name, source);
+            (name, Cow::Owned(source.expect("awakening-mods' tests find a place for every address")))
+        };
+        return chosen(OVERRIDES, awakening_mods::OVERRIDES_TITLE, build).into_iter().map(moved).collect();
+    }
+    chosen(OVERRIDES, title_id, build).into_iter().map(|(name, source)| (name, Cow::Borrowed(source))).collect()
 }
 
 /// Whether the title has overrides, for this build of it or for another.
 pub fn has_overrides(title_id: u64) -> bool {
-    OVERRIDES.iter().any(|file| file.title_id == title_id)
+    title_id == awakening_mods::EUR || OVERRIDES.iter().any(|file| file.title_id == title_id)
 }
 
 fn chosen(files: &[OverrideFile], title_id: u64, build: CodeBuild) -> Vec<(&'static str, &'static str)> {
@@ -96,7 +106,7 @@ mod tests {
             for build in builds {
                 let mut seen = std::collections::HashSet::new();
                 for (name, source) in overrides(file.title_id, build) {
-                    for item in recomp3ds::overrides::parse(source).unwrap_or_else(|e| panic!("{name}: {e}")) {
+                    for item in recomp3ds::overrides::parse(&source).unwrap_or_else(|e| panic!("{name}: {e}")) {
                         assert!(seen.insert((item.module.clone(), item.address)), "{:016X} {name}: 0x{:08X} twice", file.title_id, item.address);
                     }
                 }

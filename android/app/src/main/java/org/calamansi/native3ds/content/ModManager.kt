@@ -23,6 +23,13 @@ object ModManager {
     /** There while the mods folder is being laid; found later, it is laid again. */
     private fun unfinished(mods: File) = File(mods, ".laying")
 
+    /** The files the game's extras put in the mods folder (ctr_runtime::awakening), by their paths in it. */
+    private fun listedExtras(mods: File): List<String> = File(mods, "extras").listFiles { f -> f.name.endsWith(".files") }.orEmpty()
+        .flatMap { it.readLines() }.map { it.substringAfter('\t') }.filter { it.split('/').all(Archives::safeName) }
+
+    private fun extras(mods: File): Map<String, String> =
+        listedExtras(mods).filter { File(mods, it).isFile }.associateBy { it.lowercase(Locale.ROOT) }
+
     private fun names(mods: File): List<String> = layers(mods).listFiles { f -> f.isDirectory && !f.name.startsWith(".") }
         .orEmpty().map { it.name }.sortedBy { it.lowercase(Locale.ROOT) }
 
@@ -109,9 +116,14 @@ object ModManager {
             }
             if (patches) number++
         }
+        val extras = extras(mods)
+        chosen.entries.firstOrNull { it.key in extras }?.let {
+            throw IOException("One of the game's extras replaces ${it.value.first} too. Switch that extra off first.")
+        }
         mods.mkdirs()
         unfinished(mods).writeText("")
-        for (part in parts) File(mods, part).let { if (it.exists() && !deleteLinks(it)) throw IOException("Cannot change ${it.path}") }
+        val kept = extras.values.map { File(mods, it) }.toSet()
+        for (part in parts) File(mods, part).let { if (it.exists() && !deleteLinks(it, kept)) throw IOException("Cannot change ${it.path}") }
         val folders = HashMap<String, File>()
         for ((to, file) in chosen.values) {
             // one spelling of a folder two mods write differently
@@ -132,10 +144,12 @@ object ModManager {
         unfinished(mods).delete()
     }
 
-    /** Deletes a laid folder: the links, never what they lead to. */
-    private fun deleteLinks(file: File): Boolean {
-        if (!Files.isSymbolicLink(file.toPath())) file.listFiles()?.forEach(::deleteLinks)
-        return file.delete()
+    /** Deletes a laid folder but for the files in [kept]: the links, never what they lead to. */
+    private fun deleteLinks(file: File, kept: Set<File>): Boolean {
+        if (file in kept) return true
+        val inside = if (Files.isSymbolicLink(file.toPath())) null else file.listFiles()
+        if (inside.orEmpty().count { !deleteLinks(it, kept) } > 0) return false
+        return file.delete() || !file.list().isNullOrEmpty()
     }
 
     /** A mod put in the folder by hand, before mods were kept apart, becomes one of them. */
@@ -143,7 +157,10 @@ object ModManager {
         // renamed at the end, so that one cut short goes on where it was
         val dir = File(mods, ".adopting")
         if (layers(mods).exists() && !dir.exists()) return
-        val found = parts.map { File(mods, it) }.filter { it.exists() }
+        val extras = extras(mods)
+        val found = parts.map { File(mods, it) }.filter { part ->
+            part.walkTopDown().any { it.isFile && it.relativeTo(mods).path.replace('\\', '/').lowercase(Locale.ROOT) !in extras }
+        }
         if (found.isEmpty() && !dir.exists()) return
         dir.mkdirs()
         for (part in found) {
@@ -153,6 +170,14 @@ object ModManager {
             } else if (!part.renameTo(File(dir, part.name))) {
                 throw IOException("Cannot move ${part.path}")
             }
+        }
+        // read again from here: what a kill left behind is no longer in place to be listed above
+        for (path in listedExtras(mods)) {
+            val moved = File(dir, path)
+            if (!moved.isFile) continue
+            val home = File(mods, path)
+            home.parentFile?.mkdirs()
+            if (!moved.renameTo(home)) throw IOException("Cannot move ${moved.path}")
         }
         layers(mods).mkdirs()
         unfinished(mods).writeText("")

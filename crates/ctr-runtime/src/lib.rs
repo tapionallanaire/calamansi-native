@@ -1,6 +1,7 @@
 //! `ctr-runtime`: Standalone Calamansi Native 3DS AOT + Vulkan 1.3 + Dual-Screen + AAudio runtime.
 
 pub mod audio;
+pub mod awakening;
 pub mod build_identity;
 pub mod builder;
 pub mod capture;
@@ -21,10 +22,13 @@ pub mod precompile;
 mod presentation;
 pub mod profiles;
 pub mod pokemon60;
+pub mod recall;
+mod recall_pages;
 pub mod run_inputs;
 pub mod screens;
 pub mod states;
 pub mod title_code;
+pub mod title_host;
 pub mod toolchain;
 pub mod warmup;
 pub mod wireless;
@@ -125,6 +129,9 @@ pub struct RuntimeStats {
     /// Why the driver the player picked is not the one drawing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver_warning: Option<String>,
+    /// How many messages Recall Fate has had for the player, and the last one.
+    pub recall_messages: u32,
+    pub recall_message: String,
 }
 
 /// Active Play session for an AOT-recompiled 3DS title.
@@ -166,6 +173,10 @@ pub struct NativeTitleSession {
     /// the pictures of the last present, when both came straight from the GPU
     last_pictures: Option<[Option<(u64, [u32; 4], u64)>; 3]>,
     run_inputs: RunInputs,
+    recall: Option<recall::Recall>,
+    held_at_recall: recall::Held,
+    recall_messages: u32,
+    recall_message: String,
 }
 
 // SAFETY: Session is accessed exclusively under a mutex from the game thread / JNI surface lifecycle.
@@ -285,6 +296,24 @@ impl NativeTitleSession {
         capture::attach(&mut system);
         let seat = wireless::Seat::take(&mut system, &manifest.info.app_title);
 
+        // The game's handwritten overrides get what they call here, before any of its code runs
+        awakening::launch(data_dir, manifest.info.title_id);
+        let mut bound = 0;
+        if system.recompiled.is_some() {
+            match title_host::bind(Path::new(&manifest.library_path)) {
+                Ok(0) => {}
+                Ok(count) => {
+                    bound = count;
+                    log::info!("{bound} functions given to the game's overrides");
+                }
+                Err(error) => log::warn!("the game's overrides get no functions, {error}"),
+            }
+        }
+        // a build without the overrides has no menu to go back from, so nothing is kept for it
+        let recall = (bound > 0 && awakening::is_on(data_dir, manifest.info.title_id, awakening::Extra::NagasTear))
+            .then(|| recall::Recall::new(manifest.info.title_id, &system))
+            .flatten();
+
         options.apply_loaded(&mut system);
 
         // Only a 3D mode shows the right eye (`apply_screens`)
@@ -353,6 +382,10 @@ impl NativeTitleSession {
             cpu_images: [None, None, None],
             last_pictures: None,
             run_inputs,
+            recall,
+            held_at_recall: recall::Held::default(),
+            recall_messages: 0,
+            recall_message: String::new(),
         };
         session.apply_screens();
         Ok(session)
@@ -523,7 +556,9 @@ impl NativeTitleSession {
     pub fn step_frame(&mut self, input: CtrInputState) -> FrameOutcome {
         let t0 = Instant::now();
 
-        let mut buttons = PadState::from_bits_truncate(input.buttons_mask);
+        let held = (PadState::from_bits_truncate(input.buttons_mask), input.touch_pressed);
+        let (pressed, touched) = self.held_at_recall.filter(held.0, held.1);
+        let mut buttons = pressed;
         if input.stick_x > 0.35 {
             buttons.insert(PadState::CIRCLE_RIGHT);
         } else if input.stick_x < -0.35 {
@@ -551,7 +586,7 @@ impl NativeTitleSession {
             circle_y: input.stick_y.clamp(-1.0, 1.0),
             c_stick_x: input.cstick_x.clamp(-1.0, 1.0),
             c_stick_y: input.cstick_y.clamp(-1.0, 1.0),
-            touch: input.touch_pressed.then_some((input.touch_x.min(319), input.touch_y.min(239))),
+            touch: touched.then_some((input.touch_x.min(319), input.touch_y.min(239))),
             tilt: [input.tilt_x, input.tilt_y],
             motion: input.motion,
         });
@@ -561,6 +596,15 @@ impl NativeTitleSession {
         self.perf.begin(&mut self.system);
         let outcome = self.system.run_frame();
         self.perf.emulated(&mut self.system);
+        let loaded = self.system.states_loaded;
+        if let Some(message) = self.recall.as_mut().and_then(|recall| recall.after_frame(&mut self.system)) {
+            self.held_at_recall.hold(held.0, held.1);
+            self.recall_messages += 1;
+            self.recall_message = message;
+            if self.system.states_loaded != loaded {
+                self.state_loaded("the battle went back");
+            }
+        }
         self.last_emu_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
         // Feed DSP audio to AAudio + WSOLA thread
@@ -739,6 +783,8 @@ impl NativeTitleSession {
                     .load(std::sync::atomic::Ordering::Relaxed)
                     .then(|| "The graphics driver picked did not load on this device".to_owned())
             }),
+            recall_messages: self.recall_messages,
+            recall_message: self.recall_message.clone(),
         }
     }
 }

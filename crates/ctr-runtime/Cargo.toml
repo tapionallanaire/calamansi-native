@@ -6,8 +6,10 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+awakening-mods = { path = "../awakening-mods" }
 libloading.workspace = true
 log.workspace = true
+lz4_flex = "0.14.0"
 parking_lot.workspace = true
 pokemon-screen = { path = "../pokemon-screen" }
 rayon.workspace = true
