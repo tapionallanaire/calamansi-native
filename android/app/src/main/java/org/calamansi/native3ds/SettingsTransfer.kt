@@ -1,13 +1,14 @@
 package org.calamansi.native3ds
 
 import android.content.SharedPreferences
+import org.calamansi.native3ds.content.GameKey
 import org.json.JSONException
 import org.json.JSONObject
 
 /**
  * The player's settings, global and per game, as one JSON file. A file to import is not trusted: only the settings
- * listed here with a valid value are taken, and one bad entry refuses the whole file. Drivers, dump paths, Miis and
- * Save Sync belong to one device and are never part of it.
+ * listed here with a valid value are taken, and one bad entry refuses the whole file. Drivers, dump paths, Miis,
+ * Save Sync and who this console is to others belong to one device and are never part of it.
  */
 object SettingsTransfer {
     const val MAX_BYTES = 1 shl 20
@@ -16,14 +17,43 @@ object SettingsTransfer {
 
     private fun ints(range: IntRange): (Any?) -> Boolean = { it is Int && it in range }
     private val flag: (Any?) -> Boolean = { it is Boolean }
+    private fun oneOf(values: IntArray): (Any?) -> Boolean = { it is Int && it in values }
     private fun text(check: (String) -> Boolean): (Any?) -> Boolean = { it is String && check(it) }
 
+    /** Text whose reader falls back to a default for what it does not know, so only its size is held to anything. */
+    private val lenient = text { it.length <= 4096 && it.none(Char::isISOControl) }
+    private val controlsMap = text { map ->
+        map.isNotEmpty() && map.split(',').all { pair ->
+            val target = pair.substringAfter(':', "").toIntOrNull()
+            pair.matches(Regex("[0-9]{1,4}:[0-9]{1,2}")) && (target in 0..15 || target?.let(AppAction::of) != null)
+        }
+    }
+    private val controlsLayout = text { it in setOf("Nintendo", "Xbox", "Custom") }
+
     private val GLOBAL: Map<String, (Any?) -> Boolean> = mapOf(
-        "hud_mode" to ints(0..2),
-        "controls_map" to text { map ->
-            map.isNotEmpty() && map.split(',').all { it.matches(Regex("[0-9]{1,4}:([0-9]|1[0-5])")) }
-        },
-        "controls_layout" to text { it in setOf("Nintendo", "Xbox", "Custom") },
+        "hud_mode" to ints(0..3),
+        "device_bar" to ints(0..1),
+        "fast_forward_max" to ints(2..3),
+        "fast_forward_mode" to ints(0..1),
+        "audio_volume" to ints(0..100),
+        "audio_muted" to flag,
+        "audio_low_latency" to flag,
+        "microphone" to flag,
+        "camera" to ints(0..2),
+        "controls_map" to controlsMap,
+        "controls_layout" to controlsLayout,
+        InputSettings.KEY to lenient,
+        ControlsTab.KEY_PAUSE_BUTTON to flag,
+        TouchLayout.KEY_MODE to ints(TouchLayout.MODE_AUTO..TouchLayout.MODE_OFF),
+        "touch_opacity" to ints(TouchLayout.OPACITIES.min()..TouchLayout.OPACITIES.max()),
+        "touch_haptics" to flag,
+        "touch_preset_upright" to lenient,
+        "touch_preset_sideways" to lenient,
+        "touch_places_upright" to lenient,
+        "touch_places_sideways" to lenient,
+        "touch_hidden_upright" to lenient,
+        "touch_hidden_sideways" to lenient,
+        AppUpdater.AT_START to flag,
         PlayerOptions.NAME to text { it.isNotBlank() && it.length <= PlayerOptions.MAX_NAME_LENGTH && it.none(Char::isISOControl) },
         PlayerOptions.BIRTH_MONTH to ints(1..12),
         PlayerOptions.BIRTH_DAY to ints(1..31),
@@ -32,21 +62,35 @@ object SettingsTransfer {
         PlayerOptions.SOUND to ints(PlayerOptions.SOUND_OUTPUTS.indices),
     )
 
-    /** Each followed by a title ID. */
+    /** Each followed by a game's key: its title ID, and for a ROM hack its own name after it. */
     private val PER_GAME: Map<String, (Any?) -> Boolean> = mapOf(
         "scale_" to ints(1..4),
         "aa_" to ints(0..4),
         "swap_" to flag,
+        ScreenSettings.prefKey("") to lenient,
+        "half_bottom_" to flag,
+        "speed_limit_" to oneOf(PaceControls.SPEEDS),
+        "frame_cap_" to oneOf(PaceControls.FRAME_CAPS),
+        "interpolate_" to ints(0..1),
+        "fg_" to oneOf(FrameGeneration.MULTIPLIERS),
+        "fg_flow_" to oneOf(FrameGeneration.FLOWS),
+        "warm_hold_" to flag,
+        "tu_sysmem_" to flag,
+        "native60_" to ints(0..1),
+        "start_skip_" to flag,
+        "controls_own_" to flag,
+        "controls_map_" to controlsMap,
+        "controls_layout_" to controlsLayout,
+        InputSettings.KEY + "_" to lenient,
         PlayerOptions.new3dsKey("") to flag,
         PlayerOptions.languageKey("") to ints(PlayerOptions.LANGUAGES.indices),
         PlayerOptions.regionKey("") to ints(PlayerOptions.REGIONS.indices),
         PlayerOptions.enhancementsKey("") to text { names -> names.isEmpty() || names.lines().let { it.size <= 32 && it.all { name -> name.length in 1..120 } } },
     )
-    private val TITLE_ID = Regex("[0-9A-F]{16}")
 
     /** How a setting's value is checked, or null for a key that is not a setting to share. */
     private fun ruleFor(key: String): ((Any?) -> Boolean)? = GLOBAL[key]
-        ?: PER_GAME.entries.firstOrNull { (prefix, _) -> key.startsWith(prefix) && key.removePrefix(prefix).matches(TITLE_ID) }?.value
+        ?: PER_GAME.entries.firstOrNull { (prefix, _) -> key.startsWith(prefix) && key.removePrefix(prefix).let { GameKey.isKey(it) && it == GameKey.normalize(it) } }?.value
 
     /** What of the stored preferences goes in the file. */
     fun shared(stored: Map<String, *>): Map<String, Any?> = stored.filter { (key, value) -> ruleFor(key)?.invoke(value) == true }.toSortedMap()

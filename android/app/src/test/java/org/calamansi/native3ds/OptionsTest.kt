@@ -38,8 +38,10 @@ class OptionsTest {
             "scale_$tid" to 4, "swap_$tid" to true, "enhancements_$tid" to "16:9\nNo glow", "new3ds_$tid" to false,
             "language_$tid" to 3, "region_$tid" to 2, "controls_map" to "97:0,96:1", "controls_layout" to "Custom",
             "console_name" to "Marth", "console_birth_month" to 2, "console_birth_day" to 29, "console_country" to 49,
+            "hud_mode" to 3, "speed_limit_$tid" to 0, "fg_$tid" to 4, "fg_flow_$tid" to 50, "controls_map_$tid" to "106:39", "touch_opacity" to 60,
+            "screens_$tid-star" to "{\"layout\":\"side\"}", "scale_$tid-star" to 2,
         )
-        val device = mapOf("custom_driver_path" to "/data/driver.zip", "dump_$tid" to "/sdcard/game.3ds", "last_played_$tid" to 5L, "console_mii" to "a.ffsd", "api_key" to "secret")
+        val device = mapOf("custom_driver_path" to "/data/driver.zip", "dump_$tid" to "/sdcard/game.3ds", "last_played_$tid" to 5L, "console_mii" to "a.ffsd", "api_key" to "secret", "wireless_console_id" to 7L)
         assertEquals(settings, SettingsTransfer.shared(settings + device))
         SettingsTransfer.validate(settings)
         SettingsTransfer.validate(mapOf("enhancements_$tid" to ""))
@@ -53,6 +55,7 @@ class OptionsTest {
             mapOf("custom_driver_path" to "/x"), mapOf("api_key" to "x"), mapOf("controls_map" to "96:16"), mapOf("controls_map" to ""),
             mapOf("console_name" to "far too long a name"), mapOf("console_country" to 60), mapOf("console_language" to 12),
             mapOf("console_birth_month" to 2, "console_birth_day" to 30), mapOf("console_birth_day" to 3), mapOf("enhancements_$tid" to "a\n\nb"),
+            mapOf("fg_$tid" to 3), mapOf("screens_$tid" to 1), mapOf("scale_$tid-../x" to 2), mapOf("controls_map_$tid" to "96:40"),
         )
         for (settings in bad) {
             assertThrows(settings.toString(), IllegalArgumentException::class.java) { SettingsTransfer.validate(mapOf("aa_$tid" to 1) + settings) }

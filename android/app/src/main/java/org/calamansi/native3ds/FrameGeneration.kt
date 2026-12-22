@@ -25,8 +25,8 @@ import kotlin.math.abs
  */
 object FrameGeneration {
     private const val MOST_BYTES = 64L shl 20
-    private val MULTIPLIERS = intArrayOf(0, 2, 4)
-    private val FLOWS = intArrayOf(100, 75, 50, 25)
+    val MULTIPLIERS = intArrayOf(0, 2, 4)
+    val FLOWS = intArrayOf(100, 75, 50, 25)
 
     @Volatile private var importing = false
 
