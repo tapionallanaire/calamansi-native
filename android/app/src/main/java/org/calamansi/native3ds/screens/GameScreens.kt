@@ -59,6 +59,9 @@ object GameScreens : GameDisplays {
     private var picture: TvPicture? = null
     private var mainSurface: MainSurface? = null
 
+    /** The TV's slot and the border's colour the game was last told. */
+    private var told: Pair<Int, Int>? = null
+
     /** Whether the game uses the device's second screen, as it was set when the game started. */
     internal var usesSecondScreen = true
         private set
@@ -97,6 +100,7 @@ object GameScreens : GameDisplays {
         started = false
         takeAway()
         onTv = false
+        told = null
         mainSurface = null
         game = null
         displays = null
@@ -111,10 +115,16 @@ object GameScreens : GameDisplays {
         val own = BottomDisplayHelper.displayOf(game)
         val tv = if (store.on("tv_play")) Displays.tv(dm, own?.displayId ?: Display.DEFAULT_DISPLAY) else null
         val slot = if (BottomDisplayHelper.secondDisplay(game, dm) != null) 0 else 1
-        TvBridge.nativeSetDisplays(if (tv != null) slot else -1, store.number("border_colour"))
         val shown = picture
         if (shown != null && (tv == null || !started || shown.display.displayId != tv.displayId || shown.slot != slot)) takeAway()
         if (tv != null && started && picture == null) show(game, tv, slot)
+        // after the surfaces: until the device's own is back, the game has to know that it waits for one.
+        // only a change, as each draws both screens anew and displays change often
+        val now = (picture?.slot ?: -1) to store.number("border_colour")
+        if (told != now) {
+            told = now
+            TvBridge.nativeSetDisplays(now.first, now.second)
+        }
         val before = onTv
         onTv = tv != null || own != null && Displays.role(dm, own) == ScreenRole.TV
         if (started && onTv != before) (game as? RunningGame)?.settingChanged(null)
@@ -133,8 +143,8 @@ object GameScreens : GameDisplays {
         }
         try {
             made.show()
-        } catch (e: WindowManager.InvalidDisplayException) {
-            Log.w(TAG, "The TV went before the picture was on it", e)
+        } catch (e: RuntimeException) { // it went meanwhile, or takes no window: the game goes on without it
+            Log.w(TAG, "The picture could not be shown on display ${tv.displayId}", e)
             return
         }
         if (slot == 0) (mainSurface ?: MainSurface.of(game)?.also { mainSurface = it })?.dark(true)

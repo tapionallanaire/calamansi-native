@@ -406,7 +406,7 @@ impl NativeTitleSession {
         self.apply_screens();
         if let (Some(_), Err(error)) = (window, &attached) {
             match slot {
-                0 => self.failure = Some(format!("The picture could not be shown: {error}")),
+                0 => self.lost_main(format!("The picture could not be shown: {error}")),
                 _ => self.second_failed = true,
             }
         }
@@ -713,11 +713,22 @@ impl NativeTitleSession {
                         p.replace_android_window(window, (w, h)).map_err(|e| e.to_string())
                     });
                     if let Err(error) = again {
-                        self.failure = Some(format!("The picture could not be shown any more: {error}"));
+                        self.lost_main(format!("The picture could not be shown any more: {error}"));
                     }
                 }
                 Shown::OutOfDate
             }
+        }
+    }
+
+    /// The main display's surface was given up on. A TV that goes takes its surface along before the app hands over
+    /// another one: the game waits for that. Without the device's own there is nothing to wait for.
+    fn lost_main(&mut self, message: String) {
+        if self.screens.tv == Some(0) {
+            log::warn!("{message}; waiting for another surface");
+            self.windows[0] = None;
+        } else {
+            self.failure = Some(message);
         }
     }
 

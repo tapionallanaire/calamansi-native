@@ -46,7 +46,8 @@ object Displays {
     private fun type(display: Display): Int =
         (runCatching { getType?.invoke(display) }.getOrNull() as? Int)?.takeIf { it in ScreenRole.INTERNAL..ScreenRole.VIRTUAL } ?: ScreenRole.UNKNOWN
 
-    private fun maker(display: Display): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && display.deviceProductInfo != null
+    private fun maker(display: Display): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        runCatching { display.deviceProductInfo }.getOrNull() != null // it throws on some devices
 
     private fun emulator(display: Display): Boolean = display.name.orEmpty().startsWith("Emulator") &&
         (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish" || "generic" in Build.FINGERPRINT)
