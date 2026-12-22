@@ -140,6 +140,10 @@ pub trait GpuPort: RasterizerHooks {
     fn set_color_fill(&self, fill: u32);
     /// The console's VBlank: shows the frame and settles the frame's bookkeeping.
     fn vblank(&self, now: i64);
+    /// The GPU's part of a frame's end (`EndGpuFrame`): waits until the host GPU is at most one frame of the game behind,
+    /// and governs the resolution. `Machine::end_frame` calls it, before it waits for the time of the frame. Does nothing
+    /// where the decoder thread composes, which then does this itself after `vblank`.
+    fn end_frame(&self);
     /// Whether finished work may be reported before the host GPU has done it.
     fn completes_early(&self) -> bool;
     fn take_interrupts(&self, out: &mut Vec<RaisedInterrupt>);
@@ -148,6 +152,8 @@ pub trait GpuPort: RasterizerHooks {
     fn switch_disk_resources(&self, title_id: u64);
     /// The last load of the disk cache ended in a crash, so the cache was dropped.
     fn disk_resources_load_crashed(&self) -> bool;
+    /// Settings that depend on the title are the implementor's to look up (`GSP_GPU::ApplyPerProgramSettings`): the right
+    /// eye, accurate multiplication and the shader fixup. Forgets what the policies learnt only for another title.
     fn apply_settings(&self, settings: &Arc<Settings>, title_id: u64);
     /// Forgets what the policies learnt about the game's work.
     fn reset_heuristics(&self, reason: ResetReason);

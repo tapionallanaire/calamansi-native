@@ -7,7 +7,7 @@ use crate::policies::ReadTiming;
 use crate::runtime::Staging;
 use crate::surface::{BufferTextureCopy, Regions, length, overlap};
 use cal3ds_api::regions::{PAGE_BITS, PAGE_SIZE};
-use cal3ds_common::hitch_tracker::{Category, HitchScope, ScopeMode, hitch_scope};
+use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
 use cal3ds_common::logging::trace_markers::{Counter, trace, trace_count, trace_with};
 use cal3ds_mem::PageMark;
 use cal3ds_pica::frame_state;
@@ -71,11 +71,6 @@ struct LateDownload {
     convert: bool,
 }
 
-/// Accounts a stall. Not in tests, which do without the tracker.
-pub(super) fn stalled(category: Category, mode: ScopeMode) -> Option<HitchScope> {
-    (!cfg!(test)).then(|| hitch_scope(category, mode))
-}
-
 fn pages_of(addr: PAddr, size: u32) -> std::ops::RangeInclusive<u32> {
     let last = (u64::from(addr.0) + u64::from(size) - 1) >> PAGE_BITS;
     addr.0 >> PAGE_BITS..=last.min((u32::MAX >> PAGE_BITS).into()) as u32
@@ -121,7 +116,7 @@ impl<R: Runtime> RasterizerCache<R> {
             let part = if size <= 8 { region } else { overlap(&region, &range) };
             debug_assert!(self.base(owner).is_valid(&part), "the owner of a region has invalid parts there");
 
-            runtime.begin_scope("RasterizerCache::write_back");
+            runtime.begin_scope(|| "RasterizerCache::write_back".into());
             if let Some(callback) = &mut self.on_guest_write {
                 callback(part.start, length(&part));
             }
@@ -144,7 +139,7 @@ impl<R: Runtime> RasterizerCache<R> {
     /// Waits for the GPU and puts pixels back to guest memory.
     fn download(&mut self, runtime: &mut R, id: SlotId, range: &Interval) {
         let _trace = trace("Surface::Download");
-        let _stall = stalled(Category::GpuReadback, ScopeMode::Absorb);
+        let _stall = hitch_scope(Category::GpuReadback, ScopeMode::Absorb);
         trace_count(Counter::SurfaceDownloads, 1);
 
         let params = self.params(id).clone();
@@ -475,7 +470,7 @@ impl<R: Runtime> RasterizerCache<R> {
             self.late_states[slot] =
                 LateState { pending: Some(LateDownload { tick, staging, params, convert }), copied: held };
             // On its way to the GPU now, not with the next frame's work.
-            runtime.finish();
+            runtime.submit();
         }
     }
 }

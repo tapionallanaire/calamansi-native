@@ -35,7 +35,7 @@ impl<R: Runtime> RasterizerCache<R> {
             (_, true) => 3,
             _ => 2,
         };
-        let mut surface = runtime.create_surface(&params);
+        let mut surface = runtime.create_surface(&params, 0);
         surface.base_mut().fill = Some((config.value_32bit().to_le_bytes(), size));
         let id = self.surfaces.insert(surface);
         self.register(id);

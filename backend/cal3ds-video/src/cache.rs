@@ -228,7 +228,7 @@ impl<R: Runtime> RasterizerCache<R> {
                 kind: SurfaceType::Colour,
                 ..Default::default()
             };
-            let mut surface = runtime.create_surface(&params);
+            let mut surface = runtime.create_surface(&params, 0);
             for layer in 0..layers {
                 let rect = surface.base().params.scaled_rect(0);
                 runtime
@@ -324,19 +324,19 @@ impl<R: Runtime> RasterizerCache<R> {
     }
 
     pub fn fill(&mut self, runtime: &mut R, config: &MemoryFillConfig) -> bool {
-        runtime.begin_scope(&format!("RasterizerCache::fill ({})", config.debug_name()));
+        runtime.begin_scope(|| format!("RasterizerCache::fill ({})", config.debug_name()));
         let done = self.fill_memory(runtime, config);
         runtime.end_scope();
         done
     }
     pub fn display_transfer(&mut self, runtime: &mut R, config: &DisplayTransferConfig) -> bool {
-        runtime.begin_scope(&format!("RasterizerCache::display_transfer ({})", config.debug_name()));
+        runtime.begin_scope(|| format!("RasterizerCache::display_transfer ({})", config.debug_name()));
         let done = self.transfer(runtime, config);
         runtime.end_scope();
         done
     }
     pub fn texture_copy(&mut self, runtime: &mut R, config: &DisplayTransferConfig) -> bool {
-        runtime.begin_scope(&format!("RasterizerCache::texture_copy ({})", config.debug_name()));
+        runtime.begin_scope(|| format!("RasterizerCache::texture_copy ({})", config.debug_name()));
         let done = self.copy_texture(runtime, config);
         runtime.end_scope();
         done
@@ -457,13 +457,7 @@ impl<R: Runtime> RasterizerCache<R> {
         {
             if surface.is_some() && wrote {
                 let has = self.params(surface);
-                let written = if level == 0 {
-                    target.areas.written(&scale, has, 0)
-                } else {
-                    // The level as a surface of its own. (`interval_of_rect`, as the C++, counts the rows of any level from
-                    // the height of the first, and a draw into a smaller one would claim the memory behind it.)
-                    target.areas.written(&scale, &has.from_interval(has.level_interval(level)), 0)
-                };
+                let written = target.areas.written(&scale, has, level);
                 self.invalidate(runtime, written.start, crate::surface::length(&written), surface);
             }
         }
@@ -506,7 +500,7 @@ impl<R: Runtime> RasterizerCache<R> {
             self.blur_targets = BlurTargets::default();
             self.texel_stepped = TexelSteppedBuffers::default();
             self.screen_scales = ScreenScales::default();
-            runtime.finish();
+            runtime.submit();
             self.collect_garbage(runtime, true);
         }
     }

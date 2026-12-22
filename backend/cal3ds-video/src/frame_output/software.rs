@@ -91,7 +91,7 @@ impl Renderer for SoftwareRenderer {
         }
     }
     fn set_window(&mut self, _: Display, _: Option<NativeWindow>) {}
-    fn resize(&mut self, _: Display, _: u32, _: u32) {}
+    fn resize(&mut self, _: Display, _: u32, _: u32, _: bool) {}
     /// At once, of the frame that was shown last.
     fn screenshot(&mut self, width: u32, height: u32, done: Box<dyn FnOnce(Screenshot) + Send>) {
         done(self.compose(&FramebufferLayout::from_settings(Display::Primary, width, height, false, &self.settings)));

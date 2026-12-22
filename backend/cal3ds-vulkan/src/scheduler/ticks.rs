@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `vulkan-scheduler`: how far the GPU has come, by a timeline semaphore or by fences.
 
-use super::{fatal, stalled};
+use super::fatal;
 use crate::Device;
 use ash::{khr, vk};
-use cal3ds_common::hitch_tracker::Category;
+use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
 use cal3ds_common::host::ThreadWorker;
 use cal3ds_common::logging::trace_markers::{Counter, trace, trace_count};
 use parking_lot::{Condvar, Mutex};
@@ -117,7 +117,7 @@ impl Ticks {
             return;
         }
         let _trace = trace("Vulkan::WaitGpu");
-        let _stall = stalled(Category::GpuWait);
+        let _stall = hitch_scope(Category::GpuWait, ScopeMode::Exclusive);
         trace_count(Counter::GpuWaits, 1);
         match &self.kind {
             Kind::Timeline { api, semaphore, .. } => {

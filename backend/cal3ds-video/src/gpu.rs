@@ -110,6 +110,9 @@ impl GpuPort for Gpu {
     fn vblank(&self, now: i64) {
         todo!("video-root-gpu")
     }
+    fn end_frame(&self) {
+        todo!("video-root-gpu")
+    }
     fn completes_early(&self) -> bool {
         todo!("video-root-gpu")
     }

@@ -7,7 +7,8 @@ use crate::timing::REFRESH_HZ;
 use cal3ds_api::Settings;
 use cal3ds_api::pacing::Pacing;
 use cal3ds_common::logging::Experiment;
-use host::{absorb_as_limiter, now, overslept, sleep, thread_cpu_us};
+pub(crate) use host::absorb_as_limiter;
+use host::{now, overslept, sleep, thread_cpu_us};
 use parking_lot::{Condvar, Mutex};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -274,6 +275,7 @@ impl PerfStats {
     pub fn end_game_frame(&mut self) {
         self.count.game_frames += 1;
         self.total_game_frames += 1;
+        self.pacing.game_frames.store(self.total_game_frames, Relaxed);
         self.new_game_frame = true;
     }
     pub fn end_replay_frame(&mut self) {
@@ -547,6 +549,8 @@ impl FrameLimiter {
         };
         self.previous_cpu_us = cpu_time;
         self.interval_us = [emulated, work, cpu];
+        self.pacing.emulated_us.store(emulated.max(0) as u64, Relaxed);
+        self.pacing.work_us.store(work as u64, Relaxed);
 
         let scale = percent / 100.0 * self.pacing.pacing_scale.get();
         let mut on_schedule = false;

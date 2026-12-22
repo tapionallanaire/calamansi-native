@@ -308,10 +308,7 @@ fn rectangles_and_ranges_against_single_pixels() {
                 let bits = params.format.bits();
                 let interval = PAddr(base + first * bits / 8)..PAddr(base + (last + 1) * bits / 8);
 
-                // The C++ only gets the row right in level 0.
-                if level == 0 || !params.is_tiled {
-                    assert_eq!(params.interval_of_rect(&area, level), interval);
-                }
+                assert_eq!(params.interval_of_rect(&area, level), interval);
 
                 let back = params.from_interval(interval.clone());
                 assert_eq!(back.levels, 1);
@@ -326,9 +323,7 @@ fn rectangles_and_ranges_against_single_pixels() {
                     assert_eq!(found.right, width);
                 }
                 assert!(contains(&back.interval(), &interval) || width != params.stride >> level);
-                if level == 0 {
-                    assert!(params.can_sub_rect(&back));
-                }
+                assert!(params.can_sub_rect(&back));
             }
         }
     }
@@ -375,6 +370,9 @@ fn what_lies_in_a_surface() {
     // A level of a texture.
     let texture = with_levels(PixelFormat::Rgba8, 64, 64, 3);
     assert!(texture.can_sub_rect(&part(64 * 64 * 4, 32, 32, 32)));
+    // Over the edge of that level; on into the next one.
+    assert!(!texture.can_sub_rect(&part(64 * 64 * 4 + 24 * 32, 16, 8, 16)));
+    assert!(!texture.can_sub_rect(&part(64 * 64 * 4, 32, 40, 32)));
 
     let depth = surface(PixelFormat::D24S8, 64, 64, true);
     assert!(params.can_reinterpret(&depth) && depth.can_reinterpret(&params));
@@ -414,7 +412,7 @@ fn fills_that_are_one_colour() {
                 let nibble = |at: u32| pattern[(at / 2 % size) as usize] >> (at % 2 * 4) & 0xF;
                 let step = format.bits() / 4;
                 let same = (0..step * 24).all(|at| nibble(at) == nibble(at % step));
-                let expected = same && format != PixelFormat::Etc1;
+                let expected = same && !matches!(format, PixelFormat::Etc1 | PixelFormat::Etc1A4);
                 assert_eq!(base.can_fill(&dest, &dest.interval()), expected, "{format:?} {pattern:x?} {size}");
             }
         }

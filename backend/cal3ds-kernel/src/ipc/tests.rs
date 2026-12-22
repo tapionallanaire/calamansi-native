@@ -7,7 +7,7 @@ use crate::framework::{Module, Port};
 use crate::kernel::KObject;
 use crate::machine::{DynModule, MachineParts};
 use crate::objects::{CURRENT_PROCESS, CURRENT_THREAD, Event, LimitCategory, WakeReason};
-use crate::perf::PerfStats;
+use crate::perf::{FrameLimiter, PerfStats};
 use crate::process::{CodeSet, MemoryMode, RegionId, Segment, VmaState};
 use crate::timing::{MAX_SLICE, Timing, ns_to_cycles};
 use cal3ds_api::dsp::{DspEvent, DspPipe, DspPort, StereoFrame};
@@ -38,6 +38,7 @@ impl GpuPort for Nothing {
     fn set_buffer_swap(&self, _: u32, _: &FramebufferInfo) {}
     fn set_color_fill(&self, _: u32) {}
     fn vblank(&self, _: i64) {}
+    fn end_frame(&self) {}
     fn completes_early(&self) -> bool { false }
     fn take_interrupts(&self, _: &mut Vec<RaisedInterrupt>) {}
     fn switch_disk_resources(&self, _: u64) {}
@@ -246,6 +247,25 @@ impl Rig {
     fn base_used(&mut self) -> u32 {
         self.m.kernel.region_mut(RegionId::Base).used
     }
+}
+
+#[test]
+fn the_end_of_a_frame_waits_and_then_reads_the_input() {
+    let mut rig = Rig::new();
+    let mut limiter = FrameLimiter::new(rig.m.pacing.clone());
+    // By then the limiter has told what the frame took.
+    rig.m.hooks.frame_begin = Some(|m| {
+        let emulated = m.pacing.emulated_us.load(std::sync::atomic::Ordering::Relaxed);
+        note(m, format!("input after {} ms", (emulated + 500) / 1000));
+    });
+    for frame in 1..=2 {
+        rig.pass(16_000_000);
+        rig.m.end_frame(&mut limiter);
+        let now = rig.m.timing.global_time_us();
+        assert_eq!(rig.m.perf.last_presented_us(), Some(now));
+        assert!((now - 16_000 * frame).abs() < 100, "{now}");
+    }
+    assert_eq!(rig.seen(), ["input after 16 ms"; 2]);
 }
 
 /// `HLERequestContext::PopulateFromIncomingCommandBuffer`

@@ -390,8 +390,8 @@ impl SurfaceBase {
     pub fn can_fill(&self, dest: &SurfaceParams, range: &Interval) -> bool {
         // A fill does not come to one colour in ETC1 blocks, and an image of the blocks themselves cannot be cleared
         // (`keeps_etc_blocks`): the filled bytes are written to guest memory and the texture is taken from there,
-        // block by block.
-        if dest.format == PixelFormat::Etc1 || self.params.kind != SurfaceType::Fill {
+        // block by block. (The C++ looks at ETC1 only, and not at ETC1A4.)
+        if matches!(dest.format, PixelFormat::Etc1 | PixelFormat::Etc1A4) || self.params.kind != SurfaceType::Fill {
             return false;
         }
         let Some((pattern, size)) = self.fill else { return false };

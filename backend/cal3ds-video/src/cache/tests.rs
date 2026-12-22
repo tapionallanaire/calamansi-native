@@ -160,9 +160,9 @@ impl Runtime for Mock {
     type Sampler = SamplerParams;
     type Framebuffer = FramebufferParams;
 
-    fn create_surface(&mut self, params: &SurfaceParams) -> Surface {
+    fn create_surface(&mut self, params: &SurfaceParams, flags: u32) -> Surface {
         self.count("create");
-        let mut surface = Surface { base: SurfaceBase::new(params.clone(), 0), levels: Vec::new() };
+        let mut surface = Surface { base: SurfaceBase::new(params.clone(), flags), levels: Vec::new() };
         surface.make_images();
         surface
     }
@@ -176,6 +176,9 @@ impl Runtime for Mock {
     }
     fn retire(&mut self, _: Surface) {
         self.count("retire");
+    }
+    fn retire_framebuffer(&mut self, _: FramebufferParams) {
+        self.count("retire framebuffer");
     }
     fn free_retired(&mut self) {}
     fn create_sampler(&mut self, params: &SamplerParams) -> SamplerParams {
@@ -204,8 +207,8 @@ impl Runtime for Mock {
     fn resource_free_tick(&self) -> u64 {
         self.tick + 1000 - self.lag
     }
-    fn finish(&mut self) {
-        self.count("finish");
+    fn submit(&mut self) {
+        self.count("submit");
         self.tick += 1;
     }
 
@@ -325,6 +328,10 @@ impl Runtime for Mock {
             }
         }
         true
+    }
+    fn blit_within(&mut self, surface: &mut Surface, blit: &TextureBlit) -> bool {
+        let mut from = Surface { base: surface.base.clone(), levels: surface.levels.clone() };
+        self.blit(&mut from, surface, blit)
     }
     fn reinterpret(&mut self, from: &mut Surface, to: &mut Surface, copy: &TextureCopy) -> bool {
         // These have blocks and not pixels.

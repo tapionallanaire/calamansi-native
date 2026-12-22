@@ -5,7 +5,7 @@ use crate::framework::{Module, ModuleId};
 use crate::ipc::Request;
 use crate::kernel::Kernel;
 use crate::objects::WakeReason;
-use crate::perf::PerfStats;
+use crate::perf::{FrameLimiter, PerfStats, absorb_as_limiter};
 use crate::timing::{EventFn, EventId, Timing};
 use cal3ds_api::dsp::{DspEvent, DspPort};
 use cal3ds_api::gpu::{GpuPort, RaisedInterrupt};
@@ -13,6 +13,8 @@ use cal3ds_api::host::Host;
 use cal3ds_api::pacing::Pacing;
 use cal3ds_api::{ObjId, Settings, StateError, StateReader, StateWriter, VAddr};
 use cal3ds_common::files::UserDirs;
+use cal3ds_common::hitch_tracker;
+use cal3ds_common::logging::trace_markers::{self, trace, trace_async_begin, trace_async_end};
 use cal3ds_mem::GuestMemory;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -42,6 +44,8 @@ pub struct Machine {
     events: Vec<EventFn>,
     modules: Vec<ModuleSlot>,
     module_ids: HashMap<TypeId, ModuleId>,
+    /// VBlanks that ended, to name them in a trace.
+    frames: i32,
 }
 
 struct ModuleSlot {
@@ -60,6 +64,8 @@ pub struct Hooks {
     pub dsp_event: Option<fn(&mut Machine, DspEvent)>,
     /// After `GpuPort::vblank`: cheats, HID, plugin loader, movie.
     pub vblank: Vec<fn(&mut Machine)>,
+    /// The time of a frame has come: `hid` reads the input at once. See [`Machine::end_frame`].
+    pub frame_begin: Option<fn(&mut Machine)>,
     pub process_run: Vec<fn(&mut Machine, ObjId)>,
     pub process_exit: Vec<fn(&mut Machine, ObjId)>,
     pub thread_exit: Vec<fn(&mut Machine, ObjId)>,
@@ -137,6 +143,7 @@ impl Machine {
             events: Vec::new(),
             modules: Vec::new(),
             module_ids: HashMap::new(),
+            frames: 0,
         }
     }
 
@@ -165,6 +172,37 @@ impl Machine {
         if let Some(hook) = self.hooks.dsp_event {
             events.into_iter().for_each(|event| hook(self, event));
         }
+    }
+
+    /// The emulation's part of a frame's end (`RendererBase::EndEmulatedFrame`), after `GpuPort::vblank`: figures, the wait
+    /// for the time of the frame, and the clock of the emulated processor. The run loop calls it, but not for a frame that
+    /// Run-Ahead plays without showing it.
+    pub fn end_frame(&mut self, limiter: &mut FrameLimiter) {
+        trace_async_end("EmuFrame", self.frames);
+        trace_markers::end_frame();
+        hitch_tracker::end_period();
+        self.frames = self.frames.wrapping_add(1);
+        let now_us = self.timing.global_time_us();
+        self.perf.note_presented(now_us);
+        self.perf.end_system_frame();
+
+        self.gpu.end_frame();
+
+        {
+            let _trace = trace("FrameLimiter");
+            let _hitch = absorb_as_limiter();
+            limiter.limit(now_us, self.settings.frame_limit);
+        }
+        let (emulated, work, cpu) = limiter.last_interval();
+        self.timing.govern_clock(emulated, work, cpu, self.settings.frame_limit / 100.0);
+
+        // The wait spans most of a frame on a fast host. An input in it would only show at the next update of HID, which a
+        // game that looks right after VBlank misses until the frame after. So HID updates now, at the cost of its timing.
+        if let Some(hook) = self.hooks.frame_begin {
+            hook(self);
+        }
+        self.perf.begin_system_frame();
+        trace_async_begin("EmuFrame", self.frames);
     }
 
     /// Adds a module before its ports are registered. `framework::install` is the caller.

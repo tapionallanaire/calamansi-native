@@ -15,7 +15,7 @@ use cal3ds_common::files::UserDirs;
 use cal3ds_mem::GuestMemory;
 use cal3ds_pica::{PicaState, Rasterizer};
 use cal3ds_video::frame_liveness::FrameLiveness;
-use cal3ds_video::frame_output::FrameState;
+use cal3ds_video::frame_output::{EmulationTimes, FrameState};
 use cal3ds_video::renderer::{FrameSource, Renderer};
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,10 +53,16 @@ impl Renderer for VulkanRenderer {
     fn skip_present(&mut self, source: &FrameSource) {
         todo!("vulkan-renderer")
     }
+    fn end_frame(&mut self, vblank: u64, times: &EmulationTimes) {
+        todo!("vulkan-renderer")
+    }
+    fn frame_state(&mut self) -> Option<&mut FrameState> {
+        Some(&mut self.state)
+    }
     fn set_window(&mut self, display: Display, window: Option<NativeWindow>) {
         todo!("vulkan-renderer")
     }
-    fn resize(&mut self, display: Display, width: u32, height: u32) {
+    fn resize(&mut self, display: Display, width: u32, height: u32, portrait: bool) {
         todo!("vulkan-renderer")
     }
     fn set_visible(&mut self, display: Display, visible: bool) {

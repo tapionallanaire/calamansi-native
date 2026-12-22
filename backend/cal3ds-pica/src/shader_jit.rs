@@ -5,6 +5,7 @@
 //! the few instructions needed here are encoded locally.
 
 use crate::shader::{Emitter, Interpreter, PROGRAM_WORDS, ShaderEngine, ShaderSetup, ShaderUnit};
+use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
 use cal3ds_common::host::{ThreadWorker, sync_instruction_cache};
 use cal3ds_common::logging::trace_markers::{Counter, trace, trace_count};
 use cal3ds_common::math::{HashKeyMap, hash_combine};
@@ -121,13 +122,13 @@ impl ShaderEngine for JitEngine {
             place.insert(None);
             drop(shaders);
             let _trace = trace("ShaderJit::Compile");
-            let _hitch = compile_scope();
+            let _hitch = hitch_scope(Category::ShaderCompile, ScopeMode::Exclusive);
             trace_count(Counter::ShaderJitCompiles, 1);
             self.cache.compile(key, &setup.program, &setup.swizzles, "by its caller");
             shaders = self.cache.lock();
         } else if shaders[&key].is_none() {
             // On its way through the background thread, for a small batch that came before.
-            let _hitch = compile_scope();
+            let _hitch = hitch_scope(Category::ShaderCompile, ScopeMode::Exclusive);
             let waited = self.cache.compiled.wait_while(shaders, |shaders| shaders[&key].is_none());
             shaders = waited.unwrap_or_else(PoisonError::into_inner);
         }
@@ -161,15 +162,4 @@ impl ShaderEngine for JitEngine {
             None => Interpreter.run(setup, unit, emitter),
         }
     }
-}
-
-/// Counts for the hitch summary, which is not there in the tests of this crate.
-#[cfg(not(test))]
-fn compile_scope() -> cal3ds_common::hitch_tracker::HitchScope {
-    use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
-    hitch_scope(Category::ShaderCompile, ScopeMode::Exclusive)
-}
-#[cfg(test)]
-fn compile_scope() -> Option<()> {
-    None
 }

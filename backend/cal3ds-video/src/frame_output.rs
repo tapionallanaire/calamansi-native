@@ -11,7 +11,7 @@ mod state;
 pub use pacer::{FramePacer, PacerStatus, monotonic_ns};
 pub use post_shaders::{post_shader_list, post_shader_source, set_shader_preset_folder, shader_preset_folder};
 pub use software::software_renderer;
-pub use state::{EmulationTimes, FrameFigures, FrameRequests, FrameState, HostGpu, ScreenshotRequest};
+pub use state::{EmulationTimes, FrameFigures, FrameRequests, FrameState, ScreenshotRequest};
 
 use crate::renderer::Renderer;
 use cal3ds_api::Settings;

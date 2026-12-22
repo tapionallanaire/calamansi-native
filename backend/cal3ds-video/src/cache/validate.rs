@@ -6,7 +6,7 @@ use super::*;
 use crate::codec;
 use crate::custom_textures::Material;
 use crate::surface::{Regions, TextureBlit, TextureCopy, TextureRelayout, contains, flag, overlap};
-use cal3ds_common::hitch_tracker::{Category, ScopeMode};
+use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
 use cal3ds_common::logging::trace_markers::{Counter, trace, trace_count, trace_detail};
 use cal3ds_common::math::city_hash64;
 use cal3ds_mem::GpuUse;
@@ -85,7 +85,7 @@ impl<R: Runtime> RasterizerCache<R> {
             return true;
         }
 
-        runtime.begin_scope("RasterizerCache::validate");
+        runtime.begin_scope(|| "RasterizerCache::validate".into());
         let done = self.bring_all(runtime, id, addr, missing, how);
         runtime.end_scope();
         done
@@ -336,21 +336,10 @@ impl<R: Runtime> RasterizerCache<R> {
     pub(super) fn blit(&mut self, runtime: &mut R, source: SlotId, dest: SlotId, blit: &TextureBlit) {
         if let Some((from, to)) = self.surfaces.pair_mut(source, dest) {
             runtime.blit(from, to, blit);
-            return;
+        } else {
+            // A level that is made from the one above.
+            runtime.blit_within(&mut self.surfaces[source], blit);
         }
-        // Within one surface, as for a level that is made from the one above. The runtime has no blit for that, so the level
-        // goes through another surface.
-        let params = SurfaceParams { custom_format: None, ..self.params(source).clone() };
-        let extent = (params.scaled_width() >> blit.src_level, params.scaled_height() >> blit.src_level);
-        let level = TextureCopy { src_level: blit.src_level, dst_level: blit.src_level, extent, ..Default::default() };
-        let between = self.create(runtime, &params, 0);
-        if let Some((from, between)) = self.surfaces.pair_mut(source, between) {
-            runtime.copy(from, between, &[level]);
-        }
-        if let Some((between, to)) = self.surfaces.pair_mut(between, dest) {
-            runtime.blit(between, to, blit);
-        }
-        self.sentence(runtime, between);
     }
 
     fn bring_by_reinterpretation(
@@ -523,7 +512,7 @@ impl<R: Runtime> RasterizerCache<R> {
             return;
         }
         let _trace = trace("Surface::Upload");
-        let _stall = memory::stalled(Category::TextureUpload, ScopeMode::Exclusive);
+        let _stall = hitch_scope(Category::TextureUpload, ScopeMode::Exclusive);
         trace_count(Counter::SurfaceUploads, 1);
         debug_assert!(contains(&base.params.interval(), &part.interval()));
         frame_state::line(|| {

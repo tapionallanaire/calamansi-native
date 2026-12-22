@@ -23,7 +23,7 @@ use crate::descriptors::DescriptorUpdates;
 use crate::device::Device;
 use crate::render_pass::RenderPasses;
 use ash::vk;
-use cal3ds_common::hitch_tracker::{Category, HitchScope, ScopeMode, hitch_scope};
+use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
 use cal3ds_common::host::ThreadWorker;
 use cal3ds_common::logging::checked::{Role, set_role};
 use cal3ds_common::logging::trace_markers::{Counter, trace, trace_count};
@@ -231,7 +231,7 @@ impl Scheduler {
     /// Until every command recorded so far is in a command buffer.
     pub fn wait_worker(&mut self) {
         let _trace = trace("Vulkan::WaitWorker");
-        let _stall = stalled(Category::RenderThread);
+        let _stall = hitch_scope(Category::RenderThread, ScopeMode::Exclusive);
         self.dispatch();
         self.worker.wait_idle();
     }
@@ -413,11 +413,6 @@ pub(crate) fn fatal(what: &str, error: vk::Result) -> ! {
     cal3ds_common::logging::flush();
     // Not a panic: the worker threads would swallow it, and others would wait for them forever.
     std::process::abort()
-}
-
-/// Accounts a stall. Not in tests, which do without the tracker.
-fn stalled(category: Category) -> Option<HitchScope> {
-    (!cfg!(test)).then(|| hitch_scope(category, ScopeMode::Exclusive))
 }
 
 #[cfg(test)]

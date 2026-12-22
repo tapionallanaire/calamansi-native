@@ -137,6 +137,8 @@ impl SurfaceParams {
         let key = |p: &Self| (p.addr, p.width, p.height, p.stride, p.format, p.is_tiled);
         key(self) == key(other) && self.format != PixelFormat::Invalid && self.levels >= other.levels
     }
+    /// Whether `sub` lies in one level of this surface as a rectangle of whole tiles or pixels. The C++ also takes one that
+    /// goes on into the next level, or over the edge of a smaller one.
     pub fn can_sub_rect(&self, sub: &Self) -> bool {
         let level = self.level_of(sub.addr);
         sub.addr >= self.addr
@@ -146,7 +148,12 @@ impl SurfaceParams {
             && sub.is_tiled == self.is_tiled
             && (sub.addr.0 - self.level_offsets[level as usize]).is_multiple_of(self.block_bytes())
             && (sub.stride == self.stride >> level || sub.height <= if self.is_tiled { 8 } else { 1 })
-            && self.sub_rect(sub).right <= self.stride
+            && self.fits_in_level(sub)
+    }
+    fn fits_in_level(&self, sub: &Self) -> bool {
+        let level = self.level_of(sub.addr);
+        contains(&self.level_interval(level), &sub.level_interval(0))
+            && self.sub_rect(sub).right <= self.stride >> level
     }
     pub fn can_reinterpret(&self, other: &Self) -> bool {
         other.addr >= self.addr
@@ -157,9 +164,10 @@ impl SurfaceParams {
             && other.is_tiled == self.is_tiled
             && other.stride == self.stride
             && (other.addr.0 - self.addr.0).is_multiple_of(self.block_bytes())
-            && self.sub_rect(other).right <= self.stride
+            && self.fits_in_level(other)
     }
-    /// Width and stride of `copy` are in bytes, and its height is the number of pieces.
+    /// Width and stride of `copy` are in bytes, and its height is the number of pieces. Pieces with gaps go by the rows of
+    /// the first level, so they have to lie in that; the C++ does not look.
     pub fn can_tex_copy(&self, copy: &Self) -> bool {
         if self.format == PixelFormat::Invalid || self.addr > copy.addr || self.end < copy.end {
             return false;
@@ -169,7 +177,8 @@ impl SurfaceParams {
         if copy.width != copy.stride {
             let row_bytes = self.bytes_in_pixels(self.stride * if self.is_tiled { 8 } else { 1 });
             let offset = copy.addr.0 - self.addr.0;
-            return offset.is_multiple_of(self.block_bytes())
+            return contains(&self.level_interval(0), &interval)
+                && offset.is_multiple_of(self.block_bytes())
                 && copy.width.is_multiple_of(self.block_bytes())
                 && (copy.height == 1 || copy.stride == row_bytes)
                 && (offset % row_bytes).wrapping_add(copy.width) <= row_bytes;
@@ -315,8 +324,8 @@ impl SurfaceParams {
         } else {
             (*rect, self.stride >> level)
         };
-        // The C++ takes the height of level 0 here, whatever the level.
-        let first_row = if self.is_tiled { (self.height / 8).wrapping_sub(rect.top) } else { rect.bottom };
+        // The C++ takes the height of level 0 here, so a draw into a smaller one claims the memory behind it.
+        let first_row = if self.is_tiled { ((self.height >> level) / 8).wrapping_sub(rect.top) } else { rect.bottom };
         let first = stride.wrapping_mul(first_row).wrapping_add(rect.left);
         // A game can turn the viewport over. The height can then come to 0 by the rounding, and the range ends before it
         // starts, which is as good as empty.

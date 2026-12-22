@@ -8,7 +8,6 @@ use crate::liveness::{
 };
 use cal3ds_api::PAddr;
 use cal3ds_pica::F24;
-#[cfg(not(test))]
 use cal3ds_pica::draw_facts::sampled_units;
 use cal3ds_pica::facts::{DrawFacts, DrawTextureRows, Vote};
 use cal3ds_pica::regs::{
@@ -17,10 +16,6 @@ use cal3ds_pica::regs::{
     TextureFormat, TextureType, WrapMode,
 };
 use std::cmp::Ordering;
-
-// The one of `pica-draw-facts` is a stub so far.
-#[cfg(test)]
-use super::tests::sampled_units;
 
 /// Bits a pixel of a texture takes.
 fn texture_bits(format: TextureFormat) -> u32 {

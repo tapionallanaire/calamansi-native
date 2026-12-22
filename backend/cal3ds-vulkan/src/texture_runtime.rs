@@ -124,13 +124,16 @@ impl Runtime for TextureRuntime {
     type Sampler = Sampler;
     type Framebuffer = Framebuffer;
 
-    fn create_surface(&mut self, params: &SurfaceParams) -> Self::Surface {
+    fn create_surface(&mut self, params: &SurfaceParams, flags: u32) -> Self::Surface {
         todo!("vulkan-texture-runtime")
     }
     fn create_custom_surface(&mut self, like: &SurfaceBase, material: &Arc<Material>) -> Self::Surface {
         todo!("vulkan-texture-runtime")
     }
     fn retire(&mut self, surface: Self::Surface) {
+        todo!("vulkan-texture-runtime")
+    }
+    fn retire_framebuffer(&mut self, framebuffer: Self::Framebuffer) {
         todo!("vulkan-texture-runtime")
     }
     fn free_retired(&mut self) {
@@ -156,7 +159,7 @@ impl Runtime for TextureRuntime {
     fn resource_free_tick(&self) -> u64 {
         todo!("vulkan-texture-runtime")
     }
-    fn finish(&mut self) {
+    fn submit(&mut self) {
         todo!("vulkan-texture-runtime")
     }
     fn find_staging(&mut self, size: u32, upload: bool) -> Staging {
@@ -190,6 +193,9 @@ impl Runtime for TextureRuntime {
         todo!("vulkan-texture-runtime")
     }
     fn blit(&mut self, from: &mut Self::Surface, to: &mut Self::Surface, blit: &TextureBlit) -> bool {
+        todo!("vulkan-texture-runtime")
+    }
+    fn blit_within(&mut self, surface: &mut Self::Surface, blit: &TextureBlit) -> bool {
         todo!("vulkan-texture-runtime")
     }
     fn reinterpret(&mut self, from: &mut Self::Surface, to: &mut Self::Surface, copy: &TextureCopy) -> bool {
@@ -240,7 +246,7 @@ impl Runtime for TextureRuntime {
     fn note_read(&mut self, surface: &Self::Surface, within: Option<&Rect<u32>>) {
         todo!("vulkan-texture-runtime")
     }
-    fn begin_scope(&mut self, name: &str) {
+    fn begin_scope(&mut self, name: impl FnOnce() -> String) {
         todo!("vulkan-texture-runtime")
     }
     fn end_scope(&mut self) {

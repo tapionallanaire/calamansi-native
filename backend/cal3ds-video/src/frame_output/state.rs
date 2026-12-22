@@ -17,8 +17,9 @@ use crate::policies::{DynamicResolution, Governor, ScaleChange};
 use cal3ds_api::Settings;
 use cal3ds_api::gpu::Screenshot;
 use cal3ds_api::host::Display;
+use cal3ds_api::pacing::Pacing;
 use cal3ds_api::settings::GraphicsApi;
-use cal3ds_common::hitch_tracker::{Category, HitchScope, ScopeMode, hitch_scope, is_enabled};
+use cal3ds_common::hitch_tracker::{self, Category, HostGpu, ScopeMode, hitch_scope};
 use cal3ds_common::logging::{PROFILING, diagnostics, trace};
 use cal3ds_common::math::ResolutionScale;
 use std::sync::Arc;
@@ -39,18 +40,14 @@ pub struct EmulationTimes {
     pub emulated: Duration,
     pub work: Duration,
 }
-
-/// How busy the host GPU was, for the overlay (`Hitches::SetHostGpu`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HostGpu {
-    /// Part of the time that it was at work.
-    pub load: f32,
-    /// Part of the time that the emulation waited for it to finish a frame.
-    pub waited: f32,
-    /// Resolution scale in use.
-    pub scale: f32,
-    /// Resolution scale of the settings.
-    pub asked_scale: f32,
+impl EmulationTimes {
+    pub fn of(pacing: &Pacing) -> Self {
+        Self {
+            game_frames: pacing.game_frames.load(Relaxed),
+            emulated: Duration::from_micros(pacing.emulated_us.load(Relaxed)),
+            work: Duration::from_micros(pacing.work_us.load(Relaxed)),
+        }
+    }
 }
 
 /// What other threads ask and say without the lock of the GPU.
@@ -122,8 +119,14 @@ pub struct FrameState {
     presented_layouts: [Option<FramebufferLayout>; 2],
 }
 
+impl Default for FrameState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FrameState {
-    pub fn new(_: &Settings) -> Self {
+    pub fn new() -> Self {
         Self {
             layouts: [None; 2],
             vblanks: 0,
@@ -239,7 +242,7 @@ impl FrameState {
         self.limited_game_frame = game_frames;
         if settings.use_limit_frames_ahead_of_gpu || always {
             let _trace = trace("LimitFramesAheadOfGpu");
-            let _hitch = gpu_behind();
+            let _hitch = hitch_scope(Category::GpuBehind, ScopeMode::Absorb);
             let start = Instant::now();
             wait();
             self.resolution.note_gpu_wait(start.elapsed());
@@ -251,7 +254,7 @@ impl FrameState {
         settings.dynamic_resolution
             || settings.simulate_3ds_gpu_timings
             || self.figures.gpu_time_wanted.load(Relaxed)
-            || hitches_are_tracked()
+            || hitch_tracker::is_enabled()
     }
     /// Once per VBlank: follows how busy the host's GPU is and, with dynamic resolution, lowers the scale while the GPU
     /// holds the emulation back and raises it again when there is room.
@@ -312,12 +315,14 @@ impl FrameState {
         }
 
         // With the scale that this window was drawn at.
-        self.host_gpu = Some(HostGpu {
-            load: load.load,
+        let host_gpu = HostGpu {
+            load: Some(load.load),
             waited: load.waited,
             scale: self.lowered(asked).factor(),
             asked_scale: asked.factor(),
-        });
+        };
+        self.host_gpu = Some(host_gpu);
+        hitch_tracker::set_host_gpu(host_gpu);
         self.reduction = decision.reduction;
         let scale = self.lowered(asked);
         match decision.change {
@@ -351,14 +356,6 @@ fn measured_bottom_scale(property: Option<String>) -> Option<ResolutionScale> {
     (ResolutionScale::STEPS..=18 * ResolutionScale::STEPS).contains(&steps).then(|| ResolutionScale::from_steps(steps))
 }
 
-// The tests of this crate must not depend on another unit's stubs.
-fn hitches_are_tracked() -> bool {
-    cfg!(not(test)) && is_enabled()
-}
-fn gpu_behind() -> Option<HitchScope> {
-    cfg!(not(test)).then(|| hitch_scope(Category::GpuBehind, ScopeMode::Absorb))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,7 +373,7 @@ mod tests {
     #[test]
     fn unchanged_images_are_left_out_for_five_vblanks() {
         let settings = Settings::default();
-        let mut state = FrameState::new(&settings);
+        let mut state = FrameState::new();
         state.resize(Display::Primary, 1920, 1080, &settings);
         let next = |state: &mut FrameState, count: usize| -> Vec<bool> {
             (0..count).map(|_| state.should_present()).collect()
@@ -412,7 +409,7 @@ mod tests {
     #[test]
     fn one_screenshot_at_a_time() {
         let settings = Settings::default();
-        let mut state = FrameState::new(&settings);
+        let mut state = FrameState::new();
         let layout = FramebufferLayout::from_scale(1, false, false, &settings);
         let (send, shots) = std::sync::mpsc::channel();
         for width in [1, 2] {
@@ -431,7 +428,7 @@ mod tests {
     #[test]
     fn layouts_follow_settings_and_orientation() {
         let settings = Settings::default();
-        let mut state = FrameState::new(&settings);
+        let mut state = FrameState::new();
         state.resize(Display::Primary, 1080, 1920, &settings);
         assert_eq!(state.layouts[1], None);
         let single = Settings { layout_option: LayoutOption::SingleScreen, ..Settings::default() };
@@ -447,7 +444,7 @@ mod tests {
 
     #[test]
     fn scales_of_the_settings() {
-        let mut state = FrameState::new(&Settings::default());
+        let mut state = FrameState::new();
         assert_eq!(state.resolution_scale(&at_scale(1.5)), ResolutionScale::from_steps(6));
         // By the window: 1080 lines for two screens.
         assert_eq!(state.resolution_scale(&at_scale(0.0)), ResolutionScale::ONE);
@@ -477,7 +474,7 @@ mod tests {
     }
     impl Game {
         fn new(settings: Settings) -> Self {
-            let state = FrameState::new(&settings);
+            let state = FrameState::new();
             let times = EmulationTimes { emulated: VBLANK, work: VBLANK, game_frames: 0 };
             Self { state, settings, now: Instant::now(), times }
         }
@@ -511,7 +508,7 @@ mod tests {
         // The figures are of the window before the change.
         let shown = game.state.host_gpu.unwrap();
         assert_eq!((shown.scale, shown.asked_scale), (4.0, 4.0));
-        assert!((shown.load - 16.0 / 16.715).abs() < 1e-3 && (shown.waited - 4.0 / 16.715).abs() < 1e-3);
+        assert!((shown.load.unwrap() - 16.0 / 16.715).abs() < 1e-3 && (shown.waited - 4.0 / 16.715).abs() < 1e-3);
         assert_eq!(game.state.figures().last_gpu_time(), Duration::from_millis(16));
         // Never below half of what was asked for.
         game.windows(20, 16, 4, 20);
@@ -560,7 +557,7 @@ mod tests {
     #[test]
     fn waits_once_per_frame_of_the_game() {
         let mut settings = Settings::default();
-        let mut state = FrameState::new(&settings);
+        let mut state = FrameState::new();
         let mut waits = 0;
         // A game at 30 FPS.
         for vblank in 0..8 {

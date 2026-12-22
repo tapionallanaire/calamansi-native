@@ -40,15 +40,12 @@ pub use translate::MappedContext;
 pub use work::Lane;
 
 use crate::Machine;
-use crate::errors::INVALID_BUFFER_DESCRIPTOR;
+use crate::errors::{COMMAND_TOO_LARGE, INVALID_BUFFER_DESCRIPTOR};
 use crate::framework::{ModuleId, Target};
 use crate::kernel::Kernel;
 use crate::objects::{Reset, Thread, ThreadStatus, WakeAction};
 use crate::process::{Process, perm};
-use cal3ds_api::{
-    ErrorLevel, ErrorModule, ErrorSummary, KRef, KResult, ObjId, PAddr, Pod, ResultCode, StateError, StateReader,
-    StateWriter, VAddr,
-};
+use cal3ds_api::{KRef, KResult, ObjId, PAddr, Pod, ResultCode, StateError, StateReader, StateWriter, VAddr};
 use cal3ds_mem::{AddressSpace, GuestMemory};
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,9 +58,6 @@ pub const STATIC_BUFFERS_OFFSET: u32 = 0x100;
 /// Static buffers of a thread.
 pub const MAX_STATIC_BUFFERS: usize = 16;
 
-/// A command that is longer than the buffer, or a handle descriptor that goes past the end of its command.
-const COMMAND_TOO_LARGE: ResultCode =
-    ResultCode::new(54, ErrorModule::OS, ErrorSummary::InvalidState, ErrorLevel::Status);
 /// Stands where the kernel puts the address of a static buffer.
 const NO_ADDRESS_YET: u32 = 0xDEAD_C0DE;
 

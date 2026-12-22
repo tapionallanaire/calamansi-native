@@ -508,7 +508,6 @@ fn tangent_basis_of_vertex_shaders() {
 }
 
 #[test]
-#[ignore = "waits for pica-fs-spirv"]
 fn tangent_basis_of_fragment_shaders() {
     for (mode, config) in with_bump_modes(program_with_basis().0) {
         for geometry_shader in [false, true] {
@@ -521,7 +520,7 @@ fn tangent_basis_of_fragment_shaders() {
 }
 
 #[test]
-#[ignore = "waits for pica-glsl-gen and pica-fs-spirv"]
+#[ignore = "waits for pica-glsl-gen"]
 fn tangent_basis_of_glsl() {
     let basis = glsl::trivial_vertex(true, false, true);
     for text in ["EmitTangentBasis", "out vec3 basis_normal", "out vec3 basis_tangent"] {

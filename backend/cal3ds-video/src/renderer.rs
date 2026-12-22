@@ -2,6 +2,7 @@
 //! What shows frames: Vulkan in `cal3ds-vulkan`, the software one in `frame_output`. Contract of wave 0
 //! (`renderer_base.h`). `cal3ds-core` makes one and hands it to `Gpu::new`.
 
+use crate::frame_output::{EmulationTimes, FrameState};
 use cal3ds_api::gpu::Screenshot;
 use cal3ds_api::host::{Display, NativeWindow};
 use cal3ds_api::{PAddr, Settings};
@@ -26,10 +27,17 @@ pub trait Renderer: Send {
     fn present(&mut self, memory: &GuestMemory, pica: &PicaState, source: &FrameSource);
     /// `present` for a frame of a Run-Ahead replay that is not shown: keeps the caches in step only.
     fn skip_present(&mut self, source: &FrameSource) {}
+    /// After `present` or `skip_present`, on the same thread (`EndGpuFrame`): waits for the host GPU where it is too far
+    /// behind and governs the resolution. `vblank` is the one of the `FrameSource`.
+    fn end_frame(&mut self, vblank: u64, times: &EmulationTimes) {}
+    /// Layouts, screenshots and scale, for a renderer with windows. `Gpu` tells it what changed on the screens.
+    fn frame_state(&mut self) -> Option<&mut FrameState> {
+        None
+    }
 
     /// Returns only after the old window is out of use.
     fn set_window(&mut self, display: Display, window: Option<NativeWindow>);
-    fn resize(&mut self, display: Display, width: u32, height: u32);
+    fn resize(&mut self, display: Display, width: u32, height: u32, portrait: bool);
     fn set_visible(&mut self, display: Display, visible: bool) {}
     /// Shows the last frame again, after a layout or overlay change while paused.
     fn redraw(&mut self, display: Display) {}

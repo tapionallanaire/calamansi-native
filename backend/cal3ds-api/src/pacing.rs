@@ -36,6 +36,12 @@ pub struct Pacing {
     /// The same, smoothed: it sets the DSP tick and does not jump on one slow frame. Written by
     /// `PerfStats::end_system_frame`.
     pub stable_frame_time_scale: Gauge,
+    /// Frames the game made since the title started. Written by `PerfStats::end_game_frame`.
+    pub game_frames: AtomicU64,
+    /// Emulated time of the last interval between two waits of the frame limiter, and the time the emulation worked for
+    /// it, in microseconds. Written by `FrameLimiter::limit`.
+    pub emulated_us: AtomicU64,
+    pub work_us: AtomicU64,
 }
 
 impl Default for Pacing {
@@ -48,6 +54,9 @@ impl Default for Pacing {
             audio_production_speed: one(),
             last_frame_time_scale: one(),
             stable_frame_time_scale: one(),
+            game_frames: AtomicU64::new(0),
+            emulated_us: AtomicU64::new(0),
+            work_us: AtomicU64::new(0),
         }
     }
 }

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::codec::mip_levels;
-use crate::surface::{TextureBlit, TextureCopy, contains, flag, length};
+use crate::surface::{TextureBlit, TextureCopy, flag, length};
 use cal3ds_common::logging::Experiment;
 
 /// Surfaces by page of guest memory. A list for each page the 32 address bits have is less than 400 KiB.
@@ -63,15 +63,6 @@ pub(super) enum Want<'a> {
     Reinterpret(&'a Interval),
 }
 
-/// Whether the first level of `sub` is a rectangle in one level of the surface. The C++ does not look at that: it takes a
-/// surface with levels for what ends in the next level, or is wider than the level, and copies from beside its image.
-fn fits_in_level(surface: &SurfaceParams, sub: &SurfaceParams) -> bool {
-    let level = surface.level_of(sub.addr);
-    surface.levels == 1
-        || contains(&surface.level_interval(level), &sub.level_interval(0))
-            && surface.sub_rect(sub).right <= surface.stride >> level
-}
-
 impl<R: Runtime> RasterizerCache<R> {
     /// Surfaces with memory in the range, each once, in the order they came to a page.
     pub(super) fn surfaces_in(&self, addr: PAddr, size: u32) -> Vec<SlotId> {
@@ -110,19 +101,10 @@ impl<R: Runtime> RasterizerCache<R> {
             };
             let reach = match want {
                 Want::Exact => own.matches_exactly(params).then(|| own.interval()),
-                Want::SubRect => (own.can_sub_rect(params) && fits_in_level(own, params)).then(|| own.interval()),
-                // Pieces with gaps go by the rows of the first level, so they have to lie in that. (The C++ does not look.)
-                Want::TexCopy => (own.can_tex_copy(params)
-                    && (params.width == params.stride || contains(&own.level_interval(0), &whole)))
-                .then(|| own.interval()),
-                // A fill does not come to one colour in blocks. (The C++ looks at ETC1 only, and not at ETC1A4.)
-                Want::Copy(_) if own.kind == SurfaceType::Fill && params.format == PixelFormat::Etc1A4 => None,
-                Want::Copy(range) => copyable(range).filter(|found| {
-                    base.can_copy(params, found) && fits_in_level(own, &params.from_interval(found.clone()))
-                }),
-                Want::Reinterpret(range) => {
-                    copyable(range).filter(|_| own.can_reinterpret(params) && fits_in_level(own, params))
-                }
+                Want::SubRect => own.can_sub_rect(params).then(|| own.interval()),
+                Want::TexCopy => own.can_tex_copy(params).then(|| own.interval()),
+                Want::Copy(range) => copyable(range).filter(|found| base.can_copy(params, found)),
+                Want::Reinterpret(range) => copyable(range).filter(|_| own.can_reinterpret(params)),
             };
             let Some(reach) = reach else { continue };
 
@@ -397,14 +379,13 @@ impl<R: Runtime> RasterizerCache<R> {
         self.set_epoch += 1;
 
         let id = self.take_over(runtime, params).unwrap_or_else(|| {
-            let mut surface = runtime.create_surface(params);
-            surface.base_mut().flags |= flags;
+            let surface = runtime.create_surface(params, flags);
             self.surfaces.insert(surface)
         });
         let has = self.params(id);
         if params.scale.scale > has.scale.scale || params.samples > has.samples {
             // Its images change.
-            self.remove_framebuffers(id);
+            self.remove_framebuffers(runtime, id);
             runtime.scale_up(&mut self.surfaces[id], params.scale.scale, params.samples);
         }
         let whole = self.params(id).interval();
@@ -519,7 +500,7 @@ impl<R: Runtime> RasterizerCache<R> {
     pub(super) fn drop_all(&mut self, runtime: &mut R) {
         self.flush_all(runtime);
         self.unregister_all(runtime);
-        runtime.finish();
+        runtime.submit();
         self.collect_garbage(runtime, true);
     }
 
@@ -540,7 +521,7 @@ impl<R: Runtime> RasterizerCache<R> {
                 self.sentenced.push(entry);
                 continue;
             }
-            self.remove_framebuffers(entry.surface);
+            self.remove_framebuffers(runtime, entry.surface);
             // A cube can have a face that was made for one use and never registered. (The C++ goes on with the id.)
             self.remove_from_cubes(runtime, entry.surface);
             if let Some(surface) = self.surfaces.remove(entry.surface) {
@@ -549,11 +530,11 @@ impl<R: Runtime> RasterizerCache<R> {
         }
         runtime.free_retired();
     }
-    fn remove_framebuffers(&mut self, surface: SlotId) {
+    fn remove_framebuffers(&mut self, runtime: &mut R, surface: SlotId) {
         self.framebuffer_ids.retain(|params, framebuffer| {
             let stays = params.colour != surface && params.depth != surface;
-            if !stays {
-                self.framebuffers.remove(*framebuffer);
+            if !stays && let Some(framebuffer) = self.framebuffers.remove(*framebuffer) {
+                runtime.retire_framebuffer(framebuffer);
             }
             stays
         });

@@ -1112,6 +1112,7 @@ mod machine {
         fn set_buffer_swap(&self, _: u32, _: &FramebufferInfo) {}
         fn set_color_fill(&self, _: u32) {}
         fn vblank(&self, _: i64) {}
+        fn end_frame(&self) {}
         fn completes_early(&self) -> bool { false }
         fn take_interrupts(&self, _: &mut Vec<RaisedInterrupt>) {}
         fn switch_disk_resources(&self, _: u64) {}

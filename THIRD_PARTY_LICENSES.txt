@@ -22,7 +22,8 @@ permission notice below, as that license requires.
    Copyright (c) 2026 Sekyleky
    https://github.com/teton-dev/3comp
 
-   Teakra (translated to Rust in `backend/cal3ds-audio/src/teak`)
+   Teakra (translated to Rust in `backend/cal3ds-audio/src/teak` and
+   `backend/cal3ds-audio/src/dsp_lle`)
    Copyright (c) 2018 Weiyi Wang
    https://github.com/wwylele/teakra
 
@@ -60,6 +61,8 @@ permission notice below, as that license requires.
    https://github.com/rfandango/azahar-rf
    `backend/` is a Rust port of this emulator. `backend/port_map.tsv` says which Rust file
    comes from which C++ file.
+   Its ARM recompiler (`backend/cal3ds-cpu/src/jit_*`) and some CPU tests come from dynarmic
+   (Zero-Clause BSD), https://github.com/rfandango/dynarmic
 
 3. LLVM / Clang / LLD 18.1.8 (Apache License v2.0 with LLVM Exceptions)
    https://llvm.org/LICENSE.txt

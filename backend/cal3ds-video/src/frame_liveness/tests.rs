@@ -8,19 +8,11 @@ use crate::work_rules::WorkRules;
 use crate::work_rules::tests::TestFacts;
 use cal3ds_pica::facts::{DrawJudge, DrawTextureRows};
 use cal3ds_pica::regs::{
-    ColorFormat, DepthFormat, DisplayTransferConfig, LogicOp, MemoryFillConfig, PixelFormat, RegsInternal, ScalingMode,
-    ScissorMode, TextureType, WrapMode,
+    ColorFormat, DepthFormat, DisplayTransferConfig, LogicOp, MemoryFillConfig, PixelFormat, ScalingMode, ScissorMode,
+    TevSource, TextureType, WrapMode,
 };
 
 mod simulation;
-
-/// Stands in for the one of `pica-draw-facts`: units that are on count as sampled.
-pub(super) fn sampled_units(regs: &RegsInternal) -> u32 {
-    let units = regs.texturing.textures();
-    let first_is_off = units[0].config.texture_type() == TextureType::DISABLED;
-    let on = units.iter().enumerate().fold(0, |on, (unit, texture)| on | u32::from(texture.enabled) << unit);
-    if first_is_off { on & !1 } else { on }
-}
 
 /// float24 of a whole number.
 pub(super) fn f24(value: u32) -> u32 {
@@ -76,6 +68,7 @@ pub(super) fn with_depth(mut facts: TestFacts, depth: u32, writes: bool) -> Test
 pub(super) fn with_texture(mut facts: TestFacts, texture: u32, height: u32) -> TestFacts {
     let texturing = &mut facts.regs.texturing;
     texturing.main_config_mut().set_texture0_enable(true);
+    texturing.tev_stage0_mut().set_color_source1(TevSource::TEXTURE0);
     texturing.texture0_mut().set_address(texture / 8);
     texturing.texture0_mut().set_width(240);
     texturing.texture0_mut().set_height(height);
@@ -545,6 +538,7 @@ fn rows_of_a_draw() {
             facts.regs.pipeline.set_num_vertices(4);
             facts.regs.framebuffer.output_merger_mut().set_alphablend_enable(true);
             facts.regs.texturing.main_config_mut().set_texture0_enable(true);
+            facts.regs.texturing.tev_stage0_mut().set_color_source1(TevSource::TEXTURE0);
             facts.regs.texturing.texture0_mut().set_address(RIGHT / 8);
             facts.regs.texturing.texture0_mut().set_width(240);
             facts.regs.texturing.texture0_mut().set_height(400);

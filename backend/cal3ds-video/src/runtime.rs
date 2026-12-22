@@ -37,11 +37,14 @@ pub trait Runtime {
     /// Attachments of a draw. Its `params` name the surfaces.
     type Framebuffer;
 
-    fn create_surface(&mut self, params: &SurfaceParams) -> Self::Surface;
+    /// `flags` of [`SurfaceBase`]: `SHADOW_SOURCE` decides on the format and the uses of the image.
+    fn create_surface(&mut self, params: &SurfaceParams, flags: u32) -> Self::Surface;
     /// The same guest surface with the images of a texture pack.
     fn create_custom_surface(&mut self, like: &SurfaceBase, material: &Arc<Material>) -> Self::Surface;
     /// Drops the surface once the GPU no longer reads it. Held blits into it are dropped as well.
     fn retire(&mut self, surface: Self::Surface);
+    /// The same for a framebuffer: the GPU may still be drawing into it.
+    fn retire_framebuffer(&mut self, framebuffer: Self::Framebuffer);
     fn free_retired(&mut self);
     fn create_sampler(&mut self, params: &SamplerParams) -> Self::Sampler;
     fn create_framebuffer(
@@ -55,8 +58,8 @@ pub trait Runtime {
     /// Tick of the work recorded now, and the last tick that is done.
     fn resource_tick(&self) -> u64;
     fn resource_free_tick(&self) -> u64;
-    /// Submits and waits.
-    fn finish(&mut self);
+    /// Sends what is recorded to the GPU (`Finish` of the C++). Does not wait for it.
+    fn submit(&mut self);
 
     fn find_staging(&mut self, size: u32, upload: bool) -> Staging;
     fn staging(&mut self, staging: Staging) -> &mut [u8];
@@ -67,6 +70,8 @@ pub trait Runtime {
     fn upload_custom(&mut self, surface: &mut Self::Surface, material: &Material, level: u32);
     /// With `wait` the data is there on return; otherwise at the tick of the recorded work.
     fn download(&mut self, surface: &mut Self::Surface, copy: &BufferTextureCopy, to: Staging, wait: bool);
+    /// Gives the surface larger images with the contents of the ones it has. Sets `scale.scale` and `samples` of its
+    /// parameters, and counts `image_generation`.
     fn scale_up(&mut self, surface: &mut Self::Surface, scale: ResolutionScale, samples: u8);
 
     /// These return `false` if the runtime cannot do it and the cache must go through memory.
@@ -74,6 +79,9 @@ pub trait Runtime {
     fn copy(&mut self, from: &mut Self::Surface, to: &mut Self::Surface, copies: &[TextureCopy]) -> bool;
     fn copy_within(&mut self, surface: &mut Self::Surface, copies: &[TextureCopy]) -> bool;
     fn blit(&mut self, from: &mut Self::Surface, to: &mut Self::Surface, blit: &TextureBlit) -> bool;
+    /// Between two levels of one surface.
+    fn blit_within(&mut self, surface: &mut Self::Surface, blit: &TextureBlit) -> bool;
+    /// `false` also if one of the two has blocks: they are no pixels, although the image may be made of the same ones.
     fn reinterpret(&mut self, from: &mut Self::Surface, to: &mut Self::Surface, copy: &TextureCopy) -> bool;
     fn relayout(&mut self, from: &mut Self::Surface, to: &mut Self::Surface, relayout: &TextureRelayout) -> bool;
     fn can_relayout(&self, from: &Self::Surface, to: &Self::Surface) -> bool;
@@ -97,7 +105,7 @@ pub trait Runtime {
     fn may_take_over_now(&self, surface: &Self::Surface) -> bool;
     fn note_read(&mut self, surface: &Self::Surface, within: Option<&Rect<u32>>);
 
-    /// Names a group of commands in a capture. Ends with `end_scope`.
-    fn begin_scope(&mut self, name: &str) {}
+    /// Names a group of commands in a capture. Ends with `end_scope`. `name` is only called for a capture.
+    fn begin_scope(&mut self, name: impl FnOnce() -> String) {}
     fn end_scope(&mut self) {}
 }

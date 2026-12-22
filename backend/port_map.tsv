@@ -1071,7 +1071,7 @@ src/tests/core/run_ahead_policy.cpp	rf-delta-tests-core	backend/cal3ds-core/test
 src/tests/video_core/frame_liveness.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
 src/tests/video_core/low_latency_policies.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
 src/tests/video_core/pica_policies.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
-src/tests/video_core/pica_types.cpp	rf-delta-tests-shader	backend/cal3ds-pica/tests/shader.rs	todo	
+src/tests/video_core/pica_types.cpp	rf-delta-tests-shader	backend/cal3ds-pica/src/accelerated/float_tests.rs	todo	
 src/tests/video_core/renderer_policies.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
 src/tests/video_core/shader.cpp	rf-delta-tests-shader	backend/cal3ds-pica/tests/shader.rs	todo	
 src/tests/video_core/surface_scale.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
