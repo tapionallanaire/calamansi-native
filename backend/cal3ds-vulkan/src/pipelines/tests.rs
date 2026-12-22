@@ -9,6 +9,7 @@ use crate::render_pass::PassBegin;
 use crate::scheduler::tests::{assert_no_misuse, device};
 use bytemuck::bytes_of;
 use cal3ds_pica::shader_gen::VsUniforms;
+use cal3ds_video::surface::PixelFormat;
 use std::sync::atomic::AtomicU32;
 
 /// Built with the bit fields of `vk_common.h`, by hand.

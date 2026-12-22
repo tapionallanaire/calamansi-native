@@ -7,13 +7,18 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** waves 1 to 5 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
-Three units of these waves work but stay open. The first two each wait for a part of a later unit, which marks both done:
+**State:** waves 1 to 6 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
+Five units of these waves work but stay open. The first three each wait for a part of a later unit, which marks both done;
+the last two wait for the owner (section 9):
 
-- `arm-jit-runtime`: the IR pass over comparison flags with `arm-jit-ir-regalloc`; the order of the passes, the regions that
-  are translated ahead and `VerifyTaken` with `arm-jit-glue-ahead`.
+- `arm-jit-runtime`: the order of the passes, the regions that are translated ahead and `VerifyTaken`, with
+  `arm-jit-glue-ahead`. (Of the pass over comparison flags the form that uses the host's flags as they are is not here. It
+  would save an instruction, in `jit_ops`.)
+- `rf-delta-jit-fuzz`: programs that run while another thread translates ahead, with the store of `arm-jit-glue-ahead`. The
+  fuzzer then gets an engine for `JitCore`.
 - `fs-romfs-layered-patch`: the reader of a RomFS over Artic, with `fs-artic`.
-- `fs-ncch-container`: the font data that the C++ has built in for the shared font archives. Section 9 says why it is missing.
+- `fs-ncch-container`: the font data that the C++ has built in for the shared font archives.
+- `svc-a-am-install`: the three certificates of the console that the C++ has built in.
 
 ## 1. Crates
 
@@ -146,6 +151,9 @@ Threads:
 - `hitch_tracker`: the thread that emulates is the one that calls `end_period`. `Backend` calls `set_enabled` for the overlay,
   shows `take_report`, and calls `note_paused`. Before `Machine::end_frame` it hands over `GuestMemory::take_announced`
   (`note_gpu_calls`), and `Gpu` what `PicaCore::take_measures` has (`note_called_lists`, `note_draw_sites`).
+- Around each `GpuPort::vblank`, replays of Run-Ahead included: `Gsp::show_framebuffers` right before it, or what a game
+  swaps through shared memory appears a frame late, and `Machine::pump_ports` right after it.
+- `Gsp` counts the frames of a game, for `PerfStats` and for `hitch_tracker::note_game_frame`. `Gpu` does not.
 - `Settings::frame_limit` is the limit in force. For turbo the host sends settings with the turbo speed in it.
   `svcKernelSetState` sets `Machine::frame_limit_override`, which `Backend` puts into the settings between frames.
 
@@ -190,6 +198,11 @@ Threads:
   failed. `DynModule::run_ahead` has what the module says of itself. Objects that are still there are used again, not
   made anew.
 - `Backend` sets `Scheduler::on_thread_waits` to `hitch_tracker::note_guest_thread_waits`.
+- A module that gives an event a notifier needs `keeps_host_state`: `Kernel::load` makes events without one, and
+  `Module::loaded` runs at a rollback only with that flag.
+- `Backend` drops the `Machine` at the end of a session: `mcu` turns the LED off then.
+- `err:f` calls `hooks.guest_error` from inside a service call. That ends the run loop, as after `svcBreak`.
+- `boot_code::restore` comes after kernel and memory of a state were loaded and before a core runs.
 
 **Processor** (`cal3ds-cpu`)
 
@@ -231,6 +244,13 @@ Threads:
 - `arm-jit-glue-ahead`: one `JitRuntime` per process, and code for one page table at a time. The glue wraps its `Guest` for
   `read_only_word`, compares kept regions with memory and says so with `is_checked`. `run` does not ask for breakpoints:
   with a debugger attached, use `step`.
+- `arm-jit-glue-ahead` calls `jit_ir::optimize_for` with the `cx` that `jit_ops::emit` gets, and puts the addresses it returns
+  into `Block::constants`, or code with a folded word stays when that word changes. The fuzzer's `translate` is an example.
+- The code of an operation in `jit_ops` reads its arguments before it writes its result, which may have the register of one.
+- `JitRuntime::tune` is for tests: how many faults an access may have, and code without host returns.
+- The reference interpreter gives its reservation up at an SVC, the other engines do not.
+- `cal3ds-jitfuzz` compares engines on programs at random (`jit` against `ref` leaves out about a tenth of them, where the
+  interpreter is known not to be the processor, so run `jit` against `jit` too). A change to the JIT is run through it.
 - `svcBreak` calls `hooks.guest_error` and returns `SvcExit::Stop`. The kernel does not know `cal3ds-cpu`, so `Backend`
   calls `ExceptionHandler::raise` before it reschedules.
 
@@ -253,9 +273,6 @@ Threads:
 - `Gpu` calls `PicaCore::reset_heuristics` after a state was loaded, when the title changes, when the renderer is reset
   and when all caches are cleared. `Experiment::VerifyListRepeat` draws every fourth of the repeated lists all the same
   and compares.
-- `video-root-gpu` calls `PicaCore::set_load_dir` before `load_wide_patch`.
-- `video-root-gpu` looks up the hacks of a title in `apply_settings`: the right eye goes to `RightEyeDisabler::enabled` and
-  `FrameLiveness::set_allowed`, `REQUIRES_SHADER_FIXUP` (`is_listed`) to both shader setups.
 - Still a panic where the C++ ends the program: a geometry shader's `setemit` with vertex 3, and an immediate vertex with an
   entry point past the program.
 - The top of `shader_jit`'s `compiler.rs` lists how the shader JIT differs.
@@ -278,6 +295,16 @@ Threads:
 - `Gpu` calls `Renderer::end_frame` with `EmulationTimes::of(&pacing)` after each image, and tells `Renderer::frame_state`
   of changes on the screens. `FrameFigures` answers without the lock of the GPU. The presenter puts its wait for an image
   between `begin_image_wait` and `end_image_wait`, and `set_shader_preset_folder` comes at start.
+- `Gpu`: `Backend` makes one `Arc<FrameLiveness>`, gives it to the renderer and calls `Gpu::with_decoder` with
+  `Decoder::of(&settings)`. `Gpu::new` is for a renderer that asks for none. `bind_rasterizer` gets `gpu.hooks()`.
+- `vblank` takes the time that was due and comes every `vblank_period()`. `set_refresh_multiplier` has the number of
+  `BundledMods` (Run-Ahead needs it too), `set_load_dir` the folder for wide screen patches.
+- The GPU's part of a state is saved before memory. When nothing can run, `has_pending()` is true and `completes_early()` is
+  false, the run loop calls `wait_idle(GpuWait::NothingToRun)` and then `take_interrupts`.
+- `Gsp` copies the memory of a `GxCommand::Dma` before it submits it. At `Module::loaded` it calls `apply_settings` and
+  `switch_disk_resources`, with the GPU loaded; `Backend` does not.
+- `gsp::ShaderCacheCrash` in `Machine::ext` asks for the question whether to load the shader cache: the run loop takes it after
+  the slice, before more events. Run-Ahead has `gsp::HiddenFrames` in there while the GPU shows nothing.
 - `create_buffer` for the host prefers cached memory. A stream buffer that should be the GPU's own and visible to the host
   chooses with `find_memory_type`.
 - Texture packs: `raster-cache-core` keeps its own hash in `UploadQueue<T>`, not the one of the material. `dump` takes
@@ -300,6 +327,14 @@ Threads:
 - `PipelineCache`: `set_accurate_mul` for a title, then `load` or `switch_title`. It connects the disk cache with the
   workers and builds what was stored. If `load_crashed` says yes, `load` is not called. Each title has its own shaders,
   because it keeps on disk what it makes; only those of the stand-in and those that pass vertices on are common.
+- `VulkanRasterizer` hands each draw to `Gfx::hold_or_record`, with its `DepthFirstFacts` and a function that finds the pipelines
+  for depth first. `vulkan-rasterizer-policies` writes what happens where that is asked for, the content of
+  `DepthFirst::reset`, `draw_as_clear` and `draw_as_depth_clear`. A held draw is recorded before the tick it was handed over in
+  is submitted. `vulkan-renderer` passes `take_pass_times` on to `DepthFirst::note_pass_time`.
+- `StandIn::end_frame` is called every frame and stores its driver cache every 512. Which pipeline is bound is in `Gfx`, for
+  whoever draws (`Gfx::bind_draw`).
+- `vulkan-stand-in`, `vulkan-rasterizer-policies`: run the tests of `rasterizer/tests.rs` with these settings on as well. They
+  have them off.
 - The driver cache given to `set_stand_in_driver_cache` lives until all pipelines are built.
 - Conversions write a surface of several samples in a compute shader: `make_storage_capable` serves its multisampled image
   too. `BlitHelper::resolve` clears the mark that something is left to resolve.
@@ -320,7 +355,7 @@ Threads:
   (`allow_mix_ahead`) and of the video dumper (`set_recording`).
 - `allow_mix_ahead(false)` before a state replaces guest memory, and back when all of it is loaded. A state is saved with
   the DSP before guest memory, because its thread may be a slice ahead and still write.
-- Who calls `DspPort::tick` gives it `Pacing::stable_frame_time_scale` and takes off how late it is, down to 0. The
+- `core-root-system` calls `DspPort::tick`. It gives it `Pacing::stable_frame_time_scale` and takes off how late it is, down to 0. The
   first tick comes 1,310,720 cycles after the DSP was made or a state was loaded. `svc-a-csnd` ticks with the same
   scale.
 
@@ -344,6 +379,20 @@ Threads:
   `fs-user-service` asks `is_active` on the emulation thread, before `run_async`. If it is, writing, resizing, creating,
   deleting, renaming and formatting only note an abort and never reach the host. `ClientPort::connect` notes one at the
   first session of a port. Mapping and unmapping memory does so by itself.
+- `Fs`: Run-Ahead calls `set_run_ahead` when it starts and stops. A loader asks `media_of` for `ProgramInfo::media`, and the
+  Artic loader calls `archives().set_artic` and `set_secure_values`. Bundled titles and a font go in through
+  `archives().ncch_sources()`. `rf-delta-jni-session` asks `fs::installed_on`.
+- `am` takes a file of the guest with `Fs::session_file` and does not keep it: no state can be loaded while somebody holds
+  one. `registered_gamecard` is for the title paths of `am`, `gamecard` (the card in the slot) for `apt` and `ns`.
+- `fs-app-loaders` keeps `BundledMods` in `Machine::ext` across boots and calls `begin` with the code before it is enlarged for
+  the `.bss`. `BootCode` is for applications only. `own_data_size` is the `code_size` of the data and the title's own `.bss`,
+  rounded up to a page, and at most what is mapped (`ncch.cpp:254`).
+- `svc-a-am-ipc`, on what `am_install` has: `authorize_decryption` before anything is written (the DLP client too);
+  `set_done` and `close`, or `cancel`; `prepare_metadata` without the lock and `apply_metadata` with it; `verify_content` at the
+  end of each content and `discard_content` if that fails; the writer's lock before that of the contexts. `game_card_info`
+  for each title of a card, the `scan_*` functions of `TitleLists` for the others, and `stop` at shutdown. `TitleLists::lock` is
+  not taken twice. `BundledCias::has_content` says whether a content is there. `install_cia_with` heeds
+  `compress_cia_installs`. The structures `ContentInfo` and `TicketInfo` and the start of the module are still to be written.
 - An open file in a state: its owner saves archive, path and mode, opens it again without creating it, then loads it.
 - `SaveDataArchive` has public fields, which extra save data sets to other values. `errors::TOO_LARGE` goes to the game as
   it is. RomFS timing takes `DEBUG_ROMFS_NS_PER_BYTE`.
@@ -353,8 +402,7 @@ Threads:
 
 **Settings** (`cal3ds-common`)
 
-- `hacks::is_listed`, not `hack_mode`, for the keys of `am`, the shader fixup and texture copy delay of `gsp`, and the friend
-  seed of `nwm`: the C++ passes `DISALLOW` as its default there.
+- `hacks::is_listed`, not `hack_mode`, for the keys of `am`, the texture copy delay of `gsp`, and the friend seed of `nwm`: the C++ passes `DISALLOW` as its default there.
 - `log_settings` at boot, and `log_storage` beside it.
 - A build that is not a release has no revision and no cache versions, so it keeps no such caches on disk. New files with
   shaders or a recompiler in them go into the lists of `cal3ds-common/build.rs`, and so does the layout of the page table if
@@ -375,6 +423,26 @@ Threads:
 - `web`, `Room::create`, `leave` and `join` may block for seconds: not on the UI or emulation thread. Who subscribes to a
   `RoomMember` empties the queue. `is_connected` means in the room, not joining.
 - Artic events: bit 32 says on or off. `Client::send` gives `None` also for a method that failed.
+
+**Services** (`cal3ds-hle`)
+
+- `cfg::PreferredRegions` of the loader is in `Machine::ext` before anything asks for the region, also if the list is empty.
+  `Cfg::region` is `GetRegionValue(false)`, `Cfg::region_of_console` is `GetRegionValue(true)`. The settings screen makes a console
+  id with `Config::generate_console_id`.
+- The pad: `ir` and `apt` read the host with `Hid::read_host` (`ZL | ZR`, `HOME | POWER`), because the host forgets a short press
+  once it was read. `Initialize` of `ir:rst` calls it once and drops the result. Run-Ahead calls `Hid::freeze` and
+  `Ir::freeze`, and compares rounded sticks, not motion. `ArticController::data` has the exact numbers.
+- Artic: `Hid::use_artic_client` with `use_artic_base_controller`, and `Cfg::use_artic_client`. The remote control of the PC sets
+  `Hid::set_input_override`.
+- `ptm:sysm` 0x0801 to 0x0804 work on `Mcu::led`.
+- A command of `soc` that needs the network aborts a speculative frame, and its thread sleeps for ever in there: never keep
+  such a frame. An `accept` or `poll` without end keeps `Kernel::async_pending` above 0, so look at that before a state is
+  saved, and do not wait for it.
+- `csnd` is part of each checkpoint of Run-Ahead.
+- Library applets: `svc-a-apt-manager` takes the applet out of its place while it calls `receive` or `update`, looks at
+  `is_running` only after `update`, and makes a new one if the old one does not run any more. `take_host_reply` gives `None`
+  once it is empty. A host without dialogs answers with `applets::default_reply`. The game goes on while a dialog is open.
+- At process exit `plgldr` frees `memory_block` in the region that it lies in, and reads `plugin_3gx::LAUNCH_STATUS_ADDRESS`.
 
 **Video, sound, files**
 
@@ -537,6 +605,19 @@ Each point is what the C++ callers needed.
 51. After a program of the DSP is loaded, the emulation waits for the slice in which it started, so that the game finds
     memory the same each time.
 
+**Found in wave 6**
+
+52. What a transfer that is handed over is still to read counts as read by the GPU, so that a write of the game there waits.
+    In the C++ it goes through until the decoder has read the page once.
+53. Whether a draw writes stencil is told by its own depth buffer. The C++ looks at the one of the draw before, and does not
+    bring the stencil of a draw back to memory that follows one without a depth buffer.
+54. Library applets do not hold the emulation up while the user types. `HostEvent::CloseDialog` takes a dialog away that the game
+    has cancelled.
+55. `fs` has one worker for everything slow, where the C++ starts a thread for each read, write and flush. If streaming
+    suffers in a game, `Lane::Other` in `file_read` gives the way of the C++.
+56. Without the console's files the serial number and friend code seed of `cfg` are errors. The C++ answers with success and
+    zeros.
+
 **Not ported** (109 rows in `port_map.tsv`, each with its reason)
 
 - The OpenGL renderer, about 8,200 lines. Vulkan and the software renderer cover Android and the PC. The owner has to confirm this.
@@ -600,4 +681,7 @@ and SoundTouch (LGPL) count only if their code is translated after all.
 - **Shared font:** the C++ has a font built in for the case that the user has not installed the console's. Section 2 keeps
   fonts out of this repository. Without one, titles that ask `apt` for the shared font need the user's own. If the owner
   allows a free font, `NcchSources::shared_font` takes it and `fs-ncch-container` is done.
+- **Certificates:** the C++ has three certificates of the console built in, which section 2 keeps out of this repository. Without
+  them `am` can only check a signature after a CIA with a whole chain was installed, and with `esRoot` in the user's keys. If
+  the owner finds another way, `svc-a-am-install` is done.
 - **NCE** needs a 32-bit child process and comes last. Nothing depends on it.

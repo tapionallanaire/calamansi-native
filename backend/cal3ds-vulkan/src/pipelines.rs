@@ -37,7 +37,6 @@ use cal3ds_pica::rasterizer::{LoadProgress, LoadStage};
 use cal3ds_pica::regs::{BlendEquation, RegsInternal};
 use cal3ds_pica::shader_gen::{Profile, VsConfig, VsExtra, load};
 use cal3ds_pica::vs_spirv;
-use cal3ds_video::surface::PixelFormat;
 use driver_cache::DriverCache;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
