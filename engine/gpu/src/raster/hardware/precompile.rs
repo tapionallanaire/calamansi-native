@@ -462,4 +462,19 @@ mod tests {
         assert_eq!(stopped, Err("Stopped.".to_owned()));
         assert!(current_at(&cache, 2), "a stopped run leaves the manifest it found");
     }
+
+    /// a start held for the warm-up reads the count, also after a game that was
+    /// closed in the middle of its own: nothing may be left of it, nor fewer.
+    #[test]
+    fn a_renderer_closed_amid_its_warm_up_leaves_nothing_counted() {
+        let Ok(device) = super::super::own_device() else { return };
+        let folder = Folder::new("warm");
+        let mut hardware = Hardware::with_device(Arc::new(device), false, Some(folder.0.join("0004000000ABCD00.bin"))).unwrap();
+        let keys = super::super::generic_keys(false);
+        let module = hardware.vertex_module(keys[0].vertex);
+        hardware.compiler.warm(keys, |key| super::super::Job::Compile(key, module));
+        assert!(crate::WARM_QUEUED[1].load(Ordering::Relaxed) > 0);
+        drop(hardware);
+        assert_eq!(crate::WARM_LEFT[1].load(Ordering::Relaxed), 0);
+    }
 }

@@ -2175,7 +2175,7 @@ impl Compiler {
         log::info!("{} pipelines of earlier runs are made in the background", keys.len());
         let count = keys.len();
         crate::WARM_QUEUED[1].store(count, std::sync::atomic::Ordering::Relaxed);
-        crate::WARM_LEFT[1].store(count, std::sync::atomic::Ordering::Relaxed);
+        crate::WARM_LEFT[1].fetch_add(count, std::sync::atomic::Ordering::Relaxed);
         waiting.warm_left = count;
         waiting.warm_started = Some(std::time::Instant::now());
         waiting.warm.extend(keys.into_iter().map(&mut job));
@@ -2243,8 +2243,11 @@ impl Compiler {
         waiting.translations.clear();
         waiting.generic.clear();
         waiting.compiles.clear();
+        // one a thread is on counts itself down
+        let dropped = waiting.warm.len();
         waiting.warm.clear();
-        crate::WARM_LEFT[1].store(0, std::sync::atomic::Ordering::Relaxed);
+        waiting.warm_left -= dropped;
+        crate::WARM_LEFT[1].fetch_sub(dropped, std::sync::atomic::Ordering::Relaxed);
         ready.notify_all();
         drop(waiting);
         for thread in self.threads.drain(..) {
