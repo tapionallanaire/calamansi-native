@@ -261,6 +261,7 @@ pub struct VulkanPresenter {
     frame_generation: Option<FrameGenOptions>,
     framegen: Option<FrameGen>,
     framegen_failed: bool,
+    last_pictures: u32,
 }
 
 impl VulkanPresenter {
@@ -945,6 +946,7 @@ impl VulkanPresenter {
             frame_generation: None,
             framegen: None,
             framegen_failed: false,
+            last_pictures: 1,
         };
 
         presenter.build_swapchain()?;
@@ -1233,7 +1235,16 @@ impl VulkanPresenter {
     pub fn set_frame_generation(&mut self, options: Option<&FrameGenOptions>) {
         if self.frame_generation.as_ref() != options {
             self.frame_generation = options.cloned();
+            self.framegen_failed = false;
+            if options.is_none() && self.framegen.take().is_some() {
+                log::info!("frame generation is off");
+            }
         }
+    }
+
+    /// how many pictures the last present showed, more than one where frame generation made some.
+    pub fn last_pictures(&self) -> u32 {
+        self.last_pictures
     }
 
     /// whether frame generation gave up on this surface; the game goes on without it.
@@ -1244,7 +1255,7 @@ impl VulkanPresenter {
     /// the pictures to present for this refresh, none when this frame goes up as it is.
     fn generated_pictures(&mut self, top: &ScreenImage<'_>, right: &ScreenImage<'_>) -> Option<Vec<(GpuScreen, bool)>> {
         let options = self.frame_generation.as_ref()?;
-        let gpu = top.gpu?;
+        let gpu = top.gpu.filter(FrameGen::takes)?;
         if !right.is_empty() || self.framegen_failed || self.shared.is_none() {
             return None;
         }
@@ -1255,7 +1266,6 @@ impl VulkanPresenter {
         }
         if self.framegen.is_none() {
             let on = framegen::Device {
-                entry: &self._entry,
                 instance: &self.instance,
                 physical: self.physical_device,
                 device: &self.device,
@@ -1785,23 +1795,33 @@ impl Presenter for VulkanPresenter {
         right: ScreenImage<'_>,
         overlay: &Overlay,
     ) -> Result<(), PresentError> {
-        let Some(pictures) = self.generated_pictures(&top, &right) else {
+        let pictures = self.generated_pictures(&top, &right);
+        self.last_pictures = pictures.as_ref().map_or(1, |pictures| pictures.len() as u32);
+        let Some(pictures) = pictures else {
             return self.present_one(top, bottom, right, overlay);
         };
-        // ponytail: what is drawn over the screens shows on the first picture only (the right-stick
-        // cursor flickers), keep the overlay for all of them if frame generation ships
-        let nothing_over = Overlay::default();
+        // the first picture makes the overlay's new textures and the last frees its old ones, all draw it
+        let last = pictures.len() - 1;
         for (index, (gpu, generated)) in pictures.into_iter().enumerate() {
             let shown = ScreenImage { width: top.width, height: top.height, pixels: &[], gpu: Some(gpu) };
             let under = ScreenImage { width: bottom.width, height: bottom.height, pixels: bottom.pixels, gpu: bottom.gpu };
             let none = ScreenImage { width: 0, height: 0, pixels: &[], gpu: None };
-            self.present_one(shown, under, none, if index == 0 { overlay } else { &nothing_over })?;
-            use std::sync::atomic::Ordering::Relaxed;
-            if index > 0 {
-                framegen::EXTRA_PRESENTS.fetch_add(1, Relaxed);
+            let again;
+            let over = match last {
+                0 => overlay,
+                _ => {
+                    again = overlay.part(index == 0, index == last);
+                    &again
+                }
+            };
+            if let Err(error) = self.present_one(shown, under, none, over) {
+                if index < last {
+                    self.defer(&Overlay { free: overlay.free.clone(), ..Overlay::default() });
+                }
+                return Err(error);
             }
             if generated {
-                framegen::GENERATED_SHOWN.fetch_add(1, Relaxed);
+                framegen::GENERATED_SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
         Ok(())

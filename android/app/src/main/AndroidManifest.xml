@@ -11,9 +11,16 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- asked for when a game first listens or looks, see PhoneCapture -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -69,7 +76,7 @@
             android:exported="false"
             android:process=":shaders" />
         <service android:name=".GameWarmup" android:process=":game" android:exported="false" />
-        <service android:name=".BuildKeepAlive" android:exported="false" />
+        <service android:name=".KeepAlive" android:exported="false" />
 
         <!-- tools/device_test.py: only a caller with DUMP (adb's shell) may read or change settings -->
         <receiver

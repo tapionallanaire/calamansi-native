@@ -9145,7 +9145,7 @@ impl Hardware {
         self.direct
             && self.direct_screens
             && crate::EXPERIMENT.load(std::sync::atomic::Ordering::Relaxed) & (1 << 21) == 0
-            && !crate::backend::renderer_options().is_some_and(|options| options.frame_generation)
+            && !crate::backend::frame_generation_wanted()
     }
 
     /// the surface's picture that Shot left, while nothing changed it since.
@@ -9528,7 +9528,7 @@ impl Hardware {
         };
         let ready_batch = upright.batch;
         // frame generation copies the picture out of the general layout, a presenter samples it in the one made for that
-        let layout = match crate::backend::renderer_options().is_some_and(|options| options.frame_generation) {
+        let layout = match crate::backend::frame_generation_wanted() {
             true => vk::ImageLayout::GENERAL,
             false => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         };
@@ -10705,7 +10705,6 @@ pub(crate) fn render_device(
     let mut logic_op_state = vk::PhysicalDeviceExtendedDynamicState2FeaturesEXT::default().extended_dynamic_state2_logic_op(true);
     // what the GPU shades counted along w/ its times
     let statistics = std::env::var_os("ZAKURO_GPU_TIMES").is_some() && supported.pipeline_statistics_query == vk::TRUE;
-    let frame_generation = crate::backend::renderer_options().is_some_and(|options| options.frame_generation);
     // development switch: ZAKURO_ROBUST (debug.zakuro.robust on Android) makes reads past a bound buffer
     // range give zero rather than fault the GPU, to tell an out-of-range read from other device losses
     let robust = std::env::var_os("ZAKURO_ROBUST").is_some() && supported.robust_buffer_access == vk::TRUE;
@@ -10717,9 +10716,8 @@ pub(crate) fn render_device(
         .depth_clamp(true)
         .logic_op(logic_ops)
         .pipeline_statistics_query(statistics)
-        .shader_storage_image_extended_formats(frame_generation && supported.shader_storage_image_extended_formats == vk::TRUE)
-        .shader_storage_image_write_without_format(frame_generation && supported.shader_storage_image_write_without_format == vk::TRUE);
-    let mut features12 = vk::PhysicalDeviceVulkan12Features::default().vulkan_memory_model(true);
+        // what frame generation writes its images with, which a player can turn on while a game runs
+        .shader_storage_image_extended_formats(supported.shader_storage_image_extended_formats == vk::TRUE);
     // the cache control, to make a pipeline only when the disk cache has it, every Vulkan 1.3 device does
     let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
@@ -10732,9 +10730,6 @@ pub(crate) fn render_device(
         .push_next(&mut features13);
     if dynamic.blend {
         info = info.push_next(&mut blend_state);
-    }
-    if frame_generation {
-        info = info.push_next(&mut features12);
     }
     if dynamic.logic_op {
         info = info.push_next(&mut logic_op_state);

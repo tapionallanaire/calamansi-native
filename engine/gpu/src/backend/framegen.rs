@@ -1,7 +1,7 @@
-//! Frame generation: whole pictures made between the game's own by lsfg-vk 1.0, on the device the
-//! renderer draws on. The shaders come from the user's own Lossless.dll, see
-//! android/third_party/lsfg/README.md. Each new picture is copied into one of two inputs, the graph is
-//! submitted to the queue, then the generated pictures and the new one go up over the next refreshes.
+//! Frame generation: whole pictures made between the game's own by the graph in lsfg.rs, on the device
+//! the renderer draws on. The shaders come from the user's own Lossless.dll, see lossless.rs. Each new
+//! picture is copied into one of two inputs, the graph is submitted to the queue, then the generated
+//! pictures and the new one go up over the next refreshes.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -10,15 +10,13 @@ use std::time::Instant;
 
 use ash::vk;
 
+pub use super::lossless::{import, shaders_ready};
+use super::lsfg::{Graph, On};
 use super::vulkan::find_memory_type;
 use super::GpuScreen;
 
 /// generated pictures that reached a present.
 pub static GENERATED_SHOWN: AtomicU64 = AtomicU64::new(0);
-/// the game's pictures replaced by a newer one before they went up.
-pub static REAL_DROPPED: AtomicU64 = AtomicU64::new(0);
-/// presents beyond the one per emulated refresh.
-pub static EXTRA_PRESENTS: AtomicU64 = AtomicU64::new(0);
 static GPU_NS: AtomicU64 = AtomicU64::new(0);
 static CPU_NS: AtomicU64 = AtomicU64::new(0);
 static PASSES: AtomicU64 = AtomicU64::new(0);
@@ -68,82 +66,38 @@ fn schedule(generated: usize, gap: u32, current: usize) -> VecDeque<Item> {
     items
 }
 
-type Init = unsafe extern "C" fn(vk::PFN_vkGetInstanceProcAddr, vk::Instance, vk::PhysicalDevice, vk::Device, u32, vk::Queue, f32, u64, *const std::ffi::c_char) -> i32;
-type Create = unsafe extern "C" fn(vk::Image, vk::Image, *const vk::Image, u32, u32, u32, vk::Format) -> i32;
-type Run = unsafe extern "C" fn(i32) -> i32;
-type Finish = unsafe extern "C" fn();
-
-struct Bridge {
-    init: Init,
-    create: Create,
-    run: Run,
-    finish: Finish,
-}
-
-#[cfg(target_os = "android")]
-fn load_bridge() -> Result<Bridge, String> {
-    extern "C" {
-        fn dlopen(name: *const std::ffi::c_char, flags: i32) -> *mut std::ffi::c_void;
-        fn dlsym(handle: *mut std::ffi::c_void, name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
-    }
-    const RTLD_NOW: i32 = 2;
-    // SAFETY: a library of this app, whose exports have these signatures (bridge.cpp); it stays loaded
-    unsafe {
-        let library = dlopen(c"liblsfg_bridge.so".as_ptr(), RTLD_NOW);
-        if library.is_null() {
-            return Err("could not load liblsfg_bridge.so".into());
-        }
-        let symbol = |name: &std::ffi::CStr| {
-            let found = dlsym(library, name.as_ptr());
-            if found.is_null() { Err(format!("liblsfg_bridge.so has no {name:?}")) } else { Ok(found) }
-        };
-        Ok(Bridge {
-            init: std::mem::transmute::<*mut std::ffi::c_void, Init>(symbol(c"zlsfg_init")?),
-            create: std::mem::transmute::<*mut std::ffi::c_void, Create>(symbol(c"zlsfg_create")?),
-            run: std::mem::transmute::<*mut std::ffi::c_void, Run>(symbol(c"zlsfg_run")?),
-            finish: std::mem::transmute::<*mut std::ffi::c_void, Finish>(symbol(c"zlsfg_finish")?),
-        })
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-fn load_bridge() -> Result<Bridge, String> {
-    Err("frame generation is built for Android only".into())
-}
-
 const SLOTS: usize = 8;
-const SHADERS: usize = 26;
-
-/// whether the folder holds a whole translated set, written only by the import.
-pub fn shaders_ready(dir: &std::path::Path) -> bool {
-    std::fs::read_dir(dir.join("spv")).is_ok_and(|entries| {
-        entries.flatten().filter(|entry| entry.path().extension().is_some_and(|extension| extension == "spv")).count() == SHADERS
-    })
-}
 
 struct Slot {
-    copy: vk::CommandBuffer,
-    stamp: vk::CommandBuffer,
+    commands: vk::CommandBuffer,
     fence: vk::Fence,
     used: bool,
 }
 
-struct OwnImage {
-    image: vk::Image,
+pub(super) struct OwnImage {
+    pub image: vk::Image,
     memory: vk::DeviceMemory,
-    view: vk::ImageView,
+    pub view: vk::ImageView,
+}
+
+impl OwnImage {
+    /// SAFETY: the image is this device's and nothing uses it anymore.
+    pub(super) unsafe fn destroy(self, device: &ash::Device) {
+        device.destroy_image_view(self.view, None);
+        device.destroy_image(self.image, None);
+        device.free_memory(self.memory, None);
+    }
 }
 
 pub(super) struct FrameGen {
     device: ash::Device,
     queue: vk::Queue,
-    bridge: Bridge,
-    context: i32,
+    graph: Option<Graph>,
+    options: FrameGenOptions,
     /// the two inputs, then the generated pictures.
     images: Vec<OwnImage>,
     width: u32,
     height: u32,
-    per_tick: usize,
     pool: vk::CommandPool,
     slots: Vec<Slot>,
     queries: vk::QueryPool,
@@ -158,7 +112,6 @@ pub(super) struct FrameGen {
 
 /// what the presenter hands over to make one.
 pub(super) struct Device<'a> {
-    pub entry: &'a ash::Entry,
     pub instance: &'a ash::Instance,
     pub physical: vk::PhysicalDevice,
     pub device: &'a ash::Device,
@@ -169,90 +122,88 @@ pub(super) struct Device<'a> {
 
 impl FrameGen {
     pub(super) fn new(on: Device<'_>, options: &FrameGenOptions, width: u32, height: u32) -> Result<FrameGen, String> {
-        let bridge = load_bridge()?;
-        let dir = std::ffi::CString::new(options.dir.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         if !shaders_ready(&options.dir) {
             return Err("import Lossless.dll first".into());
         }
-        let device = on.device.clone();
-        let generated = options.multiplier.max(2) as usize - 1;
-        let flow = 100.0 / options.flow_percent.clamp(25, 100) as f32;
-        // SAFETY: the handles are live and outlive this, which drop() ends first. the graph is only
-        // submitted from the presenting thread, the one that submits everything else on this queue
-        let result = unsafe {
-            (bridge.init)(on.entry.static_fn().get_instance_proc_addr, on.instance.handle(), on.physical,
-                device.handle(), on.family, on.queue, flow, generated as u64, dir.as_ptr())
-        };
-        if result != 0 {
-            return Err("the graph could not start".into());
-        }
-        let mut images = Vec::new();
-        for _ in 0..2 + generated {
-            images.push(make_image(&device, on.memory, width, height)?);
-        }
-        let outputs: Vec<vk::Image> = images[2..].iter().map(|i| i.image).collect();
-        let started = Instant::now();
-        // SAFETY: images of this device, in the general layout before the graph first runs
-        let context = unsafe {
-            (bridge.create)(images[0].image, images[1].image, outputs.as_ptr(), outputs.len() as u32, width, height, vk::Format::R8G8B8A8_UNORM)
-        };
-        if context == -1 {
-            return Err("the shaders do not fit the graph".into());
-        }
-        log::info!("frame generation: graph of {generated} pictures at {width}x{height}, flow {}%, built in {:?}", options.flow_percent, started.elapsed());
-        let vk_error = |what: &'static str| move |e: vk::Result| format!("{what}: {e}");
-        // SAFETY: plain object creation on a live device
-        let (pool, buffers, queries) = unsafe {
-            let pool = device.create_command_pool(
-                &vk::CommandPoolCreateInfo::default().queue_family_index(on.family).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
-                None,
-            ).map_err(vk_error("command pool"))?;
-            let buffers = device.allocate_command_buffers(
-                &vk::CommandBufferAllocateInfo::default().command_pool(pool).level(vk::CommandBufferLevel::PRIMARY).command_buffer_count(2 * SLOTS as u32),
-            ).map_err(vk_error("command buffers"))?;
-            let queries = device.create_query_pool(
-                &vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 * SLOTS as u32),
-                None,
-            ).map_err(vk_error("query pool"))?;
-            (pool, buffers, queries)
-        };
-        let mut slots = Vec::new();
-        for pair in buffers.chunks(2) {
-            // SAFETY: as above
-            let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }.map_err(vk_error("fence"))?;
-            slots.push(Slot { copy: pair[0], stamp: pair[1], fence, used: false });
-        }
         // SAFETY: the physical device came from this instance
-        let nanos_per_tick = f64::from(unsafe { on.instance.get_physical_device_properties(on.physical) }.limits.timestamp_period);
-        Ok(FrameGen {
-            device,
+        let (features, limits) = unsafe {
+            (on.instance.get_physical_device_features(on.physical), on.instance.get_physical_device_properties(on.physical).limits)
+        };
+        if features.shader_storage_image_extended_formats != vk::TRUE {
+            return Err("the GPU can't write the graph's images".into());
+        }
+        let generated = options.multiplier.max(2) as usize - 1;
+        let mut made = FrameGen {
+            device: on.device.clone(),
             queue: on.queue,
-            bridge,
-            context,
-            images,
+            graph: None,
+            options: options.clone(),
+            images: Vec::new(),
             width,
             height,
-            per_tick: options.per_tick(),
-            pool,
-            slots,
-            queries,
-            nanos_per_tick,
+            pool: vk::CommandPool::null(),
+            slots: Vec::new(),
+            queries: vk::QueryPool::null(),
+            nanos_per_tick: f64::from(limits.timestamp_period),
             fed: 0,
             newest: None,
             ticks_since_new: 0,
             gap: 2,
             waiting: VecDeque::new(),
             showing: None,
-        })
+        };
+        // what was made goes with it when something fails
+        for _ in 0..2 + generated {
+            made.images.push(make_image(on.device, on.memory, vk::Format::R8G8B8A8_UNORM, width, height)?);
+        }
+        let started = Instant::now();
+        let views: Vec<_> = made.images.iter().map(|own| own.view).collect();
+        let graph = Graph::new(
+            &On { device: on.device, memory: on.memory },
+            &options.dir,
+            [views[0], views[1]],
+            &views[2..],
+            [width, height],
+            options.flow_percent,
+        )?;
+        made.graph = Some(graph);
+        log::info!("frame generation: graph of {generated} pictures at {width}x{height}, flow {}%, built in {:?}", options.flow_percent, started.elapsed());
+        let vk_error = |what: &'static str| move |e: vk::Result| format!("{what}: {e}");
+        // SAFETY: plain object creation on a live device
+        unsafe {
+            let device = on.device;
+            made.pool = device.create_command_pool(
+                &vk::CommandPoolCreateInfo::default().queue_family_index(on.family).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
+                None,
+            ).map_err(vk_error("command pool"))?;
+            let buffers = device.allocate_command_buffers(
+                &vk::CommandBufferAllocateInfo::default().command_pool(made.pool).level(vk::CommandBufferLevel::PRIMARY).command_buffer_count(SLOTS as u32),
+            ).map_err(vk_error("command buffers"))?;
+            made.queries = device.create_query_pool(
+                &vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 * SLOTS as u32),
+                None,
+            ).map_err(vk_error("query pool"))?;
+            for commands in buffers {
+                let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(vk_error("fence"))?;
+                made.slots.push(Slot { commands, fence, used: false });
+            }
+        }
+        Ok(made)
     }
 
     /// whether this graph makes the pictures the options ask for.
     pub(super) fn follows(&self, options: &FrameGenOptions) -> bool {
-        self.per_tick == options.per_tick()
+        self.options == *options
     }
 
     pub(super) fn fits(&self, gpu: &GpuScreen) -> bool {
         gpu.rect[2] == self.width && gpu.rect[3] == self.height
+    }
+
+    /// whether the renderer made the picture for this: an upright copy in the general layout. the first
+    /// ones after frame generation was turned on are not.
+    pub(super) fn takes(gpu: &GpuScreen) -> bool {
+        gpu.layout == vk::ImageLayout::GENERAL && !gpu.transposed
     }
 
     /// one emulated refresh: starts on the screen's picture if it is new, and returns what to present,
@@ -265,17 +216,14 @@ impl FrameGen {
             self.ticks_since_new = 0;
             let current = (self.fed % 2) as usize;
             self.generate(&gpu, current)?;
-            if self.waiting.iter().any(|item| matches!(item, Item::Real(_))) {
-                REAL_DROPPED.fetch_add(1, Relaxed);
-            }
             self.waiting = if self.fed == 1 {
                 [Item::Real(current)].into()
             } else {
                 schedule(self.images.len() - 2, self.gap, current)
             };
         }
-        let mut out = Vec::with_capacity(self.per_tick);
-        for _ in 0..self.per_tick {
+        let mut out = Vec::with_capacity(self.options.per_tick());
+        for _ in 0..self.options.per_tick() {
             let popped = self.waiting.pop_front();
             if let Some(item) = popped {
                 self.showing = Some(item);
@@ -326,9 +274,9 @@ impl FrameGen {
             }
             slot.used = true;
             let begin = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-            device.begin_command_buffer(slot.copy, &begin).map_err(vk_error("recording"))?;
-            device.cmd_reset_query_pool(slot.copy, self.queries, 2 * index as u32, 2);
-            device.cmd_write_timestamp(slot.copy, vk::PipelineStageFlags::TOP_OF_PIPE, self.queries, 2 * index as u32);
+            device.begin_command_buffer(slot.commands, &begin).map_err(vk_error("recording"))?;
+            device.cmd_reset_query_pool(slot.commands, self.queries, 2 * index as u32, 2);
+            device.cmd_write_timestamp(slot.commands, vk::PipelineStageFlags::TOP_OF_PIPE, self.queries, 2 * index as u32);
             if self.fed == 0 {
                 let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
                 let barriers: Vec<_> = self.images.iter().map(|own| {
@@ -341,16 +289,14 @@ impl FrameGen {
                         .image(own.image)
                         .subresource_range(range)
                 }).collect();
-                device.cmd_pipeline_barrier(slot.copy, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::ALL_COMMANDS,
+                device.cmd_pipeline_barrier(slot.commands, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::ALL_COMMANDS,
                     vk::DependencyFlags::empty(), &[], &[], &barriers);
             }
-            let before = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::MEMORY_WRITE).dst_access_mask(vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE);
-            device.cmd_pipeline_barrier(slot.copy, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER,
+            let before = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::MEMORY_WRITE).dst_access_mask(vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE | vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE);
+            device.cmd_pipeline_barrier(slot.commands, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER | vk::PipelineStageFlags::COMPUTE_SHADER,
                 vk::DependencyFlags::empty(), &[before], &[], &[]);
             let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
-            // the renderer hands pictures over in the general layout while it makes them for this, see upright_screen
-            debug_assert!(gpu.layout == vk::ImageLayout::GENERAL);
-            device.cmd_copy_image(slot.copy, gpu.image, gpu.layout, self.images[current].image, vk::ImageLayout::GENERAL, &[
+            device.cmd_copy_image(slot.commands, gpu.image, gpu.layout, self.images[current].image, vk::ImageLayout::GENERAL, &[
                 vk::ImageCopy::default()
                     .src_subresource(layers)
                     .src_offset(vk::Offset3D { x: gpu.rect[0] as i32, y: gpu.rect[1] as i32, z: 0 })
@@ -358,20 +304,15 @@ impl FrameGen {
                     .extent(vk::Extent3D { width: self.width, height: self.height, depth: 1 }),
             ]);
             let after = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::SHADER_READ);
-            device.cmd_pipeline_barrier(slot.copy, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER,
+            device.cmd_pipeline_barrier(slot.commands, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER,
                 vk::DependencyFlags::empty(), &[after], &[], &[]);
-            device.end_command_buffer(slot.copy).map_err(vk_error("recording"))?;
-            let buffers = [slot.copy];
-            device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&buffers)], vk::Fence::null()).map_err(vk_error("submitting"))?;
-
-            if (self.bridge.run)(self.context) != 0 {
-                return Err("the graph failed".into());
-            }
-
-            device.begin_command_buffer(slot.stamp, &begin).map_err(vk_error("recording"))?;
-            device.cmd_write_timestamp(slot.stamp, vk::PipelineStageFlags::BOTTOM_OF_PIPE, self.queries, 2 * index as u32 + 1);
-            device.end_command_buffer(slot.stamp).map_err(vk_error("recording"))?;
-            let buffers = [slot.stamp];
+            self.graph.as_mut().ok_or("no graph")?.record(slot.commands);
+            let shown = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::SHADER_WRITE).dst_access_mask(vk::AccessFlags::SHADER_READ);
+            device.cmd_pipeline_barrier(slot.commands, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::FRAGMENT_SHADER,
+                vk::DependencyFlags::empty(), &[shown], &[], &[]);
+            device.cmd_write_timestamp(slot.commands, vk::PipelineStageFlags::BOTTOM_OF_PIPE, self.queries, 2 * index as u32 + 1);
+            device.end_command_buffer(slot.commands).map_err(vk_error("recording"))?;
+            let buffers = [slot.commands];
             device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&buffers)], slot.fence).map_err(vk_error("submitting"))?;
         }
         self.fed += 1;
@@ -385,29 +326,28 @@ impl Drop for FrameGen {
         // SAFETY: nothing is in flight after the wait, and the graph goes before what it wraps
         unsafe {
             let _ = self.device.device_wait_idle();
-            (self.bridge.finish)();
+            self.graph = None;
             for slot in self.slots.drain(..) {
                 self.device.destroy_fence(slot.fence, None);
             }
             self.device.destroy_query_pool(self.queries, None);
             self.device.destroy_command_pool(self.pool, None);
             for own in self.images.drain(..) {
-                self.device.destroy_image_view(own.view, None);
-                self.device.destroy_image(own.image, None);
-                self.device.free_memory(own.memory, None);
+                own.destroy(&self.device);
             }
         }
     }
 }
 
-fn make_image(device: &ash::Device, memory: &vk::PhysicalDeviceMemoryProperties, width: u32, height: u32) -> Result<OwnImage, String> {
+/// an image the graph's shaders read and write, in memory of its own.
+pub(super) fn make_image(device: &ash::Device, memory: &vk::PhysicalDeviceMemoryProperties, format: vk::Format, width: u32, height: u32) -> Result<OwnImage, String> {
     let vk_error = |what: &'static str| move |e: vk::Result| format!("{what}: {e}");
     // SAFETY: plain object creation on a live device
     unsafe {
         let image = device.create_image(
             &vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
-                .format(vk::Format::R8G8B8A8_UNORM)
+                .format(format)
                 .extent(vk::Extent3D { width, height, depth: 1 })
                 .mip_levels(1)
                 .array_layers(1)
@@ -423,7 +363,7 @@ fn make_image(device: &ash::Device, memory: &vk::PhysicalDeviceMemoryProperties,
             &vk::ImageViewCreateInfo::default()
                 .image(image)
                 .view_type(vk::ImageViewType::TYPE_2D)
-                .format(vk::Format::R8G8B8A8_UNORM)
+                .format(format)
                 .subresource_range(vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1)),
             None,
         ).map_err(vk_error("view"))?;
@@ -434,6 +374,7 @@ fn make_image(device: &ash::Device, memory: &vk::PhysicalDeviceMemoryProperties,
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SHADERS: usize = crate::backend::lossless::SHADERS.len();
 
     #[test]
     fn only_a_whole_set_of_shaders_counts_as_ready() {

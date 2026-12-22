@@ -22,6 +22,14 @@ permission notice below, as that license requires.
    Copyright (c) 2026 Sekyleky
    https://github.com/teton-dev/3comp
 
+   Zakuroishi
+   Copyright (c) 2026 Sekyleky
+   https://github.com/Sekyleky/Zakuroishi
+
+   Fire Emblem: Awakening recompilation project
+   Copyright (c) 2026 the authors of the Fire Emblem: Awakening recompilation project
+   https://github.com/Zelkin1/fe-awakening-recomp
+
    MIT License
 
    Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -58,20 +66,12 @@ permission notice below, as that license requires.
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
 
-5. 3comp, Zakuroishi and the Fire Emblem: Awakening recompilation project (MIT License, text under 2)
-   Copyright (c) 2026 fearkov
-   Copyright (c) 2026 Sekyleky
-   https://github.com/teton-dev/3comp
-   https://github.com/Sekyleky/Zakuroishi
-   Copyright (c) 2026 the authors of the Fire Emblem: Awakening recompilation project
-   https://github.com/Zelkin1/fe-awakening-recomp
-
-6. Android NDK sysroot: bionic and Linux kernel headers, libc/libm/libdl link stubs
+5. Android NDK sysroot: bionic and Linux kernel headers, libc/libm/libdl link stubs
    (BSD, Apache License v2.0, and the notices in its NOTICE file)
    https://android.googlesource.com/platform/ndk
    Bundled inside `assets/android-sysroot.zip` with its full NOTICE.
 
-7. libadrenotools and liblinkernsbypass (BSD 2-Clause License)
+6. libadrenotools and liblinkernsbypass (BSD 2-Clause License)
    https://github.com/bylaws/libadrenotools
    https://github.com/bylaws/liblinkernsbypass
    Built from android/third_party/libadrenotools into lib/arm64-v8a; loads a custom Vulkan driver.
@@ -100,3 +100,10 @@ permission notice below, as that license requires.
    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+7. lsfg-vk 1.0 (MIT License)
+   Copyright (c) 2025 lsfg-vk
+   https://github.com/PancakeTAS/lsfg-vk, by way of https://github.com/GameNative/lsfg-vk-android
+   Which shader runs on which images in frame generation (`engine/gpu/src/backend/lsfg.rs` and the
+   table in `lossless.rs`), rewritten in Rust. The licence is the one written out under 1.
+   Nothing of Lossless Scaling itself is in this app: the player imports their own Lossless.dll.

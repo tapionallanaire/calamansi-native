@@ -127,6 +127,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var stoppedMessage: String? = null
     private var stoppedRebuild = false
     private var bottomDimmed = false
+    private val capture by lazy { PhoneCapture(this) }
     private var sensorManager: SensorManager? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hudTickCount = 0
@@ -139,7 +140,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var saveSyncStatus = ""
     @Volatile private var nativeStarted = false
     private val closed = CountDownLatch(1)
-    private var buildAlive: ServiceConnection? = null
+    private var launcherAlive: ServiceConnection? = null
 
     /** Android brought this window back after its process was gone: there is no game in it to go on with. */
     private var stale = false
@@ -175,6 +176,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 try {
                     val obj = JSONObject(json)
                     lastStatsObj = obj
+                    FrameGeneration.tell(this@GameActivity, obj)
                     val fps = obj.optDouble("fps", 0.0)
                     val speed = obj.optDouble("speed_pct", 0.0)
                     val frameMs = obj.optDouble("frame_ms", 0.0)
@@ -231,6 +233,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     if (hudTickCount % 2 == 0) Log.i(TAG, perf)
                 } catch (_: Exception) {
                 }
+
+                if (!backgroundPaused.get()) capture.poll()
             }
             uiHandler.postDelayed(this, 1000L)
         }
@@ -244,10 +248,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        BottomDisplayHelper.preferSixtyHz(window, display)
         hideSystemBars()
 
         titleId = intent.getStringExtra("title_id") ?: ""
+        FrameGeneration.configure(this, titleId)
+        FrameGeneration.preferPanel(this, titleId, window, display, null)
         titleName = intent.getStringExtra("title_name") ?: titleId.ifBlank { "Calamansi Native" }
         buildDir = intent.getStringExtra("build_dir") ?: ""
         saveRoot = intent.getStringExtra("save_root") ?: ""
@@ -262,7 +267,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             FlightLog.header(this, titleId, titleName, "${resScale}x aa=$antiAliasing swap=$swapScreens driver=${customDriver.substringAfterLast('/').ifBlank { "system" }}"),
         )
         FlightLog.watch(this)
-        keepBuildAlive()
+        keepLauncherAlive()
         screens = ScreenSettings.load(prefs, titleId)
         requestedOrientation = screens.requestedOrientation()
         NativeBridge.nativeSetScreens(screens.toJson())
@@ -280,7 +285,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {}
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                    BottomDisplayHelper.voteThreeDsFrameRate(holder.surface)
+                    FrameGeneration.preferPanel(this@GameActivity, titleId, window, display, holder.surface)
                     runState.set("surface", true)
                     NativeBridge.nativeSetSurface(0, topGeneration, holder.surface, width, height)
                     if (sessionStarted.compareAndSet(false, true)) {
@@ -456,6 +461,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 Toast.makeText(this@GameActivity, "Hold the handheld still for a second", Toast.LENGTH_SHORT).show()
             }
             override fun editTouchControls() = this@GameActivity.editTouchControls()
+            override fun frameGenerationChanged() {
+                FrameGeneration.configure(this@GameActivity, titleId)
+                FrameGeneration.preferPanel(this@GameActivity, titleId, window, display, topSurface.holder.surface)
+            }
             override fun exitGame() {
                 askToLeave("Exit $titleName?", "Exit") { finish() }
             }
@@ -534,6 +543,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         runState.set("resumed", false)
         releaseGameInputs()
         followMotionSensors(false)
+        capture.stop()
         if (isFinishing) endGame()
         super.onPause()
     }
@@ -601,6 +611,12 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             Log.e(TAG, "Console settings not used: ${e.message}")
         }
         if (!running.get()) return false
+        // the player's seat in a wireless room, which the launcher's process had until now
+        intent.getStringExtra(WirelessRoom.EXTRA)?.let {
+            intent.removeExtra(WirelessRoom.EXTRA)
+            val problem = NativeBridge.nativeWirelessTakeOver(it)
+            if (problem.isNotEmpty()) runOnUiThread { Toast.makeText(this, "You are not in the room: $problem", Toast.LENGTH_LONG).show() }
+        }
         val startJson = NativeBridge.nativeStartSession(
             buildDir,
             saveRoot,
@@ -1328,8 +1344,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             try { displayManager?.unregisterDisplayListener(l) } catch (_: RuntimeException) {}
         }
         displayListener = null
-        buildAlive?.let { unbindService(it) }
-        buildAlive = null
+        launcherAlive?.let { unbindService(it) }
+        launcherAlive = null
         super.onDestroy()
         uiHandler.post(::endProcess)
     }
@@ -1338,6 +1354,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private fun closeSession() {
         NativeBridge.nativeStopSession()
         saveGuard?.close()
+        WirelessRoom.giveBack(applicationContext)
         FlightLog.note("session closed")
         FlightLog.stop()
         GameSession.end(applicationContext)
@@ -1363,14 +1380,15 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }, "close watchdog").apply { isDaemon = true }.start()
     }
 
-    private fun keepBuildAlive() {
-        if (!intent.getBooleanExtra("building", false)) return
+    /** The launcher's process builds a game or keeps a wireless room open, and Android would end it out of sight. */
+    private fun keepLauncherAlive() {
+        if (!intent.getBooleanExtra("keep_launcher", false)) return
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
             override fun onServiceDisconnected(name: ComponentName?) {}
         }
-        bindService(Intent(this, BuildKeepAlive::class.java), connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
-        buildAlive = connection
+        bindService(Intent(this, KeepAlive::class.java), connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
+        launcherAlive = connection
     }
 
     /** Pauses the game while it asks; anything but [yes] goes back to it as it was. */

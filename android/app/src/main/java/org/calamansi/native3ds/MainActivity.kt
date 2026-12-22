@@ -333,6 +333,7 @@ class MainActivity : AppCompatActivity() {
         BuildJob.listener = buildListener
         bgView.post(buildClock)
         CalamansiNativeSaveSync.home(this)
+        WirelessRoom.takeBack(this)
         refreshLibrary()
         ExitReports.check(this, ::offerSystemDriver)
     }
@@ -511,22 +512,6 @@ class MainActivity : AppCompatActivity() {
             ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
         }
         bar.addView(saveSyncChip)
-
-        bar.addView(
-            CalamansiTheme.pillButton(
-                this,
-                "Console",
-                CalamansiTheme.SURFACE_ELEVATED,
-                CalamansiTheme.TEXT_PRIMARY,
-                CalamansiTheme.STROKE,
-                12,
-            ) { optionsSheets.showConsole() }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
-            },
-        )
 
         screensOffChip = CalamansiTheme.pillButton(
             this,
@@ -767,6 +752,8 @@ class MainActivity : AppCompatActivity() {
     private fun showToolsMenu() {
         val atStart = prefs.getBoolean(AppUpdater.AT_START, true)
         val rows = listOf<Pair<String, () -> Unit>>(
+            "Console settings…" to optionsSheets::showConsole,
+            "Local wireless…" to ::showWirelessDialog,
             "Storage: sizes, delete, memory card" to {
                 StorageSheet(this, allItems.associate { it.tid to it.name }, { activeBuild?.failed == false }, ::refreshLibrary).show()
             },
@@ -1870,7 +1857,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean, noPrompt: Boolean) {
         val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
-        fun start() {
+        fun start(room: String = "") {
             // written now, not later: the game's process reads the same file
             prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).commit()
             val intent = Intent(this, GameActivity::class.java).apply {
@@ -1883,7 +1870,8 @@ class MainActivity : AppCompatActivity() {
                 putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 4))
                 putExtra("swap_screens", swapScreens)
                 putExtra("save_sync_status", CalamansiNativeSaveSync.get(this@MainActivity).statusBadgeText())
-                putExtra("building", activeBuild?.failed == false)
+                putExtra("keep_launcher", activeBuild?.failed == false || room.isNotEmpty())
+                if (room.isNotEmpty()) putExtra(WirelessRoom.EXTRA, room)
                 putExtra("no_prompt", noPrompt)
             }
             // the game belongs on the main screen, also when the launcher was opened on the second one
@@ -1901,7 +1889,7 @@ class MainActivity : AppCompatActivity() {
             GameWarmup.start(this)
             CalamansiNativeSaveSync.beforeLaunch(this) {
                 // a precompile still running holds the game's shader cache
-                ShaderPrecompile.stopThen { start() }
+                ShaderPrecompile.stopThen { start(WirelessRoom.lend()) }
             }
         }
     }
@@ -1919,6 +1907,16 @@ class MainActivity : AppCompatActivity() {
                 else then()
             }
         }, "wait for game").start()
+    }
+
+    private fun showWirelessDialog() {
+        val folders = allItems.mapNotNull { File(it.dumpPath).parentFile?.takeIf { _ -> it.hasDump } }.distinct()
+        WirelessDialog(
+            this,
+            folders,
+            onStart = { tid, name, dir -> launchTitle(tid, name, dir, prefs.getInt("scale_$tid", 2), false) },
+            onPrepare = { tid, name, path -> startBuildForTitle(tid, name, path) },
+        ).show()
     }
 
     private fun openTexturePackSheet(tid: String, name: String) {

@@ -3,10 +3,12 @@
 pub mod audio;
 pub mod build_identity;
 pub mod builder;
+pub mod capture;
 pub mod cheat_list;
 pub mod console_files;
 pub mod content;
 pub mod driver;
+pub mod framegen;
 pub mod gates;
 pub mod motion;
 mod object_cache;
@@ -23,9 +25,11 @@ pub mod states;
 pub mod title_code;
 pub mod toolchain;
 pub mod warmup;
+pub mod wireless;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
+use crate::framegen::{FrameGenStats, FrameGeneration};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
 use crate::performance::{PerfStats, Performance};
 pub use crate::presentation::clear_shader_cache;
@@ -113,6 +117,7 @@ pub struct RuntimeStats {
     pub frame_pace: String,
     pub bg_pause: bool,
     pub perf: PerfStats,
+    pub frame_generation: FrameGenStats,
     pub active_switches: Vec<ResolvedSwitch>,
     /// Why the driver the player picked is not the one drawing.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,6 +141,8 @@ pub struct NativeTitleSession {
     filter: ScreenFilter,
     /// the right eye's picture is drawn even while nothing shows it (`ZAKURO_RIGHT_EYE`)
     right_eye_always: bool,
+    frame_generation: FrameGeneration,
+    seat: wireless::Seat,
     frame_count: u64,
     last_frame_ms: f32,
     last_emu_ms: f32,
@@ -175,7 +182,11 @@ impl NativeTitleSession {
     ) -> Result<Self> {
         let manifest = load_build_manifest(build_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
         let laid = content::laid(data_dir, manifest.info.title_id)?;
-        manifest.check_sources(laid.update.as_deref(), data_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
+        // a Download Play program that was not prepared: wireless.rs says so, and it runs interpreted
+        let unbuilt = manifest.library_path.is_empty();
+        if !unbuilt {
+            manifest.check_sources(laid.update.as_deref(), data_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
+        }
         let scale = res_scale.clamp(1, 4);
 
         // Resolve per-game profile switches & baseline epoch gates (never blindly apply new defaults to untested titles)
@@ -215,7 +226,7 @@ impl NativeTitleSession {
         let lib_path = PathBuf::from(&manifest.library_path);
         let recompiled = lib_path.is_file().then_some(lib_path);
         // interpreted, a game crawls and looks broken, so only a developer may ask for it
-        if recompiled.is_none() && std::env::var("CALAMANSI_INTERPRET").map_or(true, |v| v != "1") {
+        if recompiled.is_none() && !unbuilt && std::env::var("CALAMANSI_INTERPRET").map_or(true, |v| v != "1") {
             return Err(NeedsBuild(format!("The game's native code is missing ({}).", manifest.library_path)).into());
         }
 
@@ -244,6 +255,8 @@ impl NativeTitleSession {
         };
         options.apply(&mut config, manifest.info.title_id, data_dir, &laid, active_profile.as_ref(), &resolved_env);
 
+        wireless::configure(&mut config, manifest.info.title_id, Path::new(&manifest.dump_path));
+
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| match e {
                 zakuro_core::loader::LoadError::NativeLibrary(_) => anyhow!(NeedsBuild(e.to_string())),
@@ -257,6 +270,8 @@ impl NativeTitleSession {
             );
             return Err(anyhow!("The GPU renderer could not start on {driver}. Calamansi Native needs a driver for Vulkan 1.3; choose another one in the launcher."));
         }
+        capture::attach(&mut system);
+        let seat = wireless::Seat::take(&mut system, &manifest.info.app_title);
 
         options.apply_loaded(&mut system);
 
@@ -306,6 +321,8 @@ impl NativeTitleSession {
             screens: screens::Screens::default(),
             filter: ScreenFilter::default(),
             right_eye_always,
+            frame_generation: FrameGeneration::default(),
+            seat,
             frame_count: 0,
             last_frame_ms: 0.0,
             last_emu_ms: 0.0,
@@ -526,6 +543,7 @@ impl NativeTitleSession {
         });
         self.system.set_input(input);
 
+        self.seat.follow(&mut self.system);
         self.perf.begin(&mut self.system);
         let outcome = self.system.run_frame();
         self.perf.emulated(&mut self.system);
@@ -541,7 +559,7 @@ impl NativeTitleSession {
         let t_pres = Instant::now();
         if self.perf.wants_present() && self.present_screens(self.repeats) == Shown::Picture {
             let waited = self.presenter.as_ref().is_some_and(VulkanPresenter::waits_for_display);
-            self.perf.presented(waited);
+            self.perf.presented(waited, self.presenter.as_ref().map_or(1, VulkanPresenter::last_pictures));
         }
 
         self.perf.end(self.system.cpu.cycles);
@@ -565,6 +583,8 @@ impl NativeTitleSession {
         let (Some(p), Some(window)) = (self.presenter.as_mut(), self.windows[0]) else {
             return Shown::Nothing;
         };
+        self.frame_generation.apply(p, self.perf.normal());
+        self.perf.generate(self.frame_generation.on());
         p.set_vsync(self.perf.wants_vsync());
         // zero-copy from the renderer's images, or the CPU's pixels for what the GPU didn't draw
         let shows = p.shows();
@@ -584,7 +604,7 @@ impl NativeTitleSession {
         let right_cpu = if eyes && right_gpu.is_none() { system.read_right_eye_scaled() } else { None };
         let all_gpu = top.1.is_none() && bottom.1.is_none() && right_cpu.is_none() && (top.0.is_some() || bottom.0.is_some());
         let key = [top.0, bottom.0, right_gpu].map(|gpu| gpu.map(|gpu| gpu.picture_key()));
-        let skip = match repeats {
+        let skip = !self.frame_generation.on() && match repeats {
             Repeats::Show => false,
             Repeats::SkipWhileBehind => p.behind(),
             Repeats::Skip => true,
@@ -689,6 +709,7 @@ impl NativeTitleSession {
             frame_pace: self.resolved_env.frame_pace.clone(),
             bg_pause: self.resolved_env.bg_pause,
             perf,
+            frame_generation: self.frame_generation.stats(),
             active_switches: self.resolved_env.active_switches.clone(),
             driver_warning: self.resolved_env.driver_warning.clone().or_else(|| {
                 zakuro_gpu::CUSTOM_DRIVER_FAILED

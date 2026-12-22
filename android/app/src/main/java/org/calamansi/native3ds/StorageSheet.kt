@@ -58,6 +58,7 @@ class StorageSheet(
                 GameFiles.Kind.BUILD -> "Build" to "Made from your dump; needed to play"
                 GameFiles.Kind.TEXTURES -> "Textures" to if (entry.onCard) "On the memory card" else "On the device"
                 GameFiles.Kind.CONTENT -> "Updates, DLC and mods" to "Removed on the game's own page"
+                GameFiles.Kind.DOWNLOAD_PLAY -> "Download Play programs" to "Sent by other players' games"
                 GameFiles.Kind.LEFTOVERS -> "Leftovers" to "Files an interrupted build, import or download left"
             }
             rows.addView(CalamansiTheme.settingRow(activity, title(what, entry), note, Sizes.text(entry.bytes)) {
@@ -76,6 +77,7 @@ class StorageSheet(
                 "Deletes ${Sizes.text(entry.bytes)}. " + when (entry.kind) {
                     GameFiles.Kind.BUILD -> "To play again, build the game from your dump. Its saves stay."
                     GameFiles.Kind.TEXTURES -> "To use them again, import or download the pack. The game, its mods and its saves stay."
+                    GameFiles.Kind.DOWNLOAD_PLAY -> "A host's game sends them again."
                     GameFiles.Kind.CONTENT, GameFiles.Kind.LEFTOVERS -> "Nothing uses them."
                 },
             )

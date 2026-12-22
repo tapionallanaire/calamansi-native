@@ -20,7 +20,7 @@ import java.nio.file.attribute.BasicFileAttributes
  */
 class GameFiles(private val filesDir: File, private val cacheDir: File) {
     /** CONTENT (updates, DLC, mods, a hack's files) is only shown: ContentSheet removes it, and knows what depends on it. */
-    enum class Kind { BUILD, TEXTURES, CONTENT, LEFTOVERS }
+    enum class Kind { BUILD, TEXTURES, CONTENT, DOWNLOAD_PLAY, LEFTOVERS }
 
     /** [path] is removed as a whole. [titleId] is null for leftovers of no title. */
     data class Entry(val kind: Kind, val titleId: String?, val path: File, val bytes: Long, val onCard: Boolean = false)
@@ -28,6 +28,7 @@ class GameFiles(private val filesDir: File, private val cacheDir: File) {
     private val builds = File(filesDir, "builds")
     private val data = File(filesDir, "data")
     private val hacks = File(filesDir, "hacks")
+    private val downloadPlay = File(filesDir, "dlp")
     private val moves = File(filesDir, "storage-moves")
 
     private fun dataOf(key: String) = if (GameKey.isHack(key)) File(hacks, key) else data
@@ -60,6 +61,7 @@ class GameFiles(private val filesDir: File, private val cacheDir: File) {
             val bytes = size(content) + size(modsOf(key)) - if (card) 0 else size(dir)
             if (bytes > 0) add(Entry(Kind.CONTENT, key, content, bytes))
         }
+        if (downloadPlay.exists()) add(Entry(Kind.DOWNLOAD_PLAY, null, downloadPlay, size(downloadPlay)))
         val parts = filesDir.listFiles().orEmpty().filter { it.name.endsWith(".part") }
         for (left in parts + cacheDir.listFiles().orEmpty().filter(::isDownload)) {
             if (left.exists()) add(Entry(Kind.LEFTOVERS, null, left, size(left)))
@@ -74,6 +76,7 @@ class GameFiles(private val filesDir: File, private val cacheDir: File) {
             Kind.BUILD -> parent == builds && LaunchLink.isTitleId(entry.path.name)
             Kind.TEXTURES -> LaunchLink.isTitleId(entry.titleId) && entry.path == textures(entry.titleId!!)
             Kind.CONTENT -> false
+            Kind.DOWNLOAD_PLAY -> entry.path == downloadPlay
             Kind.LEFTOVERS -> (parent == builds && !LaunchLink.isTitleId(entry.path.name)) ||
                 (parent?.parentFile == builds && entry.path.name == ".work") ||
                 (parent == filesDir && entry.path.name.endsWith(".part")) ||

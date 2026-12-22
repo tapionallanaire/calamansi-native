@@ -35,7 +35,8 @@ class GameWarmup : Service() {
     }
 }
 
-/** In the launcher's process; the game binds to it while a build runs there, so the system keeps that process too. */
-class BuildKeepAlive : Service() {
+/** In the launcher's process; the game binds to it while a build runs or a wireless room is open there, so the system keeps
+ * that process too. */
+class KeepAlive : Service() {
     override fun onBind(intent: Intent?): IBinder = Binder()
 }

@@ -250,6 +250,8 @@ pub struct Performance {
     /// Let vsync pace the game at its normal speed (CALAMANSI_DISPLAY_PACE).
     display_pace: bool,
     hints: bool,
+    /// Frame generation shows pictures of its own between the game's.
+    generating: bool,
     panel: PanelWatch,
     deadline: Instant,
     next_present: Instant,
@@ -303,6 +305,7 @@ impl Performance {
             exact,
             display_pace: is("CALAMANSI_DISPLAY_PACE", "1") && !present_mode_chosen,
             hints: is("CALAMANSI_PERF_HINTS", "1"),
+            generating: false,
             panel: PanelWatch::new(now),
             deadline: now,
             next_present: now,
@@ -377,9 +380,22 @@ impl Performance {
     }
 
     /// Whether the presenter should let vsync pace frames. It stays on in fast forward, where fewer frames go up than
-    /// the panel shows, as changing the mode costs a new swapchain.
+    /// the panel shows, as changing the mode costs a new swapchain. Frame generation can't do without.
     pub fn wants_vsync(&self) -> bool {
-        self.display_pace && self.panel.rate != PanelRate::Slower
+        self.generating || self.display_pace && self.panel.rate != PanelRate::Slower
+    }
+
+    /// Whether frame generation shows its pictures, which replaces those of the interpolation.
+    pub fn generate(&mut self, on: bool) {
+        if self.generating != on {
+            self.generating = on;
+            // with two pictures a frame the panel looked slower than it is
+            self.surface_changed();
+        }
+    }
+
+    pub fn normal(&self) -> bool {
+        self.settings.normal()
     }
 
     fn display_paced(&self) -> bool {
@@ -400,7 +416,7 @@ impl Performance {
     /// Before a frame's emulation.
     pub fn begin(&mut self, system: &mut System) {
         // not at other speeds: pictures in between are made from draws that the frame skip may leave out
-        let interpolate = self.settings.interpolate && self.settings.normal() && system.gpu.shows_directly();
+        let interpolate = self.settings.interpolate && self.settings.normal() && !self.generating && system.gpu.shows_directly();
         if system.gpu.interpolates() != interpolate {
             system.set_interpolation(interpolate);
             system.twins_allowed = true;
@@ -463,9 +479,9 @@ impl Performance {
         self.cpu_screens[screen] += 1;
     }
 
-    /// The picture went up, after waiting for vsync where `waited` says so.
-    pub fn presented(&mut self, waited: bool) {
-        self.second.shown += 1;
+    /// The picture went up, after waiting for vsync where `waited` says so, as one of `pictures` that did.
+    pub fn presented(&mut self, waited: bool, pictures: u32) {
+        self.second.shown += pictures;
         self.vsync_waited = waited;
     }
 
@@ -624,7 +640,10 @@ mod tests {
         perf.set(PaceSettings { speed: 200, ..Default::default() });
         assert!(perf.wants_vsync() && !perf.display_paced());
         assert!(!Performance::new(&env(&[on, ("ZAKURO_PRESENT_MODE", "mailbox", "explicit")])).wants_vsync());
-        assert!(!Performance::new(&env(&[("CALAMANSI_DISPLAY_PACE", "0", "gate")])).wants_vsync());
+        let mut perf = Performance::new(&env(&[("CALAMANSI_DISPLAY_PACE", "0", "gate")]));
+        assert!(!perf.wants_vsync());
+        perf.generate(true);
+        assert!(perf.wants_vsync() && perf.display_paced());
     }
 
     #[test]
@@ -635,7 +654,7 @@ mod tests {
             perf.started = Instant::now();
             perf.vsync_waited = false;
             if presented {
-                perf.presented(true);
+                perf.presented(true, 1);
             }
             perf.end(0);
             (perf.deadline - before).as_secs_f64().recip().round()

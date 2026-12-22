@@ -15,6 +15,9 @@ mod session;
 mod states;
 mod warmup;
 mod options;
+mod capture;
+mod framegen;
+mod wireless;
 
 use ctr_runtime::builder::{
     build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest, outdated, BuildRequest,

@@ -1,6 +1,7 @@
 package org.calamansi.native3ds
 
 import android.view.Surface
+import java.nio.ByteBuffer
 
 interface BuildProgressCallback {
     /** secondsLeft is -1 while there is nothing to tell it by. */
@@ -107,4 +108,34 @@ object NativeBridge {
     external fun nativeMapTouch(slot: Int, x: Float, y: Float, width: Int, height: Int, dragging: Boolean): Int
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
+
+    external fun nativeSetFrameGeneration(multiplier: Int, flowPercent: Int, dir: String)
+    external fun nativeImportLossless(library: String, dir: String): String
+    external fun nativeFrameGenerationReady(dir: String): Boolean
+
+    external fun nativeCapturesWanted(): Int
+    external fun nativeAllowCaptures(captures: Int)
+    external fun nativeCameraPicture(
+        y: ByteBuffer,
+        u: ByteBuffer,
+        v: ByteBuffer,
+        yStride: Int,
+        uvStride: Int,
+        uvStep: Int,
+        width: Int,
+        height: Int,
+        turn: Int,
+    )
+
+    external fun nativeWirelessPlayer(nickname: String, consoleId: Long, files: String, folders: String)
+    external fun nativeWirelessHost(name: String, port: Int, password: String): String
+    external fun nativeWirelessJoin(address: String, password: String): String
+    external fun nativeWirelessLeave()
+
+    /** The seat in the room as text for the app's other process, which takes it over; see [WirelessRoom]. */
+    external fun nativeWirelessHandOver(): String
+    external fun nativeWirelessTakeOver(seat: String): String
+    external fun nativeWirelessStatusJson(): String
+    external fun nativeDownloadPlayChildrenJson(): String
+    external fun nativeDownloadPlayJoin(offer: Int)
 }
