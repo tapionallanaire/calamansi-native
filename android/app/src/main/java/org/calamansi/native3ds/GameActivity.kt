@@ -399,6 +399,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             if (antiAliasing != 0) {
                 NativeBridge.nativeSetAntiAliasing(antiAliasing)
             }
+            SoundSettings.apply(prefs)
 
             // Lock-step 59.8312 Hz (60 FPS) 3DS VBlank pacing gated by CALAMANSI_FRAME_PACE
             // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).

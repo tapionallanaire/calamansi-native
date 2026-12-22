@@ -535,6 +535,20 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetAntiAl
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSound(
+    _env: JNIEnv,
+    _cls: JClass,
+    volume_percent: jint,
+    low_latency: jboolean,
+) {
+    let holder = state().lock();
+    if let Some(sess) = holder.session.as_ref() {
+        sess.audio.set_volume(volume_percent.max(0) as u32);
+        sess.audio.set_low_latency(low_latency != 0);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeGetStatsJson(
     env: JNIEnv,
     _cls: JClass,
