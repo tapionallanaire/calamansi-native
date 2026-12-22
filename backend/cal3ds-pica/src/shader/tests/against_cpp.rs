@@ -2,7 +2,8 @@
 //! Unit `pica-shader-exec`: random programs, uploads and vertices against hashes measured in the C++.
 //!
 //! The files of azahar-rf were built as they are, with nihstro, Boost and xxHash, and driven by the same random
-//! numbers. EX2 and LG2 are left out, because they differ from one C library to the next.
+//! numbers. EX2 and LG2 are left out, because they differ from one C library to the next. One thing was changed in the
+//! C++: its interpreter keeps the loop counter before it sets a new one, as its JIT does.
 
 use super::*;
 use crate::regs::{PackedAttribute, PipelineRegs, RasterizerRegs, RegsInternal};
@@ -187,7 +188,7 @@ fn programs_run_and_hash_like_in_the_cpp() {
             traces.add(steps.len() as u32);
         }
     }
-    assert_eq!(runs.0, 0x3fa3_12ed_a5ae_eb98);
+    assert_eq!(runs.0, 0xd692_98d3_dcf8_d4ed);
     assert_eq!(traces.0, 0x73ec_91f6_0886_b060);
     assert_eq!(reached.0, 0x022b_a259_e173_7842);
 }
@@ -317,11 +318,11 @@ fn pipeline_hash(save: bool) -> u64 {
 }
 #[test]
 fn the_geometry_pipeline_works_like_in_the_cpp() {
-    assert_eq!(pipeline_hash(false), 0x568b_5c0f_f043_89b3);
+    assert_eq!(pipeline_hash(false), 0xd132_e166_0101_c66e);
 }
 #[test]
 fn a_state_can_be_taken_at_every_vertex() {
-    assert_eq!(pipeline_hash(true), 0x568b_5c0f_f043_89b3);
+    assert_eq!(pipeline_hash(true), 0xd132_e166_0101_c66e);
 }
 
 #[test]

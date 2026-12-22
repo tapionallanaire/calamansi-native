@@ -262,28 +262,27 @@ fn mad() {
     assert!(mad(NAN, 0.0, 0.0).iter().all(|x| x.is_nan()));
 }
 
-/// The C++ runs this only with the JIT, because of its interpreter's counter after an inner loop.
+/// The C++ runs this only with the JIT, because its interpreter loses the outer counter.
 #[test]
 fn nested_loop() {
+    // Two loops cannot end at the same instruction, so the outer one gets a word behind the inner one.
     let code = [
         arithmetic(0x13, 0x10, 0, 0),
-        flow(0x29, 0, 3, 0),
+        flow(0x29, 0, 4, 0),
         flow(0x29, 1, 3, 0),
         arithmetic(0x00, 0x10, 0x10, 0),
+        NOP,
         arithmetic(0x13, 0, 0x10, 0),
         END,
     ];
-    // Two loops cannot end at the same instruction, so the inner one gets a word behind its body.
-    let code = [code[0], flow(0x29, 0, 4, 0), code[2], code[3], NOP, code[4], END];
-    for (outer, inner, step) in [(4u8, 4u8, 1u8), (4, 7, 2), (9, 4, 2), (9, 7, 1)] {
+    for (outer, inner, start, step) in [(4u8, 4u8, 0u8, 1u8), (4, 7, 0, 2), (9, 4, 3, 2), (9, 7, 200, 50)] {
         let mut setup = setup(&code, &[PLAIN]);
-        setup.uniforms.i[0] = [outer, 0, step, 0];
-        setup.uniforms.i[1] = [inner, 0, 1, 0];
+        setup.uniforms.i[0] = [outer, start, step, 0];
+        setup.uniforms.i[1] = [inner, 7, 1, 0];
         let mut unit = ShaderUnit::default();
         let x = run_on(&setup, &mut unit, &[[1.0, 0.0, 0.0, 0.0]])[0];
         assert_eq!(x, (u32::from(outer + 1) * u32::from(inner + 1) + 1) as f32);
-        // With the JIT it is (outer + 1) * step.
-        assert_eq!(unit.address[2], step.into());
+        assert_eq!(unit.address[2], i32::from(start) + i32::from(outer + 1) * i32::from(step));
     }
 }
 

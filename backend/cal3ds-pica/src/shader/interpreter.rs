@@ -83,7 +83,7 @@ struct LoopScope {
     end: u32,
     left: u8,
     increment: u8,
-    previous: u8,
+    previous: i32,
 }
 
 /// `observe` is called after each instruction, with its place.
@@ -147,10 +147,11 @@ fn execute(
                 }
                 Op::Loop => {
                     let [count, start, increment, _] = uniforms.i[instruction.int_uniform()];
-                    // The C++ sets the counter before it keeps the previous one, so an inner loop leaves its own start
-                    // behind, not the counter of the outer loop. Its JIT keeps the right one.
-                    unit.address[2] = start.into();
-                    loops.push(LoopScope { entry: at + 1, end: target + 1, left: count, increment, previous: start });
+                    // Not as in the C++ interpreter, which sets the counter before it keeps the previous one, so that
+                    // an inner loop leaves its own start behind. This is what the JIT does. Both can run one program:
+                    // the interpreter takes small batches while the JIT compiles.
+                    let previous = std::mem::replace(&mut unit.address[2], start.into());
+                    loops.push(LoopScope { entry: at + 1, end: target + 1, left: count, increment, previous });
                 }
                 Op::Break | Op::BreakC => leaves_loop = taken,
                 Op::Emit => match &mut emitter {
@@ -205,7 +206,7 @@ fn execute(
                 pc = innermost.end;
                 // Only a surrounding loop gets its counter back.
                 if nested {
-                    unit.address[2] = innermost.previous.into();
+                    unit.address[2] = innermost.previous;
                 }
                 loops.pop();
             }
