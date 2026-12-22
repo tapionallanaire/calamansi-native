@@ -195,7 +195,7 @@ impl Sm {
         if notification == POWER_OFF {
             m.ext.insert(ShutdownRequest);
         } else {
-            log::warn!("(STUBBED) notification {notification:#X} is published");
+            log::warn!(target: "Service.SRV", "(STUBBED) notification {notification:#X} is published");
         }
     }
     /// Wakes the threads that wait for the service `name`.
@@ -213,12 +213,12 @@ fn connect(m: &mut Machine, r: &mut Request, port: &KRef, name: &[u8]) -> KResul
         if *code == MAX_CONNECTIONS_REACHED {
             // TODO of the C++: a caller that allows it waits until a session closes. The C++ leaves such a caller without
             // a reply, and ends the program if it had waited for the service before.
-            log::warn!("Service {name} has no session left");
+            log::warn!(target: "Service.SRV", "Service {name} has no session left");
         } else {
-            log::error!("Service {name} does not take a session: {code:?}");
+            log::error!(target: "Service.SRV", "Service {name} does not take a session: {code:?}");
         }
     })?;
-    log::debug!("Service {name}: session {:?}", session.id());
+    log::debug!(target: "Service.SRV", "Service {name}: session {:?}", session.id());
     r.reply(ResultCode::SUCCESS, 1, 2).move_object(session);
     Ok(())
 }
@@ -244,13 +244,13 @@ static SRV: &[Command<Sm>] = &[
 impl Sm {
     fn register_client(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let pid = r.args().pid()?;
-        log::warn!("(STUBBED) RegisterClient of process {pid}");
+        log::warn!(target: "Service.SRV", "(STUBBED) RegisterClient of process {pid}");
         r.reply_ok();
         Ok(())
     }
     /// Replies with the semaphore that counts notifications.
     fn enable_notification(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        log::warn!("(STUBBED) EnableNotification");
+        log::warn!(target: "Service.SRV", "(STUBBED) EnableNotification");
         let semaphore = m.kernel.create_semaphore(0, MAX_PENDING_NOTIFICATIONS, "SRV:Notification")?;
         r.reply(ResultCode::SUCCESS, 1, 2).copy_object(&semaphore);
         self.notifications = Some(semaphore);
@@ -265,7 +265,7 @@ impl Sm {
             Err(SERVICE_NOT_REGISTERED) => {}
             taken => {
                 let code = taken.err().unwrap_or(ALREADY_REGISTERED);
-                log::error!("Service {:?} cannot be registered: {code:?}", text(name));
+                log::error!(target: "Service.SRV", "Service {:?} cannot be registered: {code:?}", text(name));
                 return Err(code);
             }
         }
@@ -283,30 +283,30 @@ impl Sm {
         let mut args = r.args();
         let (name, len, flags) = (args.raw::<[u8; MAX_NAME]>()?, args.raw::<u32>()?, args.raw::<u32>()?);
         let Some(name) = name.get(..len as usize) else {
-            log::error!("A service name of {len:#X} bytes is too long");
+            log::error!(target: "Service.SRV", "A service name of {len:#X} bytes is too long");
             return Err(INVALID_NAME_SIZE);
         };
         match port_of(m, name) {
             Ok(port) => connect(m, r, &port, name),
             Err(SERVICE_NOT_REGISTERED) if flags & 1 == 0 => {
-                log::info!("A thread waits for service {}", text(name));
+                log::info!(target: "Service.SRV", "A thread waits for service {}", text(name));
                 let event = r.sleep(m, "GetServiceHandle", None, Wake { tag: 0, data: name.to_vec() });
                 self.waiting.push((text(name), event));
                 Ok(())
             }
             Err(code) => {
-                log::error!("No session to service {:?}: {code:?}", text(name));
+                log::error!(target: "Service.SRV", "No session to service {:?}: {code:?}", text(name));
                 Err(code)
             }
         }
     }
     fn subscribe(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
-        log::warn!("(STUBBED) Subscribe to notification {:#X}", r.args().raw::<u32>()?);
+        log::warn!(target: "Service.SRV", "(STUBBED) Subscribe to notification {:#X}", r.args().raw::<u32>()?);
         r.reply_ok();
         Ok(())
     }
     fn unsubscribe(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
-        log::warn!("(STUBBED) Unsubscribe from notification {:#X}", r.args().raw::<u32>()?);
+        log::warn!(target: "Service.SRV", "(STUBBED) Unsubscribe from notification {:#X}", r.args().raw::<u32>()?);
         r.reply_ok();
         Ok(())
     }
