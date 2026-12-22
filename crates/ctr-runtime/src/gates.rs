@@ -261,6 +261,20 @@ pub fn apply_profile_env(
     set_managed(&gpu_tile_ops.key, &gpu_tile_ops.value);
     resolved_list.push(gpu_tile_ops);
 
+    // What came with 3comp's engine: verified titles get the new way, the others keep the old one
+    for (key, new_default) in [
+        ("ZAKURO_SURFACE_REUSE", "1"),
+        ("ZAKURO_DIRECT_TEXTURES", "1"),
+        ("ZAKURO_DIRECT_SCREENS", "1"),
+        ("ZAKURO_FRAGMENT_TRANSFERS", "1"),
+        ("ZAKURO_RIGHT_EYE", "0"),
+        ("ZAKURO_REQUEST_WAIT", "0"),
+    ] {
+        let switch = resolve_switch(key, new_default, profile, &explicit);
+        set_managed(&switch.key, &switch.value);
+        resolved_list.push(switch);
+    }
+
     // Apply any additional per-game `env KEY=VALUE` rows from profiles/games/<id>/game.tsv
     // and any extra keys from `<data_dir>/env/<TID>.txt`
     let mut already: HashSet<String> = resolved_list.iter().map(|s| s.key.clone()).collect();
@@ -372,12 +386,27 @@ mod tests {
         assert_eq!(tile_fea.value, "0");
         assert_eq!(tile_fea.source, "gate");
 
-        // Baseline 5 title (Shadows of Valentia) opts into epoch 5 (ENV_CURRENT_EPOCH)
+        // Baseline 5 title (Shadows of Valentia) opts into epoch 5, stays gated off for epoch 6
         let sov = profile_for_title(0x00040000001B4000).expect("Shadows of Valentia profile");
-        assert_eq!(sov.baseline, ENV_CURRENT_EPOCH);
+        assert_eq!(sov.baseline, 5);
         let tile_sov = resolve_switch("ZAKURO_GPU_TILE_OPS", "1", Some(&sov), &empty);
         assert_eq!(tile_sov.value, "1");
         assert_eq!(tile_sov.source, "default");
+        assert_eq!(ENV_CURRENT_EPOCH, 6);
+        for (key, new_default, old_default) in [
+            ("ZAKURO_SURFACE_REUSE", "1", "0"),
+            ("ZAKURO_DIRECT_TEXTURES", "1", "0"),
+            ("ZAKURO_DIRECT_SCREENS", "1", "0"),
+            ("ZAKURO_FRAGMENT_TRANSFERS", "1", "0"),
+            ("ZAKURO_RIGHT_EYE", "0", "1"),
+            ("ZAKURO_REQUEST_WAIT", "0", "1"),
+        ] {
+            let gated = resolve_switch(key, new_default, Some(&sov), &empty);
+            assert_eq!((gated.value.as_str(), gated.source.as_str()), (old_default, "gate"), "{key}");
+            let mut tested = sov.clone();
+            tested.baseline = 6;
+            assert_eq!(resolve_switch(key, new_default, Some(&tested), &empty).value, new_default, "{key}");
+        }
     }
 
     #[test]

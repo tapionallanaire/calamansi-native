@@ -7,24 +7,45 @@ CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution mult
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
 CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver
+MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
 ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)
 ZAKURO_CAMERA	path			Headless runner camera image source path
+ZAKURO_CHECK_REUSE	diagnostic			`1` works out the color words the OpenGL ES renderer uses again and checks them (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_CLOCK	diagnostic			Headless runner fixed starting clock in milliseconds since 1900 for deterministic runs
+ZAKURO_COMPILERS	switch			Threads that compile OpenGL ES programs, `1` to `4`; default from the CPU and the GPU's name (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_COPY_SCREENS	switch			`1` forces CPU readback screen copies instead of zero-copy GPU direct presentation (`zakuro_gpu::backend::vulkan`)
+ZAKURO_CPU_PROGRAMS	diagnostic			Vertex programs the CPU shades, by the first hex digits of their fingerprints, separated by commas (`zakuro_gpu::raster::hardware`)
 ZAKURO_CPU_SHADERS	switch			`1` forces PICA200 vertex shading on the CPU even on discrete GPUs (`zakuro_gpu::raster::hardware`)
+ZAKURO_CPU_TEXTURE_COPIES	diagnostic			`1` leaves texture copies to the CPU on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_CPU_TRANSFERS	diagnostic			`1` leaves display transfers to the CPU on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_DATA	path			Headless runner data root directory (`<dir>/user` for saves, `<dir>/mods` for texture packs)
 ZAKURO_DEPTH_BLITS	switch			`0` disables Vulkan depth-buffer blits and falls back to CPU depth scaling (`zakuro_gpu::raster::hardware`; default `1` when hardware supports blitting into the depth format)
+ZAKURO_DIRECT_SCREENS	switch	6	0	`1` has the presenter draw each screen straight from the surface the game left it in instead of from an upright copy, one full pass less per picture (`zakuro_gpu::raster::hardware`); games with `baseline < 6` stay on `0`
+ZAKURO_DIRECT_TEXTURES	switch	6	0	`1` samples a whole RGBA8 surface where it was drawn instead of copying it into a texture first (`zakuro_gpu::raster::hardware`); `ZAKURO_GPU_TILE_OPS=1` includes it; games with `baseline < 6` stay on `0`
 ZAKURO_DLC	path			Headless runner platform-separated DLC `.cia` paths
+ZAKURO_DRAW_STATS	diagnostic			`1` logs the busiest kinds of draws on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_DROP_DRAWS	diagnostic			Kinds of draws left out on OpenGL ES, as `ZAKURO_DRAW_STATS` names them, separated by commas (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_DUMP_AT	diagnostic			Headless runner comma-separated frame numbers at which to dump screen PNGs
+ZAKURO_DUMP_LIGHTING	test			File the lighting shader test writes its pictures to, to compare builds of the shader (`zakuro_gpu::raster` tests)
 ZAKURO_DUMP_MEM	diagnostic			Headless runner memory dump ranges (`addr:len,...`) paired with `ZAKURO_DUMP_MEM_AT`
 ZAKURO_DUMP_MEM_AT	diagnostic			Headless runner frame number at which to dump guest memory ranges specified by `ZAKURO_DUMP_MEM`
 ZAKURO_DUMP_SCALE	diagnostic			Texture dump upscale factor (`1` to `8`, default `1`) when `ZAKURO_DUMP_TEXTURES` is set (`zakuro_gpu::pack`)
+ZAKURO_DUMP_SHORTCUTS	test			File the fragment shortcut test writes its pictures to, to compare builds of the shader (`zakuro_gpu::raster` tests)
 ZAKURO_DUMP_TEXTURES	path			Folder to dump hashed 3DS textures into for texture-pack authoring (`zakuro_gpu::pack`)
 ZAKURO_ENHANCE	switch			Comma-separated built-in enhancement names from `engine/core/src/enhancements.txt` (such as `60 FPS`) enabled at launch by both `ctr-runtime` (via per-game `game.tsv` `env ZAKURO_ENHANCE=...`) and the headless runner
 ZAKURO_ENHANCE_OFF_AT	diagnostic			Headless runner frame number at which to disable enabled enhancements
+ZAKURO_EXPERIMENT	diagnostic			Headless runner bit mask for `zakuro_gpu::EXPERIMENT`, which turns single renderer steps off to measure them
+ZAKURO_FAST	switch			`1` trades exactness for speed on OpenGL ES, trusting the GPU's copy of a buffer over guest memory (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_FAST_OFF	switch			Speed-ups of `ZAKURO_FAST` to leave out, by name, separated by commas (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_FIND_RECOMPILED	switch			Headless runner `1` auto-discovers installed 3dsrecomp recompiled libraries
 ZAKURO_FLOAT_DEPTH	switch			`1` prefers `D32_SFLOAT_S8_UINT` depth buffers instead of `D24_UNORM_S8_UINT` (`zakuro_gpu::raster::hardware`)
+ZAKURO_FRAGMENT_TRANSFERS	switch	6	0	`1` draws display transfers as a triangle where the pictures allow it, so the target keeps its compression on tiling GPUs; `0` runs them all in the compute shader (`zakuro_gpu::raster::hardware`); games with `baseline < 6` stay on `0`
+ZAKURO_FRESH_PIPELINES	diagnostic			`1` neither reads nor writes the kept pipelines, so all are compiled as on a first run (`zakuro_gpu::raster::hardware`)
+ZAKURO_FS_DEBUG	diagnostic			`nolight` or `trivial` replaces the fragment shader on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_GENERIC_LIGHTING	diagnostic			`1` lights every draw with the generic code on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_GENERIC_SHADERS	switch			`1` uses the generic fragment ubershader instead of specialized per-state PICA fragment pipelines (`zakuro_gpu::raster::hardware`)
+ZAKURO_GLES_TIMES	diagnostic			`1` logs what the OpenGL ES renderer spends its time on (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_GLSL_DUMP	test			Folder a test writes translated vertex programs to (`zakuro_gpu::shader::glsl` tests)
 ZAKURO_GPU_SHADERS	switch			`1` forces PICA200 vertex shading on the GPU even on mobile/integrated GPUs (`zakuro_gpu::raster::hardware`; default off on mobile/integrated where CPU NEON batch shading avoids geometry-shader stalls)
 ZAKURO_GPU_TILE_OPS	switch	5	0	`1` keeps same-layout surface row copies, in-surface tiled texture copies, in-place tiled display transfers, and undrawn depth-margin copies on the GPU (`zakuro_gpu::raster::hardware`, e.g. Fire Emblem Echoes bloom mip chain and shadow/depth surfaces); eliminates per-frame synchronous GPU readback stalls; games with `baseline < 5` stay on `0`
 ZAKURO_GPU_TIMES	diagnostic			`1` enables Vulkan pipeline statistics queries when supported (`zakuro_gpu::raster::hardware`)
@@ -42,37 +63,66 @@ ZAKURO_LOAD_AT	diagnostic			Headless runner `<frame>:<file>` savestate load trig
 ZAKURO_LOG_FROM	diagnostic			Headless runner frame number after which verbose logging begins
 ZAKURO_MASH_BUTTONS	diagnostic			Headless runner `1` mashes buttons automatically to advance menus
 ZAKURO_MASH_UNTIL	diagnostic			Headless runner frame number at which button mashing stops
+ZAKURO_MERGE_DRAWS	switch			`1` merges like draws into one on OpenGL ES, `0` does not; default on for Arm's own Mali driver only (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_MIC	path			Headless runner microphone PCM source file
 ZAKURO_MIC_FRAMES	diagnostic			Headless runner active microphone frame range
 ZAKURO_NATIVES	switch			`0` disables native C override functions (such as `lz.c`, `memcpy.c`) inside recompiled `.so` modules (`zakuro_core::recompiled`; default `1`)
 ZAKURO_NEW3DS	switch			Headless runner `1` selects New 3DS hardware model
 ZAKURO_NICK	switch			Headless runner console nickname
+ZAKURO_NO_CULL	diagnostic			`1` keeps hidden draws that `ZAKURO_FAST` would leave out (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_NO_GPU_TEXTURES	diagnostic			`1` reads drawn textures back through memory on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_NO_HEAP	diagnostic			`1` stages every vertex array for each draw instead of keeping unchanged ones on the GPU (`zakuro_gpu::raster::hardware`)
+ZAKURO_NO_IN_PLACE	diagnostic			`1` copies drawn textures instead of sampling them in place on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_NO_PAST_DRAWING	diagnostic			`1` reads textures that reach past a drawing from memory on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_NO_PERSISTENT	diagnostic			`1` writes vertex data through OpenGL ES calls instead of a mapped buffer (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_NO_RANGE	diagnostic			`1` leaves vertex ranges out of draws on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_NO_RAW	diagnostic			`1` has the CPU decode the vertex arrays of draws the GPU shades (`zakuro_gpu::raster`)
+ZAKURO_NO_SHADER_REUSE	diagnostic			`1` compiles both stages of every OpenGL ES program anew (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_OVERWRITE_DISCARD	switch	3	0	`1` skips synchronous GPU-to-CPU writeback and memory upload of overlapping surfaces when a full-surface opaque quad provably overwrites every pixel without reading the target (`zakuro_gpu::raster::hardware`); default `1` at epoch >= 3 eliminates multi-pass SSAA/shadow readback stalls in games like Fire Emblem Echoes; games with `baseline < 3` stay on `0`
 ZAKURO_PIPELINE_CACHE	path			Path to per-title Vulkan `VkPipelineCache` binary (`zakuro_gpu::raster::hardware`); Android runtime sets `<build_dir>/vk_pipeline_cache.bin`
 ZAKURO_PRESENT	switch			Headless runner `direct` shares a Vulkan device for GPU-direct presentation
 ZAKURO_PRESENT_MODE	switch	1	fifo	Vulkan swapchain present mode (`mailbox`, `fifo`, `fifo_relaxed`, `immediate`) read by `zakuro_gpu::backend::vulkan`; default `mailbox` at epoch >= 1 eliminates FIFO double-VSync stalls behind the 59.8312 Hz pacer while staying tear-free; games with `baseline < 1` or `hold ZAKURO_PRESENT_MODE` stay on `fifo`
 ZAKURO_PROFILE	diagnostic			Headless runner `1` enables CPU profiling output
 ZAKURO_PROFILE_FROM	diagnostic			Headless runner frame number after which CPU profiling starts
+ZAKURO_PROGRAMS	test			File of saved vertex programs that the ignored shader tests run (`zakuro_gpu` tests)
+ZAKURO_PROGRAM_CAP	switch			Most OpenGL ES programs kept at once, `0` for no limit; default `200` on Mali driver r13p0, else `0` (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_PUSH_ALL	switch			`1` pushes all active graphics descriptors on every draw instead of skipping unchanged cached bindings (`zakuro_gpu::raster::hardware`); defaults to auto-enabled on Qualcomm Adreno GPUs (`vendor_id == 0x5143`) to prevent Adreno `VK_KHR_push_descriptor` from dropping the Tables SSBO binding across compute transfers; `0` forces incremental pushing
+ZAKURO_PUSH_DESCRIPTORS	switch			`1` pushes descriptors, `0` writes them into sets (`zakuro_gpu::raster::hardware`); default pushes except on Qualcomm's own driver, whose pushes write to freed memory and crashed Fire Emblem Echoes. Not gated by an epoch, as pushing there corrupts every game's memory
 ZAKURO_RASTERIZER	switch			Headless runner `hardware` enables Vulkan hardware rasterizer
 ZAKURO_RECOMPILED	path			Headless runner explicit path to a 3dsrecomp recompiled shared library
 ZAKURO_REPLAY	path			Headless runner input replay file path
+ZAKURO_REQUEST_WAIT	switch	6	1	`1` puts a thread to sleep on every service request, `0` only when another thread is ready to run, which spares the idle core a wait for the GPU (`zakuro_core` `Config::request_wait_idle`, set by `ctr-runtime`); games with `baseline < 6` stay on `1`
 ZAKURO_RESOLUTION	switch			Headless runner internal resolution scale (`1` to `4`)
+ZAKURO_RIGHT_EYE	switch	6	1	`0` leaves out drawing and copying the right eye's picture, which no screen of ours shows (`zakuro_gpu` `Gpu::right_eye_shown`, set by `ctr-runtime` and the headless runner); games with `baseline < 6` stay on `1`
+ZAKURO_RIGHT_EYE_DRAWS	diagnostic			Headless runner `1` still draws the right eye's picture with `ZAKURO_RIGHT_EYE=0`, to compare the two
+ZAKURO_ROBUST	diagnostic			`1` makes shader reads past a buffer give zero instead of failing the GPU (`zakuro_gpu::raster::hardware`)
 ZAKURO_ROMFS_BUCKETS	diagnostic			Forces RomFS hash bucket count when building a synthetic RomFS (`zakuro_fs::romfs_build`)
 ZAKURO_ROOM	switch			Headless runner local wireless room address (`host:port`) to join
 ZAKURO_ROOM_HOST	switch			Headless runner local wireless server port to host
 ZAKURO_SAVE_AT	diagnostic			Headless runner `<frame>:<file>` savestate dump trigger
+ZAKURO_SEPARABLE_SHADERS	switch			`1` builds OpenGL ES shader stages apart and joins them when drawn (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_SHADER_JIT	switch			`0` disables Cranelift JIT for CPU PICA vertex shaders and uses 8-wide NEON SIMD batch execution (`zakuro_gpu::shader::jit`; Android host defaults to `0` for AArch64 PAC safety, desktop defaults to `1`)
 ZAKURO_SHADER_JIT_DUMP	diagnostic			`1` dumps generated host machine code for each JIT-compiled PICA vertex shader (`zakuro_gpu::shader::jit`)
+ZAKURO_SHADER_MANIFEST	path			File that keeps which OpenGL ES programs a game used, for the next start (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_SHADE_AHEAD	switch			`0` disables look-ahead vertex shading on the CPU vertex path (`zakuro_gpu::raster`; default `1`)
+ZAKURO_SIM_GPU	diagnostic			Factor by which OpenGL ES draws are made slower, to stand in for a weaker GPU (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_SLOW	diagnostic			Headless runner threshold in ms above which slow frames are logged
 ZAKURO_SPIN	switch			`0` disables busy-spin loop fast-forwarding in `zakuro_core::spin` (default `1`)
+ZAKURO_STAND_INS	switch			`1` draws with a generic OpenGL ES program while a draw's own compiles instead of leaving the draw out (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_STATIC_BLEND	switch			`1` disables Vulkan dynamic blend / extended dynamic state 3 and bakes blend state statically into pipelines (`zakuro_gpu::raster::hardware`)
+ZAKURO_SURFACE_REUSE	switch	6	0	`1` moves what the GPU drew between surfaces over the same memory without reading it back: rows and tiles at other widths, texture copies, and draws that replace all that was there (`zakuro_gpu::raster::hardware`); games with `baseline < 6` stay on `0`
 ZAKURO_SVC_IN_PLACE	switch			`0` disables in-place SVC dispatch from recompiled AOT modules (`zakuro_core::recompiled`; default `1`)
 ZAKURO_SWAP_AT	diagnostic			Headless runner `<frame>:<cart>` cartridge swap trigger
+ZAKURO_SYNC_SHADERS	diagnostic			`1` compiles OpenGL ES programs when a draw needs them (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_TEXTURES_AHEAD	switch			`0` stops decoding textures on other threads ahead of the draws that use them (`zakuro_gpu::raster`; default `1`)
 ZAKURO_TEXTURE_HASHES	path			File path to append observed texture hashes to (`zakuro_gpu::pack`)
 ZAKURO_TEXTURE_PACK_DIR	path			Explicit HD texture pack directory override read by `zakuro_core::mods::textures_resolved` before falling back to shared Citra/Azahar folders on Android
+ZAKURO_THIN_DRAWS	diagnostic			Kinds of draws cut down to one triangle on OpenGL ES (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_TRACE_PIXELS	diagnostic			`1` traces PICA200 pixel output writes (`zakuro_gpu`)
+ZAKURO_UNROLLED_STAND_INS	diagnostic			`1` writes out the generic OpenGL ES program's stages instead of looping over them (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_UPDATE	path			Headless runner `.cia` game update path
+ZAKURO_VERTEX_LIST	path			List of a game's vertex shaders to build OpenGL ES programs for at the start (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
+ZAKURO_VULKAN_LIBRARY	path			Vulkan library or driver loaded instead of the system's, with an error when it does not load (`zakuro_gpu::instance`); `CALAMANSI_VK_DRIVER` goes first
 ZAKURO_WAIT_FOR_SHADERS	switch			`1` blocks draw calls until background SPIR-V shader/pipeline compilation finishes (`zakuro_gpu::raster::hardware`; default off except tests)
+ZAKURO_WAIT_WARM	diagnostic			Headless runner `1` waits for the kept shaders and pipelines to be ready before the first frame
 ZAKURO_WAV	path			Headless runner output `.wav` file path for captured DSP audio
