@@ -12,7 +12,9 @@ const TEXTURE0: u32 = 0x8000;
 const TEXTURE1: u32 = 0x20000;
 const TEXTURE2: u32 = 0x24000;
 
-fn random_draw(random: &mut Random) -> (RegsInternal, Luts, Vec<OutputVertex>) {
+type Draw = (RegsInternal, Luts, Vec<OutputVertex>);
+
+fn random_draw(random: &mut Random) -> Draw {
     let mut regs = RegsInternal::zeroed();
     // Everything that may have any value.
     regs.texturing.0.fill_with(|| random.next() as u32);
@@ -188,6 +190,31 @@ fn random_draw(random: &mut Random) -> (RegsInternal, Luts, Vec<OutputVertex>) {
     (regs, luts, vertices)
 }
 
+/// The same draw into a target of 128x128, so that rows are drawn by several threads. The textures move out of its way.
+fn random_large_draw(random: &mut Random) -> Draw {
+    let (mut regs, luts, vertices) = random_draw(random);
+    let r = &mut regs.rasterizer;
+    r.viewport_corner_mut().set_x(0);
+    r.set_viewport_size_x(raw24(64.0));
+    r.set_viewport_size_y(raw24(64.0));
+    let scissor = r.scissor_test_mut();
+    scissor.set_x2(64 + random.below(80));
+    scissor.set_y2(64 + random.below(80));
+    let target = regs.framebuffer.framebuffer_mut();
+    target.set_width(128);
+    target.set_height_minus_1(127);
+    target.set_depth_buffer_address((BASE.0 + 0x10000) / 8);
+    let t = &mut regs.texturing;
+    for texture in [TexturingRegs::texture0_mut, TexturingRegs::texture1_mut, TexturingRegs::texture2_mut] {
+        let config = texture(t);
+        config.set_address(config.address() + 0x18000 / 8);
+    }
+    for word in t.cube_address_mut() {
+        *word += 0x18000 / 8;
+    }
+    (regs, luts, vertices)
+}
+
 fn random_transfer(random: &mut Random) -> DisplayTransferConfig {
     let mut config = DisplayTransferConfig::default();
     config.set_flags(random.next() as u32);
@@ -227,8 +254,8 @@ fn random_fill(random: &mut Random) -> MemoryFillConfig {
     config
 }
 
-fn run_draw(memory: &GuestMemory, seed: u64) -> u64 {
-    let (regs, luts, vertices) = random_draw(&mut Random(seed));
+fn run_draw(memory: &GuestMemory, seed: u64, draw: impl Fn(&mut Random) -> Draw) -> u64 {
+    let (regs, luts, vertices) = draw(&mut Random(seed));
     fill_memory(memory, seed);
     triangle::draw(memory, &regs, &luts, &vertices);
     hash(&dump(memory, BASE, SIZE))
@@ -276,7 +303,47 @@ fn draws_are_those_of_the_cpp() {
         0x1377aecc8fa5039c,
         0x32c4d4da35ecf102,
     ];
-    check(50, hashes, |seed| run_draw(&memory, seed));
+    check(50, hashes, |seed| run_draw(&memory, seed, random_draw));
+}
+
+/// The widest triangles go to several threads.
+#[test]
+fn large_draws_are_those_of_the_cpp() {
+    let memory = memory(0);
+    let hashes = [
+        0x3fda3039691c23e7,
+        0x69267057cbfa5a5e,
+        0xff1f2df9a64c0ca0,
+        0xd323d929a02b8f42,
+        0x8d211b85eec108d1,
+        0x469f392abc4a595e,
+        0x88d0fa3d06725217,
+        0xd025bf0f5940e2ce,
+    ];
+    check(25, hashes, |seed| run_draw(&memory, seed, random_large_draw));
+}
+
+/// Half of each row lies past the target, in the tiles of other rows, so that the order of the rows counts.
+#[test]
+fn draws_wider_than_the_target_are_those_of_the_cpp() {
+    let memory = memory(0);
+    let hashes = [
+        0xbe1402d15a4d79ef,
+        0x5d58ae8436d8e471,
+        0x9ecd916e42f0cfc8,
+        0xffa511b667aac3a6,
+        0x4d31809c651f716a,
+        0xe1eb214a51c8c6b5,
+        0x1c0348d986810700,
+        0xd4f0e7366b840a5f,
+    ];
+    check(25, hashes, |seed| {
+        run_draw(&memory, seed, |random| {
+            let (mut regs, luts, vertices) = random_large_draw(random);
+            regs.framebuffer.framebuffer_mut().set_width(64);
+            (regs, luts, vertices)
+        })
+    });
 }
 
 #[test]

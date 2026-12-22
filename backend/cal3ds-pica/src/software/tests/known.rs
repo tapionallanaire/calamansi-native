@@ -5,7 +5,7 @@ use super::framebuffer::{blend, logic_op, stencil_action};
 use super::texturing::{combine_color, wrap};
 use super::*;
 use bytemuck::Zeroable;
-use cal3ds_mem::WriteLog;
+use cal3ds_mem::{ArmRequest, GpuUse, WriteLog};
 use std::sync::Mutex;
 
 fn fill(start: PAddr, end: PAddr, control: u32, value: u32) -> MemoryFillConfig {
@@ -34,6 +34,53 @@ fn fills_end_with_their_region() {
     let bytes = dump(&memory, BASE, 0x2010);
     assert!(bytes[..0x2008].chunks(4).all(|value| value == [0x11, 0x22, 0x33, 0x44]));
     assert_ne!(bytes[0x2008..0x200C], [0x11, 0x22, 0x33, 0x44]);
+}
+
+/// A page that the game keeps writing is read as it was when the command came.
+#[test]
+fn copies_read_the_page_that_came_with_the_command() {
+    let memory = memory(6);
+    let request = ArmRequest {
+        serial: 2,
+        for_list: true,
+        for_transfer: false,
+        queued_before: 1,
+        done: 0,
+        source: None,
+        written: &[],
+        narrow: false,
+    };
+    memory.guard.track_references(true);
+    memory.guard.set_reader_is_transfer(false);
+    memory.guard.note_gpu_read(BASE, 64, GpuUse::Other);
+    memory.guard.arm(&request);
+    memory.guard.disarm_range(BASE, 64, true);
+    let given = dump(&memory, BASE, 0x1000);
+    let snapshot = memory.guard.arm(&ArmRequest { serial: 3, queued_before: 2, done: 1, ..request }).snapshot;
+    assert!(snapshot.is_some());
+    assert!(memory.write_phys_from_gpu(BASE, &[0; 0x2000]));
+    memory.guard.use_snapshot(snapshot);
+
+    let blitter = Blitter::new(memory.clone());
+    let mut config = DisplayTransferConfig::default();
+    config.set_input_address(BASE.0 / 8);
+    config.set_output_address((BASE.0 + 0x10000) / 8);
+    config.texture_copy_mut().set_size(0x1800);
+    blitter.texture_copy(&config, &mut Recorder::default());
+    let output = dump(&memory, BASE.offset(0x10000), 0x1800);
+    // The second page is not volatile.
+    assert!(output[..0x1000] == given && output[0x1000..] == [0; 0x800]);
+
+    let mut config = DisplayTransferConfig::default();
+    config.set_input_address(BASE.0 / 8);
+    config.set_output_address((BASE.0 + 0x10000) / 8);
+    config.set_input_width(32);
+    config.set_input_height(32);
+    config.set_output_width(32);
+    config.set_output_height(32);
+    config.set_dont_swizzle(true);
+    blitter.display_transfer(&config, &mut Recorder::default());
+    assert!(dump(&memory, BASE.offset(0x10000), 0x1000) == given);
 }
 
 #[test]

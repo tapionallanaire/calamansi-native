@@ -98,13 +98,14 @@ impl Draw<'_> {
         // +1 to cover the entire sub-pixel area
         let scissor_to = [scissor.x2(), scissor.y2()].map(|v| ((v + 1) << 4) as u16);
         // From the center of the first pixel of the bounding box to its end.
-        let [columns, rows] = [0, 1].map(|axis| {
+        let [(columns, max_x), (rows, _)] = [0, 1].map(|axis| {
             let [p, q, r] = points.map(|point| point[axis]);
             let (mut from, mut to) = (p.min(q).min(r), p.max(q).max(r));
             if scissor.mode() == ScissorMode::INCLUDE {
                 (from, to) = (from.max(scissor_from[axis]), to.min(scissor_to[axis]));
             }
-            ((from & !FRACTION) + ONE / 2..to.wrapping_add(FRACTION) & !FRACTION).step_by(ONE.into())
+            let to = to.wrapping_add(FRACTION) & !FRACTION;
+            (((from & !FRACTION) + ONE / 2..to).step_by(ONE.into()), to)
         });
 
         let bias = [0, 1, 2]
@@ -126,8 +127,10 @@ impl Draw<'_> {
                 }
             }
         };
-        // Rows have no pixel in common. A row that samples what another one draws is a race here as in the C++.
-        if columns.len() * rows.len() < PARALLEL {
+        // Rows have no pixel in common, unless they are longer than the target: what is past its width lies in the next
+        // tiles. A row that samples what another one draws is a race here as in the C++.
+        let is_too_wide = u32::from(max_x >> 4) > self.target.width;
+        if is_too_wide || columns.len() * rows.len() < PARALLEL {
             rows.for_each(row);
         } else {
             rows.collect::<Vec<_>>().into_par_iter().for_each(row);

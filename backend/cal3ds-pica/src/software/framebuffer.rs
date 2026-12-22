@@ -15,7 +15,7 @@ use cal3ds_mem::GuestMemory;
 pub(super) struct Framebuffer<'a> {
     color: Window<'a>,
     depth: Window<'a>,
-    width: u32,
+    pub width: u32,
     height_minus_1: u32,
     color_format: PixelFormat,
     color_bytes: u32,
