@@ -47,7 +47,7 @@ def main():
     assets_titles = ROOT / "android" / "app" / "src" / "main" / "assets" / "titles"
     if assets_titles.exists():
         shutil.rmtree(assets_titles)
-    for ov in titles_src.glob("*/overrides/*"):
+    for ov in titles_src.glob("*/overrides/*.c"):
         tid = ov.parent.parent.name
         dst = assets_titles / tid / "overrides" / ov.name
         dst.parent.mkdir(parents=True, exist_ok=True)
