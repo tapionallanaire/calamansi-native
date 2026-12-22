@@ -22,8 +22,9 @@ use crate::services::ServiceState;
 use crate::{GuestMemory, Pacing, System, HISTORY_LENGTH};
 
 const MAGIC: &[u8; 8] = b"ZAKUROST";
-/// what a state holds changes from one version to the next
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// what a state holds changes from one version to the next, and the number after it goes up when
+/// that changes within a version: 2 is the first with 3comp's engine
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (save state format 2)");
 
 /// everything but memory, as it's written
 #[derive(Serialize)]
@@ -506,6 +507,22 @@ mod tests {
         system.kernel.program_id = system_with_thread().0.kernel.program_id;
         system.load_state(&state).unwrap();
         assert_eq!(system.states_loaded, 1);
+    }
+
+    /// a state from before what states hold changed, which says the same version of Zakuro, gets turned down with why
+    #[test]
+    fn a_state_of_an_older_format_is_turned_down() {
+        let (mut system, _) = system_with_thread();
+        let state = system.save_state().unwrap();
+        let version = env!("CARGO_PKG_VERSION").as_bytes();
+        let mut old = super::MAGIC.to_vec();
+        old.extend_from_slice(&(version.len() as u32).to_le_bytes());
+        old.extend_from_slice(version);
+        old.extend_from_slice(&state[super::MAGIC.len() + 4 + super::VERSION.len()..]);
+        system.cpu.regs[0] = 5;
+        let why = system.load_state(&old).unwrap_err();
+        assert!(why.contains("save state format 2"), "{why}");
+        assert_eq!((system.cpu.regs[0], system.states_loaded), (5, 0));
     }
 
     /// loading anyway (Files::Trust) only skips the marks: a state of another game, or not a
