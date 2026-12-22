@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
+import org.calamansi.native3ds.ui.Sheet
+import org.calamansi.native3ds.ui.Toasts
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -361,9 +363,9 @@ object GpuDriverDownloader {
                 if (!activity.isFinishing && !activity.isDestroyed) {
                     runCatching { wait.dismiss() }
                     if (err != null || got == null) {
-                        Toast.makeText(activity, "Driver not installed: ${err ?: "Unknown error"}", Toast.LENGTH_LONG).show()
+                        Toasts.makeText(activity, "Driver not installed: ${err ?: "Unknown error"}", Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(activity, "Installed & selected ${got.label()}", Toast.LENGTH_LONG).show()
+                        Toasts.makeText(activity, "${got.label()} is added and in use.", Toast.LENGTH_LONG).show()
                         onInstalled(got)
                     }
                 }
@@ -382,8 +384,8 @@ object GpuDriverDownloader {
     /** Show the repository picker dialog -> release asset list -> download & install. */
     fun showDownloadDialog(activity: Activity, onInstalled: (InstalledDriver) -> Unit) {
         val labels = REPOS.map { "${it.label}\n  github.com/${it.repo}" }.toTypedArray()
-        AlertDialog.Builder(activity)
-            .setTitle("Download GPU Driver (GitHub Releases)")
+        Sheet(activity)
+            .setTitle("Download a driver")
             .setItems(labels) { _, which ->
                 showRepoReleases(activity, REPOS[which], onInstalled)
             }
@@ -396,7 +398,7 @@ object GpuDriverDownloader {
         repo: DriverRepo,
         onInstalled: (InstalledDriver) -> Unit
     ) {
-        val wait = showBusy(activity, "Reading releases from ${repo.repo}...")
+        val wait = showBusy(activity, "Looking for drivers from ${repo.label}...")
         Thread({
             var assets: List<ReleaseAsset>? = null
             var fail: String? = null
@@ -411,16 +413,16 @@ object GpuDriverDownloader {
                 if (activity.isFinishing || activity.isDestroyed) return@post
                 runCatching { wait.dismiss() }
                 if (err != null) {
-                    Toast.makeText(activity, "${repo.label}: $err", Toast.LENGTH_LONG).show()
+                    Toasts.makeText(activity, "${repo.label}: $err", Toast.LENGTH_LONG).show()
                     return@post
                 }
                 if (got.isNullOrEmpty()) {
-                    Toast.makeText(activity, "${repo.label}: no .zip assets found in releases", Toast.LENGTH_LONG).show()
+                    Toasts.makeText(activity, "${repo.label}: there is no driver there now", Toast.LENGTH_LONG).show()
                     return@post
                 }
                 val labels = got.map { it.label() }.toTypedArray()
-                AlertDialog.Builder(activity)
-                    .setTitle("${repo.label} (${got.size} drivers)")
+                Sheet(activity)
+                    .setTitle(repo.label)
                     .setItems(labels) { _, which ->
                         downloadAndInstall(activity, got[which], onInstalled)
                     }
@@ -477,17 +479,17 @@ object GpuDriverDownloader {
                 if (activity.isFinishing || activity.isDestroyed) return@post
                 runCatching { wait.dismiss() }
                 if (err != null || got == null) {
-                    Toast.makeText(activity, "Driver not installed: ${err ?: "Unknown error"}", Toast.LENGTH_LONG).show()
+                    Toasts.makeText(activity, "Driver not installed: ${err ?: "Unknown error"}", Toast.LENGTH_LONG).show()
                     return@post
                 }
-                Toast.makeText(activity, "Installed & selected ${got.label()}", Toast.LENGTH_LONG).show()
+                Toasts.makeText(activity, "${got.label()} is added and in use.", Toast.LENGTH_LONG).show()
                 onInstalled(got)
             }
         }, "calamansi-driver-dl").start()
     }
 
     private fun showBusy(activity: Activity, msg: String): AlertDialog =
-        AlertDialog.Builder(activity)
+        Sheet(activity)
             .setMessage(msg)
             .setCancelable(false)
             .create()
