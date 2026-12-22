@@ -486,3 +486,6 @@ impl Translator<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
