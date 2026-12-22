@@ -25,7 +25,7 @@ pub struct Rng(pub u64);
 
 impl Rng {
     pub fn of_program(seed: u32, number: u64) -> Self {
-        Self((seed as u64) << 40 ^ number)
+        Self((seed as u64) << 32 ^ number)
     }
     pub fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);

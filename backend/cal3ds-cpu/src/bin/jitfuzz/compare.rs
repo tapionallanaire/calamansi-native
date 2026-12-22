@@ -94,6 +94,8 @@ impl Pair {
             let a = run_on(&mut self.reference, &Run { start, data, time, rng: Rng(rng) });
             RUNNING.side.store(TEST, Relaxed);
             let b = run_on(&mut self.test, &Run { start: &other, data, time, rng: Rng(rng) });
+            // Both came back: who watches has nothing to say about what one program takes when it is made small.
+            RUNNING.turns.fetch_add(2, Relaxed);
             let one_sided = a.stopped_at.is_some() != b.stopped_at.is_some();
             // Time is not the same to all engines: one that was nearly there gets there with more of it.
             if one_sided && again {
@@ -119,10 +121,6 @@ impl Pair {
     /// A smaller program that is still different: its end cut off, then instructions taken out one by one.
     pub fn shrink(&mut self, case: &Case, data: &[u8], time: u64, spoil: bool) -> Case {
         let mut case = case.clone();
-        let case_is_thumb = case.program.thumb;
-        let nop = if case.program.thumb { 0x46C0 } else { 0xE1A0_0000 };
-        // The halves of a call of Thumb stay together: each alone is something else to each engine.
-        let is_half = |code: &[u32], at: usize| case_is_thumb && code.get(at).is_some_and(|half| half >> 12 == 15);
         let mut differs = |case: &Case| matches!(self.compare(case, data, time, spoil), Verdict::Different { .. });
         loop {
             let before = case.program.clone();
@@ -130,8 +128,7 @@ impl Pair {
             while cut > 0 {
                 let mut smaller = case.clone();
                 smaller.program.code.truncate(case.program.code.len() - cut);
-                let breaks_call = is_half(&smaller.program.code, smaller.program.code.len().wrapping_sub(1))
-                    && is_half(&case.program.code, smaller.program.code.len());
+                let breaks_call = smaller.program.thumb && smaller.program.code.last().is_some_and(is_first_half);
                 if !breaks_call && differs(&smaller) {
                     case = smaller;
                     cut = cut.min(case.program.code.len());
@@ -140,13 +137,9 @@ impl Pair {
                 }
             }
             // In place, so that branches lead to where they did.
-            for at in (0..case.program.code.len()).rev().filter(|&at| before.code[at] != nop) {
-                let mut smaller = case.clone();
-                smaller.program.code[at] = nop;
-                if is_half(&case.program.code, at) {
-                    // (From the end: this is the second half, unless both are gone already.)
-                    smaller.program.code[at - 1] = nop;
-                }
+            for at in (0..case.program.code.len()).rev() {
+                let Some(program) = without(&case.program, at) else { continue };
+                let smaller = Case { program, ..case.clone() };
                 if differs(&smaller) {
                     case = smaller;
                 }
@@ -156,6 +149,27 @@ impl Pair {
             }
         }
     }
+}
+
+/// The first half of a call of Thumb.
+fn is_first_half(half: &u32) -> bool {
+    half >> 11 == 0x1E
+}
+
+/// The program with nothing in place of the instruction at `at`. `None` if there is none already, or if it is the first
+/// half of a call of Thumb, which goes with the second: each alone is something else to each engine.
+pub fn without(program: &Program, at: usize) -> Option<Program> {
+    let nop = if program.thumb { 0x46C0 } else { 0xE1A0_0000 };
+    let one = program.code[at];
+    if one == nop || program.thumb && is_first_half(&one) {
+        return None;
+    }
+    let mut smaller = program.clone();
+    smaller.code[at] = nop;
+    if program.thumb && one >> 11 == 0x1F && at > 0 {
+        smaller.code[at - 1] = nop;
+    }
+    Some(smaller)
 }
 
 /// Everything the guest can see that is not the same. Empty: nothing.
@@ -451,7 +465,7 @@ pub fn fuzz(plan: &Plan) -> Option<Totals> {
                 let small = pair.shrink(&case, &data, plan.time, spoil);
                 println!("made small:\n{}", small.program.show());
                 if let Some(path) = &plan.save {
-                    append(path, &format_case(&small, &format!("{title}\n{text}")));
+                    append(path, &format_case(&small, &format!("{}\n{title}\n{text}", plan.title)));
                 }
             }
         }

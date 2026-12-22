@@ -100,6 +100,62 @@ fn shrinking_keeps_what_matters() {
     assert!(matches!(pair.compare(&case, &made_up_data(), 3000, true), Verdict::Different { .. }));
     let small = pair.shrink(&case, &made_up_data(), 3000, true);
     assert!(small.program.code.is_empty(), "{}", small.program.show());
+    // A hint that nobody has given a meaning: the reference interpreter stops there. Nothing but that is left.
+    code[11] = 0xE320_F010;
+    let case = Case { program: Program::arm(&code), ..case };
+    let small = pair.shrink(&case, &made_up_data(), 3000, false);
+    let mut expected = [0xE1A0_0000; 12];
+    expected[11] = 0xE320_F010;
+    assert_eq!(small.program.code, expected);
+}
+
+#[test]
+fn the_halves_of_a_call_go_together() {
+    let program = Program { thumb: true, code: vec![0x3001, 0xF000, 0xF801, 0x46C0] };
+    let left = |at| without(&program, at).map(|program| program.code);
+    assert_eq!(left(0), Some(vec![0x46C0, 0xF000, 0xF801, 0x46C0]));
+    assert_eq!(left(1), None);
+    assert_eq!(left(2), Some(vec![0x3001, 0x46C0, 0x46C0, 0x46C0]));
+    assert_eq!(left(3), None);
+    // Another instruction of ARM has the same bits.
+    assert_eq!(without(&Program::arm(&[0xF000, 0xF801]), 0).unwrap().code, [0xE1A0_0000, 0xF801]);
+}
+
+#[test]
+fn only_what_nobody_defines_is_excused() {
+    let mut pair = Pair::new(Mode::PageTable, &EngineKind::Reference, &EngineKind::Fast, 0).unwrap().for_programs();
+    let mut start = make_start(&mut Rng(1), &PLAIN);
+    start.ctx.fpscr = 0;
+    start.ctx.fpr.fill(0x3FC0_0000);
+    // All are 1.5 but s2, and D16 and D17, which have the same bits in a word as s1 and s3.
+    start.ctx.fpr[2] = 0x7FC0_0000;
+    start.ctx.fpr[33] = 0x7FF8_0000;
+    start.ctx.fpr[35] = 0x7FF8_0000;
+    let mut excused = |code: &[u32], thumb: bool| {
+        let mut start = start;
+        start.ctx.cpsr = 0x10 | if thumb { 0x20 } else { 0 };
+        let case = Case { program: Program { thumb, code: code.to_vec() }, start, rng: 0 };
+        // (Another r5 is a difference in any case.)
+        match pair.compare(&case, &made_up_data(), 3000, true) {
+            Verdict::Excused(_) => true,
+            Verdict::Different { .. } => false,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!excused(&[0xEE70_1AA1], false), "vadd s3, s1, s3");
+    assert!(excused(&[0xEE71_1A01], false), "vadd s3, s2, s2");
+    assert!(!excused(&[0xEEFD_1AE1], false), "vcvt s3, s3 towards zero, a small whole number");
+    assert!(excused(&[0xEEFD_1A61], false), "vcvtr s3, s3 of a half");
+    assert!(!excused(&[0xEEF8_1AE1], false), "vcvt s3, s3 from a whole number");
+    assert!(!excused(&[0x3001], true), "adds r0, #1");
+    assert!(excused(&[0xB117], true), "cbz r7");
+}
+
+#[test]
+fn seeds_make_programs_of_their_own() {
+    for seed in [1u32, 1 << 23, 1 << 24, 1 << 31] {
+        assert_ne!(Case::make(seed, 0, &PLAIN), Case::make(0, 0, &PLAIN), "{seed:#x}");
+    }
 }
 
 #[test]

@@ -28,8 +28,11 @@ fn machine(kind: &EngineKind, mode: Mode, program: &[u32]) -> Result<Machine, St
     Ok(machine)
 }
 
-/// From the start of the program with these registers, until it is done. How long that took.
-fn run(machine: &mut Machine, registers: &[(usize, u32)]) -> Duration {
+/// So much time that it does not matter.
+const UNLIMITED: u64 = 1_000_000_000;
+
+/// From the start of the program with these registers, given `piece` ticks at a time, until it is done. How long that took.
+fn run(machine: &mut Machine, registers: &[(usize, u32)], piece: u64) -> Duration {
     let mut start = cal3ds_api::CpuState::default();
     (start.ctx.cpsr, start.ctx.fpscr) = (USER, RUN_FAST);
     start.ctx.r[15] = CODE_BASE;
@@ -39,7 +42,7 @@ fn run(machine: &mut Machine, registers: &[(usize, u32)]) -> Duration {
     machine.state = start;
     let from = Instant::now();
     loop {
-        machine.env.ticks_left = 1_000_000_000;
+        machine.env.ticks_left = piece;
         if machine.go().0.is_some() {
             return from.elapsed();
         }
@@ -80,7 +83,7 @@ pub fn demote(kind: &EngineKind) -> Result<(), String> {
     let mut m = machine(kind, Mode::ViewFaults, &program)?;
     let mut copy = |to: u32, times: u32| {
         let turn = [(0, DATA_BASE + to), (1, DATA_BASE), (2, 0x800), (14, DONE)];
-        nanoseconds((0..times).map(|_| run(&mut m, &turn)).sum(), times * 64)
+        nanoseconds((0..times).map(|_| run(&mut m, &turn, UNLIMITED)).sum(), times * 64)
     };
     println!("a turn of the loop (32 bytes), ns: {:.1} before", copy(0x3000, 20000));
     // Page 1 takes no writes.
@@ -115,7 +118,7 @@ pub fn modes(kind: &EngineKind) -> Result<(), String> {
             0xE12F_FF1E,        // 0x40: bx lr
         ];
         let mut m = machine(kind, Mode::View, &program)?;
-        let times = [(); 3].map(|()| run(&mut m, &[(0, 300), (11, DONE), (13, DATA_BASE + 0x100)]));
+        let times = [(); 3].map(|()| run(&mut m, &[(0, 300), (11, DONE), (13, DATA_BASE + 0x100)], UNLIMITED));
         println!("{name:<16}: {:.0} ns for there and back with 20 turns of the loop", nanoseconds(times[2], 300));
     }
     Ok(())
@@ -148,7 +151,7 @@ pub fn calls(kind: &EngineKind) -> Result<(), String> {
     program[routine + 2] = to(routine + 2, leaf);
     let mut m = machine(kind, Mode::View, &program)?;
     for _ in 0..3 {
-        let time = run(&mut m, &[(0, TURNS), (11, DONE), (13, DATA_BASE + 0x800)]);
+        let time = run(&mut m, &[(0, TURNS), (11, DONE), (13, DATA_BASE + 0x800)], UNLIMITED);
         println!("{:.2} ns a call from the loop", nanoseconds(time, TURNS * PLACES));
     }
     Ok(())
@@ -230,7 +233,7 @@ pub fn kernel(kind: &EngineKind, plan: &Kernel<'_>) -> Result<Vec<u32>, String> 
         let placed = m.place_all(Location::new(VAddr(CODE_BASE), USER, RUN_FAST));
         println!("translated ahead: {placed} pieces");
     }
-    m.env.slice = plan.slice;
+    let piece = if plan.slice == 0 { UNLIMITED } else { plan.slice };
     let mut counters = Counters::new(plan.events);
     let mut sums = Vec::new();
     for _ in 0..plan.times {
@@ -243,7 +246,7 @@ pub fn kernel(kind: &EngineKind, plan: &Kernel<'_>) -> Result<Vec<u32>, String> 
             (14, DONE),
         ];
         counters.start();
-        let time = run(&mut m, &start);
+        let time = run(&mut m, &start, piece);
         let counted = counters.stop();
         print!("{} {}: {:.3} ms, result {:08x}", plan.which, plan.turns, time.as_secs_f64() * 1e3, m.state.ctx.r[0]);
         match &counted[..] {
@@ -427,21 +430,25 @@ pub fn bench_placing(corpus: &Corpus, passes: u32) -> Result<(), String> {
         runtime.use_space(&memory.space);
         let start = Instant::now();
         let mut made: Vec<(Location, Region)> = Vec::new();
+        let mut refused = 0;
         if ahead {
             let mut known = HashSet::new();
             for location in locations() {
                 let is_known = |location| known.contains(&location);
-                if !is_known(location)
-                    && let Some(region) =
-                        jit_direct::translate(&config, &Listed { word: &word, is_known: &is_known }, location)
-                {
-                    known.extend(region.entries.iter().map(|(entry, _)| *entry));
-                    made.push((location, region));
+                if is_known(location) {
+                    continue;
+                }
+                match jit_direct::translate(&config, &Listed { word: &word, is_known: &is_known }, location) {
+                    Some(region) => {
+                        known.extend(region.entries.iter().map(|(entry, _)| *entry));
+                        made.push((location, region));
+                    }
+                    None => refused += 1,
                 }
             }
         }
         let between = Instant::now();
-        let (mut placed, mut refused, mut translating, mut longest) = (0, 0, Duration::ZERO, Duration::ZERO);
+        let (mut placed, mut translating, mut longest) = (0, Duration::ZERO, Duration::ZERO);
         for (location, region) in made {
             let from = Instant::now();
             runtime.insert(location, Translated::Direct(region));

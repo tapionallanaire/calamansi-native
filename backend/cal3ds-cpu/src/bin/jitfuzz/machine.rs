@@ -806,7 +806,11 @@ fn excuse_of(before: &CpuState, after: &CpuState, space: &AddressSpace, went_on:
         let half = space.read::<u16>(VAddr(pc & !1)) as u32;
         let is_call = |at: u32| space.read::<u32>(VAddr(at)) & 0xF800_F800 == 0xF800_F000;
         let pc = pc & !1;
-        if went_on && !(is_defined_thumb(half) || is_call(pc) || is_call(pc.wrapping_sub(2))) {
+        // What an ARMv6 has not at all, or not as the interpreters have it (`cbz`, `it`, hints): push and pop to them.
+        let is_known = encoding_of(half, true)
+            .is_some_and(|row| row.kind == Kind::Console || matches!(row.name, "SVC" | "BLX_reg" | "BKPT" | "UDF"));
+        let is_defined = is_known && is_defined_thumb(half);
+        if went_on && !(is_defined || is_call(pc) || is_call(pc.wrapping_sub(2))) {
             return Some(UNDEFINED);
         }
         let target = match half >> 8 {
@@ -853,12 +857,22 @@ fn excuse_of(before: &CpuState, after: &CpuState, space: &AddressSpace, went_on:
     if directed && matches!(name, "VNMUL" | "VNMLA" | "VNMLS") {
         return Some("a product that is negated before it is rounded");
     }
-    if !directed && matches!(name, "VCVT_to_u32" | "VCVT_to_s32") {
+    if !directed && word & 1 << 7 == 0 && matches!(name, "VCVT_to_u32" | "VCVT_to_s32") {
         return Some("a half that is rounded to a whole number");
     }
     let field = |four: u32, one: u32| (word >> four & 15, word >> one & 1);
-    let operands = [field(12, 22), field(16, 7), field(0, 5)];
-    let special = |state: &CpuState, (four, one): (u32, u32)| {
+    let [d, n, m] = [field(12, 22), field(16, 7), field(0, 5)];
+    let is_double = word & 0x100 != 0;
+    // (With bits 20, 21 and 23 the field of `n` is a part of the operation.) Whole numbers are neither.
+    let (operands, result): (&[_], _) = match name {
+        "VCVT_from_int" => (&[], Some(d)),
+        "VCVT_to_u32" | "VCVT_to_s32" => (&[m], None),
+        "VCVT_f_to_f" => (&[m], Some(d)),
+        _ if word >> 20 & 11 == 11 => (&[d, m], Some(d)),
+        _ => (&[d, n, m], Some(d)),
+    };
+    let result_is_double = is_double != (name == "VCVT_f_to_f");
+    let special = |state: &CpuState, (four, one): (u32, u32), is_double: bool| {
         // All that a vector may go through, where there are vectors.
         let (first, last) = if modes.vector_len() > 1 { (0, 7) } else { (0, 0) };
         let single = (four << 1 | one) as usize;
@@ -866,25 +880,27 @@ fn excuse_of(before: &CpuState, after: &CpuState, space: &AddressSpace, went_on:
         (first..=last).any(|n| {
             let single = if last == 0 { single } else { single & !7 | n };
             let double = if last == 0 { double } else { double & !3 | n & 3 };
-            let high = state.ctx.fpr[double * 2 + 1];
-            let low = state.ctx.fpr[double * 2];
-            is_special(state.ctx.fpr[single], 8, state.ctx.fpr[single] << 9 != 0)
-                || is_special(high, 11, high << 12 != 0 || low != 0)
+            if is_double {
+                let [low, high] = [state.ctx.fpr[double * 2], state.ctx.fpr[double * 2 + 1]];
+                is_special(high, 11, high << 12 != 0 || low != 0)
+            } else {
+                is_special(state.ctx.fpr[single], 8, state.ctx.fpr[single] << 9 != 0)
+            }
         })
     };
-    let of_operands = operands.iter().any(|&register| special(before, register));
-    if of_operands || special(after, operands[0]) {
+    let of_operands = operands.iter().any(|&register| special(before, register, is_double));
+    if of_operands || result.is_some_and(|d| special(after, d, result_is_double)) {
         return Some("a NaN or a number that is not normal");
     }
     // Too small for a normal number: +0 on the console and in the interpreter, a zero with its sign on the host.
     const UNDERFLOW: u32 = 1 << 3;
     let is_zero = |(four, one): (u32, u32)| {
-        let register = if word & 0x100 != 0 { (one << 4 | four) * 2 + 1 } else { four << 1 | one };
+        let register = if result_is_double { (one << 4 | four) * 2 + 1 } else { four << 1 | one };
         after.ctx.fpr[register as usize] << 1 == 0
     };
     if before.ctx.fpscr & 1 << 24 != 0
         && after.ctx.fpscr & UNDERFLOW != 0
-        && (before.ctx.fpscr & UNDERFLOW == 0 || is_zero(operands[0]))
+        && (before.ctx.fpscr & UNDERFLOW == 0 || result.is_some_and(is_zero))
     {
         return Some("a result that is flushed to zero");
     }
