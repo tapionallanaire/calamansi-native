@@ -240,7 +240,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun titleName(): String = titleName
             override fun titleId(): String = titleId
             override fun driverLabel(): String =
-                if (customDriver.isNotBlank() && File(customDriver).isFile) GpuDriverDownloader.labelOf(customDriver)
+                if (customDriver.isNotBlank() && lastStatsObj?.optString("driver_warning", "").isNullOrBlank()) GpuDriverDownloader.labelOf(customDriver)
                 else "System Vulkan 1.3 (Adreno)"
             override fun saveRoot(): String = saveRoot
             override fun isDualScreen(): Boolean = bottomPresentation != null

@@ -44,6 +44,15 @@ val fetchSyncthing = tasks.register("fetchSyncthing") {
 android {
     namespace = "org.calamansi.native3ds"
     compileSdk = 35
+    // the NDK tools/build_android.py builds with
+    ndkVersion = "30.0.16248370"
+
+    // libadrenotools and its hooks, which load a custom Vulkan driver (engine/gpu/src/instance.rs)
+    externalNativeBuild {
+        cmake {
+            path = file("../third_party/libadrenotools/CMakeLists.txt")
+        }
+    }
 
     sourceSets {
         getByName("main") {
@@ -59,6 +68,16 @@ android {
         versionName = "0.2.0-pokemon-native"
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DBUILD_SHARED_LIBS=ON",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DANDROID_STL=c++_static",
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384",
+                )
+            }
         }
     }
 

@@ -24,13 +24,42 @@ fn bundled() -> Option<std::path::PathBuf> {
 
 /// a Vulkan library or driver the user named, by its path
 fn library(path: &std::ffi::OsStr) -> Result<ash::Entry, ash::LoadingError> {
-    // Android drivers built as a HAL module (Turnip's packages) export only HMI
+    // Android drivers built as a HAL module (Turnip's packages) export only HMI. they have no
+    // window surfaces, which the platform's loader adds: enough for a program w/o a window
     #[cfg(target_os = "android")]
     if let Some(entry) = hal::entry(path) {
         return Ok(entry);
     }
     // SAFETY: a Vulkan library the user named, which exports vkGetInstanceProcAddr
     unsafe { ash::Entry::load_from(path) }
+}
+
+/// the driver the player picked, once it shows it has a GPU to draw with here: a driver for
+/// other GPUs loads and finds none. kept for the process, as one is never unloaded.
+fn picked(path: &str) -> Result<ash::Entry, String> {
+    static LAST: std::sync::Mutex<Option<(String, ash::Entry)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, entry)) = last.as_ref().filter(|(of, _)| of == path) {
+        return Ok(entry.clone());
+    }
+    #[cfg(target_os = "android")]
+    let entry = adrenotools::entry(path)?;
+    #[cfg(not(target_os = "android"))]
+    let entry = library(path.as_ref()).map_err(|error| error.to_string())?;
+    let application = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
+    let instance = new(&entry, &application, &[]).map_err(|error| format!("it makes no instance, {error}"))?;
+    // SAFETY: queries on an instance of our own, which nothing outlives
+    let draws = unsafe {
+        let gpus = instance.enumerate_physical_devices().unwrap_or_default();
+        let draws = gpus.iter().any(|&gpu| instance.get_physical_device_properties(gpu).api_version >= vk::API_VERSION_1_3);
+        instance.destroy_instance(None);
+        draws
+    };
+    if !draws {
+        return Err("it has no Vulkan 1.3 GPU here".to_owned());
+    }
+    *last = Some((path.to_owned(), entry.clone()));
+    Ok(entry)
 }
 
 /// the system's Vulkan library by the loader's name, or on macOS the one Zakuro.app ships w/ first,
@@ -42,7 +71,7 @@ pub(crate) fn entry() -> Result<ash::Entry, ash::LoadingError> {
     let custom = custom.trim();
     crate::CUSTOM_DRIVER_FAILED.store(false, std::sync::atomic::Ordering::Relaxed);
     if std::path::Path::new(custom).is_file() {
-        match library(custom.as_ref()) {
+        match picked(custom) {
             Ok(entry) => {
                 log::info!("loaded custom Vulkan driver: {custom}");
                 return Ok(entry);
@@ -55,7 +84,7 @@ pub(crate) fn entry() -> Result<ash::Entry, ash::LoadingError> {
     }
     // ZAKURO_VULKAN_LIBRARY=path loads that library in the loader's place, a driver such as
     // Mesa's Turnip on its own, for the harness to compare drivers (the Android app loads one
-    // through adrenotools, crates/zakuro-android/src/driver.rs)
+    // through adrenotools, above)
     if let Some(path) = std::env::var_os("ZAKURO_VULKAN_LIBRARY") {
         return library(&path);
     }
@@ -106,6 +135,91 @@ pub(crate) fn portability_subset(instance: &ash::Instance, physical: vk::Physica
         .iter()
         .any(|e| e.extension_name_as_c_str() == Ok(ash::khr::portability_subset::NAME))
         .then_some(ash::khr::portability_subset::NAME)
+}
+
+/// the system's Vulkan loader with a driver of the player's in place of the device's, by
+/// libadrenotools (android/third_party). an app can't load such a driver itself: it needs
+/// libhardware, which apps are kept from, and has no window surfaces of its own.
+#[cfg(target_os = "android")]
+mod adrenotools {
+    use ash::vk;
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+
+    #[repr(C)]
+    struct Symbol {
+        file: *const c_char,
+        base: *mut c_void,
+        name: *const c_char,
+        address: *mut c_void,
+    }
+
+    extern "C" {
+        fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn dladdr(address: *const c_void, symbol: *mut Symbol) -> c_int;
+    }
+
+    /// adrenotools_open_libvulkan: dlopen flags, features, a temporary folder (Android 9 only),
+    /// the hooks' folder, the driver's folder and name, a folder for file redirection, a GPU mapping.
+    type Open = unsafe extern "C" fn(
+        c_int,
+        c_int,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *mut *mut c_void,
+    ) -> *mut c_void;
+
+    const RTLD_NOW: c_int = 2;
+    const DRIVER_CUSTOM: c_int = 1;
+
+    /// the app's folder of libraries, where this one and the hooks lie.
+    fn libraries() -> Option<String> {
+        let mut here = Symbol { file: std::ptr::null(), base: std::ptr::null_mut(), name: std::ptr::null(), address: std::ptr::null_mut() };
+        // SAFETY: an address in this library, whose name lives as long as it does
+        let file = unsafe {
+            if dladdr(libraries as fn() -> Option<String> as *const c_void, &mut here) == 0 || here.file.is_null() {
+                return None;
+            }
+            CStr::from_ptr(here.file).to_str().ok()?
+        };
+        Some(file.rsplit_once('/')?.0.to_owned())
+    }
+
+    /// the libraries stay loaded for the process.
+    pub(super) fn entry(driver: &str) -> Result<ash::Entry, String> {
+        let text = |text: &str| CString::new(text).map_err(|error| error.to_string());
+        let (folder, name) = driver.rsplit_once('/').ok_or("its path is not absolute")?;
+        // the folder is put before the name as it is
+        let (folder, name) = (text(&format!("{folder}/"))?, text(name)?);
+        let hooks = text(&libraries().ok_or("the app's libraries were not found")?)?;
+        // SAFETY: the function's type is libadrenotools' own (driver.h), and nothing is unloaded,
+        // so what is taken from it stays valid
+        unsafe {
+            let tools = dlopen(c"libadrenotools.so".as_ptr(), RTLD_NOW);
+            if tools.is_null() {
+                return Err("libadrenotools is not in the app".to_owned());
+            }
+            let open = dlsym(tools, c"adrenotools_open_libvulkan".as_ptr());
+            if open.is_null() {
+                return Err("libadrenotools has no adrenotools_open_libvulkan".to_owned());
+            }
+            let open: Open = std::mem::transmute(open);
+            let none = std::ptr::null();
+            let vulkan = open(RTLD_NOW, DRIVER_CUSTOM, none, hooks.as_ptr(), folder.as_ptr(), name.as_ptr(), none, std::ptr::null_mut());
+            if vulkan.is_null() {
+                return Err("libadrenotools could not load it".to_owned());
+            }
+            let proc = dlsym(vulkan, c"vkGetInstanceProcAddr".as_ptr());
+            if proc.is_null() {
+                return Err("the Vulkan library has no vkGetInstanceProcAddr".to_owned());
+            }
+            let get_instance_proc_addr: vk::PFN_vkGetInstanceProcAddr = std::mem::transmute(proc);
+            Ok(ash::Entry::from_static_fn(ash::StaticFn { get_instance_proc_addr }))
+        }
+    }
 }
 
 /// an Android Vulkan HAL module opened the way the platform's loader opens it, for
