@@ -199,7 +199,7 @@ def check_settings_tsv(switches: dict[str, dict], errors: list[str]) -> None:
 
 def check_code_env_vars(switches: dict[str, dict], errors: list[str]) -> None:
     pat = re.compile(r'env::var(?:_os)?\("([A-Z0-9_]+)"\)')
-    for root_dir in (ROOT / "crates", ROOT / "engine"):
+    for root_dir in (ROOT / "crates", ROOT / "engine", ROOT / "backend"):
         if not root_dir.is_dir():
             continue
         for rs in root_dir.rglob("*.rs"):

@@ -1,0 +1,1515 @@
+# C++ file of azahar-rf (c6b535df8)	unit	Rust files	status	note
+src/android/app/src/main/assets/bundled_mods/0004000000030100/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030100/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030100/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030100/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030200/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030200/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030200/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030200/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030600/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030600/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030600/widefade/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030600/widefade/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030700/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030700/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030700/widefade/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030700/widefade/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030800/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030800/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030800/widefade/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030800/widefade/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030A00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030A00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030A00/widefade/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000030A00/widefade/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033500/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033500/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033500/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033500/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033500/freecam/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033500/freecam/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033600/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033600/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033600/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033600/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033600/freecam/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000033600/freecam/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000053F00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000053F00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000053F00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000053F00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000053F00/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000053F00/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054000/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054000/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054000/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054000/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054000/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054000/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054100/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054100/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054100/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054100/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054100/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000054100/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000055F00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000060200/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000060200/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000072000/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000072000/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000072000/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000072000/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000072000/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000072000/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000007AD00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000007AD00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000007AE00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000007AE00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000007AF00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000007AF00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000081E00/fps30/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000081E00/fps30/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000081E00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000081E00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089D00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089D00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089D00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089D00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089D00/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089D00/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089E00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089E00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089E00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089E00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089E00/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000089E00/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008B400/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008B400/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008B400/widefade/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008B400/widefade/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008F800/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008F800/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008F800/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008F800/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008F800/freecam/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000008F800/freecam/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000009F100/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000009F100/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000009F100/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000009F100/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000009F100/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000009F100/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000A0500/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000A0500/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000A0500/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000A0500/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000A0500/wide169/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000A0500/wide169/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000AE400/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000B8900/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000B8900/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000EC300/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000EC300/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000EC400/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000EC400/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000FD500/nolod/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000000FD500/nolod/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps120/code_pr.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps120/code_rev0.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps60/code_pr.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps60/code_rev0.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125500/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps120/code_pr.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps120/code_rev0.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps60/code_pr.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps60/code_rev0.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000125600/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000126100/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000126100/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000015CD00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000015CD00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000015CD00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000015CD00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000017C600/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000017C600/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000183600/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000183600/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000185D00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000185D00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000185D00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/0004000000185D00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F100/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F100/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F100/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F100/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F200/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F200/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F200/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000018F200/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001A4200/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BB200/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BB200/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BB200/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BB200/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFB00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFB00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFB00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFB00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFC00/fps120/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFC00/fps120/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFC00/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001BFC00/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001D1900/fps60/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/00040000001D1900/fps60/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000F700000/nolod/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000F700000/nolod/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000F700200/nolod/code.ips	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/assets/bundled_mods/000400000F700200/nolod/mod.ini	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/camera/StillImageCameraHelper.kt	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/features/input/StickDpadSwap.kt	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/features/settings/SettingKeys.kt	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/features/settings/model/BooleanSetting.kt	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/features/settings/model/FloatSetting.kt	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/features/settings/model/IntSetting.kt	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/features/settings/model/StringSetting.kt	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/features/settings/utils/SettingsFile.kt	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/utils/BundledMods.kt	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/utils/ExternalMods.kt	rf-delta-external-mods	backend/cal3ds-core/src/external_mods.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/utils/GameMetadataCache.kt	rf-delta-jni-session	backend/cal3ds-android/src/game_info.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/utils/GpuDriverHelper.kt	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/utils/GpuDriverMetadata.kt	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/utils/RefreshRateUtil.kt	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/java/org/citra/citra_emu/utils/ShaderPack.kt	rf-delta-shader-presets	backend/cal3ds-vulkan/src/shader_pack.rs	todo	
+src/android/app/src/main/jni/CMakeLists.txt	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/android_common/android_common.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/android_common/android_common.h	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/applets/mii_selector.cpp	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/applets/mii_selector.h	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/applets/swkbd.cpp	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/applets/swkbd.h	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/camera/ndk_camera.cpp	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/camera/ndk_camera.h	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/camera/still_image_camera.cpp	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/camera/still_image_camera.h	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/cheats/cheat.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/cheats/cheat.h	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/cheats/cheat_engine.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/config.cpp	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/jni/config.h	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/jni/default_ini.h	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/jni/driver_probe.cpp	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/driver_probe.h	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/emu_window/emu_window.cpp	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/emu_window/emu_window.h	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/emu_window/emu_window_vk.cpp	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/emu_window/emu_window_vk.h	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/game_info.cpp	rf-delta-jni-session	backend/cal3ds-android/src/game_info.rs	todo	
+src/android/app/src/main/jni/id_cache.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/id_cache.h	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/input_manager.cpp	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/input_manager.h	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/jni_setting_keys.cpp.in	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+src/android/app/src/main/jni/multiplayer.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/multiplayer.h	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/native.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/native_log.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/android/app/src/main/jni/ndk_motion.cpp	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/ndk_motion.h	rf-delta-host-devices	backend/cal3ds-android/src/host.rs	todo	
+src/android/app/src/main/jni/performance_hint.cpp	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/performance_hint.h	rf-delta-android-runtime	backend/cal3ds-android/src/runtime.rs	todo	
+src/android/app/src/main/jni/system_save_game.cpp	rf-delta-jni-session	backend/cal3ds-android/src/session.rs	todo	
+src/audio_core/CMakeLists.txt	-	-	excluded	C++ build files
+src/audio_core/audio_types.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	todo	
+src/audio_core/codec.cpp	audio-dsp-hle-voices	backend/cal3ds-audio/src/codec.rs	todo	
+src/audio_core/codec.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/codec.rs	todo	
+src/audio_core/csnd.cpp	audio-csnd	backend/cal3ds-audio/src/csnd.rs	todo	
+src/audio_core/csnd.h	audio-csnd	backend/cal3ds-audio/src/csnd.rs	todo	
+src/audio_core/cubeb_input.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/cubeb_input.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/cubeb_sink.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/cubeb_sink.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/dsp_interface.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/dsp_interface.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/hle/aac_decoder.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
+src/audio_core/hle/aac_decoder.h	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
+src/audio_core/hle/common.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/dsp_memory.rs	todo	
+src/audio_core/hle/decoder.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
+src/audio_core/hle/decoder.h	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
+src/audio_core/hle/effects.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
+src/audio_core/hle/effects.h	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
+src/audio_core/hle/filter.cpp	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	todo	
+src/audio_core/hle/filter.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	todo	
+src/audio_core/hle/hle.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/dsp_hle.rs	todo	
+src/audio_core/hle/hle.h	audio-dsp-hle-core	backend/cal3ds-audio/src/dsp_hle.rs	todo	
+src/audio_core/hle/mixers.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
+src/audio_core/hle/mixers.h	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
+src/audio_core/hle/shared_memory.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/dsp_memory.rs	todo	
+src/audio_core/hle/source.cpp	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	todo	
+src/audio_core/hle/source.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	todo	
+src/audio_core/input.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/input_details.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/input_details.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/interpolate.cpp	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	todo	
+src/audio_core/interpolate.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	todo	
+src/audio_core/libretro_input.cpp	-	-	excluded	libretro front end
+src/audio_core/libretro_input.h	-	-	excluded	libretro front end
+src/audio_core/libretro_sink.cpp	-	-	excluded	libretro front end
+src/audio_core/libretro_sink.h	-	-	excluded	libretro front end
+src/audio_core/lle/lle.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+src/audio_core/lle/lle.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+src/audio_core/null_input.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/null_sink.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/openal_input.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/openal_input.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/openal_sink.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/openal_sink.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/output_pacer.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/output_pacer.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/precompiled_headers.h	-	-	excluded	C++ build files
+src/audio_core/sdl2_sink.cpp	-	-	excluded	sound output of the SDL front end; Android uses AAudio
+src/audio_core/sdl2_sink.h	-	-	excluded	sound output of the SDL front end; Android uses AAudio
+src/audio_core/sink.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/sink_details.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/sink_details.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/static_input.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/static_input.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/time_stretch.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/audio_core/time_stretch.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
+src/common/CMakeLists.txt	-	-	excluded	C++ build files
+src/common/aarch64/cpu_detect.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/aarch64/cpu_detect.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/aarch64/oaknut_abi.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/aarch64/oaknut_util.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/alignment.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/android_utils.cpp	common-files	backend/cal3ds-common/src/files.rs	todo	
+src/common/android_utils.h	common-files	backend/cal3ds-common/src/files.rs	todo	
+src/common/announce_multiplayer_room.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/apple_authorization.cpp	-	-	excluded	macOS and iOS
+src/common/apple_authorization.h	-	-	excluded	macOS and iOS
+src/common/apple_utils.cpp	-	-	excluded	macOS and iOS
+src/common/apple_utils.h	-	-	excluded	macOS and iOS
+src/common/apple_utils.mm	-	-	excluded	macOS and iOS
+src/common/arch.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/archives.h	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
+src/common/assert.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/atomic_ops.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/bit_field.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/bit_field.natvis	-	-	excluded	debugger display of C++ types
+src/common/bit_set.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/bounded_threadsafe_queue.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/checked.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/checked.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/cityhash.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/cityhash.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/color.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/common_funcs.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/common_paths.h	common-files	backend/cal3ds-common/src/files.rs	todo	
+src/common/common_precompiled_headers.h	-	-	excluded	C++ build files
+src/common/common_types.h	common-base-types	backend/cal3ds-api/src/addr.rs	done	
+src/common/construct.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/data_cache.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/detached_tasks.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/detached_tasks.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/diagnostics.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/diagnostics.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/dynamic_library.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/dynamic_library.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/error.cpp	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/error.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/expected.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/file_derived.cpp	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/file_derived.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/file_util.cpp	common-files	backend/cal3ds-common/src/files.rs	todo	
+src/common/file_util.h	common-files	backend/cal3ds-common/src/files.rs	todo	
+src/common/hacks/hack_list.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/hacks/hack_list.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/hacks/hack_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/hacks/hack_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/hash.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/hitch_tracker.cpp	common-hitch-tracker	backend/cal3ds-common/src/hitch_tracker.rs	todo	
+src/common/hitch_tracker.h	common-hitch-tracker	backend/cal3ds-common/src/hitch_tracker.rs	todo	
+src/common/linux/gamemode.cpp	-	-	excluded	Linux desktop only
+src/common/linux/gamemode.h	-	-	excluded	Linux desktop only
+src/common/literals.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/logging/backend.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/backend.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/filter.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/filter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/formatter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/log.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/log_entry.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/text_formatter.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/text_formatter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/logging/types.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/math_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/math_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/memory_detect.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/memory_detect.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/memory_ref.cpp	common-base-types	-	excluded	replaced by PAddr and GuestSlice (core-root-memory)
+src/common/memory_ref.h	common-base-types	-	excluded	replaced by PAddr and GuestSlice (core-root-memory)
+src/common/memory_view.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/memory_view.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/microprofile.cpp	-	-	excluded	vendored C++ profiler
+src/common/microprofile.h	-	-	excluded	vendored C++ profiler
+src/common/microprofileui.h	-	-	excluded	vendored C++ profiler
+src/common/optional_helper.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/param_package.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/param_package.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/play_time_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/play_time_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/polyfill_thread.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/precompiled_headers.h	-	-	excluded	C++ build files
+src/common/quaternion.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/resolution_scale.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/ring_buffer.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/scm_rev.cpp.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/scm_rev.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/scope_exit.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/serialization/atomic.h	common-base-types	backend/cal3ds-api/src/state.rs	done	a field written with StateWriter::pod
+src/common/serialization/boost_discrete_interval.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
+src/common/serialization/boost_flat_set.h	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
+src/common/serialization/boost_interval_set.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
+src/common/serialization/boost_small_vector.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
+src/common/serialization/boost_std_variant.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
+src/common/serialization/boost_vector.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
+src/common/setting_keys.h.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/settings.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/settings.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/slot_vector.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/static_lru_cache.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/string_literal.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/string_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/string_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/swap.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/tar_file.cpp	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/tar_file.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/texture.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/texture.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/thread.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/thread.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/thread_queue_list.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/thread_worker.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/threadsafe_queue.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/timer.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/timer.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/trace_markers.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/trace_markers.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
+src/common/unique_function.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/unroll.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
+src/common/vector_math.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/web_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/web_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/x64/cpu_detect.cpp	-	-	excluded	x86-64 host; the PC build uses the interpreters
+src/common/x64/cpu_detect.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
+src/common/x64/xbyak_abi.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
+src/common/x64/xbyak_util.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
+src/common/zstd_compression.cpp	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/zstd_compression.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/core/3ds.h	core-root-system	backend/cal3ds-hle/src/loader_api.rs backend/cal3ds-core/src/system.rs	todo	
+src/core/CMakeLists.txt	-	-	excluded	C++ build files
+src/core/arm/arm_interface.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/ahead_translation.cpp	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+src/core/arm/dynarmic/ahead_translation.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+src/core/arm/dynarmic/arm_dynarmic.cpp	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+src/core/arm/dynarmic/arm_dynarmic.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+src/core/arm/dynarmic/arm_dynarmic_cp15.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/arm_dynarmic_cp15.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/arm_exclusive_monitor.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/arm_exclusive_monitor.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/arm_tick_counts.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/arm_tick_counts.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/jit_code_cache.cpp	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+src/core/arm/dynarmic/jit_code_cache.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+src/core/arm/dyncom/arm_dyncom.cpp	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
+src/core/arm/dyncom/arm_dyncom.h	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
+src/core/arm/dyncom/arm_dyncom_dec.cpp	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/dyncom/arm_dyncom_dec.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/dyncom/arm_dyncom_interpreter.cpp	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
+src/core/arm/dyncom/arm_dyncom_interpreter.h	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
+src/core/arm/dyncom/arm_dyncom_run.h	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
+src/core/arm/dyncom/arm_dyncom_thumb.cpp	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/dyncom/arm_dyncom_thumb.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/dyncom/arm_dyncom_trans.cpp	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/dyncom/arm_dyncom_trans.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/exception_handler.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/exception_handler.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/exclusive_monitor.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/exclusive_monitor.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/fastinterp/fastinterp.cpp	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/fastinterp.h	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/fastinterp_arm64.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/fastinterp_cache.h	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/fastinterp_decode.cpp	arm-fastinterp-decode	backend/cal3ds-cpu/src/fast_decode.rs	todo	
+src/core/arm/fastinterp/fastinterp_flags.h	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/fastinterp_types.h	arm-fastinterp-decode	backend/cal3ds-cpu/src/fast_decode.rs	todo	
+src/core/arm/fastinterp/handlers/arm_alu.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/arm_alu_s.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/arm_branch.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/arm_loadstore.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/arm_misc.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/arm_multiply.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/arm_vfp.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/fused.inc	arm-fastinterp-exec-thumb	backend/cal3ds-cpu/src/fast_exec_thumb.rs	todo	
+src/core/arm/fastinterp/handlers/special.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
+src/core/arm/fastinterp/handlers/thumb16.inc	arm-fastinterp-exec-thumb	backend/cal3ds-cpu/src/fast_exec_thumb.rs	todo	
+src/core/arm/fastinterp/handlers/thumb32.inc	arm-fastinterp-exec-thumb	backend/cal3ds-cpu/src/fast_exec_thumb.rs	todo	
+src/core/arm/nce/arm_nce.cpp	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/arm_nce.h	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/nce_host.cpp	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/nce_host.h	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/nce_session.cpp	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/nce_session.h	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/nce_shared.h	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/nce_support.cpp	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/nce_support.h	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	todo	
+src/core/arm/nce/runner/runner.c	arm-nce-runner	backend/cal3ds-nce-runner/src/main.rs	todo	
+src/core/arm/nce/runner/runner_asm.S	arm-nce-runner	backend/cal3ds-nce-runner/src/main.rs	todo	
+src/core/arm/nce/test/nce_selftest.cpp	arm-nce-runner	backend/cal3ds-nce-runner/src/main.rs	todo	
+src/core/arm/skyeye_common/arm_regformat.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/skyeye_common/armstate.cpp	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/skyeye_common/armstate.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
+src/core/arm/skyeye_common/armsupp.cpp	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
+src/core/arm/skyeye_common/armsupp.h	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
+src/core/arm/skyeye_common/vfp/asm_vfp.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/arm/skyeye_common/vfp/vfp.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/arm/skyeye_common/vfp/vfp.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/arm/skyeye_common/vfp/vfp_helper.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/arm/skyeye_common/vfp/vfpdouble.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/arm/skyeye_common/vfp/vfpinstr.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/arm/skyeye_common/vfp/vfpsingle.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/cheats/cheat_base.cpp	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
+src/core/cheats/cheat_base.h	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
+src/core/cheats/cheats.cpp	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
+src/core/cheats/cheats.h	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
+src/core/cheats/gateway_cheat.cpp	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
+src/core/cheats/gateway_cheat.h	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
+src/core/core.cpp	core-root-system	backend/cal3ds-core/src/system.rs	todo	
+src/core/core.h	core-root-system	backend/cal3ds-core/src/system.rs	todo	
+src/core/core_timing.cpp	core-root-timing-pacing	backend/cal3ds-kernel/src/timing.rs	todo	
+src/core/core_timing.h	core-root-timing-pacing	backend/cal3ds-kernel/src/timing.rs	todo	
+src/core/dumping/backend.cpp	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
+src/core/dumping/backend.h	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
+src/core/dumping/ffmpeg_backend.cpp	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
+src/core/dumping/ffmpeg_backend.h	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
+src/core/file_sys/archive_artic.cpp	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
+src/core/file_sys/archive_artic.h	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
+src/core/file_sys/archive_backend.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/archive_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/archive_extsavedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/ext_save.rs	todo	
+src/core/file_sys/archive_extsavedata.h	fs-writable-archives	backend/cal3ds-fs/src/ext_save.rs	todo	
+src/core/file_sys/archive_nand.cpp	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	todo	
+src/core/file_sys/archive_nand.h	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	todo	
+src/core/file_sys/archive_ncch.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
+src/core/file_sys/archive_ncch.h	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
+src/core/file_sys/archive_other_savedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/archive_other_savedata.h	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/archive_savedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/archive_savedata.h	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/archive_sdmc.cpp	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	todo	
+src/core/file_sys/archive_sdmc.h	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	todo	
+src/core/file_sys/archive_sdmcwriteonly.cpp	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	todo	
+src/core/file_sys/archive_sdmcwriteonly.h	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	todo	
+src/core/file_sys/archive_selfncch.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
+src/core/file_sys/archive_selfncch.h	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
+src/core/file_sys/archive_source_sd_savedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/archive_source_sd_savedata.h	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/archive_systemsavedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/system_save.rs	todo	
+src/core/file_sys/archive_systemsavedata.h	fs-writable-archives	backend/cal3ds-fs/src/system_save.rs	todo	
+src/core/file_sys/artic_cache.cpp	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
+src/core/file_sys/artic_cache.h	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
+src/core/file_sys/bundled_mods.cpp	fs-boot-mods-plugins	backend/cal3ds-hle/src/bundled_mods.rs	todo	
+src/core/file_sys/bundled_mods.h	fs-boot-mods-plugins	backend/cal3ds-hle/src/bundled_mods.rs	todo	
+src/core/file_sys/certificate.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/certificate.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/cia_container.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/cia_container.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/delay_generator.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/delay_generator.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/directory_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/disk_archive.cpp	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
+src/core/file_sys/disk_archive.h	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
+src/core/file_sys/errors.h	fs-archive-base	backend/cal3ds-fs/src/errors.rs	todo	
+src/core/file_sys/file_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/ivfc_archive.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
+src/core/file_sys/ivfc_archive.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
+src/core/file_sys/layered_fs.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/layered.rs	todo	
+src/core/file_sys/layered_fs.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/layered.rs	todo	
+src/core/file_sys/ncch_container.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	todo	
+src/core/file_sys/ncch_container.h	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	todo	
+src/core/file_sys/otp.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/otp.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/patch.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/patch.rs	todo	
+src/core/file_sys/patch.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/patch.rs	todo	
+src/core/file_sys/path_parser.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/path_parser.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/plugin_3gx.cpp	fs-boot-mods-plugins	backend/cal3ds-hle/src/plugin_3gx.rs	todo	
+src/core/file_sys/plugin_3gx.h	fs-boot-mods-plugins	backend/cal3ds-hle/src/plugin_3gx.rs	todo	
+src/core/file_sys/plugin_3gx_bootloader.h	fs-boot-mods-plugins	backend/cal3ds-hle/src/plugin_3gx.rs	todo	
+src/core/file_sys/romfs_reader.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
+src/core/file_sys/romfs_reader.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
+src/core/file_sys/savedata_archive.cpp	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
+src/core/file_sys/savedata_archive.h	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
+src/core/file_sys/secure_value_backend.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/secure_value_backend.h	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
+src/core/file_sys/secure_value_backend_artic.cpp	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
+src/core/file_sys/secure_value_backend_artic.h	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
+src/core/file_sys/seed_db.cpp	fs-title-formats	backend/cal3ds-fs/src/seed.rs	todo	
+src/core/file_sys/seed_db.h	fs-title-formats	backend/cal3ds-fs/src/seed.rs	todo	
+src/core/file_sys/signature.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/ticket.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/ticket.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/title_metadata.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/title_metadata.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/frontend/applets/default_applets.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/frontend/applets/default_applets.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/frontend/applets/mii_selector.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/frontend/applets/mii_selector.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/frontend/applets/swkbd.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/frontend/applets/swkbd.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/frontend/camera/blank_camera.cpp	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/camera/blank_camera.h	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/camera/factory.cpp	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/camera/factory.h	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/camera/interface.cpp	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/camera/interface.h	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/emu_window.cpp	applets-misc-frontend-surface	backend/cal3ds-api/src/host.rs backend/cal3ds-video/src/layout.rs	todo	
+src/core/frontend/emu_window.h	applets-misc-frontend-surface	backend/cal3ds-api/src/host.rs backend/cal3ds-video/src/layout.rs	todo	
+src/core/frontend/framebuffer_layout.cpp	applets-misc-frontend-surface	backend/cal3ds-video/src/layout.rs	todo	
+src/core/frontend/framebuffer_layout.h	applets-misc-frontend-surface	backend/cal3ds-video/src/layout.rs	todo	
+src/core/frontend/image_interface.cpp	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/image_interface.h	applets-misc-frontend-surface	backend/cal3ds-hle/src/frontend_camera.rs	todo	
+src/core/frontend/input.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/core/gdbstub/gdbstub.cpp	applets-misc-gdbstub	backend/cal3ds-core/src/gdbstub.rs	todo	
+src/core/gdbstub/gdbstub.h	applets-misc-gdbstub	backend/cal3ds-core/src/gdbstub.rs	todo	
+src/core/gdbstub/hio.cpp	applets-misc-gdbstub	backend/cal3ds-core/src/gdbstub.rs	todo	
+src/core/gdbstub/hio.h	applets-misc-gdbstub	backend/cal3ds-core/src/gdbstub.rs	todo	
+src/core/global.h	core-root-system	-	excluded	no globals: state is in Machine and Backend
+src/core/heuristics/auto_frame_delay_policy.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
+src/core/heuristics/clock_governor_policy.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
+src/core/heuristics/run_ahead_policy.h	core-root-run-ahead	backend/cal3ds-core/src/run_ahead_policy.rs	todo	
+src/core/hle/applets/applet.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/applet.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/erreula.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/erreula.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/mii_selector.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/mii_selector.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/mint.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/mint.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/swkbd.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/applets/swkbd.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
+src/core/hle/ipc.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/ipc_helpers.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/address_arbiter.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/address_arbiter.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/client_port.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/client_port.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/client_session.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/client_session.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/config_mem.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/config_mem.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/errors.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/errors.rs	done	
+src/core/hle/kernel/event.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/event.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/handle_table.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/handle_table.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/hle_ipc.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/hle_ipc.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/ipc.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/ipc.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/ipc_debugger/recorder.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/ipc_debugger/recorder.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/kernel.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/kernel.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/memory.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/memory.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/mutex.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/mutex.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/object.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/object.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/process.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/process.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/resource_limit.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/resource_limit.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/semaphore.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/semaphore.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/server_port.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/server_port.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/server_session.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/server_session.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/session.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/session.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
+src/core/hle/kernel/shared_memory.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/shared_memory.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/shared_page.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/shared_page.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/svc.cpp	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
+src/core/hle/kernel/svc.h	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
+src/core/hle/kernel/svc_wrapper.h	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
+src/core/hle/kernel/thread.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/thread.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/timer.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/timer.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/vm_manager.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/vm_manager.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/wait_object.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/wait_object.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
+src/core/hle/kernel/wait_trace.cpp	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
+src/core/hle/kernel/wait_trace.h	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
+src/core/hle/mii.cpp	kernel-mii-romfs	backend/cal3ds-fs/src/mii.rs	todo	
+src/core/hle/mii.h	kernel-mii-romfs	backend/cal3ds-fs/src/mii.rs	todo	
+src/core/hle/result.h	kernel-core-objects-scheduler	backend/cal3ds-api/src/result.rs	done	
+src/core/hle/romfs.cpp	kernel-mii-romfs	backend/cal3ds-fs/src/romfs_file.rs	todo	
+src/core/hle/romfs.h	kernel-mii-romfs	backend/cal3ds-fs/src/romfs_file.rs	todo	
+src/core/hle/service/ac/ac.cpp	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
+src/core/hle/service/ac/ac.h	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
+src/core/hle/service/ac/ac_i.cpp	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
+src/core/hle/service/ac/ac_i.h	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
+src/core/hle/service/ac/ac_u.cpp	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
+src/core/hle/service/ac/ac_u.h	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
+src/core/hle/service/act/act.cpp	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/act/act.h	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/act/act_a.cpp	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/act/act_a.h	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/act/act_errors.cpp	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/act/act_errors.h	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/act/act_u.cpp	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/act/act_u.h	svc-a-framework	backend/cal3ds-hle/src/act.rs	todo	
+src/core/hle/service/am/am.cpp	svc-a-am-install	backend/cal3ds-hle/src/am_install.rs backend/cal3ds-fs/src/title_paths.rs	todo	lines 1-2118, 5896-5970 and UninstallProgram
+src/core/hle/service/am/am.h	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_app.cpp	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_app.h	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_net.cpp	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_net.h	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_sys.cpp	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_sys.h	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_u.cpp	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/am_u.h	svc-a-am-ipc	backend/cal3ds-hle/src/am.rs	todo	
+src/core/hle/service/am/trust_chain.cpp	svc-a-am-install	backend/cal3ds-hle/src/am_install.rs	todo	
+src/core/hle/service/am/trust_chain.h	svc-a-am-install	backend/cal3ds-hle/src/am_install.rs	todo	
+src/core/hle/service/apt/applet_manager.cpp	svc-a-apt-manager	backend/cal3ds-hle/src/applet_manager.rs	todo	
+src/core/hle/service/apt/applet_manager.h	svc-a-apt-manager	backend/cal3ds-hle/src/applet_manager.rs	todo	
+src/core/hle/service/apt/apt.cpp	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/apt.h	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/apt_a.cpp	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/apt_a.h	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/apt_s.cpp	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/apt_s.h	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/apt_u.cpp	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/apt_u.h	svc-a-apt-ipc	backend/cal3ds-hle/src/apt.rs	todo	
+src/core/hle/service/apt/bcfnt/bcfnt.cpp	svc-a-apt-ipc	backend/cal3ds-hle/src/bcfnt.rs	todo	
+src/core/hle/service/apt/bcfnt/bcfnt.h	svc-a-apt-ipc	backend/cal3ds-hle/src/bcfnt.rs	todo	
+src/core/hle/service/apt/errors.h	svc-a-apt-manager	backend/cal3ds-hle/src/applet_manager.rs	todo	
+src/core/hle/service/apt/ns.cpp	svc-a-apt-manager	backend/cal3ds-hle/src/title_launch.rs	todo	
+src/core/hle/service/apt/ns.h	svc-a-apt-manager	backend/cal3ds-hle/src/title_launch.rs	todo	
+src/core/hle/service/apt/ns_c.cpp	svc-a-apt-ipc	backend/cal3ds-hle/src/ns.rs	todo	
+src/core/hle/service/apt/ns_c.h	svc-a-apt-ipc	backend/cal3ds-hle/src/ns.rs	todo	
+src/core/hle/service/apt/ns_s.cpp	svc-a-apt-ipc	backend/cal3ds-hle/src/ns.rs	todo	
+src/core/hle/service/apt/ns_s.h	svc-a-apt-ipc	backend/cal3ds-hle/src/ns.rs	todo	
+src/core/hle/service/boss/boss.cpp	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/boss/boss.h	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/boss/boss_p.cpp	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/boss/boss_p.h	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/boss/boss_u.cpp	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/boss/boss_u.h	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/boss/online_service.cpp	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/boss/online_service.h	svc-a-boss	backend/cal3ds-hle/src/boss.rs	todo	
+src/core/hle/service/cam/cam.cpp	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam.h	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_c.cpp	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_c.h	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_params.h	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_q.cpp	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_q.h	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_s.cpp	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_s.h	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_u.cpp	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/cam_u.h	svc-a-cam-y2r	backend/cal3ds-hle/src/cam.rs	todo	
+src/core/hle/service/cam/y2r_u.cpp	svc-a-cam-y2r	backend/cal3ds-hle/src/y2r.rs	todo	
+src/core/hle/service/cam/y2r_u.h	svc-a-cam-y2r	backend/cal3ds-hle/src/y2r.rs	todo	
+src/core/hle/service/cecd/cecd.cpp	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cecd/cecd.h	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cecd/cecd_ndm.cpp	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cecd/cecd_ndm.h	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cecd/cecd_s.cpp	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cecd/cecd_s.h	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cecd/cecd_u.cpp	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cecd/cecd_u.h	svc-a-cecd	backend/cal3ds-hle/src/cecd.rs	todo	
+src/core/hle/service/cfg/cfg.cpp	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg.h	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_defaults.cpp	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_defaults.h	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_i.cpp	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_i.h	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_nor.cpp	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_nor.h	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_s.cpp	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_s.h	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_u.cpp	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/cfg/cfg_u.h	svc-a-cfg	backend/cal3ds-hle/src/cfg.rs	todo	
+src/core/hle/service/csnd/csnd_snd.cpp	svc-a-csnd	backend/cal3ds-hle/src/csnd.rs	todo	
+src/core/hle/service/csnd/csnd_snd.h	svc-a-csnd	backend/cal3ds-hle/src/csnd.rs	todo	
+src/core/hle/service/dlp/dlp.cpp	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp.h	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_base.cpp	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_base.h	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_clnt.cpp	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_clnt.h	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_clt_base.cpp	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_clt_base.h	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_crypto.cpp	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_fkcl.cpp	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_fkcl.h	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_srvr.cpp	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dlp/dlp_srvr.h	svc-b-dlp	backend/cal3ds-hle/src/dlp.rs	todo	
+src/core/hle/service/dsp/dsp_dsp.cpp	svc-b-dsp-err-frd	backend/cal3ds-hle/src/dsp.rs	todo	
+src/core/hle/service/dsp/dsp_dsp.h	svc-b-dsp-err-frd	backend/cal3ds-hle/src/dsp.rs	todo	
+src/core/hle/service/err/err_f.cpp	svc-b-dsp-err-frd	backend/cal3ds-hle/src/err.rs	todo	
+src/core/hle/service/err/err_f.h	svc-b-dsp-err-frd	backend/cal3ds-hle/src/err.rs	todo	
+src/core/hle/service/frd/frd.cpp	svc-b-dsp-err-frd	backend/cal3ds-hle/src/frd.rs	todo	
+src/core/hle/service/frd/frd.h	svc-b-dsp-err-frd	backend/cal3ds-hle/src/frd.rs	todo	
+src/core/hle/service/frd/frd_a.cpp	svc-b-dsp-err-frd	backend/cal3ds-hle/src/frd.rs	todo	
+src/core/hle/service/frd/frd_a.h	svc-b-dsp-err-frd	backend/cal3ds-hle/src/frd.rs	todo	
+src/core/hle/service/frd/frd_u.cpp	svc-b-dsp-err-frd	backend/cal3ds-hle/src/frd.rs	todo	
+src/core/hle/service/frd/frd_u.h	svc-b-dsp-err-frd	backend/cal3ds-hle/src/frd.rs	todo	
+src/core/hle/service/fs/archive.cpp	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/fs/archive.h	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/fs/directory.cpp	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/fs/directory.h	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/fs/file.cpp	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/fs/file.h	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/fs/fs_user.cpp	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/fs/fs_user.h	fs-user-service	backend/cal3ds-hle/src/fs.rs	todo	
+src/core/hle/service/gsp/gsp.cpp	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/gsp/gsp.h	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/gsp/gsp_command.h	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/gsp/gsp_gpu.cpp	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/gsp/gsp_gpu.h	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/gsp/gsp_interrupt.h	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/gsp/gsp_lcd.cpp	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/gsp/gsp_lcd.h	svc-b-gsp	backend/cal3ds-hle/src/gsp.rs	todo	
+src/core/hle/service/hid/hid.cpp	svc-b-hid	backend/cal3ds-hle/src/hid.rs	todo	
+src/core/hle/service/hid/hid.h	svc-b-hid	backend/cal3ds-hle/src/hid.rs	todo	
+src/core/hle/service/hid/hid_spvr.cpp	svc-b-hid	backend/cal3ds-hle/src/hid.rs	todo	
+src/core/hle/service/hid/hid_spvr.h	svc-b-hid	backend/cal3ds-hle/src/hid.rs	todo	
+src/core/hle/service/hid/hid_user.cpp	svc-b-hid	backend/cal3ds-hle/src/hid.rs	todo	
+src/core/hle/service/hid/hid_user.h	svc-b-hid	backend/cal3ds-hle/src/hid.rs	todo	
+src/core/hle/service/http/ctr-common-1-cert.h	svc-b-http	backend/cal3ds-hle/src/http.rs	todo	
+src/core/hle/service/http/ctr-common-1-key.h	svc-b-http	backend/cal3ds-hle/src/http.rs	todo	
+src/core/hle/service/http/http_c.cpp	svc-b-http	backend/cal3ds-hle/src/http.rs	todo	
+src/core/hle/service/http/http_c.h	svc-b-http	backend/cal3ds-hle/src/http.rs	todo	
+src/core/hle/service/ir/extra_hid.cpp	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/extra_hid.h	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir.cpp	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir.h	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir_rst.cpp	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir_rst.h	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir_u.cpp	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir_u.h	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir_user.cpp	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ir/ir_user.h	svc-c-ir-mic	backend/cal3ds-hle/src/ir.rs	todo	
+src/core/hle/service/ldr_ro/cro_helper.cpp	svc-c-ldr-ro	backend/cal3ds-hle/src/ldr.rs	todo	
+src/core/hle/service/ldr_ro/cro_helper.h	svc-c-ldr-ro	backend/cal3ds-hle/src/ldr.rs	todo	
+src/core/hle/service/ldr_ro/ldr_ro.cpp	svc-c-ldr-ro	backend/cal3ds-hle/src/ldr.rs	todo	
+src/core/hle/service/ldr_ro/ldr_ro.h	svc-c-ldr-ro	backend/cal3ds-hle/src/ldr.rs	todo	
+src/core/hle/service/mcu/mcu.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/mcu.rs	todo	
+src/core/hle/service/mcu/mcu.h	svc-c-system-stubs	backend/cal3ds-hle/src/mcu.rs	todo	
+src/core/hle/service/mcu/mcu_hwc.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/mcu.rs	todo	
+src/core/hle/service/mcu/mcu_hwc.h	svc-c-system-stubs	backend/cal3ds-hle/src/mcu.rs	todo	
+src/core/hle/service/mcu/mcu_rtc.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/mcu.rs	todo	
+src/core/hle/service/mcu/mcu_rtc.h	svc-c-system-stubs	backend/cal3ds-hle/src/mcu.rs	todo	
+src/core/hle/service/mic/mic_u.cpp	svc-c-ir-mic	backend/cal3ds-hle/src/mic.rs	todo	
+src/core/hle/service/mic/mic_u.h	svc-c-ir-mic	backend/cal3ds-hle/src/mic.rs	todo	
+src/core/hle/service/mvd/mvd.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/mvd.rs	todo	
+src/core/hle/service/mvd/mvd.h	svc-c-system-stubs	backend/cal3ds-hle/src/mvd.rs	todo	
+src/core/hle/service/mvd/mvd_std.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/mvd.rs	todo	
+src/core/hle/service/mvd/mvd_std.h	svc-c-system-stubs	backend/cal3ds-hle/src/mvd.rs	todo	
+src/core/hle/service/ndm/ndm_u.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/ndm.rs	todo	
+src/core/hle/service/ndm/ndm_u.h	svc-c-system-stubs	backend/cal3ds-hle/src/ndm.rs	todo	
+src/core/hle/service/news/news.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/news.rs	todo	
+src/core/hle/service/news/news.h	svc-c-system-stubs	backend/cal3ds-hle/src/news.rs	todo	
+src/core/hle/service/news/news_s.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/news.rs	todo	
+src/core/hle/service/news/news_s.h	svc-c-system-stubs	backend/cal3ds-hle/src/news.rs	todo	
+src/core/hle/service/news/news_u.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/news.rs	todo	
+src/core/hle/service/news/news_u.h	svc-c-system-stubs	backend/cal3ds-hle/src/news.rs	todo	
+src/core/hle/service/nfc/amiibo_crypto.cpp	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/amiibo_crypto.h	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc.cpp	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc.h	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_device.cpp	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_device.h	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_m.cpp	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_m.h	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_results.h	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_types.h	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_u.cpp	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nfc/nfc_u.h	svc-c-nfc	backend/cal3ds-hle/src/nfc.rs	todo	
+src/core/hle/service/nim/nim.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nim/nim.h	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nim/nim_aoc.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nim/nim_aoc.h	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nim/nim_s.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nim/nim_s.h	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nim/nim_u.cpp	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nim/nim_u.h	svc-c-system-stubs	backend/cal3ds-hle/src/nim.rs	todo	
+src/core/hle/service/nwm/nwm.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_cec.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_cec.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_ext.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_ext.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_inf.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_inf.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_sap.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_sap.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_soc.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_soc.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_tst.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_tst.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_uds.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/nwm_uds.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/uds_beacon.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/uds_beacon.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/uds_common.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/uds_connection.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/uds_connection.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/uds_data.cpp	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/nwm/uds_data.h	svc-c-nwm	backend/cal3ds-hle/src/nwm.rs	todo	
+src/core/hle/service/plgldr/plgldr.cpp	svc-d-plgldr	backend/cal3ds-hle/src/plgldr.rs	todo	
+src/core/hle/service/plgldr/plgldr.h	svc-d-plgldr	backend/cal3ds-hle/src/plgldr.rs	todo	
+src/core/hle/service/pm/pm.cpp	svc-d-system	backend/cal3ds-hle/src/pm.rs	todo	
+src/core/hle/service/pm/pm.h	svc-d-system	backend/cal3ds-hle/src/pm.rs	todo	
+src/core/hle/service/pm/pm_app.cpp	svc-d-system	backend/cal3ds-hle/src/pm.rs	todo	
+src/core/hle/service/pm/pm_app.h	svc-d-system	backend/cal3ds-hle/src/pm.rs	todo	
+src/core/hle/service/pm/pm_dbg.cpp	svc-d-system	backend/cal3ds-hle/src/pm.rs	todo	
+src/core/hle/service/pm/pm_dbg.h	svc-d-system	backend/cal3ds-hle/src/pm.rs	todo	
+src/core/hle/service/ps/ps_ps.cpp	svc-d-system	backend/cal3ds-hle/src/ps.rs	todo	
+src/core/hle/service/ps/ps_ps.h	svc-d-system	backend/cal3ds-hle/src/ps.rs	todo	
+src/core/hle/service/ptm/ptm.cpp	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm.h	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_gets.cpp	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_gets.h	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_play.cpp	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_play.h	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_sets.cpp	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_sets.h	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_sysm.cpp	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_sysm.h	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_u.cpp	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/ptm/ptm_u.h	svc-d-system	backend/cal3ds-hle/src/ptm.rs	todo	
+src/core/hle/service/pxi/dev.cpp	svc-d-system	backend/cal3ds-hle/src/pxi.rs	todo	
+src/core/hle/service/pxi/dev.h	svc-d-system	backend/cal3ds-hle/src/pxi.rs	todo	
+src/core/hle/service/pxi/pxi.cpp	svc-d-system	backend/cal3ds-hle/src/pxi.rs	todo	
+src/core/hle/service/pxi/pxi.h	svc-d-system	backend/cal3ds-hle/src/pxi.rs	todo	
+src/core/hle/service/qtm/qtm.cpp	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm.h	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_c.cpp	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_c.h	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_s.cpp	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_s.h	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_sp.cpp	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_sp.h	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_u.cpp	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/qtm/qtm_u.h	svc-d-system	backend/cal3ds-hle/src/qtm.rs	todo	
+src/core/hle/service/service.cpp	svc-a-framework	backend/cal3ds-kernel/src/framework.rs backend/cal3ds-hle/src/services.rs	todo	
+src/core/hle/service/service.h	svc-a-framework	backend/cal3ds-kernel/src/framework.rs backend/cal3ds-hle/src/services.rs	todo	
+src/core/hle/service/sm/sm.cpp	svc-d-sm	backend/cal3ds-hle/src/sm.rs	todo	
+src/core/hle/service/sm/sm.h	svc-d-sm	backend/cal3ds-hle/src/sm.rs	todo	
+src/core/hle/service/sm/srv.cpp	svc-d-sm	backend/cal3ds-hle/src/sm.rs	todo	
+src/core/hle/service/sm/srv.h	svc-d-sm	backend/cal3ds-hle/src/sm.rs	todo	
+src/core/hle/service/soc/soc_u.cpp	svc-d-soc	backend/cal3ds-hle/src/soc.rs	todo	
+src/core/hle/service/soc/soc_u.h	svc-d-soc	backend/cal3ds-hle/src/soc.rs	todo	
+src/core/hle/service/ssl/ssl_c.cpp	svc-d-system	backend/cal3ds-hle/src/ssl.rs	todo	
+src/core/hle/service/ssl/ssl_c.h	svc-d-system	backend/cal3ds-hle/src/ssl.rs	todo	
+src/core/hw/aes/arithmetic128.cpp	core-root-hw-crypto	backend/cal3ds-fs/src/aes_keys.rs	todo	
+src/core/hw/aes/arithmetic128.h	core-root-hw-crypto	backend/cal3ds-fs/src/aes_keys.rs	todo	
+src/core/hw/aes/ccm.cpp	core-root-hw-crypto	backend/cal3ds-fs/src/aes_keys.rs	todo	
+src/core/hw/aes/ccm.h	core-root-hw-crypto	backend/cal3ds-fs/src/aes_keys.rs	todo	
+src/core/hw/aes/key.cpp	core-root-hw-crypto	backend/cal3ds-fs/src/aes_keys.rs	todo	
+src/core/hw/aes/key.h	core-root-hw-crypto	backend/cal3ds-fs/src/aes_keys.rs	todo	
+src/core/hw/default_keys.h	core-root-hw-crypto	-	excluded	console keys; they come only from the files of the user
+src/core/hw/ecc.cpp	core-root-hw-crypto	backend/cal3ds-fs/src/ecc.rs	todo	
+src/core/hw/ecc.h	core-root-hw-crypto	backend/cal3ds-fs/src/ecc.rs	todo	
+src/core/hw/rsa/rsa.cpp	core-root-hw-crypto	backend/cal3ds-fs/src/rsa.rs	todo	
+src/core/hw/rsa/rsa.h	core-root-hw-crypto	backend/cal3ds-fs/src/rsa.rs	todo	
+src/core/hw/unique_data.cpp	core-root-hw-crypto	backend/cal3ds-fs/src/unique.rs	todo	
+src/core/hw/unique_data.h	core-root-hw-crypto	backend/cal3ds-fs/src/unique.rs	todo	
+src/core/hw/y2r.cpp	core-root-cheats-movie-y2r	backend/cal3ds-hle/src/y2r_convert.rs	todo	
+src/core/hw/y2r.h	core-root-cheats-movie-y2r	backend/cal3ds-hle/src/y2r_convert.rs	todo	
+src/core/loader/3dsx.cpp	fs-app-loaders	backend/cal3ds-core/src/loader_3dsx.rs	todo	
+src/core/loader/3dsx.h	fs-app-loaders	backend/cal3ds-core/src/loader_3dsx.rs	todo	
+src/core/loader/artic.cpp	fs-artic	backend/cal3ds-core/src/loader_artic.rs	todo	
+src/core/loader/artic.h	fs-artic	backend/cal3ds-core/src/loader_artic.rs	todo	
+src/core/loader/boot_code.cpp	fs-boot-mods-plugins	backend/cal3ds-hle/src/boot_code.rs	todo	
+src/core/loader/boot_code.h	fs-boot-mods-plugins	backend/cal3ds-hle/src/boot_code.rs	todo	
+src/core/loader/elf.cpp	fs-app-loaders	backend/cal3ds-core/src/loader_elf.rs	todo	
+src/core/loader/elf.h	fs-app-loaders	backend/cal3ds-core/src/loader_elf.rs	todo	
+src/core/loader/loader.cpp	fs-app-loaders	backend/cal3ds-core/src/loader.rs backend/cal3ds-hle/src/loader_api.rs	todo	
+src/core/loader/loader.h	fs-app-loaders	backend/cal3ds-core/src/loader.rs backend/cal3ds-hle/src/loader_api.rs	todo	
+src/core/loader/ncch.cpp	fs-app-loaders	backend/cal3ds-core/src/loader_ncch.rs	todo	
+src/core/loader/ncch.h	fs-app-loaders	backend/cal3ds-core/src/loader_ncch.rs	todo	
+src/core/loader/smdh.cpp	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	todo	
+src/core/loader/smdh.h	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	todo	
+src/core/memory.cpp	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
+src/core/memory.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
+src/core/memory/cell_marks.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/memory/gpu_guard.cpp	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/memory/gpu_guard.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/memory/gpu_wait_reason.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/memory/guard_policy.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/memory/guest_write.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
+src/core/memory/late_writes.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/memory/page_address.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
+src/core/memory/write_counts.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/movie.cpp	core-root-cheats-movie-y2r	backend/cal3ds-hle/src/movie.rs	todo	
+src/core/movie.h	core-root-cheats-movie-y2r	backend/cal3ds-hle/src/movie.rs	todo	
+src/core/nus_download.cpp	core-root-system-titles	backend/cal3ds-hle/src/system_titles.rs	todo	
+src/core/nus_download.h	core-root-system-titles	backend/cal3ds-hle/src/system_titles.rs	todo	
+src/core/perf_stats.cpp	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
+src/core/perf_stats.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
+src/core/precompiled_headers.h	-	-	excluded	C++ build files
+src/core/rpc/packet.cpp	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/rpc/packet.h	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/rpc/rpc_server.cpp	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/rpc/rpc_server.h	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/rpc/server.cpp	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/rpc/server.h	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/rpc/udp_server.cpp	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/rpc/udp_server.h	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
+src/core/run_ahead_archive.h	core-root-run-ahead	backend/cal3ds-core/src/save_state.rs backend/cal3ds-core/src/run_ahead.rs	todo	
+src/core/run_ahead_checkpoint_context.cpp	core-root-run-ahead	backend/cal3ds-core/src/save_state.rs backend/cal3ds-core/src/run_ahead.rs	todo	
+src/core/run_ahead_checkpoint_context.h	core-root-run-ahead	backend/cal3ds-core/src/save_state.rs backend/cal3ds-core/src/run_ahead.rs	todo	
+src/core/run_ahead_controller.cpp	core-root-run-ahead	backend/cal3ds-core/src/run_ahead.rs	todo	
+src/core/run_ahead_controller.h	core-root-run-ahead	backend/cal3ds-core/src/run_ahead.rs	todo	
+src/core/run_ahead_ram.cpp	core-root-run-ahead	backend/cal3ds-mem/src/run_ahead_ram.rs	todo	
+src/core/run_ahead_ram.h	core-root-run-ahead	backend/cal3ds-mem/src/run_ahead_ram.rs	todo	
+src/core/savestate.cpp	core-root-system	backend/cal3ds-core/src/save_state.rs	todo	
+src/core/savestate.h	core-root-system	backend/cal3ds-core/src/save_state.rs	todo	
+src/core/system_titles.cpp	core-root-system-titles	backend/cal3ds-hle/src/system_titles.rs	todo	
+src/core/system_titles.h	core-root-system-titles	backend/cal3ds-hle/src/system_titles.rs	todo	
+src/core/tracer/citrace.h	-	-	excluded	GPU debugger of the Qt front end
+src/core/tracer/recorder.cpp	-	-	excluded	GPU debugger of the Qt front end
+src/core/tracer/recorder.h	-	-	excluded	GPU debugger of the Qt front end
+src/input_common/CMakeLists.txt	-	-	excluded	C++ build files
+src/input_common/analog_from_button.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/analog_from_button.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/gcadapter/gc_adapter.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/gcadapter/gc_adapter.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/gcadapter/gc_poller.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/gcadapter/gc_poller.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/keyboard.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/keyboard.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/main.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/main.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/motion_emu.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/motion_emu.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/precompiled_headers.h	-	-	excluded	C++ build files
+src/input_common/sdl/sdl.cpp	-	-	excluded	SDL front end; Android delivers input events
+src/input_common/sdl/sdl.h	-	-	excluded	SDL front end; Android delivers input events
+src/input_common/sdl/sdl_impl.cpp	-	-	excluded	SDL front end; Android delivers input events
+src/input_common/sdl/sdl_impl.h	-	-	excluded	SDL front end; Android delivers input events
+src/input_common/sdl/sdl_joystick.cpp	-	-	excluded	SDL front end; Android delivers input events
+src/input_common/sdl/sdl_joystick.h	-	-	excluded	SDL front end; Android delivers input events
+src/input_common/touch_from_button.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/touch_from_button.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/udp/client.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/udp/client.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/udp/protocol.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/udp/protocol.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/udp/udp.cpp	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/input_common/udp/udp.h	applets-misc-host-input	backend/cal3ds-core/src/host_input.rs	todo	
+src/network/CMakeLists.txt	-	-	excluded	C++ build files
+src/network/announce_multiplayer_session.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/network/announce_multiplayer_session.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/network/artic_base/artic_base_client.cpp	applets-misc-artic-client	backend/cal3ds-net/src/artic.rs	todo	
+src/network/artic_base/artic_base_client.h	applets-misc-artic-client	backend/cal3ds-net/src/artic.rs	todo	
+src/network/artic_base/artic_base_common.h	applets-misc-artic-client	backend/cal3ds-net/src/artic.rs	todo	
+src/network/network.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs backend/cal3ds-net/src/room_member.rs	todo	
+src/network/network.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs backend/cal3ds-net/src/room_member.rs	todo	
+src/network/packet.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs	todo	
+src/network/packet.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs	todo	
+src/network/precompiled_headers.h	-	-	excluded	C++ build files
+src/network/room.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs	todo	
+src/network/room.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs	todo	
+src/network/room_member.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room_member.rs	todo	
+src/network/room_member.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room_member.rs	todo	
+src/network/socket_manager.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs backend/cal3ds-net/src/room_member.rs	todo	
+src/network/socket_manager.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/room.rs backend/cal3ds-net/src/room_member.rs	todo	
+src/network/verify_user.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/network/verify_user.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/tests/audio_core/audio_fixures.h	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/decoder_tests.cpp	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/hle/hle.cpp	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/hle/source.cpp	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/lle/lle.cpp	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/merryhime_3ds_audio/README.md	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/merryhime_3ds_audio/audio_test_biquad_filter.cpp	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/merryhime_3ds_audio/merry_audio/merry_audio.cpp	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/merryhime_3ds_audio/merry_audio/merry_audio.h	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/merryhime_3ds_audio/merry_audio/service_fixture.cpp	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/audio_core/merryhime_3ds_audio/merry_audio/service_fixture.h	rf-delta-tests-audio	backend/cal3ds-audio/tests/dsp.rs	todo	
+src/tests/common/bit_field.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/common/file_util.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/common/param_package.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/common/slot_vector.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/common/zstd_compression.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/core_timing.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/file_sys/bundled_mods.cpp	rf-delta-bundled-mods	backend/cal3ds-core/src/bundled_mods.rs	todo	
+src/tests/core/file_sys/cia_install.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/file_sys/path_parser.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/hle/kernel/hle_ipc.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/memory/gpu_guard.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/memory/memory.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/memory/vm_manager.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/core/run_ahead_policy.cpp	rf-delta-tests-core	backend/cal3ds-core/tests/core.rs	todo	
+src/tests/video_core/frame_liveness.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
+src/tests/video_core/low_latency_policies.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
+src/tests/video_core/pica_policies.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
+src/tests/video_core/pica_types.cpp	rf-delta-tests-shader	backend/cal3ds-pica/tests/shader.rs	todo	
+src/tests/video_core/renderer_policies.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
+src/tests/video_core/shader.cpp	rf-delta-tests-shader	backend/cal3ds-pica/tests/shader.rs	todo	
+src/tests/video_core/surface_scale.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
+src/tests/video_core/work_rules.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
+src/video_core/CMakeLists.txt	-	-	excluded	C++ build files
+src/video_core/custom_textures/custom_format.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
+src/video_core/custom_textures/custom_format.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
+src/video_core/custom_textures/custom_tex_manager.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
+src/video_core/custom_textures/custom_tex_manager.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
+src/video_core/custom_textures/material.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
+src/video_core/custom_textures/material.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
+src/video_core/debug_utils/debug_utils.cpp	-	-	excluded	GPU debugger of the Qt front end
+src/video_core/debug_utils/debug_utils.h	-	-	excluded	GPU debugger of the Qt front end
+src/video_core/frame_liveness.cpp	video-root-liveness	backend/cal3ds-video/src/frame_liveness.rs	todo	
+src/video_core/frame_liveness.h	video-root-liveness	backend/cal3ds-video/src/frame_liveness.rs	todo	
+src/video_core/frame_liveness_explain.cpp	video-root-liveness	backend/cal3ds-video/src/frame_liveness.rs	todo	
+src/video_core/frame_pacer.cpp	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/frame_pacer.h	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/frame_state_dump.cpp	video-root-rasterizer-base	backend/cal3ds-pica/src/frame_state.rs	todo	
+src/video_core/frame_state_dump.h	video-root-rasterizer-base	backend/cal3ds-pica/src/frame_state.rs	todo	
+src/video_core/gpu.cpp	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo	
+src/video_core/gpu.h	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo	
+src/video_core/gpu_debugger.h	-	-	excluded	GPU debugger of the Qt front end
+src/video_core/gpu_impl.h	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo	
+src/video_core/heuristics/blur_target_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/downscaled_target_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/front_buffer_pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/late_readback_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/low_latency_pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/resolution_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/run_ahead_gpu_skip_policy.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/heuristics/scale_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/subpixel_cull_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/host_shaders/CMakeLists.txt	-	-	excluded	C++ build files
+src/video_core/host_shaders/StringShaderHeader.cmake	-	-	excluded	C++ build files
+src/video_core/host_shaders/format_reinterpreter/d24s8_to_rgba8.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/format_reinterpreter/d24s8_to_rgba8_ms.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/format_reinterpreter/fullscreen_quad.vert	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/format_reinterpreter/rgba4_to_rgb5a1.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/format_reinterpreter/rgba4_to_rgb5a1_ms.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/format_reinterpreter/vulkan_d16_to_rg8.comp	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/format_reinterpreter/vulkan_d24s8_to_rgba8.comp	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/format_reinterpreter/vulkan_d24s8_to_rgba8_ms.comp	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/format_reinterpreter/vulkan_relayout.comp	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/format_reinterpreter/vulkan_rg8_to_d16.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/format_reinterpreter/vulkan_rgba4_to_rgb5a1.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/format_reinterpreter/vulkan_rgba8_to_d24s8.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/full_screen_triangle.vert	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/opengl_present.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/opengl_present.vert	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/opengl_present_anaglyph.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/opengl_present_interlaced.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/source_shader.h.in	-	-	excluded	C++ build files
+src/video_core/host_shaders/texture_filtering/bicubic.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/texture_filtering/mmpx.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/texture_filtering/refine.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/texture_filtering/scale_force.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/texture_filtering/tex_coord.vert	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/host_shaders/texture_filtering/x_gradient.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/texture_filtering/xbrz_freescale.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/texture_filtering/y_gradient.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/vulkan_blit_depth_stencil.frag	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/vulkan_cursor.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_cursor.vert	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_depth_to_buffer.comp	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/host_shaders/vulkan_present.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_present.vert	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_present_anaglyph.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_present_area.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_present_cubic.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_present_interlaced.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_present_light.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_present_sgsr1.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/host_shaders/vulkan_stand_in.frag	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
+src/video_core/liveness/column_use.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/liveness/frame_graph.cpp	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/liveness/frame_graph.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/liveness/memory_ranges.cpp	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/liveness/memory_ranges.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/liveness/trust_policy.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/pica/cover_cache.h	pica-draw-facts	backend/cal3ds-pica/src/draw_facts.rs	todo	
+src/video_core/pica/dirty_regs.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/draw_facts.cpp	pica-draw-facts	backend/cal3ds-pica/src/draw_facts.rs	todo	
+src/video_core/pica/geometry_pipeline.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/geometry_pipeline.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/list_handover.cpp	pica-core	backend/cal3ds-pica/src/list_handover.rs	todo	
+src/video_core/pica/list_handover.h	pica-core	backend/cal3ds-pica/src/list_handover.rs	todo	
+src/video_core/pica/list_repeat.cpp	pica-list-repeat	backend/cal3ds-pica/src/list_repeat.rs	todo	
+src/video_core/pica/list_repeat_policy.h	pica-list-repeat	backend/cal3ds-pica/src/list_repeat.rs	todo	
+src/video_core/pica/output_vertex.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/output_vertex.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/packed_attribute.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/pica_core.cpp	pica-core	backend/cal3ds-pica/src/core.rs	todo	
+src/video_core/pica/pica_core.h	pica-core	backend/cal3ds-pica/src/core.rs	todo	
+src/video_core/pica/pica_core_internal.h	pica-core	backend/cal3ds-pica/src/core.rs	todo	
+src/video_core/pica/pica_debug.cpp	pica-core	backend/cal3ds-pica/src/debug.rs	todo	
+src/video_core/pica/pica_debug.h	pica-core	backend/cal3ds-pica/src/debug.rs	todo	
+src/video_core/pica/primitive_assembly.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/primitive_assembly.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/program_analysis.cpp	pica-list-repeat	backend/cal3ds-pica/src/program_analysis.rs	todo	
+src/video_core/pica/program_analysis.h	pica-list-repeat	backend/cal3ds-pica/src/program_analysis.rs	todo	
+src/video_core/pica/regs_external.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_framebuffer.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_internal.cpp	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_internal.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_lcd.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_lighting.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_pipeline.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_rasterizer.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_shader.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_texturing.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/shader_setup.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/shader_setup.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/shader_unit.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/shader_unit.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/texture_usage_policy.h	pica-draw-facts	backend/cal3ds-pica/src/draw_facts.rs	todo	
+src/video_core/pica/used_of_light.h	pica-draw-facts	backend/cal3ds-pica/src/draw_facts.rs	todo	
+src/video_core/pica/vertex_loader.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/vertex_loader.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/pica/viewport_cover_policy.h	pica-draw-facts	backend/cal3ds-pica/src/draw_facts.rs	todo	
+src/video_core/pica/wide_screen.cpp	pica-draw-facts	backend/cal3ds-pica/src/wide_screen.rs	todo	
+src/video_core/pica/wide_screen_policy.h	pica-draw-facts	backend/cal3ds-pica/src/wide_screen.rs	todo	
+src/video_core/pica_types.h	video-root-rasterizer-base	backend/cal3ds-pica/src/float.rs	done	
+src/video_core/post_processing.cpp	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/post_processing.h	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/precompiled_headers.h	-	-	excluded	C++ build files
+src/video_core/rasterizer_accelerated.cpp	video-root-rasterizer-base	backend/cal3ds-pica/src/accelerated.rs	todo	
+src/video_core/rasterizer_accelerated.h	video-root-rasterizer-base	backend/cal3ds-pica/src/accelerated.rs	todo	
+src/video_core/rasterizer_cache/framebuffer_base.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/node_pool.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/pixel_format.cpp	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/pixel_format.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/rasterizer_cache.cpp	raster-cache-core	backend/cal3ds-video/src/cache.rs	todo	
+src/video_core/rasterizer_cache/rasterizer_cache.h	raster-cache-core	backend/cal3ds-video/src/cache.rs	todo	
+src/video_core/rasterizer_cache/rasterizer_cache_base.h	raster-cache-core	backend/cal3ds-video/src/cache.rs	todo	
+src/video_core/rasterizer_cache/sampler_params.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/slot_id.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/surface_base.cpp	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/surface_base.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/surface_params.cpp	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/surface_params.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/surface_scale.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/texture_codec.h	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	todo	
+src/video_core/rasterizer_cache/texture_cube.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	todo	
+src/video_core/rasterizer_cache/utils.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	todo	
+src/video_core/rasterizer_cache/utils.h	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	todo	
+src/video_core/rasterizer_interface.h	video-root-rasterizer-base	backend/cal3ds-pica/src/rasterizer.rs	todo	
+src/video_core/renderer_base.cpp	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/renderer_base.h	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/renderer_opengl/frame_dumper_opengl.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/frame_dumper_opengl.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_blit_helper.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_blit_helper.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_driver.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_driver.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_rasterizer.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_rasterizer.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_rasterizer_cache.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_resource_manager.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_resource_manager.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_shader_disk_cache.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_shader_disk_cache.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_shader_manager.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_shader_manager.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_shader_util.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_shader_util.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_state.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_state.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_stream_buffer.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_stream_buffer.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_texture_mailbox.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_texture_mailbox.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_texture_runtime.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_texture_runtime.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_vars.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/gl_vars.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/pica_to_gl.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/post_processing_opengl.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/post_processing_opengl.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/renderer_opengl.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_opengl/renderer_opengl.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
+src/video_core/renderer_software/renderer_software.cpp	pica-software-renderer	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/renderer_software/renderer_software.h	pica-software-renderer	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/renderer_software/sw_blitter.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_blitter.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_clipper.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_clipper.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_framebuffer.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_framebuffer.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_lighting.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_lighting.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_proctex.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_proctex.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_rasterizer.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_rasterizer.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_texturing.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/sw_texturing.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_vulkan/librashader/librashader.h	vulkan-shader-preset	backend/cal3ds-vulkan/src/shader_preset.rs	todo	
+src/video_core/renderer_vulkan/librashader/librashader_ld.h	vulkan-shader-preset	backend/cal3ds-vulkan/src/shader_preset.rs	todo	
+src/video_core/renderer_vulkan/pica_to_vk.h	vulkan-device	backend/cal3ds-vulkan/src/formats.rs	todo	
+src/video_core/renderer_vulkan/renderer_vulkan.cpp	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/renderer_vulkan/renderer_vulkan.h	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
+src/video_core/renderer_vulkan/vk_blit_helper.cpp	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/renderer_vulkan/vk_blit_helper.h	vulkan-blit-helper	backend/cal3ds-vulkan/src/blit_helper.rs	todo	
+src/video_core/renderer_vulkan/vk_clear_substitution.h	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/clear_substitution.rs	todo	
+src/video_core/renderer_vulkan/vk_common.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_common.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_depth_first.h	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/depth_first.rs	todo	
+src/video_core/renderer_vulkan/vk_depth_first_policy.h	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/depth_first.rs	todo	
+src/video_core/renderer_vulkan/vk_descriptor_update_queue.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/descriptors.rs	todo	
+src/video_core/renderer_vulkan/vk_descriptor_update_queue.h	vulkan-scheduler	backend/cal3ds-vulkan/src/descriptors.rs	todo	
+src/video_core/renderer_vulkan/vk_draw_reuse_policy.h	vulkan-rasterizer	backend/cal3ds-vulkan/src/rasterizer.rs	todo	
+src/video_core/renderer_vulkan/vk_front_buffer.cpp	vulkan-present	backend/cal3ds-vulkan/src/front_buffer.rs	todo	
+src/video_core/renderer_vulkan/vk_front_buffer.h	vulkan-present	backend/cal3ds-vulkan/src/front_buffer.rs	todo	
+src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
+src/video_core/renderer_vulkan/vk_graphics_pipeline.h	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
+src/video_core/renderer_vulkan/vk_guest_memory.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_guest_memory.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_image_memory.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_image_memory.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_in_place_policy.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_instance.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_instance.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_master_semaphore.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
+src/video_core/renderer_vulkan/vk_master_semaphore.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
+src/video_core/renderer_vulkan/vk_memory_budget_policy.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_memory_util.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_memory_util.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
+src/video_core/renderer_vulkan/vk_pipeline_cache.h	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
+src/video_core/renderer_vulkan/vk_platform.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_platform.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	todo	
+src/video_core/renderer_vulkan/vk_present_window.cpp	vulkan-present	backend/cal3ds-vulkan/src/present.rs	todo	
+src/video_core/renderer_vulkan/vk_present_window.h	vulkan-present	backend/cal3ds-vulkan/src/present.rs	todo	
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	vulkan-rasterizer	backend/cal3ds-vulkan/src/rasterizer.rs	todo	
+src/video_core/renderer_vulkan/vk_rasterizer.h	vulkan-rasterizer	backend/cal3ds-vulkan/src/rasterizer.rs	todo	
+src/video_core/renderer_vulkan/vk_rasterizer_cache.cpp	vulkan-texture-runtime	backend/cal3ds-vulkan/src/texture_runtime.rs	todo	
+src/video_core/renderer_vulkan/vk_rasterizer_clear_substitution.cpp	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/clear_substitution.rs	todo	
+src/video_core/renderer_vulkan/vk_rasterizer_depth_first.cpp	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/depth_first.rs	todo	
+src/video_core/renderer_vulkan/vk_rasterizer_list_results.cpp	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/list_results.rs	todo	
+src/video_core/renderer_vulkan/vk_rasterizer_stand_in.cpp	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
+src/video_core/renderer_vulkan/vk_render_manager.cpp	vulkan-render-pass	backend/cal3ds-vulkan/src/render_pass.rs	todo	
+src/video_core/renderer_vulkan/vk_render_manager.h	vulkan-render-pass	backend/cal3ds-vulkan/src/render_pass.rs	todo	
+src/video_core/renderer_vulkan/vk_render_pass_policy.h	vulkan-render-pass	backend/cal3ds-vulkan/src/render_pass.rs	todo	
+src/video_core/renderer_vulkan/vk_resource_pool.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs backend/cal3ds-vulkan/src/descriptors.rs	todo	
+src/video_core/renderer_vulkan/vk_resource_pool.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs backend/cal3ds-vulkan/src/descriptors.rs	todo	
+src/video_core/renderer_vulkan/vk_scheduler.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
+src/video_core/renderer_vulkan/vk_scheduler.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
+src/video_core/renderer_vulkan/vk_shader_disk_cache.cpp	vulkan-shader-disk-cache	backend/cal3ds-vulkan/src/disk_cache.rs	todo	
+src/video_core/renderer_vulkan/vk_shader_disk_cache.h	vulkan-shader-disk-cache	backend/cal3ds-vulkan/src/disk_cache.rs	todo	
+src/video_core/renderer_vulkan/vk_shader_preset.cpp	vulkan-shader-preset	backend/cal3ds-vulkan/src/shader_preset.rs	todo	
+src/video_core/renderer_vulkan/vk_shader_preset.h	vulkan-shader-preset	backend/cal3ds-vulkan/src/shader_preset.rs	todo	
+src/video_core/renderer_vulkan/vk_shader_timing.h	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
+src/video_core/renderer_vulkan/vk_shader_util.cpp	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
+src/video_core/renderer_vulkan/vk_shader_util.h	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
+src/video_core/renderer_vulkan/vk_stand_in.cpp	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
+src/video_core/renderer_vulkan/vk_stand_in.h	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
+src/video_core/renderer_vulkan/vk_stand_in_config.h	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
+src/video_core/renderer_vulkan/vk_stream_buffer.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_stream_buffer.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_swapchain.cpp	vulkan-present	backend/cal3ds-vulkan/src/present.rs	todo	
+src/video_core/renderer_vulkan/vk_swapchain.h	vulkan-present	backend/cal3ds-vulkan/src/present.rs	todo	
+src/video_core/renderer_vulkan/vk_texture_runtime.cpp	vulkan-texture-runtime	backend/cal3ds-vulkan/src/texture_runtime.rs	todo	
+src/video_core/renderer_vulkan/vk_texture_runtime.h	vulkan-texture-runtime	backend/cal3ds-vulkan/src/texture_runtime.rs	todo	
+src/video_core/right_eye_disabler.cpp	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo	
+src/video_core/right_eye_disabler.h	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo	
+src/video_core/shader/debug_data.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/shader/generator/glsl_fs_shader_gen.cpp	pica-glsl-gen	backend/cal3ds-pica/src/glsl.rs	todo	
+src/video_core/shader/generator/glsl_fs_shader_gen.h	pica-glsl-gen	backend/cal3ds-pica/src/glsl.rs	todo	
+src/video_core/shader/generator/glsl_shader_decompiler.cpp	pica-glsl-gen	backend/cal3ds-pica/src/glsl.rs	todo	
+src/video_core/shader/generator/glsl_shader_decompiler.h	pica-glsl-gen	backend/cal3ds-pica/src/glsl.rs	todo	
+src/video_core/shader/generator/glsl_shader_gen.cpp	pica-glsl-gen	backend/cal3ds-pica/src/glsl.rs	todo	
+src/video_core/shader/generator/glsl_shader_gen.h	pica-glsl-gen	backend/cal3ds-pica/src/glsl.rs	todo	
+src/video_core/shader/generator/pica_fs_config.cpp	pica-fs-spirv	backend/cal3ds-pica/src/fs_config.rs	todo	
+src/video_core/shader/generator/pica_fs_config.h	pica-fs-spirv	backend/cal3ds-pica/src/fs_config.rs	todo	
+src/video_core/shader/generator/profile.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
+src/video_core/shader/generator/shader_gen.cpp	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
+src/video_core/shader/generator/shader_gen.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
+src/video_core/shader/generator/shader_uniforms.cpp	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
+src/video_core/shader/generator/shader_uniforms.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
+src/video_core/shader/generator/spv_fs_shader_gen.cpp	pica-fs-spirv	backend/cal3ds-pica/src/fs_spirv.rs	todo	
+src/video_core/shader/generator/spv_fs_shader_gen.h	pica-fs-spirv	backend/cal3ds-pica/src/fs_spirv.rs	todo	
+src/video_core/shader/generator/spv_vs_shader_gen.cpp	pica-vs-spirv	backend/cal3ds-pica/src/vs_spirv.rs	todo	
+src/video_core/shader/generator/spv_vs_shader_gen.h	pica-vs-spirv	backend/cal3ds-pica/src/vs_spirv.rs	todo	
+src/video_core/shader/shader.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/shader/shader.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/shader/shader_interpreter.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/shader/shader_interpreter.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
+src/video_core/shader/shader_jit.cpp	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
+src/video_core/shader/shader_jit.h	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
+src/video_core/shader/shader_jit_a64_compiler.cpp	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
+src/video_core/shader/shader_jit_a64_compiler.h	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
+src/video_core/shader/shader_jit_x64_compiler.cpp	-	-	excluded	x86-64 host; the PC build uses the interpreters
+src/video_core/shader/shader_jit_x64_compiler.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
+src/video_core/texture/etc1.cpp	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
+src/video_core/texture/etc1.h	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
+src/video_core/texture/texture_decode.cpp	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
+src/video_core/texture/texture_decode.h	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
+src/video_core/utils.h	video-root-rasterizer-base	backend/cal3ds-pica/src/accelerated.rs	todo	
+src/video_core/video_core.cpp	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/video_core.h	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
+src/video_core/work_rules.cpp	video-root-liveness	backend/cal3ds-video/src/work_rules.rs	todo	
+src/video_core/work_rules.h	video-root-liveness	backend/cal3ds-video/src/work_rules.rs	todo	
+src/video_core/work_rules/draw_record.h	raster-cache-work-rules	backend/cal3ds-video/src/draw_record.rs	todo	
+src/video_core/work_rules/eye_buffers.h	raster-cache-work-rules	backend/cal3ds-video/src/eye_rules.rs	todo	
+src/video_core/work_rules/repeated_eye_rule.cpp	raster-cache-work-rules	backend/cal3ds-video/src/eye_rules.rs	todo	
+src/video_core/work_rules/repeated_eye_rule.h	raster-cache-work-rules	backend/cal3ds-video/src/eye_rules.rs	todo	
+src/video_core/work_rules/repeated_run_rule.cpp	raster-cache-work-rules	backend/cal3ds-video/src/eye_rules.rs	todo	
+src/video_core/work_rules/repeated_run_rule.h	raster-cache-work-rules	backend/cal3ds-video/src/eye_rules.rs	todo	
+src/video_core/work_rules/twin_pass_rule.cpp	raster-cache-work-rules	backend/cal3ds-video/src/eye_rules.rs	todo	
+src/video_core/work_rules/twin_pass_rule.h	raster-cache-work-rules	backend/cal3ds-video/src/eye_rules.rs	todo	
+src/web_service/CMakeLists.txt	-	-	excluded	C++ build files
+src/web_service/announce_room_json.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/web_service/announce_room_json.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/web_service/precompiled_headers.h	-	-	excluded	C++ build files
+src/web_service/verify_login.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/web_service/verify_login.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/web_service/verify_user_jwt.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/web_service/verify_user_jwt.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/web_service/web_backend.cpp	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+src/web_service/web_backend.h	applets-misc-multiplayer-rooms	backend/cal3ds-net/src/web.rs	todo	
+CMakeModules/GenerateSettingKeys.cmake	rf-delta-settings	backend/cal3ds-common/src/settings_files.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_address_space.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_core.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_assembler.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_decode.cpp	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_decode.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_statistics.h	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_translator.cpp	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_translator.h	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_interface.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_jitstate.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_jitstate.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_translated_ahead.cpp	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_translated_ahead.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/abi.cpp	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/abi.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/address_space.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/address_space.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64.h	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64_a32.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64_a32_coprocessor.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64_a32_memory.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64_data_processing.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64_memory.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/emit_context.h	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/entry_table.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/entry_table.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/fastmem.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/fpsr_manager.cpp	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/fpsr_manager.h	arm-jit-remaining-ops	backend/cal3ds-cpu/src/jit_ops.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/guest_code_buckets.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/reg_alloc.cpp	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/reg_alloc.h	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/run_watchdog.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/run_watchdog.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/stack_layout.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/FPSCR.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/ITState.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/PSR.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/a32_ir_emitter.cpp	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/a32_ir_emitter.h	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/a32_location_descriptor.cpp	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/a32_location_descriptor.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/decoder/arm.inc	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.inc	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.inc	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/a32_translate.cpp	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/a32_translate.h	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/impl/a32_branch.cpp	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.cpp	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.h	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/translate_arm.cpp	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/frontend/A32/translate/translate_thumb.cpp	arm-jit-thumb-frontend	backend/cal3ds-cpu/src/jit_thumb.rs	todo	
+externals/dynarmic/src/dynarmic/interface/A32/a32.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/interface/A32/config.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/interface/A32/coprocessor.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/interface/A32/translated_ahead.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+externals/dynarmic/src/dynarmic/interface/code_cache.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
+externals/dynarmic/src/dynarmic/interface/exclusive_monitor.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/interface/halt_reason.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/interface/optimization_flags.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
+externals/dynarmic/src/dynarmic/ir/basic_block.h	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/ir/microinstruction.cpp	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/ir/opcodes.inc	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/ir/opt/a32_constant_memory_reads_pass.cpp	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/ir/opt/a32_share_host_addresses_pass.cpp	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/dynarmic/src/dynarmic/ir/opt/passes.h	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
+externals/teakra/include/teakra/impl/register.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/include/teakra/teakra.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/ahbm.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/ahbm.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/apbp.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/apbp.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/bit.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/btdmp.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/btdmp.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/common_types.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/core_timing.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/crash.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/decoder.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/dma.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/dma.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/icu.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/interpreter.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/matcher.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/memory_interface.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/memory_interface.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/mmio.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/mmio.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/operand.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/processor.cpp	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/processor.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/shared_memory.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/teakra.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/timer.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+externals/teakra/src/timer.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
+tools/android-profiling/README.md	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/android-profiling/analyze-trace.py	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/android-profiling/build-install.sh	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/android-profiling/common.sh	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/android-profiling/gpu-producer.sh	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/android-profiling/perfetto.pbtx	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/android-profiling/perfetto.sh	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/android-profiling/simpleperf.sh	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/device/rule_coverage.sh	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/device/rule_coverage.txt	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/device/run_tests.sh	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/heuristic_census.py	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/jitfuzz/CMakeLists.txt	rf-delta-jit-fuzz	backend/cal3ds-cpu/src/bin/jitfuzz.rs	todo	
+tools/jitfuzz/directbench.cpp	rf-delta-jit-fuzz	backend/cal3ds-cpu/src/bin/jitfuzz.rs	todo	
+tools/jitfuzz/directdump.cpp	rf-delta-jit-fuzz	backend/cal3ds-cpu/src/bin/jitfuzz.rs	todo	
+tools/jitfuzz/jitfuzz.cpp	rf-delta-jit-fuzz	backend/cal3ds-cpu/src/bin/jitfuzz.rs	todo	
+tools/switch_census.py	rf-delta-device-regression	tools/backend_device.py	todo	
+tools/threshold_census.py	rf-delta-device-regression	tools/backend_device.py	todo	
