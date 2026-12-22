@@ -588,7 +588,11 @@ impl<'a> Emitter<'a> {
     /// The way to the block behind this one in the guest's memory.
     fn go_on(&mut self, index: usize) {
         let block = &self.program.blocks[index];
-        if self.program.blocks.get(index + 1).is_some_and(|next| next.pc == block.end_pc) {
+        if let Some(next) = self.program.block_at(block.end_pc) {
+            // (It is elsewhere behind the last instruction of the address space)
+            if next != index + 1 {
+                self.code.branch(self.labels[next]);
+            }
             return;
         }
         if self.program.needs_carry_at(Successor::Outside(block.end_pc)) {

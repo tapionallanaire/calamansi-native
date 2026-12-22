@@ -364,6 +364,29 @@ fn a_rotated_offset_has_the_carry_of_before_a_float_comparison() {
     assert_eq!(compare.last(), Some(&0xD51B_4202), "msr nzcv, x2");
 }
 
+/// The block behind the last instruction of the address space is the one at address zero.
+#[test]
+fn a_block_goes_on_around_the_end_of_the_address_space() {
+    // cmp r0, #1; beq 0; at 0: adc r0, r0, r0; bx lr
+    let end = 0xFFFF_FFF8;
+    let image = Image::new(end, &[0xE350_0001, 0x0AFF_FFFF, 0xE0A0_0000, BX_LR]);
+    let region = translate(&games(), &image, at(end)).unwrap();
+    assert_eq!(region.entries, [(at(end), 0x10), (at(0), 0)]);
+    assert_eq!(region.links, []);
+    assert_eq!(region.code[0x24 / 4], 0x17FF_FFF7, "b 0x0, as in the C++");
+}
+
+/// The registers of the C++ state are at a multiple of 8, so nothing of the comparison above has this.
+#[test]
+fn doubles_may_be_at_an_odd_word_of_the_state() {
+    let mut config = games();
+    config.layout.fp_registers = 68;
+    // vneg.f64 d12, d13
+    let region = region_of(&config, &Image::new(BASE, &[0xEEB1_CB4D, BX_LR]));
+    // ldur d0, [x28, #172]; fneg d1, d0; stur d1, [x28, #164]
+    assert_eq!(code_at(&region, BASE), [0xFC4A_C380, 0x1E61_4001, 0xFC0A_4381]);
+}
+
 /// A call leaves an entry behind it, and has a jump of its own for as long as its target is not there.
 #[test]
 fn a_call_returns_into_the_region() {
