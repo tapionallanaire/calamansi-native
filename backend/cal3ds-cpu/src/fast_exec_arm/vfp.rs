@@ -63,10 +63,11 @@ impl FastFrame<'_, '_> {
         self.state.ctx.fpr[usize::from(register)]
     }
     /// `compute(rounding, d, n, m)` on the FPU of the host, or the instruction by its encoding if that gives `None`.
+    /// `d` is not looked at, because most operations only overwrite it.
     #[inline(always)]
-    fn singles(&mut self, op: &FastOp, compute: impl Fn(Rounding, f32, f32, f32) -> Option<f32>) -> usize {
+    fn singles(&mut self, op: &FastOp, compute: impl Fn(Rounding, u32, f32, f32) -> Option<f32>) -> usize {
         let fast = Rounding::of(self.state.ctx.fpscr).and_then(|rounding| {
-            compute(rounding, plain(self.single(op.rd))?, plain(self.single(op.rn))?, plain(self.single(op.rm))?)
+            compute(rounding, self.single(op.rd), plain(self.single(op.rn))?, plain(self.single(op.rm))?)
         });
         let Some(result) = fast else { return self.vfp(op) };
         self.state.ctx.fpr[usize::from(op.rd)] = result.to_bits();
@@ -141,7 +142,8 @@ impl Rounding {
         if value == 0.0 {
             return Some(nearest);
         }
-        if nearest == 0.0 {
+        // The VFP looks for an underflow before it rounds, so what becomes the smallest normal number may be one too.
+        if value.abs() < f64::from(f32::MIN_POSITIVE) {
             return None;
         }
         plain(bits)?;
@@ -203,10 +205,10 @@ pub(super) fn install(table: &mut Handlers) {
         VsubS => f.singles(op, |r, _, a, b| r.add(a, -b)),
         VmulS => f.singles(op, |r, _, a, b| r.mul(a, b)),
         VdivS => f.vfp(op),
-        VmlaS => f.singles(op, |r, d, a, b| r.add(d, r.mul(a, b)?)),
-        VmlsS => f.singles(op, |r, d, a, b| r.add(d, r.mul(-a, b)?)),
-        VnmlaS => f.singles(op, |r, d, a, b| r.add(-d, r.mul(-a, b)?)),
-        VnmlsS => f.singles(op, |r, d, a, b| r.add(-d, r.mul(a, b)?)),
+        VmlaS => f.singles(op, |r, d, a, b| r.add(plain(d)?, r.mul(a, b)?)),
+        VmlsS => f.singles(op, |r, d, a, b| r.add(plain(d)?, r.mul(-a, b)?)),
+        VnmlaS => f.singles(op, |r, d, a, b| r.add(-plain(d)?, r.mul(-a, b)?)),
+        VnmlsS => f.singles(op, |r, d, a, b| r.add(-plain(d)?, r.mul(a, b)?)),
         VnmulS => f.singles(op, |r, _, a, b| r.mul(-a, b)),
         VabsS => f.sign(op, 1, |word| word & !(1 << 31)),
         VnegS => f.sign(op, 1, |word| word ^ 1 << 31),

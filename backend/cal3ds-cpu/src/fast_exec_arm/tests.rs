@@ -396,6 +396,19 @@ fn arithmetic_is_that_of_the_vfp_unit() {
 }
 
 #[test]
+fn a_product_rounded_up_to_the_smallest_normal_number_underflows() {
+    let mut console = Console::new(&[]);
+    // vmul.f32 s2, s0, s1: (1 - 2^-24) * 2^-126, rounding to nearest, and IXC is set already.
+    for (mode, result) in [(0, 0x0080_0000), (fpscr::FLUSH_TO_ZERO, 0)] {
+        console.state.ctx.fpr[..2].copy_from_slice(&[0x3F7F_FFFF, 0x0080_0000]);
+        console.state.ctx.fpscr = mode | fpscr::IXC;
+        console.run_code(&[0xEE20_1A20]);
+        assert_eq!(console.state.ctx.fpr[2], result);
+        assert_eq!(console.state.ctx.fpscr, mode | fpscr::IXC | fpscr::UFC);
+    }
+}
+
+#[test]
 fn the_slice_ends_and_calls_see_the_time() {
     // add r0, r0, #1; b .-4
     let mut console = Console::new(&[0xE280_0001, 0xEAFF_FFFD]);
