@@ -447,9 +447,11 @@ impl SockOpt {
     /// The value as the console wants it: `out` keeps its length, or gets that of a value that does not fit it.
     pub fn get(self, socket: &Socket, out: &mut Vec<u8>) -> io::Result<()> {
         // Everything but `linger` is an `int`, truth values too.
-        let mut value = [0u8; 8];
+        // Numbers that are not in the table reach the host, and for `SO_GET_FILTER` Linux counts the length in instructions
+        // of 8 bytes: 4 of them are 32 bytes.
+        let mut value = [0u8; 64];
         let mut len = if self.is_linger() { 2 * size_of::<os::LingerPart>() as u32 } else { 4 };
-        // SAFETY: `value` has room for `len` bytes.
+        // SAFETY: `value` has room for `len` bytes, and for as many instructions.
         check(unsafe { getsockopt(os::fd(socket), self.0, self.1, value.as_mut_ptr().cast(), &mut len) })?;
         // Winsock has truth values of one byte.
         let value = &value[..len.max(4) as usize];
