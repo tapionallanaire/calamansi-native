@@ -4,6 +4,7 @@ import org.calamansi.native3ds.Controls
 import org.calamansi.native3ds.InputSettings
 import org.calamansi.native3ds.PlayerOptions
 import org.calamansi.native3ds.ScreenSettings
+import org.calamansi.native3ds.ui.Seams
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -108,24 +109,27 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun oneOfSmoothingAndSharpeningIsOn() {
+    fun smoothingAndTheUpscalerAreApart() {
         val aa = SettingsTable["aa"]
         val upscaler = SettingsTable["upscaler"]
-        for (mode in 0..4) {
+        for (mode in (0..4) + listOf(11, 12, 21, 22)) {
             store.setPictureMode(game, false, mode)
             assertEquals(mode, store.pictureMode(game))
         }
         store.set(aa, game, false, 2)
-        assertEquals("the last one set counts", listOf(2, 0, 2), listOf(store.value(aa, game), store.value(upscaler, game), store.pictureMode(game)))
+        store.set(upscaler, game, false, 1)
+        assertEquals("both are kept", listOf(2, 1, 12), listOf(store.value(aa, game), store.value(upscaler, game), store.pictureMode(game)))
         kept.clear()
         store.set(upscaler, null, false, 1)
         store.set(aa, game, false, 1)
-        assertEquals(1, store.pictureMode(game))
-        assertEquals("the other games keep it", 3, store.pictureMode(other))
+        assertEquals("one from the game, one from all games", 11, store.pictureMode(game))
+        assertEquals("the other games have no smoothing", 3, store.pictureMode(other))
         kept.clear()
         tested = mapOf("CALAMANSI_AA" to "1")
         store.set(upscaler, null, false, 2)
-        assertEquals("the player goes before the profile", 4, store.pictureMode(game))
+        assertEquals("the profile's smoothing stays with the player's upscaler", 21, store.pictureMode(game))
+        store.set(aa, game, false, 0)
+        assertEquals("until the player turns it off", 4, store.pictureMode(game))
     }
 
     @Test
@@ -192,7 +196,8 @@ class SettingsStoreTest {
     fun aRowShowsOnlyWhereItDoesSomething() {
         fun shows(id: String, tid: String? = game, way: Way? = Way.NATIVE) = store.shows(SettingsTable[id], tid, false, way)
         assertFalse("no emulation row before the backend reads it", SettingsTable.rows.any { it.native == Use.No && store.shows(it, game, false, null) })
-        assertFalse("no row before its part is there", SettingsTable.rows.any { it.native is Use.Needs && store.shows(it, game, false, null) })
+        assertFalse("no row before its part is there", SettingsTable.rows.any { it.native is Use.Needs && !Seams.ready(it.id) && store.shows(it, game, false, null) })
+        assertTrue("a row whose part is there", shows("tv_play"))
         assertFalse(shows("fg_flow"))
         store.set(SettingsTable["fg"], game, false, 2)
         assertTrue(shows("fg_flow"))

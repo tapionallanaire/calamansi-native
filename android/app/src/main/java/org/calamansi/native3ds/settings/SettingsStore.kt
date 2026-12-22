@@ -55,8 +55,6 @@ class SettingsStore(
 
         private const val AA = "aa"
         private const val UPSCALER = "upscaler"
-        private val FXAA = 1..2
-        private val SHARP_PIXELS = 1..2
     }
 
     /** A place on the way down: whose value, in which set. */
@@ -69,25 +67,22 @@ class SettingsStore(
         return whose.map { Level(it, true) } + if (row.dockedDefault == null) handheld else emptyList()
     }
 
-    private class Found(val value: Any, val origin: Origin, val rank: Int)
+    private class Found(val value: Any, val origin: Origin)
 
     private fun look(row: Row, tid: String?, docked: Boolean, skip: Int = 0): Found {
         val levels = levels(row, tid, docked)
         for (i in skip until levels.size) {
-            kept(row, levels[i])?.let { return Found(it, if (levels[i].tid != null) Origin.OWN else Origin.APP_WIDE, i) }
+            kept(row, levels[i])?.let { return Found(it, if (levels[i].tid != null) Origin.OWN else Origin.APP_WIDE) }
         }
-        if (docked && row.docked && row.dockedDefault != null) return Found(row.dockedDefault, Origin.DEFAULT, levels.size + 1)
+        if (docked && row.docked && row.dockedDefault != null) return Found(row.dockedDefault, Origin.DEFAULT)
         if (tid != null && row.switch != null) {
-            tested(tid)[row.switch]?.let { row.read(it.toIntOrNull() ?: it) }?.let { return Found(it, Origin.TESTED, levels.size) }
+            tested(tid)[row.switch]?.let { row.read(it.toIntOrNull() ?: it) }?.let { return Found(it, Origin.TESTED) }
         }
-        return Found(row.default, Origin.DEFAULT, levels.size + 1)
+        return Found(row.default, Origin.DEFAULT)
     }
 
     /** The value in use. */
-    fun value(row: Row, tid: String? = null, docked: Boolean = false): Any {
-        val found = look(row, tid, docked)
-        return if (beaten(row, found, tid, docked)) row.default else found.value
-    }
+    fun value(row: Row, tid: String? = null, docked: Boolean = false): Any = look(row, tid, docked).value
 
     fun value(id: String, tid: String? = null, docked: Boolean = false): Any = value(SettingsTable[id], tid, docked)
     fun on(id: String, tid: String? = null, docked: Boolean = false): Boolean = value(id, tid, docked) == true
@@ -110,23 +105,6 @@ class SettingsStore(
         val whose = tid.takeIf { row.scope != Scope.APP }
         require(whose != null || row.scope != Scope.GAME) { "${row.id} is a game's own" }
         put(row, Level(whose, docked && row.docked), value)
-        // the renderer has one mode for both until part 6 splits it: choosing one turns the other off
-        val other = when {
-            row.id == UPSCALER && value in SHARP_PIXELS -> AA
-            row.id == AA && value in FXAA -> UPSCALER
-            else -> return
-        }
-        if (value(other, tid, docked) in 1..2) put(SettingsTable[other], Level(whose, docked), 0)
-    }
-
-    /** FXAA and the Sharp and Pixels upscalers can't both draw; the one set closer to the game does. */
-    private fun beaten(row: Row, found: Found, tid: String?, docked: Boolean): Boolean {
-        val other = when {
-            row.id == AA && found.value in FXAA -> look(SettingsTable[UPSCALER], tid, docked).takeIf { it.value in SHARP_PIXELS }
-            row.id == UPSCALER && found.value in SHARP_PIXELS -> look(SettingsTable[AA], tid, docked).takeIf { it.value in FXAA }
-            else -> null
-        } ?: return false
-        return if (row.id == AA) other.rank <= found.rank else other.rank < found.rank
     }
 
     // ---- where a value is kept ----
@@ -273,15 +251,19 @@ class SettingsStore(
     /** `nativeSetResScale`: native play goes to 4x, and has no Match the screen. */
     fun nativeScale(tid: String, docked: Boolean = false): Int = number("scale", tid, docked).let { if (it in 1..4) it else 4 }
 
-    /** `nativeSetAntiAliasing`: 0 to 2 for FXAA, 3 for the Sharp upscaler and 4 for Pixels. */
-    fun pictureMode(tid: String, docked: Boolean = false): Int = when (val upscaler = number(UPSCALER, tid, docked)) {
-        1, 2 -> upscaler + 2
-        else -> number(AA, tid, docked).takeIf { it in FXAA } ?: 0
+    /**
+     * `nativeSetAntiAliasing`: 0 to 2 for FXAA, 3 for the Sharp upscaler and 4 for Pixels. With both, the FXAA and ten times
+     * the upscaler: 11 is FXAA with Sharp.
+     */
+    fun pictureMode(tid: String, docked: Boolean = false): Int {
+        // emulation's own choices are none here
+        val (aa, upscaler) = listOf(AA, UPSCALER).map { id -> number(id, tid, docked).takeIf { it in 1..2 } ?: 0 }
+        return if (aa == 0 && upscaler > 0) upscaler + 2 else aa + 10 * upscaler
     }
 
     fun setPictureMode(tid: String, docked: Boolean, mode: Int) {
-        set(SettingsTable[UPSCALER], tid, docked, if (mode in 3..4) mode - 2 else 0)
-        set(SettingsTable[AA], tid, docked, if (mode in FXAA) mode else 0)
+        set(SettingsTable[UPSCALER], tid, docked, if (mode in 3..4) mode - 2 else mode / 10)
+        set(SettingsTable[AA], tid, docked, if (mode in 3..4) 0 else mode % 10)
     }
 
     /** Every row kept in `screens`, for `nativeSetScreens`. */
