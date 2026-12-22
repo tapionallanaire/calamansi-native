@@ -182,7 +182,8 @@ fn walk(code: &[u32], entry: u32, bools: Option<u32>) -> Option<Reads> {
             let (target, after) = (instruction.target(), instruction.target() + instruction.count());
             let on = bools.map(|bools| bools >> instruction.bool_uniform() & 1 != 0);
             // What a call or a jump leads to is gone through as well. What an `if` or a loop covers follows it and is gone
-            // through anyway, but for an `if` on a bool, of which only one part runs.
+            // through anyway, but for an `if` on a bool, of which only one part runs, and for what is behind a part that
+            // ends the program or jumps away. (The C++ misses that here, though not in its hash of the program.)
             match op {
                 Op::Call | Op::CallC if !was_seen => stretches.push((target, after)),
                 Op::CallU if on != Some(false) && !was_seen => stretches.push((target, after)),
@@ -193,9 +194,16 @@ fn walk(code: &[u32], entry: u32, bools: Option<u32>) -> Option<Reads> {
                         end = target;
                     }
                     Some(false) => next = target,
+                    None if !was_seen => stretches.extend([(after, end), (target, after)]),
                     None => {}
                 },
-                Op::Loop => reads.ints |= 1 << instruction.int_uniform(),
+                Op::IfC if !was_seen => stretches.extend([(after, end), (target, after)]),
+                Op::Loop => {
+                    reads.ints |= 1 << instruction.int_uniform();
+                    if !was_seen {
+                        stretches.push((target + 1, end));
+                    }
+                }
                 Op::JmpC if !was_seen => stretches.push((target, size)),
                 Op::JmpU => {
                     let taken = on.map(|on| on != instruction.jumps_if_clear());

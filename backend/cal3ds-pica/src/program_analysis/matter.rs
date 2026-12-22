@@ -205,8 +205,9 @@ struct Source {
 struct Meeting {
     at: u32,
     other: Registers,
-    /// The address registers before the branch.
+    /// The address registers before the branch, and those that the other side sets.
     address: [i32; 2],
+    address_unknown: [bool; 2],
 }
 
 /// A run that is followed.
@@ -220,6 +221,8 @@ struct Followed<'a> {
     at: u32,
     /// What the loops begun so far count by, and where the body of each is.
     loops: Vec<([u8; 4], Range<u32>)>,
+    /// The code of the calls that the run came by.
+    calls: Vec<Range<u32>>,
     /// Uniforms that pin the way this run went and what it found (the branches that depend on uniforms alone, the factors
     /// that are zero, where tables are read): with other values in them another run has to be followed.
     control: Taint,
@@ -244,6 +247,7 @@ impl<'a> Followed<'a> {
             address: [0; 2],
             at: 0,
             loops: Vec::new(),
+            calls: Vec::new(),
             control: Taint::default(),
             influence: Taint::default(),
             reciprocal: Taint::default(),
@@ -267,14 +271,21 @@ impl<'a> Followed<'a> {
                     return true;
                 }
                 registers.join(&meeting.other);
-                // One that this side has set holds something else for a vertex that took the other. (The C++ misses that.)
+                // One that either side has set holds something else for a vertex that took the other. (The C++ misses that
+                // if the run's side sets it.)
                 for i in 0..2 {
-                    self.address_unknown[i] |= self.address[i] != meeting.address[i];
+                    self.address_unknown[i] |= meeting.address_unknown[i] || self.address[i] != meeting.address[i];
                 }
                 false
             });
             let instruction = Instruction(word);
             self.at = step.at;
+            if matches!(instruction.op(), Op::Call | Op::CallC | Op::CallU) {
+                let body = instruction.target()..instruction.target() + instruction.count();
+                if !self.calls.contains(&body) {
+                    self.calls.push(body);
+                }
+            }
             match instruction.op() {
                 Op::IfC | Op::JmpC | Op::CallC | Op::BreakC => {
                     let [x, y] = registers.condition;
@@ -304,8 +315,9 @@ impl<'a> Followed<'a> {
                 }
             }
         }
-        // The program ended before two sides met.
-        meetings.iter().for_each(|meeting| registers.join(&meeting.other));
+        // The run ended before it came to where two sides meet, so what a vertex on the other side goes on with was not
+        // followed. (The C++ takes the registers at the end for what either side leaves.)
+        self.known &= meetings.is_empty();
         registers
     }
 
@@ -322,8 +334,13 @@ impl<'a> Followed<'a> {
                 return None;
             }
         };
-        self.known = stretch.end as usize <= self.code.len();
+        // At the end of a loop's body or of a call one side goes on behind it, and the other to the next turn or back.
+        // (Compilers put a `nop` there. The C++ takes the sides to meet.)
+        let bodies = self.loops.iter().map(|(_, body)| body).chain(&self.calls);
+        let leaves = bodies.into_iter().any(|body| body.contains(&step.at) && body.end == meet);
+        self.known = !leaves && stretch.end as usize <= self.code.len();
         let mut other = now.clone();
+        let here = self.address_unknown;
         self.other_side = true;
         for at in stretch {
             if !self.known {
@@ -337,9 +354,10 @@ impl<'a> Followed<'a> {
             }
         }
         self.other_side = false;
-        // Where the sides meet the registers may hold either side's addresses. One that was set on the other side stays
-        // unknown for what follows, unless the vertex picks it.
-        self.known.then_some(Meeting { at: meet, other, address: self.address })
+        // Where the sides meet the registers may hold either side's addresses. One that was set on the other side is unknown
+        // for what follows, unless the vertex picks it.
+        let address_unknown = std::mem::replace(&mut self.address_unknown, here);
+        self.known.then_some(Meeting { at: meet, other, address: self.address, address_unknown })
     }
 
     fn source(&mut self, registers: &Registers, register: u8, address: usize) -> Source {

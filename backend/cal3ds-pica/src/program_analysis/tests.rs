@@ -86,6 +86,17 @@ fn walks_find_the_wide_operand() {
     assert_eq!(bits(walk(&code, 0, Some(1)).unwrap().floats), [1, 7, 8, 9, 95]);
 }
 
+/// A part that ends the program does not hide what is behind it.
+#[test]
+fn walks_go_on_behind_a_part_that_ends() {
+    let read = |n| arithmetic(MOV, 0, C + n, 0);
+    let all = |code: &[u32], bools| bits(walk(code, 0, bools).unwrap().floats);
+    assert_eq!(all(&[flow(IFC, 0, 3, 1), read(1), END, read(2), read(3), END], Some(0)), [1, 2, 3]);
+    assert_eq!(all(&[flow(0x27, 0, 3, 1), read(1), END, read(2), read(3), END], None), [1, 2, 3]);
+    // Out of a loop by a break on a condition.
+    assert_eq!(all(&[flow(0x29, 0, 3, 0), flow(0x23, 0, 0, 0), read(1), END, read(2), END], Some(0)), [1, 2]);
+}
+
 #[test]
 fn what_is_kept_goes_by_program_and_bools() {
     let mut setup =
@@ -220,6 +231,66 @@ fn an_address_that_one_side_sets_is_not_known_after_it() {
     assert_eq!(matters(&regs, &mut setup).1, [!0; 2]);
     setup.uniforms.f[2] = [F24::ZERO; 4];
     assert_eq!(matters(&regs, &mut setup).0, [1, 2, 10]);
+}
+
+/// Both sides set it, and the run's side to what it held before.
+#[test]
+fn an_address_that_both_sides_set_is_not_known_after_them() {
+    let regs = registers();
+    let mut setup = setup(
+        &[
+            arithmetic(CMP_EQUAL, 0, C + 1, 0),
+            flow(IFC, 0b1010, 3, 1),
+            arithmetic(MOVA, 0, C + 2, 0),
+            arithmetic(MOVA, 0, C + 3, 0),
+            arithmetic(MOV, 0, C + 10, 0) | 1 << 19,
+            END,
+        ],
+        &[PLAIN],
+    );
+    setup.uniforms.f[3] = [F24::new(5.0); 4];
+    // Vertices of zeroes read c10, others c15.
+    assert_eq!(matters(&regs, &mut setup).1, [!0; 2]);
+}
+
+/// Only a vertex that goes through the branch at the end of a loop's body gets another turn.
+#[test]
+fn sides_that_part_at_the_end_of_a_loop_tell_nothing() {
+    let regs = registers();
+    let mut setup = setup(
+        &[
+            flow(0x29, 0, 4, 0),
+            arithmetic(MOV, 0, R, 0),
+            arithmetic(CMP_EQUAL, 0, C + 1, 0),
+            flow(IFC, 2, 5, 0), // not for a vertex of zeroes
+            arithmetic(MOV, R, C + 2, 0),
+            END,
+        ],
+        &[PLAIN],
+    );
+    setup.write_int(0, [1, 0, 0, 0]);
+    assert_eq!(matters(&regs, &mut setup), (vec![1, 2], [!0; 2]));
+}
+
+/// A call on a condition at the end of a call returns past where its sides would meet.
+#[test]
+fn sides_that_do_not_meet_tell_nothing() {
+    let regs = registers();
+    let mut setup = setup(
+        &[
+            flow(0x24, 0, 3, 2),
+            arithmetic(MOV, 0, R, 0),
+            END,
+            arithmetic(CMP_EQUAL, 0, C + 1, 0),
+            flow(0x25, 2, 5, 1),
+            arithmetic(MOV, R, C + 2, 0),
+        ],
+        &[PLAIN],
+    );
+    assert_eq!(matters(&regs, &mut setup), (vec![1, 2], [!0; 2]));
+    // One side ends the program.
+    let code = [arithmetic(CMP_EQUAL, 0, C + 1, 0), flow(IFC, 0b1010, 3, 0), END, arithmetic(MOV, 0, C + 2, 0), END];
+    assert_eq!(matters(&regs, &mut self::setup(&code, &[PLAIN])), (vec![1, 2], [!0; 2]));
 }
 
 /// Writes programs of nested blocks.
