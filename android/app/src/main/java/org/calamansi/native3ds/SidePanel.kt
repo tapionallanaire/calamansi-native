@@ -40,6 +40,8 @@ class SidePanel(
         fun setPaused(paused: Boolean)
         fun currentResScale(): Int
         fun setResScale(scale: Int)
+        fun isHalfResBottom(): Boolean
+        fun setHalfResBottom(on: Boolean)
         fun currentAntiAliasing(): Int // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
         fun setAntiAliasing(mode: Int)
         fun isSwapScreens(): Boolean
@@ -49,6 +51,7 @@ class SidePanel(
         fun readStats(): JSONObject?
         fun releaseGameInputs()
         fun controlsChanged()
+        fun restartGame(clearShaders: Boolean)
         fun exitGame()
     }
 
@@ -439,7 +442,7 @@ class SidePanel(
         bodyBox.addView(sectionHeader("Live Telemetry"))
 
         val row1 = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        val (fpsC, fpsV) = metricCard("VBlank FPS", "60.0 FPS")
+        val (fpsC, fpsV) = metricCard("Game FPS", "--")
         val (frmC, frmV) = metricCard("Frame Time", "-- ms")
         fpsVal = fpsV
         frameVal = frmV
@@ -515,6 +518,19 @@ class SidePanel(
                 }
             )
         }
+
+        val halfBottom = host.isHalfResBottom()
+        bodyBox.addView(
+            CalamansiTheme.settingRow(
+                act,
+                "Half-Resolution Bottom Screen",
+                "Lighter on the GPU at 2× and 4×, no change at 1× and 3×",
+                if (halfBottom) "ON" else "OFF",
+            ) {
+                host.setHalfResBottom(!halfBottom)
+                rebuild()
+            }
+        )
 
         bodyBox.addView(sectionHeader("Anti-Aliasing"))
         val curAa = host.currentAntiAliasing().coerceIn(0, 3)
@@ -672,6 +688,22 @@ class SidePanel(
             }
         }
 
+        bodyBox.addView(sectionHeader("Restart"))
+        bodyBox.addView(
+            CalamansiTheme.settingRow(act, "Restart Game", "Starts the game again with the current settings") {
+                host.restartGame(clearShaders = false)
+            }
+        )
+        bodyBox.addView(
+            CalamansiTheme.settingRow(
+                act,
+                "Clear Shader Cache & Restart",
+                "Compiles this game's shaders again, for graphics that broke after a driver change",
+            ) {
+                host.restartGame(clearShaders = true)
+            }
+        )
+
         bodyBox.addView(sectionHeader("Exit"))
         val exitBtn = CalamansiTheme.pillButton(
             act,
@@ -706,7 +738,7 @@ class SidePanel(
         val audRatio = audio?.optDouble("stretch_ratio", 1.0) ?: 1.0
         val audXruns = audio?.optInt("underruns", 0) ?: 0
 
-        fpsVal?.text = String.format("%.1f FPS", fps)
+        fpsVal?.text = String.format("%.1f (%.0f%% speed)", fps, obj.optDouble("speed_pct", 0.0))
         frameVal?.text = String.format("%.1f ms (%.1f/%.1f)", frameMs, emuMs, presMs)
         aotVal?.text = String.format("%.1f%%", aotPct)
         shaderVal?.text = "$vs VS • $pipes pipes"
