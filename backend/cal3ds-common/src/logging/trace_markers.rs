@@ -284,8 +284,9 @@ fn read_settings() {
 /// ([`diagnostics::load_control_file`]).
 pub fn refresh_settings() {
     if PROFILING {
-        FIRST_READ.call_once(|| ());
         read_settings();
+        // Only now, so that nobody finds the switches marked as read but still at zero.
+        FIRST_READ.call_once(|| ());
     }
 }
 
@@ -310,14 +311,23 @@ pub fn end_frame() {
 /// How many times as often the emulated display refreshes, 1 to 4: `debug.azahar.vblank_mult`.
 #[inline]
 pub fn refresh_multiplier() -> u32 {
-    if PROFILING { VBLANK_MULT.load(Relaxed).clamp(1, 4) } else { 1 }
+    if !PROFILING {
+        return 1;
+    }
+    // Asked for before the first frame ends: the first VBlank is scheduled with it.
+    FIRST_READ.call_once(read_settings);
+    VBLANK_MULT.load(Relaxed).clamp(1, 4)
 }
 
 /// Presents every image of a faster emulated display at 60 Hz, so that the game runs slower: shows the images that a
 /// frame rate patch draws in between. `debug.azahar.present_all`.
 #[inline]
 pub fn present_every_image() -> bool {
-    PROFILING && PRESENT_ALL.load(Relaxed) != 0
+    if !PROFILING {
+        return false;
+    }
+    FIRST_READ.call_once(read_settings);
+    PRESENT_ALL.load(Relaxed) != 0
 }
 
 /// `debug.azahar.stall`, `<milliseconds>/<every so many VBlanks>`: `150/180` holds the emulation up for 150 ms every
