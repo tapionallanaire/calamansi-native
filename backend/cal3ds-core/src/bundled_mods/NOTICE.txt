@@ -11,8 +11,12 @@ The free camera of Ocarina of Time 3D names, in its `mod.ini`, the work whose fi
 Standalone Free Cam and the OoT3D Randomizer.
 
 A `code.ips` has new routines, changed constants and branches to the routines. Where a branch takes the place of an
-instruction of the game, the routine ends with that instruction. None has a routine, text or picture of a game, as far
-as reading their disassembly can tell. They were not compared with the games themselves.
+instruction of the game, the routine ends with that instruction. No routine, text or picture of a game was found in
+them. That was judged from the disassembly of samples of each family; they were not compared with the games themselves.
+
+A commit of azahar-rf (79b7c74e) calls the frame-rate patch of Fire Emblem: Awakening for Europe (000400000009F100)
+layered, as that of Super Mario 3D Land below. It is here because its lower layer has the same new routines as the
+patches for America and Japan, and nothing names another author.
 
 Not here: 60 FPS and 120 FPS of Super Mario 3D Land (0004000000053F00, 0004000000054000, 0004000000054100,
 0004000000089D00, 0004000000089E00). A comment in the tests of azahar-rf says that they are laid over another patch,
