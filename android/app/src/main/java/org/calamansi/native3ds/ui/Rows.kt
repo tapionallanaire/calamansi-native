@@ -1,11 +1,13 @@
 package org.calamansi.native3ds.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.DialogInterface
 import android.text.InputFilter
 import android.text.InputType
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -282,10 +284,15 @@ class Rows(
 
     private fun moment(row: Row) {
         val now = LocalDateTime.ofEpochSecond(store.value(row, tid, docked) as Long, 0, ZoneOffset.UTC)
-        DatePickerDialog(act, { _, year, month, day ->
-            TimePickerDialog(act, { _, hour, minute ->
+        val look = TypedValue().also { act.theme.resolveAttribute(android.R.attr.alertDialogTheme, it, true) }.resourceId
+        fun show(picker: AlertDialog) {
+            picker.show()
+            picker.window?.let(PadFocus::watch)
+        }
+        show(DatePickerDialog(act, look, { _, year, month, day ->
+            show(TimePickerDialog(act, look, { _, hour, minute ->
                 set(row, LocalDateTime.of(year, month + 1, day, hour, minute).toEpochSecond(ZoneOffset.UTC))
-            }, now.hour, now.minute, true).show()
-        }, now.year, now.monthValue - 1, now.dayOfMonth).show()
+            }, now.hour, now.minute, true))
+        }, now.year, now.monthValue - 1, now.dayOfMonth))
     }
 }
