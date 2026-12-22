@@ -100,6 +100,7 @@ pub struct NativeTitleSession {
     backend_label: String,
     pending_second: Option<(*mut c_void, u32, u32)>,
     recall: Option<recall::Recall>,
+    held_at_recall: recall::Held,
     recall_messages: u32,
     recall_message: String,
 }
@@ -196,14 +197,19 @@ impl NativeTitleSession {
 
         // The game's handwritten overrides get what they call here, before any of its code runs
         awakening::launch(data_dir, manifest.info.title_id);
+        let mut bound = 0;
         if system.recompiled.is_some() {
             match title_host::bind(Path::new(&manifest.library_path)) {
                 Ok(0) => {}
-                Ok(bound) => log::info!("{bound} functions given to the game's overrides"),
+                Ok(count) => {
+                    bound = count;
+                    log::info!("{bound} functions given to the game's overrides");
+                }
                 Err(error) => log::warn!("the game's overrides get no functions, {error}"),
             }
         }
-        let recall = awakening::is_on(data_dir, manifest.info.title_id, awakening::Extra::NagasTear)
+        // a build without the overrides has no menu to go back from, so nothing is kept for it
+        let recall = (bound > 0 && awakening::is_on(data_dir, manifest.info.title_id, awakening::Extra::NagasTear))
             .then(|| recall::Recall::new(manifest.info.title_id, &system))
             .flatten();
 
@@ -259,6 +265,7 @@ impl NativeTitleSession {
             backend_label,
             pending_second: None,
             recall,
+            held_at_recall: recall::Held::default(),
             recall_messages: 0,
             recall_message: String::new(),
         })
@@ -382,7 +389,9 @@ impl NativeTitleSession {
     pub fn step_frame(&mut self, input: CtrInputState) -> FrameOutcome {
         let t0 = Instant::now();
 
-        let mut buttons = PadState::from_bits_truncate(input.buttons_mask);
+        let (pressed, touched) =
+            self.held_at_recall.filter(PadState::from_bits_truncate(input.buttons_mask), input.touch_pressed);
+        let mut buttons = pressed;
         if input.stick_x > 0.35 {
             buttons.insert(PadState::CIRCLE_RIGHT);
         } else if input.stick_x < -0.35 {
@@ -410,13 +419,14 @@ impl NativeTitleSession {
             circle_y: input.stick_y.clamp(-1.0, 1.0),
             c_stick_x: input.cstick_x.clamp(-1.0, 1.0),
             c_stick_y: input.cstick_y.clamp(-1.0, 1.0),
-            touch: input.touch_pressed.then_some((input.touch_x.min(319), input.touch_y.min(239))),
+            touch: touched.then_some((input.touch_x.min(319), input.touch_y.min(239))),
             tilt: [input.tilt_x, input.tilt_y],
             motion: None,
         });
 
         let outcome = self.system.run_frame();
         if let Some(message) = self.recall.as_mut().and_then(|recall| recall.after_frame(&mut self.system)) {
+            self.held_at_recall.hold(PadState::from_bits_truncate(input.buttons_mask), input.touch_pressed);
             self.recall_messages += 1;
             self.recall_message = message;
         }

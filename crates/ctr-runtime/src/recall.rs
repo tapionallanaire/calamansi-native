@@ -39,6 +39,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
+use zakuro_core::services::hid::PadState;
 use zakuro_core::System;
 
 use crate::recall_pages as pages;
@@ -168,6 +169,38 @@ pub extern "C" fn go(id: u32) {
     REQUEST.store(id.wrapping_add(1), Ordering::Release);
 }
 
+/// Drops what a game run before in this process left for the override to read. Done at every launch:
+/// a campaign that has Naga's Tear shows the menu entry even while the extra is off, and must not
+/// offer another run's moments then.
+pub fn forget() {
+    REQUEST.store(0, Ordering::Release);
+    COMMAND.store(0, Ordering::Release);
+    USES_LEFT.store(USES, Ordering::Release);
+    ENTRIES.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// The buttons and the touch held when the battle went back. Each counts again only once let go:
+/// the moment gone back to never saw them pressed, so the A that chose it would act there too.
+#[derive(Default)]
+pub struct Held {
+    buttons: PadState,
+    touch: bool,
+}
+
+impl Held {
+    /// What the game gets of the input held now.
+    pub fn filter(&mut self, buttons: PadState, touch: bool) -> (PadState, bool) {
+        self.buttons &= buttons;
+        self.touch &= touch;
+        (buttons - self.buttons, touch && !self.touch)
+    }
+
+    /// The battle went back while these were held.
+    pub fn hold(&mut self, buttons: PadState, touch: bool) {
+        *self = Held { buttons, touch };
+    }
+}
+
 /// a unit as last seen: enough to tell what an action did
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Seen {
@@ -238,10 +271,6 @@ impl Recall {
     /// (awakening.rs): without it nothing is saved, and the game's menu has no entry for it.
     pub fn new(program_id: u64, system: &System) -> Option<Recall> {
         let places = Places::of(program_id)?;
-        // what a game run before in this process left
-        REQUEST.store(0, Ordering::Release);
-        COMMAND.store(0, Ordering::Release);
-        USES_LEFT.store(USES, Ordering::Release);
         let recall = Recall {
             places,
             battle: 0,
@@ -258,7 +287,6 @@ impl Recall {
             state_loaded: false,
             states_loaded: system.states_loaded,
         };
-        recall.publish();
         log::info!("Recall Fate: saving each player phase and action, the last {MAX_TURNS} turns");
         Some(recall)
     }
@@ -716,6 +744,26 @@ mod tests {
         assert_eq!(named(STAFF, HEAL), STAFF);
         assert_eq!(named(PAIR_UP, ATTACK), PAIR_UP);
         assert_eq!(named(99, MOVE), MOVE);
+    }
+
+    #[test]
+    fn what_was_held_counts_again_once_let_go() {
+        let (a, b) = (PadState::A, PadState::B);
+        let mut held = Held::default();
+        assert_eq!(held.filter(a, true), (a, true));
+        held.hold(a, true);
+        assert_eq!(held.filter(a | b, true), (b, false), "a new press goes through");
+        assert_eq!(held.filter(b, false), (b, false));
+        assert_eq!(held.filter(a, true), (a, true));
+    }
+
+    #[test]
+    fn a_launch_forgets_the_last_runs_moments() {
+        ENTRIES.lock().unwrap().push(Entry::default());
+        USES_LEFT.store(3, Ordering::Release);
+        forget();
+        // SAFETY: no room is given and none is written to
+        assert_eq!((unsafe { entries(std::ptr::null_mut(), 0) }, uses()), (0, USES));
     }
 
     #[test]

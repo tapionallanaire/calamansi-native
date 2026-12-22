@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, TryLockError};
 use zakuro_core::mods;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,13 @@ pub fn set(data_dir: &Path, dump: &Path, program_id: u64, extra: Extra, on: bool
     if !is_awakening(program_id) {
         return Err(format!("{program_id:016X} is not Fire Emblem Awakening"));
     }
+    // one at a time: the launcher can be left and asked again while the feet are still being made
+    static BUSY: Mutex<()> = Mutex::new(());
+    let _busy = match BUSY.try_lock() {
+        Ok(busy) => busy,
+        Err(TryLockError::Poisoned(left)) => left.into_inner(),
+        Err(TryLockError::WouldBlock) => return Err("An extra is still being changed. Try again in a moment.".into()),
+    };
     let mods = mods::dir(data_dir, program_id);
     let placed = Placed::of(&mods, extra);
     placed.remove()?;
@@ -215,8 +223,9 @@ pub extern "C" fn bonus_box() -> u32 {
     BONUS_BOX.load(Ordering::Acquire) as u32
 }
 
-/// Reads the extras' switches for the game about to run.
+/// Reads the extras' switches for the game about to run, and drops what the one before it left.
 pub fn launch(data_dir: &Path, program_id: u64) {
+    crate::recall::forget();
     BONUS_BOX.store(is_on(data_dir, program_id, Extra::BonusBox), Ordering::Release);
 }
 
