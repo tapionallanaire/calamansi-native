@@ -11,10 +11,9 @@ use crate::errors;
 use bytemuck::Zeroable;
 use cal3ds_api::{KResult, StateError, StateMode, StateReader, StateWriter};
 use cal3ds_common::files::{self, HostFile, OpenMode, RandomRead};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A guest path taken apart. It never leaves the archive's folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,8 +102,8 @@ struct DiskFile {
     delays: Delays,
     /// `None` after it was closed. A write takes the lock alone.
     file: RwLock<Option<HostFile>>,
-    /// A checkpoint of Run-Ahead has this file open.
-    in_checkpoint: AtomicBool,
+    /// Set once a checkpoint of Run-Ahead has this file: whom to tell, as `close` runs on a worker.
+    checkpoint: Mutex<Option<speculation::Handle>>,
 }
 impl DiskFile {
     fn open_host(path: &Path, mode: Mode) -> io::Result<HostFile> {
@@ -162,8 +161,8 @@ impl ArchiveFile for DiskFile {
     }
     fn close(&self) {
         // The checkpoint has it open. One that was opened in the same frame is not in there.
-        if self.in_checkpoint.load(Ordering::Relaxed) {
-            speculation::note_abort();
+        if let Some(emulation) = &*self.checkpoint.lock() {
+            emulation.note_abort();
         }
         *self.file.write() = None;
     }
@@ -172,12 +171,12 @@ impl ArchiveFile for DiskFile {
     }
     fn save(&self, w: &mut StateWriter<'_>) {
         if w.mode() == StateMode::RunAhead {
-            self.in_checkpoint.store(true, Ordering::Relaxed);
+            *self.checkpoint.lock() = Some(speculation::Handle::current());
         }
         w.flag(self.file.read().is_some());
     }
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        *self.in_checkpoint.get_mut() = r.mode() == StateMode::RunAhead;
+        *self.checkpoint.get_mut() = (r.mode() == StateMode::RunAhead).then(speculation::Handle::current);
         let file = self.file.get_mut();
         if !r.flag()? {
             *file = None;
@@ -256,7 +255,7 @@ impl HostEntry {
 
 pub fn open_file(path: &Path, mode: Mode, delays: Delays) -> io::Result<Box<dyn ArchiveFile>> {
     let file = RwLock::new(Some(DiskFile::open_host(path, mode)?));
-    Ok(Box::new(DiskFile { path: path.to_owned(), mode, delays, file, in_checkpoint: AtomicBool::new(false) }))
+    Ok(Box::new(DiskFile { path: path.to_owned(), mode, delays, file, checkpoint: Mutex::new(None) }))
 }
 /// A folder that cannot be read is an empty one for the guest, not an error.
 pub fn open_directory(path: &Path) -> io::Result<Box<dyn ArchiveDirectory>> {
@@ -771,7 +770,8 @@ mod tests {
 
         let mut checkpoint = Vec::new();
         file.save(&mut StateWriter::new(&mut checkpoint, StateMode::RunAhead));
-        assert!(aborts(&|| file.close()));
+        // `fs` closes on a worker.
+        assert!(aborts(&|| std::thread::scope(|scope| scope.spawn(|| file.close()).join().unwrap())));
         assert_eq!(file.size(), 0);
         file.load(&mut StateReader::new(&checkpoint, StateMode::RunAhead)).unwrap();
         assert_eq!(file.size(), 4);

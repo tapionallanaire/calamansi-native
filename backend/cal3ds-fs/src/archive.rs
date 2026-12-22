@@ -204,6 +204,7 @@ pub struct DirEntry {
     pub size: u64,
 }
 const _: () = {
+    assert!(size_of::<FormatInfo>() == 16);
     assert!(size_of::<DirEntry>() == 0x228);
     assert!(std::mem::offset_of!(DirEntry, short_name) == 0x20C);
     assert!(std::mem::offset_of!(DirEntry, extension) == 0x216);
@@ -328,37 +329,62 @@ pub static DEBUG_ROMFS_NS_PER_BYTE: AtomicU32 = AtomicU32::new(0);
 /// Whether this thread emulates a frame that Run-Ahead may throw away.
 ///
 /// Files on the host do not come back with a checkpoint. Who changes one during such a frame calls [`note_abort`], and
-/// Run-Ahead then goes back and emulates the frame again as the real one. The state is one per thread, as only the
-/// emulation thread changes files; it needs no `Machine`, which a file does not have.
+/// Run-Ahead then goes back and emulates the frame again as the real one. The state is one per emulation thread; it needs
+/// no `Machine`, which a file does not have.
+///
+/// `fs` closes files on a worker, whose own state is never active. What may be called there keeps a [`Handle`] from the
+/// emulation thread.
 ///
 /// [`note_abort`]: speculation::note_abort
+/// [`Handle`]: speculation::Handle
 pub mod speculation {
-    use std::cell::Cell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[derive(Default)]
+    struct Frame {
+        active: AtomicBool,
+        aborted: AtomicBool,
+    }
     thread_local! {
-        static ACTIVE: Cell<bool> = const { Cell::new(false) };
-        static ABORTED: Cell<bool> = const { Cell::new(false) };
+        static FRAME: Handle = Handle(Arc::default());
+    }
+
+    /// The state of one emulation thread, for use on another.
+    #[derive(Clone)]
+    pub struct Handle(Arc<Frame>);
+    impl Handle {
+        /// Of the thread that calls this.
+        pub fn current() -> Self {
+            FRAME.with(Self::clone)
+        }
+        /// Does nothing in a real frame.
+        pub fn note_abort(&self) {
+            if self.0.active.load(Ordering::Acquire) {
+                self.0.aborted.store(true, Ordering::Release);
+            }
+        }
     }
 
     /// Run-Ahead says when such a frame starts and ends. A start forgets an old abort.
     pub fn set_active(active: bool) {
-        ACTIVE.set(active);
-        if active {
-            ABORTED.set(false);
-        }
+        FRAME.with(|Handle(frame)| {
+            if active {
+                frame.aborted.store(false, Ordering::Relaxed);
+            }
+            frame.active.store(active, Ordering::Release);
+        });
     }
     pub fn is_active() -> bool {
-        ACTIVE.get()
+        FRAME.with(|Handle(frame)| frame.active.load(Ordering::Relaxed))
     }
-    /// Does nothing in a real frame.
+    /// [`Handle::note_abort`] for the emulation thread itself.
     pub fn note_abort() {
-        if is_active() {
-            ABORTED.set(true);
-        }
+        FRAME.with(Handle::note_abort);
     }
     /// Whether the frame has to be emulated again. Asking resets it.
     pub fn take_abort() -> bool {
-        ABORTED.take()
+        FRAME.with(|Handle(frame)| frame.aborted.swap(false, Ordering::AcqRel))
     }
 }
 
@@ -438,5 +464,19 @@ mod tests {
         speculation::set_active(false);
         assert!(speculation::take_abort());
         assert!(!speculation::take_abort());
+    }
+
+    #[test]
+    fn a_worker_aborts_through_a_handle() {
+        let handle = speculation::Handle::current();
+        let on_worker = |work: &(dyn Fn() + Sync)| std::thread::scope(|scope| scope.spawn(work).join().unwrap());
+        on_worker(&|| handle.note_abort());
+        assert!(!speculation::take_abort());
+        speculation::set_active(true);
+        // The worker is not the thread that emulates.
+        on_worker(&|| assert!(!speculation::is_active()));
+        on_worker(&|| handle.note_abort());
+        assert!(speculation::take_abort());
+        speculation::set_active(false);
     }
 }
