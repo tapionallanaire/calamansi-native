@@ -22,6 +22,8 @@ mod guard_policy;
 mod late_writes;
 mod page_cells;
 mod snapshot;
+#[cfg(test)]
+mod tests;
 mod write_tally;
 
 pub use cell_marks::{EDGE_GIVEN_UP, EDGE_PROBES, EDGE_SLOTS, EdgeSlot};
