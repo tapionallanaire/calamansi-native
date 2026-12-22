@@ -191,11 +191,12 @@ mod tests {
         }
         let listener = Arc::new(Listener::default());
         let host: Arc<dyn Host> = listener.clone();
-        let mut camera = open(&host, 1, "image", Flip::None);
+        let camera = open(&host, 1, "image", Flip::None);
         // The new one before the old one goes, so a host that counts keeps its picture.
-        camera = open(&host, 1, "image", Flip::Vertical);
-        drop(open(&host, 0, "blank", Flip::None));
+        let next = open(&host, 1, "image", Flip::Vertical);
         drop(camera);
+        drop(open(&host, 0, "blank", Flip::None));
+        drop(next);
         assert_eq!(*listener.0.lock().unwrap(), [(1, true), (1, true), (1, false), (1, false)]);
     }
 

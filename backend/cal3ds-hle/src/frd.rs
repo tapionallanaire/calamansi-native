@@ -467,7 +467,6 @@ mod tests {
 
     /// The name of the user comes from `cfg`, or from its file if that module is not there.
     #[test]
-    #[ignore = "needs Config of svc-a-cfg"]
     fn the_name_of_the_user() {
         // `cfg` writes its files at once, so not into the folder that the tests run in.
         let folder = std::env::temp_dir().join(format!("cal3ds-frd-{}", std::process::id()));

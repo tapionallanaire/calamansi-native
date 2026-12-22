@@ -845,7 +845,6 @@ fn a_file_for_a_guest_and_back() {
     let mut game = Game::new(true);
     let fake = Arc::new(Fake { slow: false, cached: false, log: Mutex::default() });
     let session = game.with(|fs, m| fs.open_file_session(m, Box::new(FakeHandle(fake)))).unwrap();
-    let session = game.rig.m.kernel.strong(session).unwrap();
     assert_eq!(game.size(&session), 0x1000);
     assert_eq!(game.read(&session, 0, 2).unwrap(), [7, 7]);
     game.with(|fs, m| {

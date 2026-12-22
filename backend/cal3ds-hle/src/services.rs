@@ -143,6 +143,8 @@ fn install_all(m: &mut Machine, modules: &[ModuleEntry], program_id: u64, allow_
         };
         if has_lle {
             lle.0.push(entry.title_id);
+        } else if entry.name == "NIM" && !allow_lle {
+            // The setup title does without it (`NIM::InstallInterfaces`, `IsInitialSetup`).
         } else {
             entry.install.iter().for_each(|install| _ = install(m));
         }
@@ -344,6 +346,7 @@ mod tests {
     static TWO: &[ModuleEntry] = modules! {
         "ECHO" title(1), true, [Echo];
         "AC" title(2), false, [ac::Ac];
+        "NIM" title(3), true, [nim::Nim];
     };
 
     #[test]
@@ -390,6 +393,7 @@ mod tests {
         ask(&mut rig);
         install_all(&mut rig.m, TWO, 0, true, true);
         assert!(rig.m.module_id::<Echo>().is_none() && rig.m.module_id::<ac::Ac>().is_some());
+        assert!(rig.m.module_id::<nim::Nim>().is_some());
         assert_eq!(rig.m.ext.get::<LleModules>().unwrap().0, [title(1)]);
         assert!(rig.m.kernel.memory.extended_sleep);
 
@@ -399,6 +403,7 @@ mod tests {
         rig.m.ext.insert(LleModules(vec![title(1)]));
         install_all(&mut rig.m, TWO, 0, false, false);
         assert!(rig.m.ext.get::<LleModules>().unwrap().0.is_empty() && !rig.m.kernel.memory.extended_sleep);
+        assert!(rig.m.module_id::<ac::Ac>().is_some() && rig.m.module_id::<nim::Nim>().is_none());
         after_state_load(&mut rig.m);
         assert_eq!(seen(&mut rig.m), ["loaded ECHO"]);
     }

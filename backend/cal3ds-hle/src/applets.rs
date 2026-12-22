@@ -149,8 +149,14 @@ impl LibraryApplet {
                     Kind::Mint => Action::Close(vec![0; parameter.buffer.len()]),
                 }
             }
-            (SignalType::WakeupByCancel, Kind::Keyboard(keyboard)) => keyboard.finish(),
-            (SignalType::WakeupByCancel, Kind::MiiSelector(selector)) => selector.cancel(),
+            (SignalType::WakeupByCancel, Kind::Keyboard(keyboard)) => {
+                m.host.event(HostEvent::CloseDialog);
+                keyboard.finish()
+            }
+            (SignalType::WakeupByCancel, Kind::MiiSelector(selector)) => {
+                m.host.event(HostEvent::CloseDialog);
+                selector.cancel()
+            }
             (SignalType::WakeupByCancel, Kind::ErrEula) => Action::Close(vec![0; ERR_EULA_SIZE]),
             (SignalType::WakeupByCancel, Kind::Mint) => Action::Close(Vec::new()),
             (SignalType::Request, kind) => {

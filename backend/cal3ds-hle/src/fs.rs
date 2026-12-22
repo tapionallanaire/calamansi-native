@@ -28,7 +28,7 @@ mod user;
 pub use archives::ArchiveManager;
 pub use sessions::SessionFile;
 
-use cal3ds_api::{KResult, ObjId, State, StateError, StateReader, StateWriter};
+use cal3ds_api::{KRef, KResult, ObjId, State, StateError, StateReader, StateWriter};
 use cal3ds_common::files::{UserDirs, UserPath};
 use cal3ds_fs::archive::{ArchiveFile, MediaType};
 use cal3ds_fs::save::{SecureValueBackend, default_secure_values};
@@ -217,13 +217,12 @@ impl Fs {
         self.run_ahead = active;
     }
 
-    /// A session on an open file, for `am` (CIA and content imports) and other services that hand files out. The caller
-    /// takes a reference with [`Kernel::strong`](cal3ds_kernel::Kernel::strong) before the next collection.
+    /// A session on an open file, for `am` (CIA and content imports) and other services that hand files out.
     ///
     /// A save state cannot open such a file again.
-    pub fn open_file_session(&mut self, m: &mut Machine, file: Box<dyn ArchiveFile>) -> KResult<ObjId> {
+    pub fn open_file_session(&mut self, m: &mut Machine, file: Box<dyn ArchiveFile>) -> KResult<KRef> {
         let module = m.module_id::<Self>().ok_or(INVALID_HANDLE)?;
-        Ok(self.serve_file(m, module, File::new(file.into(), None)).id())
+        Ok(self.serve_file(m, module, File::new(file.into(), None)))
     }
     /// Takes back a file from the session a guest passed in. Fails while a worker uses the file;
     /// [`session_file`](Self::session_file) does not, and tells which part of the file the session has.

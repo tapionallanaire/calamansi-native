@@ -109,7 +109,8 @@ pub struct KeyboardRequest {
     pub password: bool,
     pub hint: String,
     pub initial: String,
-    /// One to three buttons, left to right. The last one confirms.
+    /// One to three buttons, left to right. The last one confirms. For an empty label the host has a word of its own
+    /// (Cancel, I Forgot, OK).
     pub buttons: Vec<String>,
     pub max_digits: u16,
     pub prevent_digit: bool,
@@ -126,15 +127,20 @@ pub enum HostEvent {
     MiiSelector {
         title: String,
         cancel: bool,
+        /// The first is the standard Mii, which the host may translate.
         names: Vec<String>,
+        /// Of `names`, as the number in `HostCommand::Mii` is.
         initial: usize,
     },
+    /// The game goes on without an answer to the last of the two above: takes the dialog away, and sends none.
+    CloseDialog,
     /// `err:f`, a failed launch, or a fault of the processor. The last has a report and no code.
     GuestError {
         code: Option<u32>,
         text: String,
     },
-    /// Notification LED: pattern of RGBA and its timing, as `ptm:sysm` got it.
+    /// Colour of the notification LED (red, green, blue, 255), whenever it changes; black is off. The patterns of the game
+    /// are played by `mcu`. Each value is a duty cycle, so the brightness is not that of a colour on a screen.
     InfoLed([u8; 4]),
     /// The frame pacer wants another display refresh rate.
     Refresh(f32),

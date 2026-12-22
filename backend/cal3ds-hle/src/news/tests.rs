@@ -310,7 +310,6 @@ fn news_u_wants_to_know_the_title() {
 }
 
 #[test]
-#[ignore = "needs Fs of fs-user-service"]
 fn news_u_says_the_title_and_the_time_itself() {
     let console = Console::new("title");
     let mut rig = console.start();

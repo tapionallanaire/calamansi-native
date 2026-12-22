@@ -290,6 +290,7 @@ fn a_cancelled_keyboard_gives_the_configuration_back() {
     let given = config(&[(4, &[1]), (0x138, &[0xFF; 4])]);
     stage.start_keyboard(&given);
     assert_eq!(closed(stage.send(SignalType::WakeupByCancel, None, &[]).unwrap()), given);
+    assert_eq!(stage.events().last(), Some(&HostEvent::CloseDialog));
     assert_eq!(stage.typed("late", 1), Action::Nothing);
 }
 
@@ -452,6 +453,7 @@ fn a_cancelled_selector_answers_with_zeros() {
     let mut stage = Stage::new(AppletId::ED_2);
     start_selector(&mut stage, 0);
     assert_eq!(closed(stage.send(SignalType::WakeupByCancel, None, &[]).unwrap()), [0; 0x84]);
+    assert_eq!(stage.events().last(), Some(&HostEvent::CloseDialog));
 }
 
 #[test]
