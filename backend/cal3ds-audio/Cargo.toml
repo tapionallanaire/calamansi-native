@@ -1,0 +1,18 @@
+[package]
+name = "cal3ds-audio"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-common.workspace = true
+cal3ds-mem.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+symphonia-codec-aac = "0.6"
+symphonia-core = "0.6"
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-29"] }
