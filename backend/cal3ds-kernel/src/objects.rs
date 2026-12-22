@@ -12,8 +12,9 @@
 //!
 //! - Boot: [`Kernel::new`], `init_memory`, [`Kernel::init_resource_limits`], then
 //!   [`Machine::register_kernel_events`] before any service registers an event.
-//! - A core gets its turn: [`Kernel::set_running_core`] first; [`Kernel::reschedule`] after it ran and after
-//!   its events.
+//! - A core gets its turn: [`Kernel::set_running_core`] first; [`Kernel::reschedule`] after its events, and again
+//!   right after it ran, before any event. The switch saves the registers of a thread that began to wait, so
+//!   results of a wakeup before it are lost, as in the C++.
 //! - After each SVC and each round of events: [`Machine::run_deferred`]. What has to call into services or
 //!   translate a command buffer waits there, since the kernel alone cannot do it.
 //! - After a state was loaded: [`Kernel::after_load`].
@@ -235,7 +236,10 @@ impl Kernel {
     }
 
     fn destroy_shared_memory(&mut self, block: SharedMemory) {
-        for (addr, len) in block.blocks {
+        // A block that a process made from its own memory still belongs to that process, which frees it itself.
+        let from_process = block.owner.is_some() && !block.base.is_null();
+        let own_blocks = if from_process { Vec::new() } else { block.blocks };
+        for (addr, len) in own_blocks {
             let regions = &mut self.memory.regions;
             match regions.iter_mut().find(|region| addr.0.wrapping_sub(region.base.0) < region.size) {
                 Some(region) => region.free(addr, len),

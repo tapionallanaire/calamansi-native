@@ -213,6 +213,26 @@ fn objects_are_freed_once_nobody_refers_to_them() {
 }
 
 #[test]
+fn shared_memory_made_from_a_process_stays_with_the_process() {
+    // Given back to the region here, the same pages would be free twice once the process ends.
+    let mut rig = Rig::new();
+    let region = &mut rig.k.memory.regions[0];
+    (region.base, region.size, region.used) = (PAddr(FCRAM_PADDR), 0x10_0000, 0x2000);
+    let block = rig.k.insert(SharedMemory {
+        owner: Some(ObjId { index: 99, generation: 1 }),
+        base: VAddr(0x0800_0000),
+        size: 0x1000,
+        blocks: vec![(PAddr(FCRAM_PADDR), 0x1000)],
+        ..Default::default()
+    });
+    let id = block.id();
+    drop(block);
+    rig.k.collect(&mut rig.t);
+    assert!(rig.k.object(id).is_none());
+    assert_eq!(rig.k.memory.regions[0].used, 0x2000);
+}
+
+#[test]
 fn events_wake_by_priority_then_arrival() {
     let mut rig = Rig::new();
     let event = rig.k.create_event(Reset::OneShot, "e");
