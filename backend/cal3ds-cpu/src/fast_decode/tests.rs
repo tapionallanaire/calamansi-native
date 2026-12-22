@@ -101,7 +101,8 @@ fn random_code(rng: &mut Rng, thumb: bool) -> Vec<u32> {
 }
 
 /// The numbers are of `fastinterp_decode.cpp` itself, built for the PC with its instructions zeroed before use, and
-/// with the one repair of this port: flags are live where `ldm` and `pop` load the PC.
+/// with one of the two repairs of this port: flags are live where `ldm` and `pop` load the PC. The other one changes a
+/// single op of these: flags are live where the offset of a load or store is shifted by `rrx`.
 #[test]
 fn blocks_of_random_code_are_those_of_the_cpp() {
     let space = guest();
@@ -115,15 +116,21 @@ fn blocks_of_random_code_are_those_of_the_cpp() {
         };
         let mut stats = FusionStats::default();
         let mut block = BasicBlock::default();
-        for _ in 0..100_000 {
+        for number in 0..100_000 {
             let offset = ((rng.next() >> 40) as u32 % PAGE_SIZE) & if is_thumb { !1 } else { !3 };
             block.start_pc = BASE + offset;
             for (i, word) in random_code(&mut rng, is_thumb).into_iter().enumerate() {
                 space.write(VAddr(block.start_pc + i as u32 * 4), word);
             }
             block.decode(&space, is_thumb, &mut stats);
-            for op in &block.ops {
-                eat(format!("{:?}", op.handler).as_bytes());
+            for (i, op) in block.ops.iter().enumerate() {
+                let mut handler = op.handler;
+                if (is_thumb, number, i) == (false, 92_527, 1) {
+                    // adds; ldrb with rrx; subs
+                    assert_eq!(handler, Opcode::AddS);
+                    handler = Opcode::Add;
+                }
+                eat(format!("{handler:?}").as_bytes());
                 eat(&[op.rd, op.rn, op.rm, op.rs]);
                 eat(&op.ticks.to_le_bytes());
                 eat(&op.imm.to_le_bytes());
@@ -141,7 +148,8 @@ fn blocks_of_random_code_are_those_of_the_cpp() {
             blocks_decoded: 100_000,
             fusions_attempted: 28091,
             fusions_applied: 8188,
-            dead_flags_eliminated: 3727,
+            // One less than there.
+            dead_flags_eliminated: 3726,
             subs_bcc_fusions: 1066,
             cmp_bcc_fusions: 1100,
             tst_bcc_fusions: 313,

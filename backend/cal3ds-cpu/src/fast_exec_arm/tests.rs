@@ -5,6 +5,8 @@ use crate::{CpuEnv, ExclusiveMonitor};
 use cal3ds_api::{PAddr, regions::*};
 use cal3ds_mem::GuestMemory;
 
+mod lockstep;
+
 const CODE: u32 = 0x0010_0000;
 const DATA: u32 = HEAP_VADDR;
 const SVC_1: u32 = 0xEF00_0001;
@@ -537,7 +539,6 @@ fn a_block_that_runs_often_is_looked_at_once() {
 
 /// `swp`, `umaal`, `setend` and the like, and big-endian data.
 #[test]
-#[ignore = "needs unit arm-ref-interp-exec"]
 fn unknown_instructions_go_to_the_reference_interpreter() {
     static TABLE: LazyLock<Handlers> = LazyLock::new(arm_handlers);
     let mut console = Console::new(&[]);

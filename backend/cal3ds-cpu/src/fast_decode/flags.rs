@@ -57,7 +57,9 @@ fn read_by_condition(condition: u8) -> u8 {
 /// `None` if all flags have to be right at this op.
 fn effects(op: &FastOp) -> Option<Effects> {
     let if_c = |reads| if reads { C } else { 0 };
-    let is_rrx = op.rm != NO_REG && op.rs == NO_REG && op.shift == Shift::Ror && op.amount == 0;
+    let has_rrx = op.rm != NO_REG && op.shift == Shift::Ror && op.amount == 0;
+    // Not an amount in a register.
+    let is_rrx = has_rrx && op.rs == NO_REG;
     let (writes, reads) = match op.handler {
         And | Eor | Sub | Rsb | Add | Orr | Mov | Bic | Mvn => (0, if_c(is_rrx)),
         Adc | Sbc | Rsc => (0, C),
@@ -76,7 +78,8 @@ fn effects(op: &FastOp) -> Option<Effects> {
         Ldm | Stm if op.flags & 2 != 0 => return None,
         Ldm | Stm => (0, 0),
         EndBlock | Nop | PcSetup => (0, 0),
-        Ldr | LdrB | LdrH | LdrSB | LdrSH | Str | StrB | StrH | Ldrd | Strd => (0, 0),
+        // An offset may take carry as well. The C++ forgets that, and gives the access the carry of before.
+        Ldr | LdrB | LdrH | LdrSB | LdrSH | Str | StrB | StrH | Ldrd | Strd => (0, if_c(has_rrx)),
         LdrImm | StrImm | LdrBImm | StrBImm | LdrHImm | StrHImm | LdrLit => (0, 0),
         Ldrex | Strex | Ldrexb | Strexb | Ldrexh | Strexh | Ldrexd | Strexd | Clrex => (0, 0),
         B | Bl | Bx | Blx | BlxImm => (0, 0),

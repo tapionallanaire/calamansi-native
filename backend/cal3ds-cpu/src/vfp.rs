@@ -19,7 +19,7 @@ pub use softfloat::single::{
 };
 pub use softfloat::{double_to_single, single_to_double};
 
-use crate::ref_decode::state::{FPSID, MVFR0, MVFR1, SystemState, read_data, write_data};
+use crate::ref_decode::state::{CPSR_E, FPSID, MVFR0, MVFR1, SystemState, read_data, write_data};
 use crate::ref_decode::{DecodedOp, Handler};
 use cal3ds_api::{CpuState, VAddr};
 use cal3ds_mem::AddressSpace;
@@ -129,15 +129,16 @@ fn move_registers(
 ) {
     let words = if single { 1 } else { 2 };
     for register in (first..first + count).take_while(|register| (register + 1) * words <= 64) {
-        let at = VAddr(address);
-        // A double is one value of 8 bytes: with big-endian data its high word comes first.
-        match (single, load) {
-            (true, true) => state.ctx.fpr[register] = read_data(state, space, at),
-            (true, false) => write_data(state, space, at, state.ctx.fpr[register]),
-            (false, true) => put_double(state, register, read_data(state, space, at)),
-            (false, false) => write_data(state, space, at, get_double(state, register)),
+        for word in 0..words {
+            // With big-endian data the high word of a double comes first.
+            let word = register * words + if state.ctx.cpsr & CPSR_E != 0 { words - 1 - word } else { word };
+            if load {
+                state.ctx.fpr[word] = read_data(state, space, VAddr(address));
+            } else {
+                write_data(state, space, VAddr(address), state.ctx.fpr[word]);
+            }
+            address = address.wrapping_add(4);
         }
-        address = address.wrapping_add(4 * words as u32);
     }
 }
 

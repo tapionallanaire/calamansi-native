@@ -22,7 +22,7 @@ pub mod mode {
 }
 
 /// Loads and stores of data are big endian.
-const CPSR_E: u32 = 1 << 9;
+pub(crate) const CPSR_E: u32 = 1 << 9;
 /// Asynchronous aborts, IRQ and FIQ are masked.
 const CPSR_AIF: u32 = 0x1C0;
 
