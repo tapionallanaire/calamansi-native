@@ -26,6 +26,8 @@ struct Seen {
     /// Given to the next command in place of success.
     results: VecDeque<ResultCode>,
     raised: Vec<RaisedInterrupt>,
+    /// Raised by the next write of a register.
+    raised_by_write: Vec<RaisedInterrupt>,
     swaps: Vec<(u32, FramebufferInfo)>,
     fills: Vec<u32>,
     /// Titles of `apply_settings` and `switch_disk_resources`.
@@ -54,6 +56,8 @@ impl RasterizerHooks for FakeGpu {
         let mut seen = self.seen();
         seen.regs.insert(addr.0, value);
         seen.writes.push((addr.0, value));
+        let mut raised = std::mem::take(&mut seen.raised_by_write);
+        seen.raised.append(&mut raised);
     }
 }
 #[rustfmt::skip]
@@ -455,6 +459,43 @@ fn a_swap_in_shared_memory_is_shown_at_the_next_vblank() {
     assert_eq!((b.gpu.seen().swaps.len(), b.rig.m.perf.game_frames()), (2, 1));
 }
 
+/// The GPU composes the image within `vblank`, before the interrupts of the screens come out of its queue.
+#[test]
+fn the_image_of_a_vblank_has_what_was_marked_before_it() {
+    let (mut b, _peer) = Bench::start(TITLE, 0, |_| {});
+    let (top, bottom) = (info(0x1F30_0000, 0, 720, 1), info(0x1F40_0000, 0, 480, 2));
+    b.poke(FramebufferUpdate::at(0, 0), update(0, 1, [top; 2]));
+    b.poke(FramebufferUpdate::at(0, 1), update(0, 1, [bottom; 2]));
+    b.gsp(Gsp::show_framebuffers);
+    assert_eq!(b.gpu.seen().swaps, [(0, top), (1, bottom)]);
+    // No interrupt yet, and no second swap with it.
+    assert_eq!(b.relay(0).count, 0);
+    b.raise(GspInterrupt::Pdc0);
+    b.raise(GspInterrupt::Pdc1);
+    assert_eq!((b.relay(0).count, b.gpu.seen().swaps.len(), b.rig.m.perf.game_frames()), (2, 2, 1));
+}
+
+/// The GPU only knows the time of the last command or VBlank then.
+#[test]
+fn work_that_a_register_starts_takes_its_whole_time() {
+    let (mut b, peer) = Bench::start(TITLE, 0, |settings| settings.simulate_3ds_gpu_timings = true);
+    let submitted = b.rig.m.timing.global_ticks() - ns_to_cycles(400_000);
+    let raised = |id| RaisedInterrupt { id, submitted, delay_ns: 500_000 };
+    b.gpu.seen().raised.push(raised(GspInterrupt::P3d));
+    b.gpu.seen().raised_by_write.push(raised(GspInterrupt::Psc0));
+    let [data, at] = b.statics(0, 0, &[1]);
+    b.rig.send(&peer.session, &[header(1, 2, 2), 0x40_001C, 4, data, at]);
+    // 100 us are left of what was under way, and 300 us come on top of each.
+    b.rig.reply_after(390_000);
+    assert_eq!(b.relay(0).count, 0);
+    b.rig.reply_after(20_000);
+    assert_eq!((b.relay(0).count, b.relay(0).slots[0]), (1, GspInterrupt::P3d as u8));
+    b.rig.reply_after(380_000);
+    assert_eq!(b.relay(0).count, 1);
+    b.rig.reply_after(20_000);
+    assert_eq!((b.relay(0).count, b.relay(0).slots[1]), (2, GspInterrupt::Psc0 as u8));
+}
+
 #[test]
 fn capture_info_takes_the_mark_but_not_the_swap() {
     let (mut b, peer) = Bench::start(TITLE, 0, |_| {});
@@ -778,6 +819,35 @@ fn video_memory_is_saved_with_a_picture_of_the_screens_and_comes_back() {
     assert_eq!(b.reply_of(thread), [header(0x1A, 1, 0), 0]);
     assert_eq!(b.gpu.seen().swaps, [(0, top), (1, bottom)]);
     assert!(b.gsp(|gsp, _| gsp.vram_backup.banks.iter().all(Vec::is_empty)));
+}
+
+/// 24 bits, a right eye, a picture narrower than the screen, and a format that does not exist.
+#[test]
+fn pictures_of_other_formats_are_saved() {
+    let (mut b, peer) = Bench::start(TITLE, ALLOW_SAVE_VRAM, |_| {});
+    let process = b.rig.process;
+    let rw = perm::READ | perm::WRITE;
+    let picture = b.rig.m.kernel.linear_allocate(process, VAddr(0), 0x10_0000, rw).unwrap();
+    let pixels: Vec<u8> = (0..0x10_0000u32).map(|i| ((i * 13) >> 3) as u8).collect();
+    b.rig.space().write_block(picture, &pixels);
+    let (left, right) = (0, 0x8_0000);
+    let top = info(picture.0 + left, picture.0 + right, 700, 1);
+    let bottom = info(picture.0, 0, 960, 5);
+    b.poke(FramebufferUpdate::at(0, 0), update(0, 1, [top; 2]));
+    b.poke(FramebufferUpdate::at(0, 1), update(0, 1, [bottom; 2]));
+    let before = fill_vram(&b.rig.m, 1);
+    b.rig.send(&peer.session, &[header(0x19, 0, 0)]);
+    let after = vram(&b.rig.m);
+    for (dst, src) in [(SAVED_TOP_LEFT, left), (SAVED_TOP_RIGHT, right)] {
+        for y in 0..400 {
+            let (row, from) = (dst as usize + y * 720, src as usize + y * 700);
+            assert_eq!(after[row..row + 700], pixels[from..from + 700], "row {y}");
+            assert_eq!(after[row + 700..row + 720], before[row + 700..row + 720], "row {y}");
+        }
+    }
+    assert!(after[SAVED_BOTTOM as usize..] == before[SAVED_BOTTOM as usize..]);
+    b.raise(GspInterrupt::Pdc1);
+    assert_eq!(b.gpu.seen().swaps, [(1, info(VRAM_VADDR + SAVED_BOTTOM, 0, 0, 5))]);
 }
 
 #[test]

@@ -11,6 +11,7 @@
 //!   `switch_disk_resources`.
 //! - `GpuPort::submit` of a [`GxCommand::Dma`] only raises the interrupt. The copy is done here, since it goes through the
 //!   memory of a process, which the GPU does not know.
+//! - The run loop calls [`Gsp::show_framebuffers`] right before `GpuPort::vblank`.
 //! - The run loop takes [`ShaderCacheCrash`] after a slice, and Run-Ahead keeps [`HiddenFrames`] in the machine.
 //! - After a state was loaded, [`Module::loaded`] gives the GPU the settings and shaders of the title that draws.
 
@@ -88,9 +89,9 @@ const SHARED_MEMORY_SIZE: u32 = 0x1000;
 /// Bit of the flags of `RegisterInterruptRelayQueue`: the client may use `SaveVramSysArea`.
 const ALLOW_SAVE_VRAM: u32 = 1;
 
-/// What the title that gets the GPU right was loaded with crashed the emulator the last time (`ErrorShaderCacheCrash`).
-/// In [`Machine::ext`] for the run loop, which stops after the slice, before it runs more events, and asks the user. If the game goes on, its shaders
-/// are loaded all the same.
+/// Loading the shaders of the title that gets the GPU right crashed the emulator the last time (`ErrorShaderCacheCrash`).
+/// In [`Machine::ext`] for the run loop, which stops after the slice, before it runs more events, and asks the user. If
+/// the game goes on, its shaders are loaded all the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShaderCacheCrash {
     pub title_id: u64,
@@ -638,13 +639,22 @@ impl Gsp {
                 return self.delay_interrupt(m, id, client, delay_ns.saturating_sub(gone));
             }
         };
+        self.show_framebuffer(m, screen);
+        // It comes from an event of its own, so it has the right time.
+        self.perf_log.note(id, cycles_to_ns(FRAME_TICKS as i64));
+        (0..MAX_CLIENTS).for_each(|client| self.queue_interrupt(m, id, client));
+    }
+    /// For right before `GpuPort::vblank`, which composes the image. In the C++ the interrupts of the screens arrive within
+    /// the VBlank and before that, so the image has what the game marked since the last one. Here they are queued and come
+    /// after it, which would show everything one frame late.
+    pub fn show_framebuffers(&mut self, m: &mut Machine) {
+        (0..2).for_each(|screen| self.show_framebuffer(m, screen));
+    }
+    fn show_framebuffer(&mut self, m: &mut Machine, screen: usize) {
         let is_new = self.refresh_framebuffer(m, self.right.map(|(client, _)| client), screen, false);
         if std::mem::take(&mut self.force_swap[screen]) || is_new {
             self.swap(m, screen as u32, self.framebuffers[screen]);
         }
-        // It comes from an event of its own, so it has the right time.
-        self.perf_log.note(id, cycles_to_ns(FRAME_TICKS as i64));
-        (0..MAX_CLIENTS).for_each(|client| self.queue_interrupt(m, id, client));
     }
     /// The last buffer that `client` marked for a screen, or its current one with `force`. Takes the mark away. `None` if
     /// there is no such client or screen.
@@ -916,16 +926,28 @@ fn words(data: &[u8]) -> impl Iterator<Item = u32> {
 
 // Handlers of the tables above.
 impl Gsp {
+    /// For writes that may start work. The GPU is not told the time with them, so what they raise counts from now, and what
+    /// it still had to do goes first with the time of its own.
+    fn write_regs(&mut self, m: &mut Machine, write: impl FnOnce(&Machine)) {
+        m.gpu.wait_idle(GpuWait::Register);
+        self.signal_raised(m);
+        write(m);
+        let mut raised = Vec::new();
+        m.gpu.take_interrupts(&mut raised);
+        let submitted = m.timing.global_ticks();
+        raised.into_iter().for_each(|raised| self.signal_interrupt(m, RaisedInterrupt { submitted, ..raised }));
+    }
     fn write_hw_regs(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         let [addr, _size] = args.raw()?;
         let data = args.static_buffer()?;
         self.needs_right(r)?;
         check_regs(addr, data.len())?;
-        for (index, value) in (0..).zip(words(&data)) {
-            m.gpu.write_reg(VAddr(REGS_BEGIN + addr + 4 * index), value);
-        }
-        self.signal_raised(m);
+        self.write_regs(m, |m| {
+            for (index, value) in (0..).zip(words(&data)) {
+                m.gpu.write_reg(VAddr(REGS_BEGIN + addr + 4 * index), value);
+            }
+        });
         r.reply_ok();
         Ok(())
     }
@@ -940,11 +962,12 @@ impl Gsp {
         // TODO of the C++: the state of the LCD.
         if !(addr == 0x40_0424 && data.len() == 0x50) {
             check_regs(addr, data.len())?;
-            for (index, (value, mask)) in (0..).zip(words(&data).zip(words(&mask))) {
-                let reg = VAddr(REGS_BEGIN + addr + 4 * index);
-                m.gpu.write_reg(reg, m.gpu.read_reg(reg) & !mask | value & mask);
-            }
-            self.signal_raised(m);
+            self.write_regs(m, |m| {
+                for (index, (value, mask)) in (0..).zip(words(&data).zip(words(&mask))) {
+                    let reg = VAddr(REGS_BEGIN + addr + 4 * index);
+                    m.gpu.write_reg(reg, m.gpu.read_reg(reg) & !mask | value & mask);
+                }
+            });
         }
         r.reply_ok();
         Ok(())
@@ -956,8 +979,7 @@ impl Gsp {
         let data = args.static_buffer()?;
         self.needs_right(r)?;
         check_regs(addr, data.len())?;
-        words(&data).for_each(|value| m.gpu.write_reg(VAddr(REGS_BEGIN + addr), value));
-        self.signal_raised(m);
+        self.write_regs(m, |m| words(&data).for_each(|value| m.gpu.write_reg(VAddr(REGS_BEGIN + addr), value)));
         r.reply_ok();
         Ok(())
     }
