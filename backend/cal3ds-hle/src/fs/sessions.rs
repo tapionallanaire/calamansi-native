@@ -189,6 +189,12 @@ impl Fs {
     fn slot(&mut self, r: &Request) -> KResult<&mut Slot> {
         self.slots.get_mut(&r.session).ok_or(INVALID_HANDLE)
     }
+    /// Another thread may have closed the session while a worker was busy. The command went well all the same.
+    fn resized(&mut self, r: &Request, size: u64) {
+        if let Some(slot) = self.slots.get_mut(&r.session) {
+            slot.size = size;
+        }
+    }
     fn file(&self, r: &Request) -> KResult<&File> {
         self.files.get(&r.target.object).ok_or(INVALID_HANDLE)
     }
@@ -289,7 +295,7 @@ impl Fs {
                 ((written, file.size()), Duration::ZERO)
             },
             move |fs, _, r, (written, size)| {
-                fs.slot(r)?.size = size;
+                fs.resized(r, size);
                 let (code, written) = written.map_or_else(|code| (code, 0), |len| (ResultCode::SUCCESS, len as u32));
                 r.reply(code, 2, 2).raw(written).mapped(&buffer);
                 Ok(())
@@ -320,7 +326,7 @@ impl Fs {
                 if !resized {
                     return Err(errors::INSUFFICIENT_SPACE);
                 }
-                fs.slot(r)?.size = size;
+                fs.resized(r, size);
                 r.reply_ok();
                 Ok(())
             },

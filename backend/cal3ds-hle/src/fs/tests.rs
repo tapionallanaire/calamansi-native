@@ -6,7 +6,6 @@ use super::user::seal_movable;
 use super::*;
 use crate::services::testing::Rig;
 use cal3ds_api::{ErrorModule, KRef, ResultCode, Settings, StateMode, VAddr};
-use cal3ds_common::files::UserDirs;
 use cal3ds_common::speculation;
 use cal3ds_fs::archive::{
     Archive, ArchiveDirectory, ArchiveFactory, ArchiveId, ArchivePath, Delays, DirEntry, FormatInfo, Mode,
@@ -694,6 +693,8 @@ fn programs_and_products() {
         [installed.clone(), dirs.path(UserPath::Nand).join("title/a.app"), "game.3ds".into(), installed.join("card")]
             .map(|path| fs.media_of(&path))
     });
+    assert_eq!(installed_on(&dirs, &installed), Some(MediaType::Sdmc));
+    assert_eq!(installed_on(&dirs, Path::new("game.3ds")), None);
     assert_eq!(media, [MediaType::Sdmc, MediaType::Nand, MediaType::GameCard, MediaType::GameCard]);
 
     // What is unknown keeps the header of an answer, and the word of the command.
@@ -818,6 +819,25 @@ fn states() {
         assert!(!folder.join("a").exists());
         assert_eq!(game.read(&file, 0, 1), Err(errors::FILE_NOT_FOUND.0));
     }
+}
+
+/// Another thread of the game closes the session while a worker is busy with a command of it.
+#[test]
+fn a_session_closed_under_a_command() {
+    let mut game = Game::new(true);
+    let (sd, folder) = (game.open_archive(SDMC), game.with(|fs, _| fs.archives.dirs.path(UserPath::Sdmc)));
+    game.at_path(0x0808, sd, "/a", &[0, 8, 0]);
+    let file = game.open_file(sd, "/a", 3);
+    game.send(&file, 0x0805, &[3, 0], &[]);
+    assert!(game.sleeps());
+    game.let_go(file);
+    assert_eq!(game.with(|fs, _| (fs.files.len(), fs.slots.len())), (0, 0));
+    while game.sleeps() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        game.rig.reply_after(LONG);
+    }
+    assert_eq!(game.rig.reply_after(0)[..2], [header(0x0805, 1, 0), 0]);
+    assert_eq!(std::fs::metadata(folder.join("a")).unwrap().len(), 3);
 }
 
 #[test]

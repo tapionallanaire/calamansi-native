@@ -29,7 +29,7 @@ pub use archives::ArchiveManager;
 pub use sessions::SessionFile;
 
 use cal3ds_api::{KResult, ObjId, State, StateError, StateReader, StateWriter};
-use cal3ds_common::files::UserPath;
+use cal3ds_common::files::{UserDirs, UserPath};
 use cal3ds_fs::archive::{ArchiveFile, MediaType};
 use cal3ds_fs::save::{SecureValueBackend, default_secure_values};
 use cal3ds_kernel::Machine;
@@ -54,6 +54,18 @@ pub struct ProductInfo {
     pub code: [u8; 0x10],
     pub maker: u16,
     pub remaster: u16,
+}
+
+/// Where an installed title is, by its file; `None` for a file from elsewhere (`IsInstalledApplication`). The app asks this
+/// before there is a machine.
+pub fn installed_on(dirs: &UserDirs, path: &Path) -> Option<MediaType> {
+    if path.starts_with(dirs.path(UserPath::Nand).join("title")) {
+        Some(MediaType::Nand)
+    } else if path.starts_with(dirs.path(UserPath::Sdmc).join("Nintendo 3DS")) {
+        Some(MediaType::Sdmc)
+    } else {
+        None
+    }
 }
 
 pub struct Fs {
@@ -167,16 +179,8 @@ impl Fs {
     /// Where a title is, by its file (`RegisterProgramInfo` and `GetMediaTypeFromPath`). One that is not installed is a
     /// game card.
     pub fn media_of(&self, path: &Path) -> MediaType {
-        let dirs = &self.archives.dirs;
-        if self.gamecard.as_deref() == Some(path) {
-            MediaType::GameCard
-        } else if path.starts_with(dirs.path(UserPath::Nand).join("title")) {
-            MediaType::Nand
-        } else if path.starts_with(dirs.path(UserPath::Sdmc).join("Nintendo 3DS")) {
-            MediaType::Sdmc
-        } else {
-            MediaType::GameCard
-        }
+        let is_in_slot = self.gamecard.as_deref() == Some(path);
+        installed_on(&self.archives.dirs, path).filter(|_| !is_in_slot).unwrap_or(MediaType::GameCard)
     }
     /// The loader tells which title a process runs, before it runs.
     pub fn register_program(&mut self, process_id: u32, info: ProgramInfo) {
