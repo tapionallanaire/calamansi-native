@@ -180,6 +180,9 @@ fn rights() {
     for bad in [[first(2), 2, FIELD, 3], [first(2) + FIELD + 1, 0, FIELD, 3], [u32::MAX, 1, FIELD, 3]] {
         assert!(!rights_ticket(content_index(&[good, bad], &[(0, &[0])])).has_rights(0), "{bad:x?}");
     }
+    // 65535 headers for the same 2000 entries, which would take a gigabyte if they were put together.
+    let shared = content_index(&vec![[first(0xFFFF), 2000, FIELD, 3]; 0xFFFF], &vec![(0, &[0][..]); 2000]);
+    assert!(!rights_ticket(shared).has_rights(0));
     let good = content_index(&[[first(1), 1, FIELD, 3]], &[(0, &[0])]);
     assert!(rights_ticket(good.clone()).has_rights(0));
     for at in [1, 3, 7, 8, 0xC, 0xF] {

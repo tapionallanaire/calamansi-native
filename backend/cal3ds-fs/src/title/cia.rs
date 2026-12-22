@@ -86,6 +86,10 @@ impl CiaLayout {
         ] {
             log::debug!("{name}: {size:#010x} bytes at {offset:#010x}");
         }
+        // Each offset is a sum over the contents before it, so do not work them out for nothing.
+        if !log::log_enabled!(log::Level::Debug) {
+            return;
+        }
         for i in 0..tmd.map_or(0, |tmd| tmd.contents.len()) {
             if let Some((offset, size)) = tmd.and_then(|tmd| self.content(tmd, i)) {
                 log::debug!("Content {i:x}: {size:#010x} bytes at {offset:#010x}");

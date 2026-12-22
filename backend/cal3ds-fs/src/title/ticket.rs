@@ -166,7 +166,13 @@ impl Ticket {
                 log::warn!("Unsupported index header type {kind} in ticket {:016X}", self.ticket_id);
                 continue;
             }
-            fields.extend(index.get(u32_at(header, 0)..)?.as_chunks().0.get(..u32_at(header, 4))?);
+            let entries = index.get(u32_at(header, 0)..)?.as_chunks().0.get(..u32_at(header, 4))?;
+            // More than there is room for means that headers share entries. The C++ takes that, but a small file could
+            // then ask for terabytes.
+            if fields.len() + entries.len() > index.len() / RIGHTS_SIZE {
+                return None;
+            }
+            fields.extend(entries);
         }
         Some(fields)
     }
