@@ -3,6 +3,7 @@
 //!
 //! NCCH and NCSD: headers, ExeFS sections, extended header, RomFS, and overrides from the mods folder.
 
+use crate::layered::RomFsMod;
 use crate::romfs::RomFs;
 use crate::{LoadError, LoadResult};
 use cal3ds_common::files::RandomRead;
@@ -121,7 +122,10 @@ impl Ncch {
     pub fn has_romfs(&self) -> bool {
         self.header.romfs_size != 0
     }
-    /// The code patches of the mods folder, in order.
+    /// The code patches of the mods folder, in order. One that writes where an earlier one did ([`patch::ips_ranges`])
+    /// is left out with a notice, before it changes anything.
+    ///
+    /// [`patch::ips_ranges`]: crate::patch::ips_ranges
     pub fn patch_code(&self, code: &mut Vec<u8>, mods: &ModSources) -> LoadResult<CodePatchInfo> {
         todo!("fs-ncch-container")
     }
@@ -134,8 +138,7 @@ impl Ncch {
 /// bundled mods and external mods.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModSources {
-    pub romfs: Vec<PathBuf>,
-    pub romfs_ext: Vec<PathBuf>,
+    pub romfs: Vec<RomFsMod>,
     /// `code.ips`, `code.bps` or a whole `code.bin`, with a name for the log.
     pub code: Vec<(String, PathBuf)>,
     pub exheader: Option<PathBuf>,

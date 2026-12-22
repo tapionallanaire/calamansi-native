@@ -37,6 +37,13 @@ pub fn apply_ips(patch: &[u8], target: &mut Vec<u8>) -> Option<Vec<(u32, u32)>> 
     Some(ranges)
 }
 
+/// `BootCode::IpsStretches`: what [`apply_ips`] would change (offset, length), without a look at the target. Empty if the
+/// patch is damaged.
+pub fn ips_ranges(patch: &[u8]) -> Vec<(u32, u32)> {
+    let records = ips_records(patch, usize::MAX).unwrap_or_default();
+    records.iter().map(|record| (record.offset as u32, record.length as u32)).collect()
+}
+
 struct IpsRecord<'a> {
     offset: usize,
     length: usize,
@@ -217,7 +224,8 @@ pub(crate) mod tests {
     fn ips_records_and_runs() {
         let patch = ips(&[&[0, 0, 1, 0, 2, 0xAA, 0xBB], &[0, 0, 4, 0, 0, 0, 3, 0xCC], &[0, 0, 2, 0, 1, 0xDD]], b"EOF");
         let mut data = vec![0; 8];
-        assert_eq!(apply_ips(&patch, &mut data).unwrap(), [(1, 2), (4, 3), (2, 1)]);
+        assert_eq!(ips_ranges(&patch), [(1, 2), (4, 3), (2, 1)]);
+        assert_eq!(apply_ips(&patch, &mut data).unwrap(), ips_ranges(&patch));
         // A later record wins.
         assert_eq!(data, [0, 0xAA, 0xDD, 0, 0xCC, 0xCC, 0xCC, 0]);
 

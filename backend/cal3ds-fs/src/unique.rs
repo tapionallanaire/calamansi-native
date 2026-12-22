@@ -640,7 +640,6 @@ mod tests {
 
     /// A whole console with made-up keys: its files, the certificate from its OTP, a file encrypted for it, and unlinking.
     #[test]
-    #[ignore = "needs fs-writable-archives"]
     fn whole_console() {
         let _in_use = CONSOLE_IN_USE.lock();
         let folder = Folder::new("console");

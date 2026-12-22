@@ -226,8 +226,8 @@ fn format_request(id: ArchiveId, path: &ArchivePath, info: &FormatInfo, buckets:
 /// Where `fs:USER` keeps secure values.
 pub trait SecureValueBackend: Send + Sync {
     /// Exists, value.
-    fn obsolete_get(&self, slot: u32, title_unique_id: u32) -> KResult<(bool, u64)>;
-    fn obsolete_set(&self, slot: u32, title_unique_id: u32, value: u64) -> KResult;
+    fn obsolete_get(&self, slot: u32, title_unique_id: u32, title_variation: u8) -> KResult<(bool, u64)>;
+    fn obsolete_set(&self, slot: u32, title_unique_id: u32, title_variation: u8, value: u64) -> KResult;
     fn control(&self, action: u32, input: &[u8], output: &mut [u8]) -> KResult;
     /// Exists, belongs to a game card, value.
     fn get_this(&self, slot: u32) -> KResult<(bool, bool, u64)>;
@@ -242,11 +242,11 @@ pub fn default_secure_values(_dirs: &UserDirs) -> Arc<dyn SecureValueBackend> {
 }
 struct NoSecureValues;
 impl SecureValueBackend for NoSecureValues {
-    fn obsolete_get(&self, slot: u32, title_unique_id: u32) -> KResult<(bool, u64)> {
+    fn obsolete_get(&self, slot: u32, title_unique_id: u32, title_variation: u8) -> KResult<(bool, u64)> {
         log::warn!("secure value {slot:#x} of title {title_unique_id:#x} is not implemented");
         Ok((false, 0))
     }
-    fn obsolete_set(&self, slot: u32, title_unique_id: u32, value: u64) -> KResult {
+    fn obsolete_set(&self, slot: u32, title_unique_id: u32, title_variation: u8, value: u64) -> KResult {
         log::warn!("secure value {slot:#x} = {value:#018x} of title {title_unique_id:#x} is not kept");
         Ok(())
     }
@@ -433,8 +433,8 @@ mod tests {
     fn no_secure_value_exists() {
         let dirs = TestDirs::new("secure");
         let values = default_secure_values(&dirs.1);
-        assert_eq!((values.obsolete_set(0x1000, 5, 7), values.set_this(0x1000, 7)), (Ok(()), Ok(())));
-        assert_eq!(values.obsolete_get(0x1000, 5), Ok((false, 0)));
+        assert_eq!((values.obsolete_set(0x1000, 5, 0, 7), values.set_this(0x1000, 7)), (Ok(()), Ok(())));
+        assert_eq!(values.obsolete_get(0x1000, 5, 0), Ok((false, 0)));
         assert_eq!(values.get_this(0x1000), Ok((false, true, 0)));
         let mut output = [5; 4];
         assert_eq!(values.control(0, &[1], &mut output), Ok(()));

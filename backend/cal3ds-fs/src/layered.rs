@@ -28,16 +28,22 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-/// Later folders win. `patches` is `romfs_ext`, with `.ips`, `.bps` and `.stub`.
-///
-/// Entry `n` of both lists is of the same mod, as in the C++, where each mod is a layer over those before it: its patches
-/// apply to what the mods before it left. A folder that does not exist is skipped, so a mod with only one of the two keeps
-/// its place in both lists. A RomFS that cannot be parsed stays as it is.
-pub fn layered(base: Arc<dyn RomFs>, folders: Vec<PathBuf>, patches: Vec<PathBuf>) -> Arc<dyn RomFs> {
+/// The folders of one mod. One that does not exist is skipped.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RomFsMod {
+    /// `romfs`: files that replace those of the title, or come with them.
+    pub files: PathBuf,
+    /// `romfs_ext`, with `.ips`, `.bps` and `.stub`.
+    pub patches: PathBuf,
+}
+
+/// Later mods win. As in the C++, each mod is a layer over those before it: its patches apply to what they left. A RomFS
+/// that cannot be parsed stays as it is.
+pub fn layered(base: Arc<dyn RomFs>, mods: &[RomFsMod]) -> Arc<dyn RomFs> {
     let mut romfs = base;
-    for index in 0..folders.len().max(patches.len()) {
-        let folder = folders.get(index).filter(|folder| files::exists(folder));
-        let patches = patches.get(index).filter(|folder| files::exists(folder));
+    for RomFsMod { files: folder, patches } in mods {
+        let folder = Some(folder).filter(|folder| files::exists(folder));
+        let patches = Some(patches).filter(|folder| files::exists(folder));
         if folder.is_none() && patches.is_none() {
             continue;
         }
@@ -641,8 +647,11 @@ mod tests {
             std::fs::write(path, data).unwrap();
         }
         fn over(&self, base: Vec<u8>, mods: &[&str]) -> Arc<dyn RomFs> {
-            let of = |kind| mods.iter().map(|name| self.0.join(name).join(kind)).collect();
-            layered(from_file(Arc::new(base)), of("romfs"), of("romfs_ext"))
+            let folders = |name: &&str| {
+                let folder = self.0.join(name);
+                RomFsMod { files: folder.join("romfs"), patches: folder.join("romfs_ext") }
+            };
+            layered(from_file(Arc::new(base)), &mods.iter().map(folders).collect::<Vec<_>>())
         }
     }
     impl Drop for Folder {

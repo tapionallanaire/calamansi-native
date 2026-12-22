@@ -9,6 +9,7 @@ use cal3ds_api::KResult;
 use cal3ds_common::files::UserDirs;
 use cal3ds_net::artic::Client;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// What a title shows of itself. The loader fills it.
 #[derive(Clone, Default)]
@@ -21,11 +22,16 @@ pub struct SelfNcchData {
 }
 
 /// Data by program id. It is a factory as well: `Arc<SelfNcch>` goes into the archive manager.
-#[derive(Default)]
 pub struct SelfNcch {
     titles: parking_lot::Mutex<std::collections::BTreeMap<u64, SelfNcchData>>,
+    game_card_timing: Arc<AtomicBool>,
 }
 impl SelfNcch {
+    /// `game_card_timing` is the setting `game_card_read_timing`, which its owner keeps up to date. A RomFS takes it when
+    /// it is opened, for [`romfs_delays`](crate::romfs::romfs_delays).
+    pub fn new(game_card_timing: Arc<AtomicBool>) -> Self {
+        Self { titles: Default::default(), game_card_timing }
+    }
     pub fn register(&self, program_id: u64, data: SelfNcchData) {
         self.titles.lock().insert(program_id, data);
     }
@@ -35,8 +41,8 @@ impl SelfNcch {
 }
 
 /// Serves the open source replacements for system archives (Mii data, fonts, country list) if the title
-/// is not installed.
-pub fn ncch(dirs: &UserDirs, artic: Option<Arc<Client>>) -> Arc<dyn ArchiveFactory> {
+/// is not installed. `game_card_timing` as for [`SelfNcch::new`].
+pub fn ncch(dirs: &UserDirs, artic: Option<Arc<Client>>, game_card_timing: Arc<AtomicBool>) -> Arc<dyn ArchiveFactory> {
     todo!("fs-ncch-container")
 }
 pub fn archive_path(title_id: u64, media: MediaType) -> ArchivePath {

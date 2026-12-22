@@ -40,7 +40,10 @@ pub enum LoadError {
     /// The console's keys are not in the user's folder.
     Encrypted,
     GbaTitle,
+    /// A patch is damaged or was not made for a file of this size.
     Patches,
+    /// A patch is for another title or version.
+    PatchesInvalidTitle,
     PortMode,
     /// Region or console lock.
     Region,
