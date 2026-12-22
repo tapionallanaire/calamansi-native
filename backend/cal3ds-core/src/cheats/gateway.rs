@@ -30,6 +30,9 @@ use cal3ds_mem::AddressSpace;
 /// the emulation up for ever, as it does in the C++. A real one stays far below.
 const MAX_STEPS: u32 = 1_000_000;
 
+/// `Line::code` of a line that is none.
+const WRONG: u8 = 0xFF;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
     /// The first digit, or two after a D. Those that the table does not have do nothing.
@@ -40,15 +43,22 @@ pub struct Line {
 }
 
 impl Line {
-    /// `None` if this is no code. What stands between the numbers does not matter.
-    pub fn parse(line: &str) -> Option<Self> {
-        let line: &[u8; 17] = line.as_bytes().try_into().ok()?;
+    /// What stands between the numbers does not matter.
+    pub fn parse(line: &str) -> Self {
+        let wrong = Self { code: WRONG, first: 0, value: 0 };
+        let Ok(line): Result<&[u8; 17], _> = line.as_bytes().try_into() else { return wrong };
         let digit = |byte: u8| char::from(byte).to_digit(16).map(|digit| digit as u8);
-        let code = match digit(line[0])? {
-            0xD => digit(line[1]).map_or(0xD, |second| 0xD0 | second),
-            other => other,
+        let code = match digit(line[0]) {
+            Some(0xD) => digit(line[1]).map_or(0xD, |second| 0xD0 | second),
+            Some(other) => other,
+            None => return wrong,
         };
-        Some(Self { code, first: number(&line[..8])?, value: number(&line[9..])? })
+        let first = number(&line[..8]).unwrap_or(0);
+        // The first number still counts if the line is data of an `E`.
+        number(&line[9..]).map_or(Self { first, ..wrong }, |value| Self { code, first, value })
+    }
+    pub fn is_code(&self) -> bool {
+        self.code != WRONG
     }
     fn address(&self) -> u32 {
         self.first & 0x0FFF_FFFF
@@ -92,7 +102,7 @@ impl Memory<'_> {
 }
 
 /// A line that is no code does nothing. `pad` has the buttons as HID shows them. `false`: ended by force.
-pub fn run(lines: &[Option<Line>], space: &AddressSpace, pad: u32, code_changes: &mut Vec<(VAddr, u32)>) -> bool {
+pub fn run(lines: &[Line], space: &AddressSpace, pad: u32, code_changes: &mut Vec<(VAddr, u32)>) -> bool {
     let mut memory = Memory { space, code_changes };
     let (mut offset, mut reg) = (0u32, 0u32);
     // Ifs around the line that did not hold, or that are inside of one that did not.
@@ -104,7 +114,6 @@ pub fn run(lines: &[Option<Line>], space: &AddressSpace, pad: u32, code_changes:
         let Some(&line) = lines.get(next) else { return true };
         let this = next;
         next += 1;
-        let Some(line) = line else { continue };
         let value = line.value;
         let at = line.address().wrapping_add(offset);
         let at_value = value.wrapping_add(offset);
@@ -181,8 +190,8 @@ pub fn run(lines: &[Option<Line>], space: &AddressSpace, pad: u32, code_changes:
     next >= lines.len()
 }
 
-fn patch(memory: &mut Memory<'_>, at: u32, data: &[Option<Line>], len: usize) {
-    let words = data.iter().flat_map(|line| line.map_or([0; 2], |line| [line.first, line.value]));
+fn patch(memory: &mut Memory<'_>, at: u32, data: &[Line], len: usize) {
+    let words = data.iter().flat_map(|line| [line.first, line.value]);
     let bytes: Vec<u8> = words.flat_map(u32::to_le_bytes).take(len).collect();
     let (words, rest) = bytes.as_chunks::<4>();
     for (address, word) in (0..).step_by(4).map(|offset| at.wrapping_add(offset)).zip(words) {

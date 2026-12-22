@@ -42,7 +42,7 @@ pub struct Cheat {
 impl Cheat {
     /// Number of the first line that is no code, counted from 1. An empty one is none either.
     pub fn first_error(&self) -> Option<usize> {
-        self.code.split_terminator('\n').position(|line| Line::parse(line).is_none()).map(|index| index + 1)
+        self.code.split_terminator('\n').position(|line| !Line::parse(line).is_code()).map(|index| index + 1)
     }
     /// Without the empty lines.
     fn lines(&self) -> impl Iterator<Item = &str> {

@@ -44,7 +44,7 @@ fn page() -> AddressSpace {
 fn run(space: &AddressSpace, pad: u32, code: &str) -> (bool, Vec<(VAddr, u32)>) {
     let mut changes = Vec::new();
     let lines: Vec<_> = code.lines().map(Line::parse).collect();
-    assert!(lines.iter().all(Option::is_some), "{code}");
+    assert!(lines.iter().all(Line::is_code), "{code}");
     (gateway::run(&lines, space, pad, &mut changes), changes)
 }
 fn words<const N: usize>(space: &AddressSpace) -> [u32; N] {
@@ -53,7 +53,7 @@ fn words<const N: usize>(space: &AddressSpace) -> [u32; N] {
 
 /// Memory after each of 400 random cheats is what `gateway_cheat.cpp` leaves, built for the PC with memory of its own and
 /// the same generator, and it takes the same lines for codes. The cheats have all codes, some that do not exist, and lines
-/// with a character that does not belong there, whose numbers were set to 0 in that build too. 0: does not end within the steps allowed.
+/// with a character that does not belong there, whose numbers are 0 in that build as far as the C++ leaves them unset. 0: does not end within the steps allowed.
 #[test]
 fn memory_is_as_the_cpp_leaves_it() {
     const CODES: [u32; 36] = [
@@ -103,7 +103,7 @@ fn memory_is_as_the_cpp_leaves_it() {
 
         let mut memory = vec![0; PAGE_SIZE as usize];
         space.read_block(VAddr(BASE), &mut memory);
-        let valid = lines.iter().map(|line| u8::from(line.is_some()));
+        let valid = lines.iter().map(|line| u8::from(line.is_code()));
         let hash = memory
             .into_iter()
             .chain(valid)
@@ -473,7 +473,7 @@ const HASHES: [u64; 400] = [
     0xF3E9_AC08_E6A9_C874, 0x3D23_3FD3_5877_DF99, 0x906F_1B16_3925_E1C6, 0xC8D7_5222_8B5A_920E,
     0x5A79_2FE7_1772_5080, 0x108F_7EEA_5041_1B94, 0xD9B5_B37C_9CBE_D8CF, 0x2C34_F7C0_5380_4EDA,
     0x64BC_3CA6_FEC9_D20A, 0x2BF2_84D6_CFC5_1044, 0xCB70_60AD_5F1C_CD97, 0x0916_36BF_E6C1_0272,
-    0x3F98_9317_6711_606D, 0x0000_0000_0000_0000, 0xE41E_CF11_0122_8537, 0xB11B_4B46_5E0E_D836,
+    0x3F98_9317_6711_606D, 0x0000_0000_0000_0000, 0x316A_540F_FFE5_9477, 0xB11B_4B46_5E0E_D836,
     0x00D1_8C38_7546_14D1, 0x6079_EA9D_CE11_EDCF, 0xBE73_850A_0916_906B, 0x7B2D_0C0C_C34C_70F0,
     0xC7B3_3C5F_F210_1189, 0x27B3_E953_1737_D2F6, 0x01D8_0F94_CB10_CAFE, 0xE8A7_B44F_E949_CBC1,
     0x4763_E4DE_1609_9196, 0xC181_E23F_755B_83EF, 0x5A3F_12D3_B6FD_D608, 0xBB00_FF8B_5CDA_0DDF,
