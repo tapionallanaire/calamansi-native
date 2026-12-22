@@ -257,7 +257,7 @@ fn links_look_at_the_time_on_the_way_back() {
     };
     let both = block(HERE, both);
     assert_eq!(both.links.iter().map(|link| link.target).collect::<Vec<_>>(), [to(pc + 4), to(pc).with_thumb(true)]);
-    let str_upper = 0xB900_0000 | UPPER / 4 << 10 | (STATE as u32) << 5 | TMP0 as u32;
+    let str_upper = 0xB900_0000 | (UPPER / 4) << 10 | (STATE as u32) << 5 | TMP0 as u32;
     assert_eq!(both.code.iter().filter(|word| **word == str_upper).count(), 1);
 }
 
@@ -320,4 +320,47 @@ fn terminals_of_the_ir() {
     assert_eq!(calls(Terminal::Dynamic), (0, vec![ReturnToDispatcher]));
     assert_eq!(calls(Terminal::Return), (0, vec![ReturnToDispatcher]));
     assert_eq!(calls(Terminal::Halt), (0, vec![ReturnFromRun]));
+}
+
+/// Which instructions are left to the interpreter is counted by what they are, in ARM code and in either half of a word.
+#[test]
+fn what_is_interpreted_is_counted() {
+    struct Code(u32);
+    impl Guest for Code {
+        fn read_code(&self, addr: VAddr) -> Option<u32> {
+            (addr == HERE.pc()).then_some(self.0)
+        }
+        fn read_only_word(&self, _: VAddr) -> Option<u32> {
+            None
+        }
+        fn is_known(&self, _: Location) -> bool {
+            false
+        }
+        fn is_checked(&self, _: VAddr) -> bool {
+            false
+        }
+    }
+    let count = |name: &str| interpreted().get(name).copied().unwrap_or(0);
+    let make = |word, at: Location, exception: bool| {
+        let mut steps = Steps::default();
+        let args = [imm(at.0), imm(Exception::Undefined as u64)];
+        steps.op(IrOp::Interpret, &args[..1 + exception as usize]);
+        with_context(&[], |cx| {
+            emit_program(&TranslateContext { guest: &Code(word), ..*cx }, &program(steps, Exit::Dynamic), &[])
+        });
+    };
+    // rfeia r0; `rev r0, r0` in the upper half and `setend be` in the lower
+    let thumb = HERE.with_thumb(true);
+    for (word, at, name) in [
+        (0xF890_0A00, HERE, "Rfe"),
+        (0xBA00_B658, thumb.advance_pc(2), "Rev"),
+        (0xBA00_B658, thumb, "Setend"),
+        (0, HERE.advance_pc(8), "unmapped"),
+    ] {
+        let before = count(name);
+        make(word, at, true);
+        assert_eq!(count(name), before, "an exception is not interpreted");
+        make(word, at, false);
+        assert_eq!(count(name), before + 1, "{name}: {:?}", interpreted());
+    }
 }

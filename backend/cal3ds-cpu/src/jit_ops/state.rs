@@ -171,6 +171,7 @@ impl<'a> Emitter<'a> {
                     self.code.mov_imm(TMP1, at.pc().0);
                     self.call(Callout::Exception);
                 } else {
+                    super::note_interpreted(self.cx, at);
                     self.call(Callout::Interpret);
                 }
                 self.after_kernel();

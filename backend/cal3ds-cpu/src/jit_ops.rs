@@ -38,6 +38,15 @@
 //! the dispatcher next. No value lives across [`Op::CondBegin`] and [`Op::CondEnd`] either: there are two ways there.
 //!
 //! [`Op`] has what `IrOp` is missing for the instructions of the ARM11.
+//!
+//! # What of the C++ is not here
+//!
+//! - Vector instructions (`emit_arm64_vector_floating_point.cpp`, values of 128 bits): the ARM11 has no NEON, and nothing
+//!   translates it.
+//! - The look into the page table in the middle of a block: the runtime has no pointer to it in [`StackFrame`]. Without a
+//!   view, and where an access is refused often, the runtime makes the access ([`Callout::Read`]), which does the same.
+//! - The look at a block's successor in place, and the return address stack: as in the C++ with this set of options, what
+//!   the program jumps to by a register the dispatcher finds.
 
 mod float;
 mod integer;
@@ -53,7 +62,10 @@ use crate::jit_asm::{Location, host_reg};
 use crate::jit_ir::{self, IrBlock, IrOp, Operand, Place, ShiftKind, Terminal};
 use crate::jit_runtime::state::{PC, StackFrame, State};
 use crate::jit_runtime::{Block, Callout, Exception, Link, TranslateContext};
+use crate::ref_decode::{decode_arm, decode_thumb};
 use cal3ds_api::VAddr;
+use parking_lot::Mutex;
+use std::collections::BTreeMap;
 use std::mem::offset_of;
 
 const STATE: u8 = host_reg::STATE;
@@ -319,6 +331,30 @@ impl Program {
             ticks: block.ticks,
             guest: block.guest.clone(),
         }
+    }
+}
+
+/// For each instruction that translated code leaves to the reference interpreter, the blocks that were made with it:
+/// what code is missing for. A block that is made again counts again.
+static INTERPRETED: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+/// See [`IrOp::Interpret`]. By the name of its handler there, or "unmapped".
+pub fn interpreted() -> BTreeMap<String, u64> {
+    INTERPRETED.lock().clone()
+}
+
+fn note_interpreted(cx: &TranslateContext<'_>, at: Location) {
+    let pc = at.pc();
+    let name = match cx.guest.read_code(VAddr(pc.0 & !3)) {
+        None => "unmapped".into(),
+        Some(word) if at.thumb() => format!("{:?}", decode_thumb((word >> ((pc.0 & 2) * 8)) as u16).handler),
+        Some(word) => format!("{:?}", decode_arm(word).handler),
+    };
+    let mut all = INTERPRETED.lock();
+    let count = all.entry(name.clone()).or_insert(0);
+    *count += 1;
+    if *count == 1 {
+        log::info!("the JIT has no code for {name} (first at {:08X}): the interpreter runs it", pc.0);
     }
 }
 
