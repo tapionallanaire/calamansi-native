@@ -21,6 +21,8 @@
 
 mod archives;
 mod sessions;
+#[cfg(test)]
+mod tests;
 mod user;
 
 pub use archives::ArchiveManager;
