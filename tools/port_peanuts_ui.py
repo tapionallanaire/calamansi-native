@@ -20,11 +20,11 @@ PKG = "org.calamansi.native3ds.ui"
 
 JAVA = ["ui/" + n for n in """PUi Sheet Toasts Motion Slide Spring FocusGlide FocusFrame GlassSwitch Glass Themes ThemeStart ThemeParts
     Backdrop BackgroundFlow Ambient CustomTheme ThemePage ThemeRing StartView Shade Icons Strip Feel Haptics Sounds UiTones Presses
-    GameArt""".split()] + ["app/Ui", "app/PadFocus", "app/PeanutBackgroundView"]
+    GameArt HomeShelf HomeViews HomeBar""".split()] + ["app/Ui", "app/PadFocus", "app/PeanutBackgroundView"]
 TESTS = ["SpringJvmTest", "AmbientJvmTest", "UiTonesJvmTest", "PressesJvmTest"]
 VALUES = ["values/peanuts_" + n for n in ("classic_colors", "icons", "motion", "parts", "theme", "themes")] + [
     "values-night/peanuts_" + n for n in ("classic_colors", "parts", "theme")]
-OPENED = ("Ui", "PadFocus", "Haptics", "Motion", "BackgroundFlow", "GameArt")
+OPENED = ("Ui", "PadFocus", "Haptics", "Motion", "BackgroundFlow", "GameArt", "HomeShelf", "HomeViews")
 # Left out: what only serves Switch features, the peanut itself, the limited Winter theme, and the launch animation of Peanuts' own Home
 DROP_RES = re.compile(r"peanut(?!s_)|winter|pi_(peanuts|mii|amiibo|companion|kit|nextendo)|lift|ic_launcher|ic_wiki|/pad_|/pil_|/pis_|/pn_icon_")
 
