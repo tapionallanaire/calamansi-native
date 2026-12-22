@@ -708,7 +708,13 @@ fn hashes_go_by_what_a_draw_puts_out() {
     // What a clear goes by: the viewport does, the texture's address does as well, and the fog only if it is on.
     let clear = bench.facts().state_hash(true);
     let mut ranges = Vec::new();
-    bench.facts().for_state_registers(true, &mut |from, to| ranges.push((from, to)));
+    let facts = bench.facts();
+    facts.for_state_registers(true, &mut |from, to| {
+        // Whoever compares registers may look at the uniforms meanwhile.
+        assert_eq!(facts.uniforms()[95][3].get(), 0.0);
+        ranges.push((from, to));
+    });
+    drop(facts);
     let regs = &bench.core.state.regs.internal;
     let by_hand = ranges.iter().fold(1, |state, &(from, to)| {
         hash_combine(state, hash64(bytemuck::cast_slice(&regs.words()[from as usize..to as usize])))

@@ -213,8 +213,12 @@ impl DrawFacts for Facts<'_> {
         self.state(1, false, false)
     }
     fn for_state_registers(&self, as_clear: bool, range: &mut dyn FnMut(u32, u32)) {
-        let (draw, programs) = &mut *self.looked_at.borrow_mut();
-        state_registers(draw, programs, as_clear, true, range);
+        // Not borrowed any more while `range` runs, which may ask for the uniforms.
+        let ints_read = {
+            let (draw, programs) = &mut *self.looked_at.borrow_mut();
+            ints_read(draw, programs, as_clear)
+        };
+        state_registers(self.regs, ints_read, as_clear, true, range);
     }
     fn uniforms(&self) -> &FloatUniforms {
         self.uniforms.get_or_init(|| Box::new(self.looked_at.borrow().0.vs.uniforms.f))
@@ -232,15 +236,16 @@ impl DrawFacts for Facts<'_> {
     }
 }
 
+fn ints_read(draw: &mut Draw<'_>, programs: &mut ProgramAnalysis, clears: bool) -> u32 {
+    if clears { 0 } else { programs.ints_read(draw.vs, draw.regs.vs.main_offset()) }
+}
 fn state_registers(
-    draw: &mut Draw<'_>,
-    programs: &mut ProgramAnalysis,
+    regs: &RegsInternal,
+    ints_read: u32,
     clears: bool,
     light_vectors: bool,
     range: impl FnMut(u32, u32),
 ) {
-    let regs = draw.regs;
-    let ints_read = if clears { 0 } else { programs.ints_read(draw.vs, regs.vs.main_offset()) };
     for_state_registers(regs, clears, light_vectors, ints_read, |slot| used_of_light(&regs.lighting, slot), range);
 }
 /// What makes a draw the same as another one (`TwinState`).
@@ -251,7 +256,8 @@ fn state_hash(draw: &mut Draw<'_>, programs: &mut ProgramAnalysis, clears: bool,
         (_, true) => 2,
         _ => 3,
     };
-    state_registers(draw, programs, clears, light_vectors, |from, to| {
+    let ints_read = ints_read(draw, programs, clears);
+    state_registers(regs, ints_read, clears, light_vectors, |from, to| {
         state = hash_combine(state, hash64(bytemuck::cast_slice(&regs.words()[from as usize..to as usize])));
     });
     if regs.texturing.fog_mode() != FogMode::NONE {
