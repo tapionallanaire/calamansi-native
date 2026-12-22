@@ -580,32 +580,33 @@ fn ctrl_c_stops_it() {
 #[test]
 fn the_process_is_whole_again_without_a_client() {
     for says_so in [true, false] {
-        let mut rig = Rig::new(&format!("detach{says_so}"), &SPINNER);
-        rig.ask("?");
-        rig.ask("Z0,100008,4");
-        rig.ask("Z2,8000000,4");
-        assert!(rig.run("c").starts_with("T05"));
-        rig.ask("Hc-1");
-        if says_so {
-            assert_eq!(rig.ask("D"), "OK");
-            rig.wait_for_end();
-        } else {
-            rig.client = Rig::connect(&rig.b);
-            while rig.b.gdb.as_ref().unwrap().is_connected() {
-                rig.b.poll_gdb();
+        on_each(&format!("detach{says_so}"), &SPINNER, |rig| {
+            rig.ask("?");
+            rig.ask("Z0,100008,4");
+            rig.ask("Z2,8000000,4");
+            assert!(rig.run("c").starts_with("T05"));
+            rig.ask("Hc-1");
+            if says_so {
+                assert_eq!(rig.ask("D"), "OK");
+                rig.wait_for_end();
+            } else {
+                rig.client = Rig::connect(&rig.b);
+                while rig.b.gdb.as_ref().unwrap().is_connected() {
+                    rig.b.poll_gdb();
+                }
             }
-        }
-        assert_eq!(rig.word(ENTRY + 8), SPINNER[2]);
-        let before = rig.word(HEAP);
-        (0..30).for_each(|_| rig.turn());
-        assert!(rig.word(HEAP) > before + 100);
-        // The next one starts from the beginning.
-        if says_so {
-            rig.reconnect();
-        }
-        assert_eq!(rig.ask("g"), "E01");
-        assert!(rig.ask("?").starts_with("T00"));
-        assert_eq!(rig.ask("m100008,4"), "011081e2");
+            assert_eq!(rig.word(ENTRY + 8), SPINNER[2]);
+            let before = rig.word(HEAP);
+            (0..30).for_each(|_| rig.turn());
+            assert!(rig.word(HEAP) > before + 100);
+            // The next one starts from the beginning.
+            if says_so {
+                rig.reconnect();
+            }
+            assert_eq!(rig.ask("g"), "E01");
+            assert!(rig.ask("?").starts_with("T00"));
+            assert_eq!(rig.ask("m100008,4"), "011081e2");
+        });
     }
 }
 
