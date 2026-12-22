@@ -7,13 +7,13 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** waves 1 to 4 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
-Three units of these waves work but stay open, each for a part that belongs to a later one. That one marks both done:
+**State:** waves 1 to 5 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
+Three units of these waves work but stay open. The first two each wait for a part of a later unit, which marks both done:
 
-- `pica-core`: the bookkeeping of repeated lists in `pica_core.cpp` and `pica_core_internal.h`, with `pica-list-repeat`.
 - `arm-jit-runtime`: the IR pass over comparison flags with `arm-jit-ir-regalloc`; the order of the passes, the regions that
   are translated ahead and `VerifyTaken` with `arm-jit-glue-ahead`.
 - `fs-romfs-layered-patch`: the reader of a RomFS over Artic, with `fs-artic`.
+- `fs-ncch-container`: the font data that the C++ has built in for the shared font archives. Section 9 says why it is missing.
 
 ## 1. Crates
 
@@ -175,6 +175,20 @@ Threads:
   `delay_start_for_lle_modules`.
 - `Kernel::reserve` never fails: as in the C++, going over a limit is only logged.
 - `Request::save_state` and `load_state` (`kernel-ipc`) are what a state with a sleeping request needs.
+- `cal3ds-hle/src/services/guest_program.rs` is the smallest whole example: a program gets a service through `srv:` and
+  calls it. It has a core's turn in the right order.
+- `ShutdownRequest` (`machine.rs`) is a value in `Machine::ext`. The run loop takes it after the slice and ends with
+  `RunOutcome::Exited`. `svcKernelSetState` and the power-off notification of `srv:` leave one; `apt` and the debugger are to.
+- `svc::wait_trace::note_vblank` at each VBlank. The app calls `start`, `arm_points` and `disarm_points` between slices.
+  `fs` calls `note_point` while `points_armed`.
+- `svc-d-plgldr` puts a `svc::MemoryChangedHandle` into `Machine::ext`. `(VAddr(0), u32::MAX)` in `Kernel::code_changes` means
+  all code.
+- `core-root-system` reads `LleModules` of a state into `Machine::ext` before it calls `services::init` with `loading`.
+- Run-Ahead (`core-root-run-ahead`): `HostStateTransfer::checkpoint` says which modules a checkpoint holds: those that
+  are always active, those with a session, and those without a registered service. Save the kernel, then these in that
+  order, and load them in the same order, between `before_restore` and `after_restore`. `drop_restore` if the load
+  failed. `DynModule::run_ahead` has what the module says of itself. Objects that are still there are used again, not
+  made anew.
 - `Backend` sets `Scheduler::on_thread_waits` to `hitch_tracker::note_guest_thread_waits`.
 
 **Processor** (`cal3ds-cpu`)
@@ -188,9 +202,10 @@ Threads:
   that writes the PC ends a block (`ldrb pc`, SVC), so look whether it changed. The first half of a Thumb `bl` has 0 ticks.
   `lsr` and `asr` by 32 arrive as 32, which a Rust shift cannot do. An undefined instruction faults only if its condition
   holds.
-- `fast_exec_arm/tests/lockstep.rs` runs random programs on both interpreters. `is_defined` there is what an ARMv6K says of
-  an instruction; outside of it each goes its own way, as in the C++. `arm-fastinterp-exec-thumb` adds Thumb to it, and the
-  fuzzer can take programs from there. The cores pass on different parts of an SVC's number (8 bits, 16, or all 24).
+- `fast_exec_arm/tests/lockstep.rs` runs random programs on both interpreters. `is_defined` there is what an ARMv6K says
+  of an instruction; outside of it each goes its own way, as in the C++. `arm-fastinterp-exec-thumb` adds Thumb to it,
+  and the fuzzer can take programs from there. `jit_thumb/tests/running.rs` has programs for the JIT, in memory of its
+  own. The cores pass on different parts of an SVC's number (8 bits, 16, or all 24).
 - Fast interpreter: `FastOp::ticks` counts from the start of the block, so only the op where the block is left adds them.
   The table on `FastOp` says what each handler finds in the fields. Its ticks are those of the C++ fast interpreter, not of
   the table the other cores share: compare registers and memory between the cores, not ticks. The ARMv6 instructions it
@@ -206,6 +221,13 @@ Threads:
   a multiple of 8, or of 4 up to 132. The table of blocks and the pointers for memory lie on the stack.
   `Guest::read_only_word` gives the same answer during one translation. `alu_interworks` is on, as in the C++ build. The
   runtime counts `STATISTICS.slow_accesses`, and places the cold part, `across` and the `otherwise` of a `BlockLink`.
+- There is one IR, `jit_ir`: the front end writes it, the pass changes it, `jit_ops` makes code of it. The top of `jit_ops.rs`
+  says what each operation means. `arm-jit-ir-regalloc` places values; none may live across `CondBegin`, `CondEnd`, `Svc`,
+  `Interpret` and `Raise`.
+- An access that the view refuses looks into the page table in place. `State::page_table` is null while somebody keeps a
+  log of writes, and is asked for at the start of each run: `set_write_log` comes between runs.
+- `arm-jit-glue-ahead` tries `jit_direct` first and gives `jit_thumb` the rest. A block for a single step is neither
+  linked nor found by the dispatcher.
 - `arm-jit-glue-ahead`: one `JitRuntime` per process, and code for one page table at a time. The glue wraps its `Guest` for
   `read_only_word`, compares kept regions with memory and says so with `is_checked`. `run` does not ask for breakpoints:
   with a debugger attached, use `step`.
@@ -226,9 +248,11 @@ Threads:
   while the assembler holds vertices. Hints on blur, texels, culling and bounds are for accelerated draws only.
 - Fragment shaders: the caller sets `texture.set_hardware_lod(resolution_factor != 1.0)`, `depth_from_viewport`,
   `rows_from_top` and `own_pixel` in the `FsConfig`, then calls `fold_flat_tables`, and `keep_depth_only` for a pass
-  without colour, before it uses it as a key. The arguments `half_combiners` and `light_blocks` belong into the key as well. The
-  cache on disk does not store shaders with a `custom_normal`.
-- `pica-list-repeat` may change its signatures and the places that call it; the top of `list_repeat.rs` says what is missing.
+  without colour, before it uses it as a key. The arguments `half_combiners` and `light_blocks` belong into the key as
+  well. The cache on disk does not store shaders with a `custom_normal`.
+- `Gpu` calls `PicaCore::reset_heuristics` after a state was loaded, when the title changes, when the renderer is reset
+  and when all caches are cleared. `Experiment::VerifyListRepeat` draws every fourth of the repeated lists all the same
+  and compares.
 - `video-root-gpu` calls `PicaCore::set_load_dir` before `load_wide_patch`.
 - `video-root-gpu` looks up the hacks of a title in `apply_settings`: the right eye goes to `RightEyeDisabler::enabled` and
   `FrameLiveness::set_allowed`, `REQUIRES_SHADER_FIXUP` (`is_listed`) to both shader setups.
@@ -256,9 +280,9 @@ Threads:
   between `begin_image_wait` and `end_image_wait`, and `set_shader_preset_folder` comes at start.
 - `create_buffer` for the host prefers cached memory. A stream buffer that should be the GPU's own and visible to the host
   chooses with `find_memory_type`.
-- Texture packs: `raster-cache-core` keeps its own hash in `UploadQueue<T>`, not the one of the material. `dump` takes the bytes
-  of the guest. Queue an upload if `decode` returns `false` or `decodes_async`. `take_ready` once per tick. A new
-  `TexturePack` when `custom_textures`, `dump_textures` or `async_custom_loading` changed.
+- Texture packs: `raster-cache-core` keeps its own hash in `UploadQueue<T>`, not the one of the material. `dump` takes
+  the bytes of the guest. Queue an upload if `decode` returns `false` or `decodes_async`. `take_ready` once per tick. A
+  new `TexturePack` when `custom_textures`, `dump_textures` or `async_custom_loading` changed.
 - Policies: `ScreenScales` goes `note_screens`, `screen_of`, then `note_use`, `scale_of` or `note_copied_out`, with a tick per
   VBlank; a `TargetUseId` is good until the next `note_use` or tick. `SubpixelCull::cull` counts guest pixels.
   `LateReadback` needs the reads of the guard exempted for `BecomesLate` and `Late`. `FrontBufferPacing` is in nanoseconds
@@ -271,6 +295,20 @@ Threads:
   measure when their owner says so (`count_fragments`), from `hitch_tracker::is_enabled`.
 - Render passes: `vulkan-rasterizer` says with `note_draw_reads` what each draw samples. Everything that is not a draw goes
   through `Gfx::end_pass`, and so do the copies, blits and uploads of the texture runtime.
+- Work rules: `Gpu::new` adds `repeated_eye`, `repeated_run` and `twin_pass_with_copy`, in this order, after
+  `FrameLiveness`. The `PixelCopier` does what `GPU::CarryOutPixelCopy` does and must not call the rules.
+- `PipelineCache`: `set_accurate_mul` for a title, then `load` or `switch_title`. It connects the disk cache with the
+  workers and builds what was stored. If `load_crashed` says yes, `load` is not called. Each title has its own shaders,
+  because it keeps on disk what it makes; only those of the stand-in and those that pass vertices on are common.
+- The driver cache given to `set_stand_in_driver_cache` lives until all pipelines are built.
+- Conversions write a surface of several samples in a compute shader: `make_storage_capable` serves its multisampled image
+  too. `BlitHelper::resolve` clears the mark that something is left to resolve.
+- `PresentWindow`: flush before `acquire`; `target` is only good inside of a recorded command. `set_window`, `apply_settings`,
+  `set_display_rates` and `publish_pacing` are called by the renderer, on its thread.
+- `GpuSpanMeter` and `GpuPassMeter` ask for time stamps that the GPU may not have reset yet, as the C++ does. The validation
+  layer says so (VUID-vkGetQueryPoolResults-None-09401), and nothing follows from it.
+- A device with 256 MiB of memory that both sides see (a PC without resizable BAR) has room for about one renderer. Tests
+  with a `BlitHelper` hold `scheduler::tests::ONE_BLIT_HELPER`.
 - `Renderer::set_visible` has an empty default; the Vulkan renderer implements it, or the second window is always drawn.
 
 **Sound**
@@ -282,8 +320,9 @@ Threads:
   (`allow_mix_ahead`) and of the video dumper (`set_recording`).
 - `allow_mix_ahead(false)` before a state replaces guest memory, and back when all of it is loaded. A state is saved with
   the DSP before guest memory, because its thread may be a slice ahead and still write.
-- Who calls `DspPort::tick` gives it `Pacing::stable_frame_time_scale` and takes off how late it is, down to 0. The first tick comes
-  1,310,720 cycles after the DSP was made or a state was loaded. `svc-a-csnd` ticks with the same scale.
+- Who calls `DspPort::tick` gives it `Pacing::stable_frame_time_scale` and takes off how late it is, down to 0. The
+  first tick comes 1,310,720 cycles after the DSP was made or a state was loaded. `svc-a-csnd` ticks with the same
+  scale.
 
 **Console files and keys** (`cal3ds-fs`)
 
@@ -291,12 +330,16 @@ Threads:
 - There is no `generatorConstant` in the program: it comes from `keys.txt`, and without it only normal keys work.
 - `create_dir_all` makes the last part of a path too. Two threads must not replace the same file at once.
 - `am` loads `UniqueData` and passes it to `Ticket::is_personal` and `fix_up_title_key`, once, before it checks the signature.
-- `Cia::open` panics at an icon until `fs-ncch-container` has `Smdh::new`, which also takes the `ignore` off
-  `cia_with_an_icon`.
 - Archives are made by `save::factories`, `system_save::factory_with_artic` and `sdmc::available_factory`. `ext_save::create`
   and `delete` serve `fs`. `SelfNcch` and the NCCH archive share one `AtomicBool`: whether RomFS reads take the time of a
   game card, which is asked when a RomFS is opened.
-- The NCCH container checks `patch::ips_ranges` against the stretches of its bundled patches before it applies an IPS file.
+- `patch::ips_ranges`: the loader compares them with the stretches of the bundled patches by `ncch::ranges_overlap`, after
+  `patch_code`. It passes `CodePatchInfo.notices` on to `BundledMods::add_notice`.
+- `NcchSources::factory` is for `fs-user-service`, `read_shared_romfs` for `apt`. Loaders use `Ncch::find_mods`,
+  `exefs_section_with` and `ModSources::for_title`. `NcchSources::shared_font` is where font data of the owner would come in.
+- `AppLoader::load` calls `Machine::run_process` itself.
+- `svc-a-am-install` writes `title_paths::content_path`, and takes the `ignore` off
+  `a_module_of_the_console_takes_the_place_of_ours`.
 - Run-Ahead: `core-root-run-ahead` calls `speculation::set_active` around a speculative frame and asks `take_abort` after it.
   `fs-user-service` asks `is_active` on the emulation thread, before `run_async`. If it is, writing, resizing, creating,
   deleting, renaming and formatting only note an abort and never reach the host. `ClientPort::connect` notes one at the
@@ -421,8 +464,10 @@ Each point is what the C++ callers needed.
 
 17. `Gfx` holds device, scheduler, updates, render passes and held draws, because ending a pass records them. The texture
     runtime owns it.
-18. Shaders of our own are compiled when they are written. Generated GLSL goes through `naga`, which has no combined
-    samplers, so a sampler becomes a texture and a sampler at one binding.
+18. Shaders of our own are compiled when they are written. Generated GLSL goes through `naga`. What that lacks (combined
+    samplers, texel buffers, input attachments, atomic operations on images, interlocks, functions that are defined after
+    their use) is rewritten before or mended after, see `pipelines/glsl.rs`. It has no geometry shaders: those are always
+    made by the SPIR-V generator.
 19. The shader cache on disk and the save states have new formats with versions. Those of the C++ emulator do not load;
     in-game saves do.
 20. RetroArch presets need `librashader`, loaded at runtime if it is there.
@@ -481,7 +526,18 @@ Each point is what the C++ callers needed.
     GPU is through with them.
 46. The archive NAND RO cannot be written to. In the C++ as it is built it can.
 
-**Not ported** (106 rows in `port_map.tsv`, each with its reason)
+**Found in wave 5**
+
+47. A module is loaded in place when Run-Ahead rolls back, so its devices stay where they are. The C++ makes new services
+    and hands the devices over.
+48. A vertex shader made from GLSL is compiled before it is handed out, and one that does not compile leaves the vertices to
+    the CPU. Shaders with normals of a texture pack have keys of their own.
+49. The disk cache keeps what comes before the damage in a damaged file.
+50. Conditional instructions of the JIT's front end stay in their block and are jumped over, where dynarmic ends the block.
+51. After a program of the DSP is loaded, the emulation waits for the slice in which it started, so that the game finds
+    memory the same each time.
+
+**Not ported** (109 rows in `port_map.tsv`, each with its reason)
 
 - The OpenGL renderer, about 8,200 lines. Vulkan and the software renderer cover Android and the PC. The owner has to confirm this.
 - SDL, libretro, macOS and gamemode code, the GPU debugger of the Qt window with its tracer, microprofile, the x86-64 shader
@@ -541,4 +597,7 @@ and SoundTouch (LGPL) count only if their code is translated after all.
 - **Fixes on the other branch:** `master` of azahar-rf has a newer plugin loader (#2833) and a fix for a crash on Android 17.
   svc-d-plgldr and rf-delta-android-runtime should look there.
 - **What ships:** the bundled mod patches need the owner's yes. Keys and certificates do not ship.
+- **Shared font:** the C++ has a font built in for the case that the user has not installed the console's. Section 2 keeps
+  fonts out of this repository. Without one, titles that ask `apt` for the shared font need the user's own. If the owner
+  allows a free font, `NcchSources::shared_font` takes it and `fs-ncch-container` is done.
 - **NCE** needs a 32-bit child process and comes last. Nothing depends on it.
