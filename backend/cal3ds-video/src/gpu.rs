@@ -26,6 +26,8 @@ mod commands;
 mod decoder;
 mod ranges;
 mod report;
+#[cfg(test)]
+mod tests;
 mod verify;
 
 use crate::eye_rules::{repeated_eye, repeated_run, twin_pass_with_copy};
