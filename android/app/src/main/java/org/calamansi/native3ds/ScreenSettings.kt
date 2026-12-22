@@ -1,6 +1,7 @@
 package org.calamansi.native3ds
 
 import android.content.pm.ActivityInfo
+import org.calamansi.native3ds.screens.CustomLayout
 import org.json.JSONObject
 
 /**
@@ -40,6 +41,8 @@ class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
             "one_screen" to "ONE SCREEN",
             "top_only" to "TOP ONLY",
             "bottom_only" to "BOTTOM ONLY",
+            "large_both" to "LARGE WITH BOTH",
+            "custom" to "CUSTOM",
         )
         private val PLACES = arrayOf<Pair<Any, String>>(
             "bottom" to "BOTTOM",
@@ -63,6 +66,18 @@ class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
             "pip_size", "Small Screen Size", "Its height, as a share of the top screen's", 35, *percent(25, 35, 45, 60),
         )
         val PIP_PLACE = Option("pip_place", "Small Screen Place", "Where it sits over the top screen", "bottom_right", *PLACES)
+        val LARGE_SIZE = Option(
+            "large_size", "Small Screen Size", "Its height, as a share of the large screen's", 50, *percent(25, 35, 50, 65, 80, 100),
+        )
+        val LARGE_PLACE = Option("large_place", "Small Screen Place", "Which side of the large screen it is on", "bottom_right", *PLACES)
+        val SECOND_SHOWS = Option(
+            "second_shows", "Second Screen", "What the device's other screen shows", "other",
+            "other" to "THE OTHER SCREEN", "top" to "TOP SCREEN", "bottom" to "BOTTOM SCREEN", "both" to "BOTH",
+        )
+        val TV_TOUCH = Option(
+            "tv_touch", "Touch Screen on a TV", "Where the touch screen is while the game is on a TV", "device",
+            "device" to "ON THIS DEVICE", "tv" to "ON THE TV TOO",
+        )
         val ORIENTATION = Option(
             "orientation", "Orientation", "Auto turns the game with the device", "landscape",
             "landscape" to "LANDSCAPE", "portrait" to "PORTRAIT", "auto" to "AUTO",
@@ -86,8 +101,15 @@ class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
         val STEREO_SWAP = Option("stereo_swap", "Swap 3D Eyes", "For cross-eyed viewing or reversed glasses", false, *OFF_ON)
 
         val ALL = listOf(
-            LAYOUT, PORTRAIT_LAYOUT, POPUP_SIZE, POPUP_PLACE, PIP_SIZE, PIP_PLACE, ORIENTATION, TOP_WIDTH, STRETCH,
-            SECOND_STRETCH, INTEGER_SCALE, STEREO, DEPTH, STEREO_SWAP,
+            LAYOUT, PORTRAIT_LAYOUT, POPUP_SIZE, POPUP_PLACE, PIP_SIZE, PIP_PLACE, LARGE_SIZE, LARGE_PLACE, ORIENTATION, TOP_WIDTH,
+            STRETCH, SECOND_STRETCH, INTEGER_SCALE, STEREO, DEPTH, STEREO_SWAP, SECOND_SHOWS, TV_TOUCH,
+        )
+
+        /** What is no choice from a list, each with how it is read: null, which leaves it out, for the default and what it can't be. */
+        private val FREE = mapOf<String, (Any?) -> Any?>(
+            "screen_gap" to { value -> (value as? Number)?.toInt()?.takeIf { it in 1..480 } },
+            "second_opacity" to { value -> (value as? Number)?.toInt()?.takeIf { it in 0..99 } },
+            "custom" to { value -> CustomLayout.read(value as? String).takeIf { it != CustomLayout.START }?.encode() },
         )
 
         /** The layouts that suit a window taller than it is wide. */
@@ -105,6 +127,7 @@ class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
                 when (settings[layout]) {
                     "one_screen" -> shown += listOf(POPUP_SIZE, POPUP_PLACE)
                     "picture_in_picture" -> shown += listOf(PIP_SIZE, PIP_PLACE)
+                    "large_top" -> shown += listOf(LARGE_SIZE, LARGE_PLACE)
                 }
                 shown += ORIENTATION
             }
@@ -115,11 +138,11 @@ class ScreenSettings private constructor(private val chosen: Map<String, Any>) {
             return shown.map { it to if (it === PORTRAIT_LAYOUT) UPRIGHT else it.values.map { v -> v.first } }
         }
 
-        /** Every option from [stored], its default standing in for a value that is not one of its choices. */
+        /** Every option from [stored], its default standing in for a value that is not one of its choices, and what [FREE] has. */
         fun from(stored: Map<String, Any?>): ScreenSettings = ScreenSettings(
             ALL.associate { option ->
                 option.key to (option.values.firstOrNull { same(it.first, stored[option.key]) }?.first ?: option.initial)
-            },
+            } + FREE.mapNotNull { (key, read) -> read(stored[key])?.let { key to it } },
         )
 
         fun prefKey(titleId: String) = "screens_$titleId"

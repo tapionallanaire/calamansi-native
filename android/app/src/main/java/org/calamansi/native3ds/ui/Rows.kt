@@ -3,6 +3,7 @@ package org.calamansi.native3ds.ui
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.DialogInterface
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
@@ -11,6 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import org.calamansi.native3ds.PlayerOptions
+import org.calamansi.native3ds.screens.LayoutPicture
 import org.calamansi.native3ds.settings.Applies
 import org.calamansi.native3ds.settings.Control
 import org.calamansi.native3ds.settings.Origin
@@ -207,12 +209,15 @@ class Rows(
         val own = !inherits(row) || store.isSet(row, tid, docked)
         val now = store.value(row, tid, docked)
         val at = if (own) all.indexOfFirst { it.first != null && Row.same(it.first, now) } else 0
-        Sheet(act).setTitle(row.name)
-            .setSingleChoiceItems(all.map { it.second }.toTypedArray(), at) { dialog, which ->
-                dialog.dismiss()
-                // a state the player got to in another way is no choice to make: it is there to see
-                if (row.options.none { !it.picked && Row.same(it.value, all[which].first) }) set(row, all[which].first)
-            }
+        val pick = DialogInterface.OnClickListener { dialog, which ->
+            dialog.dismiss()
+            // a state the player got to in another way is no choice to make: it is there to see
+            if (row.options.none { !it.picked && Row.same(it.value, all[which].first) }) set(row, all[which].first)
+        }
+        val sheet = Sheet(act).setTitle(row.name)
+        if ((row.control as? Control.Choice)?.picture == true) sheet.setSingleChoiceItems(LayoutPicture.list(sheet.context, all, row.id == "portrait_layout"), at, pick)
+        else sheet.setSingleChoiceItems(all.map { it.second }.toTypedArray(), at, pick)
+        sheet
             .setNegativeButton("Cancel", null)
             .show()
     }

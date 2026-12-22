@@ -41,4 +41,14 @@ class ScreenSettingsTest {
         assertTrue(SECOND_STRETCH in dual && DEPTH in dual)
         assertFalse(LAYOUT in dual)
     }
+
+    @Test
+    fun whatIsNotAListIsReadToo() {
+        fun of(vararg stored: Pair<String, Any?>) = org.json.JSONObject(ScreenSettings.from(mapOf(*stored)).with(LAYOUT, "custom").toJson())
+        val start = of("screen_gap" to -3, "second_opacity" to "thin", "custom" to "1,2")
+        assertEquals("left out, so the native side's defaults count", emptyList<String>(), listOf("screen_gap", "second_opacity", "custom").filter(start::has))
+        val chosen = "0,0,5000,5000;5000,0,5000,5000|0,0,5000,5000;5000,0,5000,5000"
+        val own = of("screen_gap" to 24, "second_opacity" to 60, "custom" to chosen)
+        assertEquals(listOf(24, 60, chosen), listOf("screen_gap", "second_opacity", "custom").map(own::get))
+    }
 }
