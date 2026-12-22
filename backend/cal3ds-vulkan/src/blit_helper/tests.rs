@@ -221,9 +221,12 @@ fn noise(count: u32, seed: u32) -> Vec<u32> {
     let mix = |at: u32| (at ^ at >> 15).wrapping_mul(0x2C1B_3C6D);
     (0..count).map(|at| mix(mix(at.wrapping_mul(0x9E37_79B9) ^ seed)) ^ at).collect()
 }
-/// Below 1.0: the shaders shift that out of 32 bits, and what comes of it is the driver's choice.
+/// Noise, with the farthest depth there is all over it, as a cleared depth buffer holds it, and the one before that.
 fn depths(count: u32, seed: u32) -> Vec<u32> {
-    noise(count, seed).into_iter().map(|value| if value >= 0xFFFF_F000 { value & 0xFFF } else { value }).collect()
+    let mut values = noise(count, seed);
+    values.iter_mut().step_by(7).for_each(|value| *value |= 0xFFFF_FF00);
+    values.iter_mut().skip(3).step_by(7).for_each(|value| *value = *value & 0xFF | 0xFFFF_FE00);
+    values
 }
 /// D24S8 as RGBA8: the last byte of the console's word first.
 fn as_colour(value: u32) -> u32 {
