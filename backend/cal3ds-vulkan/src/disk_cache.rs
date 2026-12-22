@@ -51,6 +51,8 @@ use store::{EntryKind, Writer};
 mod load;
 mod relax;
 mod store;
+#[cfg(test)]
+mod tests;
 
 const LOG: &str = "Render.Vulkan";
 
