@@ -66,6 +66,8 @@ fn main() -> Result<()> {
         cancel: None,
         mods: recomp3ds::Mods::default(),
         compiler: None,
+        // the handhelds this builds for have 4 KiB pages, which views need
+        memory: Some(recomp3ds::abi::Memory::Views),
         background: false,
     };
 

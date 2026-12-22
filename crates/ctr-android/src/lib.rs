@@ -1,7 +1,7 @@
 //! `ctr-android`: Pure-Rust JNI bridge for Calamansi Native (`org.calamansi.native3ds`).
 //!
 //! Connects Android Kotlin launcher + dual-screen GameActivity + on-device LLVM 18.1.8 builder
-//! to `ctr-runtime` (Zakuro v0.2.33 + 3dsrecomp v8 + Vulkan 1.3 dual-screen + AAudio WSOLA).
+//! to `ctr-runtime` (Zakuro v0.2.33 + 3dsrecomp v9 + Vulkan 1.3 dual-screen + AAudio WSOLA).
 
 #![allow(non_snake_case)]
 

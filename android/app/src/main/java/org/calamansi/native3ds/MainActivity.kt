@@ -44,7 +44,7 @@ import java.util.concurrent.Executors
 
 /**
  * Calamansi Native Launcher: Peanuts-caliber handheld-first UI for statically
- * recompiled Nintendo 3DS titles (3dsrecomp v8 + CRO + GARC/BCH vertex shader
+ * recompiled Nintendo 3DS titles (3dsrecomp v9 + CRO + GARC/BCH vertex shader
  * extraction + Zakuro v0.2.33 Dual-Screen Vulkan 1.3 + AAudio WSOLA).
  */
 class MainActivity : AppCompatActivity() {

@@ -145,16 +145,12 @@ impl NativeTitleSession {
         let shared_device = presenter.as_ref().and_then(|p| p.shared_device());
 
         let lib_path = PathBuf::from(&manifest.library_path);
-        let recompiled = if lib_path.is_file() {
-            Some(lib_path)
-        } else {
-            None
-        };
+        let recompiled = lib_path.is_file().then_some(lib_path);
 
-        let use_hw = !resolved_env
-            .active_switches
-            .iter()
-            .any(|s| s.key == "ZAKURO_RASTERIZER" && s.value == "software");
+        let switched = |key: &str, value: &str| {
+            resolved_env.active_switches.iter().any(|s| s.key == key && s.value == value)
+        };
+        let use_hw = !switched("ZAKURO_RASTERIZER", "software");
         let mut enhancements = std::collections::BTreeMap::new();
         if let Ok(val) = std::env::var("ZAKURO_ENHANCE") {
             let names: Vec<String> = val
@@ -169,6 +165,9 @@ impl NativeTitleSession {
         let config = Config {
             model: ConsoleModel::New3ds,
             new3ds: true,
+            // a library this engine can't run stops the launch with why (loader::load),
+            // rather than the whole game crawling in the interpreter
+            require_recompiled: recompiled.is_some(),
             recompiled,
             find_recompiled: false,
             data_dir: Some(data_dir.to_path_buf()),
@@ -177,12 +176,16 @@ impl NativeTitleSession {
             resolution: scale,
             device: if use_hw { shared_device } else { None },
             enhancements,
+            request_wait_idle: !switched("ZAKURO_REQUEST_WAIT", "0"),
             username: "Cal".to_owned(),
             ..Config::default()
         };
 
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| anyhow!("load title {}: {e}", manifest.dump_path))?;
+
+        // No screen of ours shows the right eye
+        system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
 
         // Pre-warm all extracted GARC/BCH/DVLB vertex shaders BEFORE frame 1 (zero shader stutter!)
         let vertex_dir = PathBuf::from(&manifest.vertex_dir);
@@ -253,14 +256,17 @@ impl NativeTitleSession {
                 p.set_layout(ScreenLayout::LargeTop);
                 p.set_swap_screens(self.swap_screens);
                 if let Some(dev) = p.shared_device() {
-                    let _ = self.system.gpu.enable_hardware_renderer(
+                    self.system.config.device = Some(dev.clone());
+                    if self.system.gpu.draws_on_gpu() {
+                        self.restart_renderer(self.res_scale);
+                    } else if let Err(error) = self.system.gpu.enable_hardware_renderer(
                         self.res_scale,
                         Some(dev),
                         Some(self.manifest.info.title_id),
-                    );
-                    let vertex_dir = PathBuf::from(&self.manifest.vertex_dir);
-                    if vertex_dir.is_dir() {
-                        let _ = self.system.gpu.prewarm_vertex_shaders(&vertex_dir);
+                    ) {
+                        log::warn!("{error}, Vulkan could not start, drawing in software");
+                    } else {
+                        self.prewarm();
                     }
                     self.backend_label = format!("Vulkan 1.3 Direct ({}x)", self.res_scale);
                 }
@@ -282,9 +288,32 @@ impl NativeTitleSession {
         Ok(())
     }
 
+    /// Draw at another internal resolution from now on, with the game running on.
     pub fn set_resolution_scale(&mut self, scale: u32) {
         let clamped = scale.clamp(1, 4);
-        self.res_scale = self.system.gpu.set_resolution_scale(clamped);
+        if clamped != self.system.gpu.scale() {
+            self.restart_renderer(clamped);
+        }
+    }
+
+    /// Start the hardware renderer again at `scale` on the presenter's device, its surfaces made again from memory.
+    fn restart_renderer(&mut self, scale: u32) {
+        let half_bottom = self.system.config.half_res_bottom;
+        match self.system.set_resolution(scale, half_bottom) {
+            Ok(name) => log::info!("drawing on {name}"),
+            Err(error) => log::warn!("{error}"),
+        }
+        self.res_scale = self.system.gpu.scale();
+        self.prewarm();
+    }
+
+    fn prewarm(&mut self) -> usize {
+        let vertex_dir = PathBuf::from(&self.manifest.vertex_dir);
+        if vertex_dir.is_dir() {
+            self.system.gpu.prewarm_vertex_shaders(&vertex_dir)
+        } else {
+            0
+        }
     }
 
     pub fn set_swap_screens(&mut self, swap: bool) {
@@ -357,6 +386,7 @@ impl NativeTitleSession {
             c_stick_y: input.cstick_y.clamp(-1.0, 1.0),
             touch: input.touch_pressed.then_some((input.touch_x.min(319), input.touch_y.min(239))),
             tilt: [input.tilt_x, input.tilt_y],
+            motion: None,
         });
 
         let outcome = self.system.run_frame();

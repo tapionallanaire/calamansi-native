@@ -1,6 +1,6 @@
 //! On-device and PC AOT static recompilation pipeline for Calamansi Native.
 //!
-//! Powered by `recomp3ds` (3dsrecomp v8 + CRO modules + native division overrides + bundled hints)
+//! Powered by `recomp3ds` (3dsrecomp v9 + CRO modules + native division overrides + bundled hints)
 //! plus GARC/mini/LZ11/DVLB vertex shader extraction so Vulkan pre-warms shaders before frame 1.
 
 use crate::profiles::{profile_for_title, TitleProfile};
@@ -13,7 +13,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-pub const BUILD_SCHEMA_VERSION: u32 = 2;
+/// Raised whenever builds made before stop running: 3 is recompiler interface 9 (`recomp_abi::ABI`),
+/// whose code reaches memory through views.
+pub const BUILD_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DumpInfo {
@@ -181,6 +183,8 @@ where
         cancel,
         mods: recomp3ds::Mods::default(),
         compiler: None,
+        // built on the device that runs it, so whatever it can give (views, or page tables on 16 KiB pages)
+        memory: None,
         background: false,
     };
 
@@ -296,6 +300,12 @@ pub fn load_build_manifest(build_dir: &Path) -> Result<BuildManifest> {
         .with_context(|| format!("read manifest.json in {}", build_dir.display()))?;
     let manifest: BuildManifest =
         serde_json::from_str(&raw).context("parse build manifest.json")?;
+    if manifest.schema_version != BUILD_SCHEMA_VERSION {
+        return Err(anyhow!(
+            "this game was prepared by another version of Calamansi Native (build format {}, this one runs {BUILD_SCHEMA_VERSION}); prepare it again",
+            manifest.schema_version
+        ));
+    }
     Ok(manifest)
 }
 
@@ -303,4 +313,41 @@ pub fn save_build_manifest(build_dir: &Path, manifest: &BuildManifest) -> Result
     let json = serde_json::to_string_pretty(manifest).context("serialize manifest.json")?;
     fs::write(build_dir.join("manifest.json"), json).context("write manifest.json")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_of_another_format_is_refused_with_why() {
+        let dir = std::env::temp_dir().join(format!("ctr-builder-schema-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut manifest = BuildManifest {
+            schema_version: BUILD_SCHEMA_VERSION,
+            dump_path: String::new(),
+            library_path: String::new(),
+            vertex_dir: String::new(),
+            info: DumpInfo {
+                title_id: 0,
+                title_id_hex: String::new(),
+                app_title: String::new(),
+                product_code: String::new(),
+                is_new3ds: false,
+            },
+            profile: None,
+            generated_files: 0,
+            generated_bytes: 0,
+            override_count: 0,
+            vertex_shaders_extracted: 0,
+            build_secs: 0.0,
+        };
+        save_build_manifest(&dir, &manifest).unwrap();
+        assert!(load_build_manifest(&dir).is_ok());
+        manifest.schema_version = 2;
+        save_build_manifest(&dir, &manifest).unwrap();
+        let error = load_build_manifest(&dir).unwrap_err().to_string();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(error.contains("prepare it again"), "{error}");
+    }
 }
