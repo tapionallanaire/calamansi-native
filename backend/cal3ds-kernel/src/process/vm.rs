@@ -5,6 +5,7 @@ use super::{Vma, VmaState, perm};
 use crate::errors::{INVALID_ADDRESS, INVALID_ADDRESS_STATE, MISALIGNED_ADDRESS, MISALIGNED_SIZE, OUT_OF_MEMORY};
 use cal3ds_api::regions::{PAGE_MASK, SHARED_PAGE_VADDR};
 use cal3ds_api::{KResult, PAddr, VAddr};
+use cal3ds_common::speculation;
 use cal3ds_mem::AddressSpace;
 use std::collections::BTreeMap;
 
@@ -128,7 +129,7 @@ impl VmManager {
         self.areas.insert(target.0, Vma { base: target, size, backing: Some(backing), permissions, state });
         if !self.locked {
             self.space.map(target, size, backing);
-            self.changes += 1;
+            self.note_change();
         }
         self.join(target.0);
         self.join(end);
@@ -256,8 +257,13 @@ impl VmManager {
             borders.push(*base);
         }
         borders.into_iter().for_each(|border| self.join(border));
-        self.changes += 1;
+        self.note_change();
         Ok(())
+    }
+    /// A checkpoint of Run-Ahead does not have the page table, so a frame that changes it is emulated again.
+    fn note_change(&mut self) {
+        self.changes += 1;
+        speculation::note_abort();
     }
     /// Makes `at` a border between two areas.
     fn split(&mut self, at: u32) {

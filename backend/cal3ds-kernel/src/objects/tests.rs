@@ -785,9 +785,7 @@ fn limits_of_both_consoles() {
     let mut rig = Rig::new();
     let max = |rig: &Rig, category| rig.k.get::<ResourceLimit>(rig.k.limit(category).unwrap()).unwrap().max;
     assert_eq!(max(&rig, LimitCategory::Other)[LimitType::Thread as usize], 0xCA);
-    for (region, size) in rig.k.memory.regions.iter_mut().zip([0x07C0_0000, 0x0640_0000, 0x0200_0000]) {
-        region.size = size;
-    }
+    rig.k.init_memory(MemoryMode::NewProd, Some(0));
     rig.k.init_resource_limits();
     assert_eq!(max(&rig, LimitCategory::Other)[LimitType::Thread as usize], 0xE1);
     assert_eq!(max(&rig, LimitCategory::Application)[LimitType::Commit as usize], 0x07C0_0000);

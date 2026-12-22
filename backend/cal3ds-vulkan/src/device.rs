@@ -129,6 +129,9 @@ pub struct Device {
     pub present: (u32, vk::Queue),
     /// Hold it for `vkQueueSubmit` and `vkQueuePresentKHR` if both queues are the same.
     pub queue_lock: Mutex<()>,
+    /// Hold it for `vkQueuePresentKHR` instead if the queues are two. Who waits for the whole device or replaces a
+    /// swapchain holds both, `queue_lock` first.
+    pub present_lock: Mutex<()>,
     allocator: Mutex<Option<Allocator>>,
     images: Option<ImageMemory>,
     formats: FormatTables,
@@ -205,6 +208,7 @@ impl Device {
             graphics: (family, graphics),
             present: (family, present),
             queue_lock: Mutex::new(()),
+            present_lock: Mutex::new(()),
             allocator: Mutex::new(None),
             images: None,
             formats,

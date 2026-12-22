@@ -13,3 +13,4 @@ pub mod logging;
 pub mod math;
 pub mod settings;
 pub mod settings_files;
+pub mod speculation;

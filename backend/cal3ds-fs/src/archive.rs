@@ -13,7 +13,8 @@
 //! it still has under that key, or opens it again **without `create`**, and calls [`ArchiveFile::load`]. A file that stays
 //! in its box over a rollback keeps its handle and what it has cached.
 //!
-//! What changes the host during a frame of Run-Ahead that may be thrown away goes through [`speculation`].
+//! What changes the host during a frame of Run-Ahead that may be thrown away goes through
+//! [`cal3ds_common::speculation`].
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
 use cal3ds_common::bit_fields;
@@ -326,68 +327,6 @@ impl Delays {
 /// builds, and Android sets it from `debug.azahar.read_slope`.
 pub static DEBUG_ROMFS_NS_PER_BYTE: AtomicU32 = AtomicU32::new(0);
 
-/// Whether this thread emulates a frame that Run-Ahead may throw away.
-///
-/// Files on the host do not come back with a checkpoint. Who changes one during such a frame calls [`note_abort`], and
-/// Run-Ahead then goes back and emulates the frame again as the real one. The state is one per emulation thread; it needs
-/// no `Machine`, which a file does not have.
-///
-/// `fs` closes files on a worker, whose own state is never active. What may be called there keeps a [`Handle`] from the
-/// emulation thread.
-///
-/// [`note_abort`]: speculation::note_abort
-/// [`Handle`]: speculation::Handle
-pub mod speculation {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    #[derive(Default)]
-    struct Frame {
-        active: AtomicBool,
-        aborted: AtomicBool,
-    }
-    thread_local! {
-        static FRAME: Handle = Handle(Arc::default());
-    }
-
-    /// The state of one emulation thread, for use on another.
-    #[derive(Clone)]
-    pub struct Handle(Arc<Frame>);
-    impl Handle {
-        /// Of the thread that calls this.
-        pub fn current() -> Self {
-            FRAME.with(Self::clone)
-        }
-        /// Does nothing in a real frame.
-        pub fn note_abort(&self) {
-            if self.0.active.load(Ordering::Acquire) {
-                self.0.aborted.store(true, Ordering::Release);
-            }
-        }
-    }
-
-    /// Run-Ahead says when such a frame starts and ends. A start forgets an old abort.
-    pub fn set_active(active: bool) {
-        FRAME.with(|Handle(frame)| {
-            if active {
-                frame.aborted.store(false, Ordering::Relaxed);
-            }
-            frame.active.store(active, Ordering::Release);
-        });
-    }
-    pub fn is_active() -> bool {
-        FRAME.with(|Handle(frame)| frame.active.load(Ordering::Relaxed))
-    }
-    /// [`Handle::note_abort`] for the emulation thread itself.
-    pub fn note_abort() {
-        FRAME.with(Handle::note_abort);
-    }
-    /// Whether the frame has to be emulated again. Asking resets it.
-    pub fn take_abort() -> bool {
-        FRAME.with(|Handle(frame)| frame.aborted.swap(false, Ordering::AcqRel))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,31 +391,5 @@ mod tests {
             assert_eq!(&loaded, path);
         }
         assert!(ArchivePath::Invalid.load(&mut r).is_err());
-    }
-
-    #[test]
-    fn speculation_is_only_aborted_while_it_runs() {
-        speculation::note_abort();
-        assert!(!speculation::take_abort());
-        speculation::set_active(true);
-        assert!(!speculation::take_abort());
-        speculation::note_abort();
-        speculation::set_active(false);
-        assert!(speculation::take_abort());
-        assert!(!speculation::take_abort());
-    }
-
-    #[test]
-    fn a_worker_aborts_through_a_handle() {
-        let handle = speculation::Handle::current();
-        let on_worker = |work: &(dyn Fn() + Sync)| std::thread::scope(|scope| scope.spawn(work).join().unwrap());
-        on_worker(&|| handle.note_abort());
-        assert!(!speculation::take_abort());
-        speculation::set_active(true);
-        // The worker is not the thread that emulates.
-        on_worker(&|| assert!(!speculation::is_active()));
-        on_worker(&|| handle.note_abort());
-        assert!(speculation::take_abort());
-        speculation::set_active(false);
     }
 }

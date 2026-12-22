@@ -6,6 +6,7 @@ use crate::errors::*;
 use crate::objects::{Thread, ThreadStatus};
 use crate::timing::{CLOCK_HZ, MAX_SLICE, ms_to_cycles};
 use cal3ds_api::{ResultCode, State, StateMode, StateReader, StateWriter};
+use cal3ds_common::speculation;
 use cal3ds_mem::GuestMemory;
 
 const RW: u32 = perm::READ | perm::WRITE;
@@ -62,6 +63,23 @@ mod vm_manager {
         assert_eq!(vm.find(HEAP), Some(&Vma { size: VmManager::MAX_ADDRESS, ..Vma::default() }));
         assert!(!vm.space.is_mapped(HEAP, 1));
         assert_eq!(vm.unmap(HEAP, PAGE_SIZE), Err(INVALID_ADDRESS_STATE));
+    }
+
+    /// A checkpoint does not have the page table.
+    #[test]
+    fn a_change_aborts_a_frame_of_run_ahead() {
+        let mut vm = mapped();
+        let areas: Vec<Vma> = vm.areas().copied().collect();
+        speculation::set_active(true);
+        assert_eq!(vm.unmap(VAddr(0), PAGE_SIZE), Err(INVALID_ADDRESS_STATE));
+        assert!(!speculation::take_abort());
+        vm.unmap(HEAP, PAGE_SIZE).unwrap();
+        assert!(speculation::take_abort());
+        vm.map(HEAP, RAM, PAGE_SIZE, RW, VmaState::Private).unwrap();
+        assert!(speculation::take_abort());
+        vm.restore(&areas);
+        assert!(!speculation::take_abort());
+        speculation::set_active(false);
     }
 
     #[test]
@@ -332,9 +350,9 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(mode: MemoryMode, new_3ds: bool) -> Self {
-        let mut k = Kernel::new(GuestMemory::new(new_3ds).unwrap(), 2);
-        k.init_memory(mode, new_3ds, Some(1000));
+    fn new(mode: MemoryMode) -> Self {
+        let mut k = Kernel::new(GuestMemory::new(mode.is_new_3ds()).unwrap(), 2);
+        k.init_memory(mode, Some(1000));
         k.init_resource_limits();
         Self { k, t: Timing::new(2, 100, 1_000_000) }
     }
@@ -387,20 +405,18 @@ impl Rig {
 fn layouts_of_both_consoles() {
     use MemoryMode::*;
     let cases = [
-        (Prod, false, 0, [64 << 20, 44 << 20, 20 << 20]),
-        (Dev1, false, 2, [96 << 20, 12 << 20, 20 << 20]),
-        (Dev2, false, 3, [80 << 20, 28 << 20, 20 << 20]),
-        (Dev3, false, 4, [72 << 20, 36 << 20, 20 << 20]),
-        (Dev4, false, 5, [32 << 20, 76 << 20, 20 << 20]),
-        (Prod, true, 6, [124 << 20, 100 << 20, 32 << 20]),
-        (Dev1, true, 7, [178 << 20, 46 << 20, 32 << 20]),
-        (Dev2, true, 6, [124 << 20, 100 << 20, 32 << 20]),
+        (Prod, 0, [64 << 20, 44 << 20, 20 << 20]),
+        (Dev1, 2, [96 << 20, 12 << 20, 20 << 20]),
+        (Dev2, 3, [80 << 20, 28 << 20, 20 << 20]),
+        (Dev3, 4, [72 << 20, 36 << 20, 20 << 20]),
+        (Dev4, 5, [32 << 20, 76 << 20, 20 << 20]),
+        (NewProd, 6, [124 << 20, 100 << 20, 32 << 20]),
+        (NewDev1, 7, [178 << 20, 46 << 20, 32 << 20]),
     ];
     let mem = GuestMemory::new(true).unwrap();
-    for (mode, new_3ds, layout, sizes) in cases {
+    for (mode, layout, sizes) in cases {
         let mut k = Kernel::new(mem.clone(), 2);
-        k.init_memory(mode, new_3ds, None);
-        assert_eq!(k.memory_layout(), layout);
+        k.init_memory(mode, None);
         let mut base = RAM;
         for (id, size) in [RegionId::Application, RegionId::System, RegionId::Base].into_iter().zip(sizes) {
             let region = k.region_mut(id);
@@ -409,14 +425,14 @@ fn layouts_of_both_consoles() {
             base = base.offset(size);
         }
         let page = mem.phys(k.memory.config_page, PAGE_SIZE).unwrap();
-        assert_eq!(page.read::<u32>(0x30), Some(layout.into()));
+        assert_eq!(page.read::<u32>(0x30), Some(layout));
         assert_eq!(page.read::<[u32; 3]>(0x40), Some(sizes));
     }
 }
 
 #[test]
 fn a_new_3ds_reports_the_memory_an_old_title_expects() {
-    let mut rig = Rig::new(MemoryMode::Prod, true);
+    let mut rig = Rig::new(MemoryMode::NewProd);
     let legacy = New3dsCapabilities::default();
     let new = New3dsCapabilities { memory_mode: New3dsMemoryMode::Prod, ..legacy };
     const TITLE: u64 = 0x0004_0000_0001_2300;
@@ -431,14 +447,14 @@ fn a_new_3ds_reports_the_memory_an_old_title_expects() {
     rig.k.restore_memory_layout(TITLE);
     assert_eq!(rig.k.reported_app_memory(), 124 << 20);
 
-    let mut old = Rig::new(MemoryMode::Prod, false);
+    let mut old = Rig::new(MemoryMode::Prod);
     old.k.apply_memory_layout(TITLE, MemoryMode::Dev2, legacy);
     assert_eq!(old.k.reported_app_memory(), 64 << 20);
 }
 
 #[test]
 fn configuration_page_byte_by_byte() {
-    let rig = Rig::new(MemoryMode::Prod, true);
+    let rig = Rig::new(MemoryMode::NewProd);
     let mut expected = vec![0; PAGE_SIZE as usize];
     let fields: [(usize, &[u8]); 13] = [
         (0x02, &[0x3A, 2]),
@@ -463,7 +479,7 @@ fn configuration_page_byte_by_byte() {
 
 #[test]
 fn shared_page_byte_by_byte() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let page = rig.k.memory.shared_page;
     let since_1900 = 3_155_673_600_000 + 1_000_000;
     // 1,000,000 ticks before the start are 3 ms.
@@ -503,7 +519,7 @@ fn pass(t: &mut Timing, mut cycles: i64) {
 
 #[test]
 fn the_time_in_the_shared_page_changes_places() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let start = rig.k.console_time_since_2000_ms(&rig.t);
     let page = rig.k.memory.shared_page;
     let time_at = |rig: &Rig, offset| rig.k.mem.phys(page.offset(offset), 8).unwrap().read::<u64>(0).unwrap();
@@ -521,7 +537,7 @@ fn the_time_in_the_shared_page_changes_places() {
 
 #[test]
 fn kernel_capabilities() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let id = rig.process(&[
         0xFFFF_FFFF,
         0xE123_4567,
@@ -566,7 +582,7 @@ fn kernel_capabilities() {
 
 #[test]
 fn a_program_starts_and_ends() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     // All of VRAM, a part of DSP memory to read, an IO page; memory from the base region.
     let caps = [0xFF81_F000, 0xFF81_F600, 0xFF91_FF50, 0xFF91_FF58, 0xFFE1_EC10, 0xFF00_0300];
     let id = rig.process(&caps);
@@ -615,7 +631,7 @@ fn a_program_starts_and_ends() {
 
 #[test]
 fn a_program_without_a_valid_entry_does_not_start() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let id = rig.process(&[]);
     let code = rig.get(id).code_set.id();
     rig.k.get_mut::<CodeSet>(code).unwrap().entry = VAddr(0x0700_0000);
@@ -628,7 +644,7 @@ fn a_program_without_a_valid_entry_does_not_start() {
 
 #[test]
 fn the_heap_may_be_in_pieces_and_comes_zeroed() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let id = rig.started();
     let alloc = |rig: &mut Rig, at: u32, size| {
         rig.k.heap_allocate(id, VAddr(at), size, RW, VmaState::Private, false).map(|addr| addr.0)
@@ -663,7 +679,7 @@ fn the_heap_may_be_in_pieces_and_comes_zeroed() {
 #[test]
 fn the_linear_heap_shows_physical_memory_in_order() {
     for (kernel_version, area) in [(0x22B, LINEAR_HEAP_VADDR), (0x22C, NEW_LINEAR_HEAP_VADDR)] {
-        let mut rig = Rig::new(MemoryMode::Prod, false);
+        let mut rig = Rig::new(MemoryMode::Prod);
         // From the system region, which does not begin at the start of FCRAM.
         let id = rig.process(&[0xFF00_0200, 0xFC00_0000 | kernel_version]);
         rig.k.start_process(&mut rig.t, id, 48, 0x4000).unwrap();
@@ -692,7 +708,7 @@ fn the_linear_heap_shows_physical_memory_in_order() {
 
 #[test]
 fn thread_local_storage_fills_the_first_hole() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let id = rig.process(&[]);
     for slot in 0..17 {
         assert_eq!(rig.k.allocate_tls(id), Ok(VAddr(TLS_AREA_VADDR + slot * 0x200)));
@@ -711,7 +727,7 @@ fn thread_local_storage_fills_the_first_hole() {
 
 #[test]
 fn aliases() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let id = rig.started();
     let (source, target) = (VAddr(0x0800_0000), VAddr(0x0A00_0000));
     rig.k.heap_allocate(id, source, 0x4000, RW, VmaState::Private, false).unwrap();
@@ -748,7 +764,7 @@ fn aliases() {
 
 #[test]
 fn shared_memory_of_the_kernel() {
-    let mut rig = Rig::new(MemoryMode::Prod, true);
+    let mut rig = Rig::new(MemoryMode::NewProd);
     let [a, b] = [rig.started(), rig.process(&[0xFC00_023A])];
     let used = rig.used();
     let create = |rig: &mut Rig, owner| {
@@ -788,7 +804,7 @@ fn shared_memory_of_the_kernel() {
 
 #[test]
 fn shared_memory_of_a_process() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let [a, b] = [rig.started(), rig.process(&[])];
     let at = VAddr(0x0800_0000);
     let create = |rig: &mut Rig, at, mine, others| {
@@ -815,7 +831,7 @@ fn shared_memory_of_a_process() {
 
 #[test]
 fn shared_memory_of_applets() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     // A hole of one page at the top, so that it comes in two pieces.
     let region = rig.k.region_mut(RegionId::System);
     let top = region.allocate_heap(0x3000)[0].0;
@@ -845,7 +861,7 @@ fn shared_memory_of_applets() {
 
 #[test]
 fn a_state_brings_processes_and_their_memory_back() {
-    let mut rig = Rig::new(MemoryMode::Prod, false);
+    let mut rig = Rig::new(MemoryMode::Prod);
     let id = rig.started();
     let at = VAddr(0x0800_0000);
     rig.k.heap_allocate(id, at, 0x3000, perm::READ, VmaState::Private, false).unwrap();
@@ -966,7 +982,7 @@ mod machine {
 
     #[test]
     fn hooks_and_the_hourly_update() {
-        let rig = Rig::new(MemoryMode::Prod, false);
+        let rig = Rig::new(MemoryMode::Prod);
         let mem = rig.k.mem.clone();
         let parts = MachineParts {
             kernel: rig.k,

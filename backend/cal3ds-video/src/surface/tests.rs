@@ -443,7 +443,6 @@ fn clear_values() {
 }
 
 #[test]
-#[ignore = "needs cal3ds_pica::texture::lookup of pica-software-renderer"]
 fn clear_values_of_colours() {
     let colour = |pattern, format| fill(64, pattern, 4).clear_value(BASE, format);
     let expected = ClearValue::Colour([1.0, 0.2, 0.0, 0.6]);

@@ -7,7 +7,7 @@ use crate::core::PicaState;
 use crate::facts::DrawFacts;
 use crate::policies::{BlurTapDetector, SubpixelCull};
 use crate::program_analysis::ProgramAnalysis;
-use crate::rasterizer::DrawHints;
+use crate::rasterizer::{DrawHints, LeftOutDraw};
 use crate::regs::RegsInternal;
 use crate::shader::{Interpreter, OutputVertex};
 use cal3ds_mem::GuestMemory;
@@ -58,6 +58,11 @@ pub fn hints(
 }
 /// `None` if the draw is not small or its position is not known.
 pub fn small_draw_box(memory: &GuestMemory, pica: &mut PicaState, indexed: bool, wide: bool) -> Option<DrawBox> {
+    todo!("pica-draw-facts")
+}
+/// For profiling: says what a draw would have covered that the rasterizer left out because its pipeline was not ready, if
+/// `debug.azahar.left_out` asks for it.
+pub fn log_left_out_draw(memory: &GuestMemory, pica: &mut PicaState, indexed: bool, left: &LeftOutDraw) {
     todo!("pica-draw-facts")
 }
 /// Bit per texture unit that the TEV stages read.

@@ -11,7 +11,7 @@ use crate::system_save;
 use crate::title::{Certificate, Otp};
 use aes::Aes128;
 use aes::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
-use cal3ds_common::files::{RandomRead, UserDirs, UserPath};
+use cal3ds_common::files::{FileLayer, RandomRead, UserDirs, UserPath};
 use parking_lot::RwLock;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -348,6 +348,11 @@ impl RandomRead for UniqueReader {
         self.crypto.apply(offset, &mut out[..len]);
         Ok(len)
     }
+    fn layers(&self) -> Vec<FileLayer> {
+        let mut layers = vec![FileLayer::Crypto];
+        layers.extend(self.file.layers());
+        layers
+    }
 }
 
 /// Positions are those of the plain data. A compressed title goes back to its start to complete its header.
@@ -581,6 +586,7 @@ mod tests {
         assert!(crypto().is_encrypted(&*file));
         let opened = crypto().open(file.clone()).unwrap();
         assert_eq!(opened.len(), 1000);
+        assert_eq!(opened.layers()[0], FileLayer::Crypto);
         for (offset, len) in [(0, 1000), (0, 16), (17, 30), (999, 1)] {
             let mut out = vec![0; len];
             opened.read_exact_at(offset as u64, &mut out).unwrap();
@@ -634,7 +640,7 @@ mod tests {
 
     /// A whole console with made-up keys: its files, the certificate from its OTP, a file encrypted for it, and unlinking.
     #[test]
-    #[ignore = "needs fs-title-formats and fs-writable-archives"]
+    #[ignore = "needs fs-writable-archives"]
     fn whole_console() {
         let _in_use = CONSOLE_IN_USE.lock();
         let folder = Folder::new("console");

@@ -219,8 +219,6 @@ impl PicaCore {
             default_attributes: AttributeBuffer::zeroed(),
             command_site: 0,
         };
-        let mut wide = WideScreen::default();
-        (wide.factor, wide.enabled) = (1.0, true);
         let processor = Processor {
             at: Position::default(),
             delay: DelayGenerator::default(),
@@ -238,7 +236,7 @@ impl PicaCore {
             engine: crate::shader::engine(false),
             jit: false,
             hardware_shaders: true,
-            wide,
+            wide: WideScreen::default(),
             caches: FactCaches::default(),
             programs: ProgramAnalysis::default(),
             measures: measure::Measuring::default(),
@@ -372,9 +370,7 @@ impl PicaCore {
     /// Forgets what is known of the game. The factor stays.
     fn reset_wide(&mut self) {
         let wide = &mut self.processor.wide;
-        let factor = wide.factor;
-        *wide = WideScreen::default();
-        (wide.factor, wide.enabled) = (factor, true);
+        *wide = WideScreen { factor: wide.factor, ..WideScreen::default() };
         self.state.wide = WideScales::default();
         self.state.draws_wide = false;
     }
@@ -384,7 +380,7 @@ impl PicaCore {
     }
     pub fn load_wide_patch(&mut self, program_id: u64) {
         let file = self.load_dir.join(format!("mods/{program_id:016X}/widescreen.txt"));
-        self.processor.wide.load_patch(&file);
+        self.processor.wide.load_patch(program_id, &file);
     }
     pub fn set_wide_factor(&mut self, factor: f32) {
         self.processor.wide.factor = factor;

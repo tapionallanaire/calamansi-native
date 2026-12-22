@@ -46,6 +46,10 @@ pub fn hitch_scope(category: Category, mode: ScopeMode) -> HitchScope {
 pub fn set_enabled(enabled: bool) {
     todo!("common-hitch-tracker")
 }
+/// Whether anyone wants the figures. The renderer measures the time of the GPU for it.
+pub fn is_enabled() -> bool {
+    todo!("common-hitch-tracker")
+}
 /// Emulation thread: moves time of the current VBlank period to another category.
 pub fn move_time(from: Category, to: Category, time: Duration) {
     todo!("common-hitch-tracker")

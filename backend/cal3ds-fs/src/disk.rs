@@ -6,11 +6,12 @@
 //! Files and folders on the host under an archive: path checks, `DiskFile`, `DiskDirectory` and the
 //! archive of save data that others build on.
 
-use crate::archive::{Archive, ArchiveDirectory, ArchiveFile, ArchivePath, Delays, DirEntry, Mode, speculation};
+use crate::archive::{Archive, ArchiveDirectory, ArchiveFile, ArchivePath, Delays, DirEntry, Mode};
 use crate::errors;
 use bytemuck::Zeroable;
 use cal3ds_api::{KResult, StateError, StateMode, StateReader, StateWriter};
 use cal3ds_common::files::{self, HostFile, OpenMode, RandomRead};
+use cal3ds_common::speculation;
 use parking_lot::{Mutex, RwLock};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `video-root-frame-output`: Frame pacer, renderer base, renderer factory and user shader lookup.
 //!
-//! Pacing of presentation, the renderer that needs no host GPU, and the list of post-processing shaders.
+//! Pacing of presentation, and the list of post-processing shaders.
+
+mod software;
+
+pub use software::software_renderer;
 
 use crate::layout::FramebufferLayout;
-use crate::renderer::Renderer;
 use cal3ds_api::Settings;
 use cal3ds_api::host::Display;
-use cal3ds_mem::GuestMemory;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Figures of the pacer for the overlay.
@@ -92,11 +93,6 @@ impl FrameState {
     pub fn end_frame(&mut self, vblank: u64) {
         todo!("video-root-frame-output")
     }
-}
-
-/// Draws with `cal3ds_pica::software` and shows nothing but screenshots. For tests without a GPU.
-pub fn software_renderer(memory: Arc<GuestMemory>, settings: &Arc<Settings>) -> Box<dyn Renderer> {
-    todo!("video-root-frame-output")
 }
 
 /// Names of the shaders in the user's folder.

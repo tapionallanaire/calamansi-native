@@ -59,8 +59,15 @@ const STATUSES: [ThreadStatus; 10] = [
 const CORE1_MODES: [Core1Mode; 2] = [Core1Mode::Multi, Core1Mode::Single];
 const PROCESS_STATUSES: [ProcessStatus; 3] = [ProcessStatus::Created, ProcessStatus::Running, ProcessStatus::Exited];
 const REGIONS: [RegionId; 3] = [RegionId::Application, RegionId::System, RegionId::Base];
-const MODES: [MemoryMode; 5] =
-    [MemoryMode::Prod, MemoryMode::Dev1, MemoryMode::Dev2, MemoryMode::Dev3, MemoryMode::Dev4];
+const MODES: [MemoryMode; 7] = [
+    MemoryMode::Prod,
+    MemoryMode::Dev1,
+    MemoryMode::Dev2,
+    MemoryMode::Dev3,
+    MemoryMode::Dev4,
+    MemoryMode::NewProd,
+    MemoryMode::NewDev1,
+];
 const VMA_STATES: [VmaState; 12] = [
     VmaState::Free,
     VmaState::Reserved,
@@ -87,6 +94,7 @@ const _: fn(ProcessStatus, RegionId, MemoryMode, VmaState) = |status, region, mo
     }
     match mode {
         MemoryMode::Prod | MemoryMode::Dev1 | MemoryMode::Dev2 | MemoryMode::Dev3 | MemoryMode::Dev4 => {}
+        MemoryMode::NewProd | MemoryMode::NewDev1 => {}
     }
     match vma {
         VmaState::Free | VmaState::Reserved | VmaState::Io | VmaState::Static | VmaState::Code => {}

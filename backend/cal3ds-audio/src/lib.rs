@@ -26,8 +26,10 @@ use std::sync::Arc;
 /// The DSP the settings ask for.
 pub fn open(memory: Arc<GuestMemory>, settings: &Settings, pacing: Arc<Pacing>) -> Box<dyn DspPort> {
     let output = output::Output::new(settings, pacing);
-    match settings.audio_emulation {
+    let mut dsp: Box<dyn DspPort> = match settings.audio_emulation {
         AudioEmulation::Hle => Box::new(dsp_hle::DspHle::new(memory, output)),
         kind => Box::new(dsp_lle::DspLle::new(memory, output, kind == AudioEmulation::LleMultithreaded)),
-    }
+    };
+    dsp.apply_settings(settings);
+    dsp
 }

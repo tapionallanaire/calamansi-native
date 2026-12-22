@@ -99,8 +99,9 @@ pub struct Framebuffer {
 
 /// Owns `Gfx`; see the crate's documentation.
 pub struct TextureRuntime {
-    pub blits: BlitHelper,
+    /// First, because it waits for the GPU when it is dropped, and the GPU may be using the rest.
     pub gfx: Gfx,
+    pub blits: BlitHelper,
 }
 impl TextureRuntime {
     pub fn new(gfx: Gfx, settings: &Arc<Settings>, frames: u32) -> Self {

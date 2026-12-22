@@ -49,7 +49,8 @@ pub enum RegionId {
     System = 2,
     Base = 3,
 }
-/// `appmemtype` of Old 3DS titles. [`Kernel::init_memory`] says what they mean for a New 3DS.
+/// `APPMEMTYPE`, the layout of main memory, as the console numbers it. A title asks for one of an Old 3DS; the console
+/// runs in one of its own kind, `Kernel::memory.mode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum MemoryMode {
@@ -59,6 +60,15 @@ pub enum MemoryMode {
     Dev2 = 3,
     Dev3 = 4,
     Dev4 = 5,
+    /// New 3DS, 124 MB for the application.
+    NewProd = 6,
+    /// New 3DS, 178 MB for the application.
+    NewDev1 = 7,
+}
+impl MemoryMode {
+    pub fn is_new_3ds(self) -> bool {
+        matches!(self, Self::NewProd | Self::NewDev1)
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -207,7 +217,7 @@ impl Process {
 pub struct MemoryState {
     /// Application, system, base.
     pub regions: [MemoryRegion; 3],
-    /// Together with the sizes of the regions this is the layout: see [`Kernel::memory_layout`].
+    /// The one of the console, not of the title.
     pub mode: MemoryMode,
     pub config_page: PAddr,
     pub shared_page: PAddr,

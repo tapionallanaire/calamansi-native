@@ -24,9 +24,11 @@ pub use psr::{Fpscr, ItState, Psr};
 /// Registers with a fixed meaning in translated code. `jit_runtime` sets them up. Those of the guest's
 /// registers are in [`abi`].
 pub mod host_reg {
-    /// `*mut CpuState`.
+    /// The state that translated code works on. `jit_runtime` keeps it, and copies `CpuState` in and out: behind the PC
+    /// is the upper half of the [`Location`](super::Location), where `CpuState` has CPSR.
     pub const STATE: u8 = 28;
-    /// Address of the word that asks for a halt.
+    /// Address of the word that asks for a halt. Where there is an entry table that address is on the stack, and this
+    /// is `jit_direct::FLAGS_ASIDE`.
     pub const HALT: u8 = 27;
     /// Ticks left.
     pub const TICKS: u8 = 26;

@@ -55,37 +55,37 @@ impl DrawFacts for Facts<'_> {
         ANSWERS.get().covers_exactly
     }
     fn cover_test_is_costly(&self) -> bool {
-        unimplemented!()
+        unreachable!()
     }
     fn viewport_spans_target(&mut self) -> bool {
-        unimplemented!()
+        unreachable!()
     }
     fn texture_rows(&mut self) -> Option<DrawTextureRows> {
-        unimplemented!()
+        unreachable!()
     }
     fn copies_pixels(&mut self) -> Option<DrawPixelCopy> {
-        unimplemented!()
+        unreachable!()
     }
     fn state_hash(&mut self, _: bool) -> u64 {
-        unimplemented!()
+        unreachable!()
     }
     fn state_hash_but_light_vectors(&mut self) -> u64 {
-        unimplemented!()
+        unreachable!()
     }
     fn for_state_registers(&self, _: bool, _: &mut dyn FnMut(u32, u32)) {
-        unimplemented!()
+        unreachable!()
     }
     fn uniforms(&self) -> &FloatUniforms {
-        unimplemented!()
+        unreachable!()
     }
     fn uniforms_read(&mut self) -> UniformSet {
-        unimplemented!()
+        unreachable!()
     }
     fn uniforms_zero_sign(&mut self) -> UniformSet {
-        unimplemented!()
+        unreachable!()
     }
     fn output_hash(&mut self) -> Option<u64> {
-        unimplemented!()
+        unreachable!()
     }
 }
 pub(super) fn facts<'a>(

@@ -274,6 +274,9 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
         }
         if accelerated && self.cx.rasterizer.draw_accelerated(self.state, indexed, &hints) {
             trace_count(Counter::HwDraws, 1);
+            if PROFILING && let Some(left) = self.cx.rasterizer.take_left_out_draw() {
+                crate::draw_facts::log_left_out_draw(self.memory, self.state, indexed, &left);
+            }
             return;
         }
 
@@ -306,8 +309,7 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
         if !self.state.draws_wide {
             return WideScales::default();
         }
-        let area = crate::draw_facts::small_draw_box(self.memory, self.state, indexed, false);
-        wide.scales(&self.state.regs.internal, &self.state.vs.uniforms, area.as_ref())
+        wide.scales(self.memory, self.state, &*self.cx.rasterizer, indexed)
     }
 
     fn can_accelerate(&self, vertices: u32) -> bool {

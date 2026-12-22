@@ -11,6 +11,7 @@ macro_rules! results {
         $($(#[$meta])*
         pub const $name: ResultCode =
             ResultCode::new($description as u32, ErrorModule::FS, ErrorSummary::$summary, ErrorLevel::$level);)*
+        #[cfg(test)]
         const ALL: &[ResultCode] = &[$($name),*];
     };
 }
@@ -71,17 +72,6 @@ results! {
     CREATE_DIRECTORY_FAILED = ErrorDescription::NoData, Canceled, Status;
 }
 
-/// The first of the results above with this description. Prefer the constants: some descriptions have two results.
-pub fn result(description: u32) -> ResultCode {
-    let known = ALL.iter().find(|result| result.description() == description);
-    known.copied().unwrap_or(ResultCode::new(
-        description,
-        ErrorModule::FS,
-        ErrorSummary::Internal,
-        ErrorLevel::Permanent,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,7 +86,5 @@ mod tests {
         ];
         assert_eq!(ALL, expected.map(ResultCode));
         assert!(!TOO_LARGE.is_error());
-        assert_eq!(result(120), NOT_FOUND);
-        assert_eq!(result(340), NOT_FORMATTED);
     }
 }

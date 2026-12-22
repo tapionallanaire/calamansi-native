@@ -6,6 +6,7 @@
 use crate::timing::REFRESH_HZ;
 use cal3ds_api::Settings;
 use cal3ds_api::pacing::Pacing;
+use cal3ds_common::logging::Experiment;
 use host::{absorb_as_limiter, now, overslept, sleep, thread_cpu_us};
 use parking_lot::{Condvar, Mutex};
 use std::path::PathBuf;
@@ -594,7 +595,8 @@ impl FrameLimiter {
             self.pacing.emulation_speed.set(speed);
         }
         // Real-time sound is made faster than the emulation runs, by the scale.
-        let audio_scale = if self.realtime_audio { self.pacing.stable_frame_time_scale.get() } else { 1.0 };
+        let realtime = self.realtime_audio || Experiment::RealtimeAudio.on();
+        let audio_scale = if realtime { self.pacing.stable_frame_time_scale.get() } else { 1.0 };
         self.pacing.audio_production_speed.set(self.pacing.emulation_speed.get() * audio_scale);
         self.previous_emulated_us = emulated_us;
         self.previous_wall = now;

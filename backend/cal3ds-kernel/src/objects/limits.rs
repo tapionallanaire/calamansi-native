@@ -5,7 +5,7 @@ use super::threads::Core1Mode;
 use crate::kernel::Kernel;
 use crate::process::{CodeSet, Process};
 use crate::timing::Timing;
-use cal3ds_api::{KRef, ObjId, regions};
+use cal3ds_api::{KRef, ObjId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
@@ -135,7 +135,7 @@ impl Kernel {
     /// application has and which console this is.
     pub fn init_resource_limits(&mut self) {
         let regions = &self.memory.regions;
-        let new_3ds = regions.iter().map(|region| region.size).sum::<u32>() > regions::FCRAM_SIZE;
+        let new_3ds = self.memory.mode.is_new_3ds();
         let app_memory = regions[0].size as i32;
         for category in LimitCategory::ALL {
             let mut max = if new_3ds { NEW_3DS } else { OLD_3DS }[category as usize];

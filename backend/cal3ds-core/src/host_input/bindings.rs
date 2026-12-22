@@ -5,6 +5,7 @@ use super::gc_adapter::{GcPads, gc_button};
 use super::{BOTTOM_HEIGHT, BOTTOM_WIDTH, engine, touch_pixel};
 use cal3ds_api::host::InputState;
 use cal3ds_common::math::ParamPackage;
+use cal3ds_common::settings::BUTTON_KEYS;
 use std::collections::HashMap;
 
 /// What a binding in the settings names, for example a key code or an axis with a direction.
@@ -32,28 +33,6 @@ fn held_axis(held: &Held, device: i32, axis: i32) -> f32 {
     let half = |positive| held.get(&Source::Axis { device, axis, positive }).copied().unwrap_or_default();
     half(true) - half(false)
 }
-
-/// The keys of the buttons in the settings, in the order of `cal3ds_api::host::button`.
-const BUTTON_KEYS: [&str; 18] = [
-    "button_a",
-    "button_b",
-    "button_x",
-    "button_y",
-    "button_up",
-    "button_down",
-    "button_left",
-    "button_right",
-    "button_l",
-    "button_r",
-    "button_start",
-    "button_select",
-    "button_debug",
-    "button_gpio14",
-    "button_zl",
-    "button_zr",
-    "button_home",
-    "button_power",
-];
 
 /// Something that is pressed or not.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]

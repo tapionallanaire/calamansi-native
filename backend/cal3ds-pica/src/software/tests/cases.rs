@@ -168,6 +168,7 @@ fn random_draw(random: &mut Random) -> Draw {
         proctex_color: table(256),
         proctex_diff: table(256),
         dirty: 0,
+        lighting_writes: 0,
     };
 
     let vertices = (0..3 * (1 + random.below(4)))

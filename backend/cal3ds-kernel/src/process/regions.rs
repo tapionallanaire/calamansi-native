@@ -19,8 +19,6 @@ const LAYOUTS: [[u32; 3]; 8] = [
     [0x07C0_0000, 0x0640_0000, 0x0200_0000],
     [0x0B20_0000, 0x02E0_0000, 0x0200_0000],
 ];
-const NEW_PROD: usize = 6;
-const NEW_DEV1: usize = 7;
 
 /// Physical ranges in order, none of which touches another.
 pub(super) type Blocks = Vec<(PAddr, u32)>;
@@ -136,17 +134,12 @@ impl MemoryRegion {
 impl Kernel {
     /// The regions, and the configuration page and shared page with what they say at the start.
     ///
-    /// A New 3DS has two layouts, whose names are those of [`New3dsMemoryMode`]: `Dev1` with 178 MB for the application,
-    /// and 124 MB for any other `mode`. `init_time` is what the console's clock shows, in seconds since 2000, from
-    /// [`super::initial_time`]; `None` is the clock of the host.
-    pub fn init_memory(&mut self, mode: MemoryMode, new_3ds: bool, init_time: Option<u64>) {
-        let layout = match (new_3ds, mode) {
-            (false, _) => mode as usize,
-            (true, MemoryMode::Dev1) => NEW_DEV1,
-            (true, _) => NEW_PROD,
-        };
-        let sizes = LAYOUTS[layout];
-        assert_eq!(sizes.iter().sum::<u32>(), if new_3ds { FCRAM_N3DS_SIZE } else { FCRAM_SIZE });
+    /// `mode` is that of the console: `NewProd`, or `NewDev1` for a title whose own capability is
+    /// [`New3dsMemoryMode::Dev1`], exactly if it is a New 3DS. `init_time` is what the console's clock shows, in seconds
+    /// since 2000, from [`super::initial_time`]; `None` is the clock of the host.
+    pub fn init_memory(&mut self, mode: MemoryMode, init_time: Option<u64>) {
+        let sizes = LAYOUTS[mode as usize];
+        assert_eq!(sizes.iter().sum::<u32>(), if mode.is_new_3ds() { FCRAM_N3DS_SIZE } else { FCRAM_SIZE });
         let mut base = PAddr(FCRAM_PADDR);
         self.memory.regions = sizes.map(|size| {
             let region = MemoryRegion::new(base, size);
@@ -154,17 +147,8 @@ impl Kernel {
             region
         });
         self.memory.mode = mode;
-        self.init_config_page(layout as u8, sizes);
+        self.init_config_page(mode as u8, sizes);
         self.init_shared_page(init_time);
-    }
-    /// The layout as the console numbers it (`APPMEMTYPE`): 0 to 5 on an Old 3DS, 6 and 7 on a New one.
-    pub fn memory_layout(&self) -> u8 {
-        let new_3ds = self.memory.regions.iter().map(|region| region.size).sum::<u32>() > FCRAM_SIZE;
-        match (new_3ds, self.memory.mode) {
-            (false, mode) => mode as u8,
-            (true, MemoryMode::Dev1) => NEW_DEV1 as u8,
-            (true, _) => NEW_PROD as u8,
-        }
     }
 
     /// A New 3DS tells a title made for the Old one that it has as much memory as it would have there. On the console
@@ -172,15 +156,15 @@ impl Kernel {
     /// caller sets the clock with `set_running_804mhz`, which needs the timing.
     pub fn apply_memory_layout(&mut self, title_id: u64, mode: MemoryMode, caps: New3dsCapabilities) {
         if is_application(title_id)
-            && usize::from(self.memory_layout()) == NEW_PROD
+            && self.memory.mode == MemoryMode::NewProd
             && caps.memory_mode == New3dsMemoryMode::Legacy
         {
             self.set_reported_app_memory(LAYOUTS[mode as usize][0]);
         }
     }
     pub fn restore_memory_layout(&mut self, title_id: u64) {
-        if is_application(title_id) && usize::from(self.memory_layout()) == NEW_PROD {
-            self.set_reported_app_memory(LAYOUTS[NEW_PROD][0]);
+        if is_application(title_id) && self.memory.mode == MemoryMode::NewProd {
+            self.set_reported_app_memory(LAYOUTS[MemoryMode::NewProd as usize][0]);
         }
     }
     pub fn region_mut(&mut self, id: RegionId) -> &mut MemoryRegion {
