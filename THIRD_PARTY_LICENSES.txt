@@ -45,3 +45,5 @@ Third-Party Licenses
    `crates/pokemon-screen` (scene reading, move text and battle buttons of the one-screen
    layout, ported to Rust in 3comp, https://github.com/teton-dev/3comp). See its NOTICE and
    LICENSE-GPL-3.0.txt.
+   Its src/one_screen.rs and src/lib.rs come from 3comp's MIT-licensed code, on the MIT terms
+   printed in entry 2: Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky.
