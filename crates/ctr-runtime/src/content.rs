@@ -376,6 +376,11 @@ impl Laid {
         let own = title.code()?;
         let ours = changes.code.as_ref().unwrap_or(&own);
         let base = title.exheader.text.address;
+        // an update's overrides are written for its own modules, which are always listed: only a mod's differ from them
+        let updates = match &self.update {
+            Some(update) => Changes::read(dump, Some(update), title.program_id(), None).map_err(|e| anyhow!(e))?,
+            None => None,
+        };
         let same = |address: u32| {
             let at = (address & !1).wrapping_sub(base) as usize;
             // enough of a function's start to tell a hook or moved code
@@ -386,11 +391,11 @@ impl Laid {
         for file in recomp3ds::overrides::load(folder).map_err(|e| anyhow!(e))? {
             let fits = file.overrides.iter().all(|o| match &o.module {
                 None => same(o.address),
-                // an update's own modules are always listed, and its overrides are written for them
-                Some(module) => !changes.modules.iter().any(|(path, _)| {
+                Some(module) => !changes.modules.iter().any(|(path, bytes)| {
                     let name = path.rsplit('/').next().unwrap_or(path);
-                    name.len() > 4 && name[..name.len() - 4].eq_ignore_ascii_case(module)
-                }) || self.update.is_some(),
+                    name.rsplit_once('.').is_some_and(|(stem, _)| stem.eq_ignore_ascii_case(module))
+                        && updates.as_ref().and_then(|own| own.module(path)).as_ref() != Some(bytes)
+                }),
             });
             let name = file.path.file_name().unwrap_or_default();
             if fits {
@@ -553,6 +558,24 @@ mod tests {
         let changes = laid.changes(&dump, GAME, &data).unwrap().unwrap();
         let out = laid.overrides_that_fit(&folder, &dump, &changes, &data.join("out")).unwrap().unwrap();
         assert!(out.join("a.c").is_file() && !out.join("b.c").exists());
+
+        // one for a module of the update's stays until a mod puts another in its place
+        let _ = fs::remove_file(&dump);
+        let _ = fs::remove_dir_all(&mods);
+        let dump = write("overrides", "game.cxi", &ncch(GAME, Some(&[0; 64]), &[("Battle.cro", b"game's")]));
+        let newer = write("overrides", "update.cia", &cia(UPDATE, 0x0410, &[(0, Some(&ncch(GAME, Some(&[0; 64]), &[("Battle.cro", b"update's")])))]));
+        add(&data, GAME, &newer, "update.cia", None).unwrap();
+        fs::write(folder.join("c.c"), "RECOMP_OVERRIDE_IN(Battle, 0x10) {}").unwrap();
+        let kept = |out: &str| {
+            let laid = super::laid(&data, GAME).unwrap();
+            let changes = laid.changes(&dump, GAME, &data).unwrap().unwrap();
+            laid.overrides_that_fit(&folder, &dump, &changes, &data.join(out)).unwrap().unwrap().join("c.c").is_file()
+        };
+        assert!(kept("updated"));
+        fs::create_dir_all(mods.join("romfs")).unwrap();
+        fs::write(mods.join("romfs/Battle.cro"), b"a mod's").unwrap();
+        assert!(!kept("modded"));
+        let _ = fs::remove_file(newer);
         let _ = fs::remove_file(dump);
         let _ = fs::remove_dir_all(data);
     }

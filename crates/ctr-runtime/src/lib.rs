@@ -164,8 +164,8 @@ impl NativeTitleSession {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
-            // they are written for the game's own code, which a ROM hack's may not be
-            if !names.is_empty() && laid.hack.is_none() {
+            // the engine leaves out one that writes where a ROM hack changed the code
+            if !names.is_empty() {
                 enhancements.insert(manifest.info.title_id, names);
             }
         }
