@@ -4,9 +4,11 @@
 //! What the JIT units share. Ported from the fork of dynarmic (0BSD) that azahar-rf uses:
 //!
 //! - [`Location`] names a block; [`Psr`], [`Fpscr`] and [`ItState`] take the registers behind it apart.
+//! - [`decode`] says what an ARM instruction is to the direct translator.
 //! - [`GuestCodeBuckets`] tells which blocks were made from which guest memory.
 
 pub mod buckets;
+pub mod decode;
 pub mod location;
 pub mod psr;
 
