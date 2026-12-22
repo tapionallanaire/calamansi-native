@@ -51,6 +51,16 @@ class SettingsPagesTest {
         fun release(tag: String, draft: Boolean = false) = JSONObject().put("tag_name", tag).put("draft", draft).put("prerelease", true)
         assertEquals("v0.10.0", AppUpdater.highest(listOf(release("v0.9.1"), release("v0.10.0"), release("v0.11.0", draft = true), release("nightly")))?.getString("tag_name"))
         assertNull(AppUpdater.highest(emptyList()))
+        assertEquals("v0.3.0", AppUpdater.highest(listOf(release("v0.3.0-rc2"), release("v0.3.0"), release("v0.3.0-beta9")))?.getString("tag_name"))
+    }
+
+    @Test fun aTestVersionIsFollowedByTheNextAndByTheFinishedOne() {
+        assertTrue(AppUpdater.newer("v0.3.0-rc2", "0.3.0-rc1"))
+        assertTrue(AppUpdater.newer("v0.3.0-rc1", "0.3.0-beta12"))
+        assertTrue(AppUpdater.newer("v0.3.0", "0.3.0-rc2"))
+        assertFalse(AppUpdater.newer("v0.3.0-rc2", "0.3.0"))
+        assertFalse(AppUpdater.newer("v0.3.0-rc2", "0.3.0-rc2"))
+        assertFalse("another word is no test version", AppUpdater.newer("v0.2.0-beta1", "0.2.0-pokemon-native"))
     }
 
     @Test fun onlyAKeysFileIsTakenAsOne() {

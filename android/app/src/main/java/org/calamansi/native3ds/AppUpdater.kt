@@ -56,7 +56,12 @@ object AppUpdater {
 
     // ---- the rules (UpdaterRulesTest) ----
 
-    /** Whether [tag] ("v0.3.0") is a higher version than [current]; a tag without a version never is. */
+    private val TEST_STAGE = Regex("-(alpha|beta|pre|rc)[.-]?(\\d{0,6})", RegexOption.IGNORE_CASE)
+
+    /**
+     * Whether [tag] ("v0.3.0") is a higher version than [current]; a tag without a version never is. A finished version
+     * comes after its own test versions (v0.3.0-rc2). Any other word behind the numbers says nothing.
+     */
     fun newer(tag: String, current: String): Boolean {
         fun numbers(v: String) = Regex("\\d+(?:\\.\\d+)*").find(v)?.value?.split(".")?.map { it.toIntOrNull() ?: return null }
         val a = numbers(tag) ?: return false
@@ -66,7 +71,9 @@ object AppUpdater {
             val y = b.getOrElse(i) { 0 }
             if (x != y) return x > y
         }
-        return false
+        // "s": after every name of a test stage
+        fun stage(v: String) = TEST_STAGE.find(v)?.let { it.groupValues[1].lowercase(Locale.ROOT) to (it.groupValues[2].toIntOrNull() ?: 0) } ?: ("s" to 0)
+        return compareValuesBy(stage(tag), stage(current), { it.first }, { it.second }) > 0
     }
 
     /** The highest version of a list of releases, test versions too. Drafts and releases without a version are none. */
