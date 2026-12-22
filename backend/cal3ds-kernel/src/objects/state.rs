@@ -6,7 +6,8 @@
 //! which are made again from the areas of each process.
 //!
 //! `load` makes everything new, so what a Run-Ahead replay created is dropped whole, cycles of handles included
-//! (`PrepareForRunAheadRestore`).
+//! (`PrepareForRunAheadRestore`). Only the references to objects that are still there stay the same ones in a Run-Ahead
+//! checkpoint: it leaves out modules that nobody uses, and those keep theirs.
 
 use super::handles::HandleTable;
 use super::limits::{LimitCategory, ResourceLimit, ResourceLimits};
@@ -20,7 +21,7 @@ use crate::process::{
     AddressMapping, CodeSet, MemoryMode, MemoryRegion, MemoryState, Process, ProcessStatus, RegionId, SharedMemory,
     VmManager, Vma, VmaState,
 };
-use cal3ds_api::{KRef, ObjId, PAddr, State, StateError, StateReader, StateWriter};
+use cal3ds_api::{KRef, ObjId, PAddr, State, StateError, StateMode, StateReader, StateWriter};
 use cal3ds_mem::{GuestMemory, PageTable};
 use std::sync::Arc;
 
@@ -662,13 +663,18 @@ struct Parts {
     reschedule: bool,
 }
 
-fn get_parts(r: Reader, mem: &Arc<GuestMemory>, tables: &mut Vec<Arc<PageTable>>) -> Loaded<Parts> {
+fn get_parts(r: Reader, mem: &Arc<GuestMemory>, live: &ObjectTable, tables: &mut Vec<Arc<PageTable>>) -> Loaded<Parts> {
+    let rolls_back = r.mode() == StateMode::RunAhead;
+    let reference = |id| match live.slot(id) {
+        Some((reference, _)) if rolls_back => reference.clone(),
+        _ => KRef::new(id),
+    };
     let mut index = 0;
     let slots = get_list(r, |r| {
         let (generation, used, orphan) = (r.pod::<u32>()?, r.flag()?, r.flag()?);
         let id = ObjId { index, generation };
         index += 1;
-        Ok((id, used.then(|| KRef::new(id)), orphan))
+        Ok((id, used.then(|| reference(id)), orphan))
     })?;
     r.set_objects(slots.iter().map(|(_, object, _)| object.clone()).collect());
     let free: Vec<u32> = r.vec()?;
@@ -736,7 +742,7 @@ impl State for Kernel {
             if version != VERSION {
                 return Err(StateError::Version { found: version, want: VERSION });
             }
-            let parts = get_parts(r, &self.mem, &mut tables)?;
+            let parts = get_parts(r, &self.mem, &self.objects, &mut tables)?;
             let cores = self.scheduler.cores.len();
             let threads = parts.objects.slots.iter().filter_map(|slot| Thread::of(&slot.object.as_ref()?.1));
             if parts.scheduler.cores.len() != cores

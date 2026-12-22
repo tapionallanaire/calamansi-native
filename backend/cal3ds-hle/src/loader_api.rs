@@ -42,7 +42,8 @@ pub struct FileInfo {
 pub trait AppLoader: Send {
     fn file_type(&self) -> FileType;
     fn path(&self) -> &Path;
-    /// Creates the process, does not run it. Also registers the title with `Fs` and, if patches are used, applies
+    /// Creates the process and runs it (`Machine::run_process`), with the priority and stack size of the title. The console's
+    /// own modules are started by nothing else. Also registers the title with `Fs` and, if patches are used, applies
     /// them.
     fn load(&mut self, m: &mut Machine) -> LoadResult<KRef>;
 

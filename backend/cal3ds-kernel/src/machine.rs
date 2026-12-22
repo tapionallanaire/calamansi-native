@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `Core::System` as code below the run loop sees it. Contract of wave 0.
 
-use crate::framework::{Module, ModuleId};
+use crate::framework::{Module, ModuleId, RunAheadPolicy};
 use crate::ipc::Request;
 use crate::kernel::Kernel;
 use crate::objects::WakeReason;
@@ -109,7 +109,14 @@ pub trait DynModule: Any + Send {
     fn save(&self, w: &mut StateWriter<'_>);
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError>;
     fn loaded(&mut self, m: &mut Machine);
+    /// [`Module::RUN_AHEAD`]
+    fn run_ahead(&self) -> RunAheadPolicy;
 }
+
+/// In [`Machine::ext`]: the program asked for the end of the emulation (`System::RequestShutdown`). `svcKernelSetState`,
+/// `srv:`, `apt` and the debugger leave it there; the run loop takes it after the slice and ends the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShutdownRequest;
 
 /// The ports and services that [`Machine::new`] connects.
 pub struct MachineParts {
@@ -221,6 +228,10 @@ impl Machine {
     /// Every module with its name, for states. Skips one that runs.
     pub fn modules(&self) -> impl Iterator<Item = (&'static str, &dyn DynModule)> {
         self.modules.iter().filter_map(|slot| Some((slot.name, slot.module.as_deref()?)))
+    }
+    /// The same by number.
+    pub fn modules_by_id(&self) -> impl Iterator<Item = (ModuleId, &dyn DynModule)> {
+        self.modules.iter().enumerate().filter_map(|(id, slot)| Some((ModuleId(id as u16), slot.module.as_deref()?)))
     }
 
     /// Takes the module out while `f` runs, so that `f` can use both. `None` if it is not installed (or

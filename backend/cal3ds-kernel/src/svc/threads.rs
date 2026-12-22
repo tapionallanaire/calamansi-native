@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Threads, processes, resource limits, and the state of the system.
 
-use super::{Call, ShutdownRequest};
+use super::Call;
 use crate::errors::*;
+use crate::machine::ShutdownRequest;
 use crate::objects::{LOWEST_PRIORITY, LimitType, NewThread, ResourceLimit, Thread, ThreadStatus};
 use crate::process::{CodeSet, Process};
 use cal3ds_api::{ErrorLevel, ErrorModule, ErrorSummary, KResult, ResultCode, VAddr};

@@ -29,7 +29,7 @@ pub const ERR_ALREADY_REGISTERED: ResultCode = ResultCode::new(
     ErrorSummary::WrongArgument,
     ErrorLevel::Permanent,
 );
-/// Longest name of a service, in bytes.
+/// Longest name of a service, in bytes, each of which is a `char` of the name here.
 pub const MAX_NAME: usize = 8;
 
 /// Place of a module in the machine. Fixed by the service table, so a state may store it.
@@ -101,6 +101,9 @@ pub trait Module: State + Send + Sized + 'static {
         Ok(())
     }
     /// After every module of a state was loaded: opens files and sockets again.
+    ///
+    /// For a module with [`RunAheadPolicy::keeps_host_state`] also at each rollback of Run-Ahead, many times a second: it
+    /// keeps a device that fits the loaded state already, and changes only what does not.
     fn loaded(&mut self, _m: &mut Machine) {}
 }
 
@@ -143,6 +146,9 @@ impl<M: Module> DynModule for M {
     }
     fn loaded(&mut self, m: &mut Machine) {
         Module::loaded(self, m);
+    }
+    fn run_ahead(&self) -> RunAheadPolicy {
+        M::RUN_AHEAD
     }
 }
 
@@ -205,7 +211,7 @@ impl Machine {
     /// By a guest process as well. Calls [`crate::Hooks::service_registered`]; `srv:` cannot be reached from there while
     /// it handles `RegisterService` itself.
     pub fn register_service(&mut self, name: &str, client_port: KRef) -> KResult {
-        if name.is_empty() || name.len() > MAX_NAME {
+        if name.is_empty() || name.chars().count() > MAX_NAME {
             return Err(ERR_INVALID_NAME_SIZE);
         }
         if name.contains('\0') {

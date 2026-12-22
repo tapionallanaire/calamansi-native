@@ -161,6 +161,11 @@ impl Kernel {
     pub fn get_mut<T: Kind>(&mut self, id: ObjId) -> Option<&mut T> {
         T::of_mut(self.objects.get_mut(id)?)
     }
+    /// Every object of a type.
+    pub fn all<'a, T: Kind + 'a>(&'a self) -> impl Iterator<Item = (ObjId, &'a T)> {
+        let objects = self.objects.slots.iter().filter_map(|slot| slot.object.as_ref());
+        objects.filter_map(|(reference, object)| Some((reference.id(), T::of(object)?)))
+    }
     pub fn object(&self, id: ObjId) -> Option<&KObject> {
         self.objects.get(id)
     }

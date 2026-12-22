@@ -6,7 +6,7 @@ use super::*;
 use crate::errors::*;
 use crate::framework::{Module, Port, Target};
 use crate::ipc::{Request, ServerSession};
-use crate::machine::{DynModule, MachineParts};
+use crate::machine::{DynModule, MachineParts, ShutdownRequest};
 use crate::objects::{CURRENT_PROCESS, CURRENT_THREAD, LimitCategory, Mutex, Thread, ThreadStatus, WakeReason};
 use crate::perf::PerfStats;
 use crate::process::{CodeSet, MemoryMode, Segment, SharedMemory, VmaState, perm};
@@ -110,6 +110,9 @@ impl DynModule for Service {
     fn save(&self, _: &mut StateWriter<'_>) {}
     fn load(&mut self, _: &mut StateReader<'_>) -> Result<(), StateError> { Ok(()) }
     fn loaded(&mut self, _: &mut Machine) {}
+    fn run_ahead(&self) -> crate::RunAheadPolicy {
+        crate::RunAheadPolicy { always_active: false, keeps_host_state: false }
+    }
 }
 struct Closed;
 

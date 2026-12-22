@@ -395,15 +395,6 @@ fn a_damaged_state_is_refused() {
     assert_eq!(error, Err(StateError::Version { found: 2, want: 1 }));
 }
 
-/// A module left out here would keep its device after a rollback. The table of services has all but `srv:`.
-#[test]
-fn run_ahead_knows_every_module() {
-    let installed: usize = crate::services::MODULES.iter().map(|entry| entry.install.len()).sum();
-    assert_eq!(HOST_STATE.len(), installed + 1);
-    // `ns:s` has its devices from `apt`.
-    assert_eq!(HOST_STATE.iter().filter(|(keeps, _)| *keeps).count(), 8);
-}
-
 /// Through the framework, with modules in the machine.
 mod installed {
     use super::*;
@@ -415,6 +406,7 @@ mod installed {
         wanted: bool,
         runs: bool,
         loads: u32,
+        event: Option<KRef>,
     }
     #[rustfmt::skip]
     impl State for Device {
@@ -427,6 +419,7 @@ mod installed {
             Port { name: "dev:a", kind: PortKind::Service, max_sessions: 1, commands: &[] },
             Port { name: "dev:b", kind: PortKind::Service, max_sessions: 1, commands: &[] },
         ];
+        const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: false, keeps_host_state: true };
         fn create(_: &mut Machine) -> Self {
             Self::default()
         }
@@ -440,7 +433,6 @@ mod installed {
     }
 
     #[test]
-    #[ignore = "needs svc-a-framework"]
     fn a_program_becomes_a_service_for_another() {
         let mut rig = Rig::new();
         install::<Sm>(&mut rig.m);
@@ -471,23 +463,22 @@ mod installed {
     }
 
     #[test]
-    #[ignore = "needs svc-a-framework"]
     fn a_rollback_fits_each_device_once_to_the_loaded_state() {
         let mut rig = Rig::new();
+        install::<Sm>(&mut rig.m);
         let id = install::<Device>(&mut rig.m);
+        let port = rig.m.kernel.services.services["dev:b"].id();
+        let _session = rig.m.connect(port).unwrap();
         let mut transfer = HostStateTransfer::new();
-        // None of the real modules is there.
-        transfer.checkpoint(&rig.m, 0);
-        assert!(transfer.checkpoints[0].is_empty());
         // The device is started between two checkpoints.
         let mut states = [Vec::new(), Vec::new()];
         for (slot, state) in states.iter_mut().enumerate() {
             device(&mut rig, |device| (device.wanted, device.runs) = (slot == 1, slot == 1));
-            transfer.checkpoints[slot] = vec![id];
+            assert_eq!(transfer.checkpoint(&rig.m, slot), [rig.m.module_id::<Sm>().unwrap(), id]);
             device(&mut rig, |device| State::save(device, &mut StateWriter::new(state, StateMode::RunAhead)));
         }
         let mut roll_back = |rig: &mut Rig, slot: usize, fails: bool| {
-            transfer.before_restore(&mut rig.m, slot);
+            transfer.before_restore(slot);
             device(rig, |device| State::load(device, &mut StateReader::new(&states[slot % 4], StateMode::RunAhead)))
                 .unwrap();
             if fails {
@@ -500,5 +491,51 @@ mod installed {
         assert_eq!(roll_back(&mut rig, 4, false), (false, 2));
         assert_eq!(roll_back(&mut rig, 5, false), (true, 3));
         assert_eq!(roll_back(&mut rig, 0, true), (true, 3));
+    }
+
+    /// Its event has to outlive the rollback, and what the replay made has to go.
+    #[test]
+    fn a_module_that_nobody_uses_is_left_out_of_a_checkpoint() {
+        let mut rig = Rig::new();
+        install::<Sm>(&mut rig.m);
+        let id = install::<Device>(&mut rig.m);
+        let event = rig.m.kernel.create_event(cal3ds_kernel::Reset::Sticky, "of the device");
+        let kept = event.id();
+        device(&mut rig, |device| device.event = Some(event));
+        let mut transfer = HostStateTransfer::new();
+        assert_eq!(transfer.checkpoint(&rig.m, 0), [rig.m.module_id::<Sm>().unwrap()]);
+
+        let mut state = Vec::new();
+        rig.m.kernel.save(&mut StateWriter::new(&mut state, StateMode::RunAhead));
+        let made_by_replay = rig.m.kernel.create_event(cal3ds_kernel::Reset::Sticky, "of the replay").id();
+        rig.m.signal(kept);
+        transfer.before_restore(0);
+        rig.m.kernel.load(&mut StateReader::new(&state, StateMode::RunAhead)).unwrap();
+        transfer.after_restore(&mut rig.m);
+        rig.m.collect();
+        assert!(!rig.m.kernel.get::<Event>(kept).unwrap().signalled);
+        assert!(rig.m.kernel.object(made_by_replay).is_none());
+        assert_eq!(device(&mut rig, |device| device.loads), 0);
+        // Once the module lets go of it, it is gone as ever.
+        device(&mut rig, |device| device.event = None);
+        rig.m.collect();
+        assert!(rig.m.kernel.object(kept).is_none());
+
+        let session = rig.m.connect(rig.m.kernel.services.services["dev:a"].id()).unwrap();
+        assert!(transfer.checkpoint(&rig.m, 1).contains(&id));
+        drop(session);
+        rig.m.collect();
+        assert!(!transfer.checkpoint(&rig.m, 1).contains(&id));
+    }
+
+    /// Those whose devices the C++ carries over (`NeedsRunAheadHostTransfer`); `ns:s` has its own from `apt`.
+    #[test]
+    fn modules_that_keep_host_state() {
+        macro_rules! names {
+            ($($module:ty),*) => { [$((<$module>::NAME, <$module>::RUN_AHEAD.keeps_host_state)),*] };
+        }
+        use crate::{am, apt, cam, cfg, fs, hid, ir, mic};
+        let modules = names![am::Am, apt::Apt, cam::Cam, cfg::Cfg, fs::Fs, hid::Hid, ir::Ir, mic::Mic];
+        assert_eq!(modules.iter().filter(|(_, keeps)| *keeps).count(), 8, "{modules:?}");
     }
 }

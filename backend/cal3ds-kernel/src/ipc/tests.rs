@@ -132,6 +132,9 @@ impl DynModule for Service {
         Ok(())
     }
     fn loaded(&mut self, _: &mut Machine) {}
+    fn run_ahead(&self) -> crate::RunAheadPolicy {
+        crate::RunAheadPolicy { always_active: false, keeps_host_state: false }
+    }
 }
 
 const HEAP: VAddr = VAddr(HEAP_VADDR);

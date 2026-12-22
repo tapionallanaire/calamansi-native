@@ -8,78 +8,39 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    ac, act, am, apt, boss, cam, cecd, cfg, csnd, dlp, dsp, err, frd, fs, gsp, hid, http, ir, ldr, mcu, mic, mvd, ndm,
-    news, nfc, nim, ns, nwm, plgldr, pm, ps, ptm, pxi, qtm, soc, ssl, y2r,
-};
 use cal3ds_api::{
-    ErrorDescription, ErrorLevel, ErrorModule, ErrorSummary, KRef, KResult, ResultCode, State, StateError, StateReader,
-    StateWriter,
+    ErrorLevel, ErrorModule, ErrorSummary, KRef, KResult, ResultCode, State, StateError, StateReader, StateWriter,
 };
 use cal3ds_kernel::errors::MAX_CONNECTIONS_REACHED;
-use cal3ds_kernel::framework::{Command, Module, ModuleId, Port, PortKind, RunAheadPolicy};
-use cal3ds_kernel::ipc::{Request, Wake};
+use cal3ds_kernel::framework::{
+    Command, ERR_ALREADY_REGISTERED as ALREADY_REGISTERED, ERR_INVALID_NAME_SIZE as INVALID_NAME_SIZE,
+    ERR_NAME_CONTAINS_NUL as NAME_CONTAINS_NUL, MAX_NAME, Module, ModuleId, Port, PortKind, RunAheadPolicy,
+};
+use cal3ds_kernel::ipc::{ClientPort, Request, ServerPort, ServerSession, Wake};
+use cal3ds_kernel::machine::ShutdownRequest;
 use cal3ds_kernel::{Machine, WakeReason};
+use std::collections::HashSet;
 
 /// 0xD0406401
 pub const SERVICE_NOT_REGISTERED: ResultCode =
     ResultCode::new(1, ErrorModule::SRV, ErrorSummary::WouldBlock, ErrorLevel::Temporary);
-/// 0xD9006405
-pub const INVALID_NAME_SIZE: ResultCode =
-    ResultCode::new(5, ErrorModule::SRV, ErrorSummary::WrongArgument, ErrorLevel::Permanent);
-/// 0xD9006407
-pub const NAME_CONTAINS_NUL: ResultCode =
-    ResultCode::new(7, ErrorModule::SRV, ErrorSummary::WrongArgument, ErrorLevel::Permanent);
-/// 0xD9001BFC
-pub const ALREADY_REGISTERED: ResultCode = ResultCode::new(
-    ErrorDescription::AlreadyExists as u32,
-    ErrorModule::OS,
-    ErrorSummary::WrongArgument,
-    ErrorLevel::Permanent,
-);
 
-/// Longest name of a service.
-const MAX_NAME: usize = 8;
 const MAX_PENDING_NOTIFICATIONS: i32 = 16;
 /// The notification that turns the console off.
 const POWER_OFF: u32 = 0x203;
 
-/// In `Machine::ext` once the program asked to turn the console off (`System::RequestShutdown`). The run loop takes it
-/// after the slice and ends the session.
-pub struct ShutdownRequest;
-
-macro_rules! host_state_of {
-    ($($module:ty),* $(,)?) => {
-        &[$((<$module>::RUN_AHEAD.keeps_host_state, |m| m.module_id::<$module>())),*]
-    };
-}
-
-type PlaceOf = fn(&Machine) -> Option<ModuleId>;
-
-/// Every module: whether it keeps host state, and its place. The place is `None` if the console's own version runs.
-#[rustfmt::skip]
-static HOST_STATE: &[(bool, PlaceOf)] = host_state_of![
-    Sm, ac::Ac, act::Act, am::Am, apt::Apt, boss::Boss, cam::Cam, cecd::Cecd, cfg::Cfg, csnd::CsndSnd, dlp::Dlp,
-    dsp::Dsp, err::Err, frd::Frd, fs::Fs, gsp::Gsp, hid::Hid, http::Http, ir::Ir, ldr::Ldr, mcu::Mcu, mic::Mic,
-    mvd::Mvd, ndm::Ndm, news::News, nfc::Nfc, nim::Nim, ns::Ns, nwm::Nwm, plgldr::Plgldr, pm::Pm, ps::Ps, ptm::Ptm,
-    pxi::Pxi, qtm::Qtm, soc::Soc, ssl::Ssl, y2r::Y2r,
-];
-
-/// Run-ahead rolls the guest back by loading a checkpoint. Modules with `keeps_host_state` then take their devices
-/// back from the instance that was running: call `before_restore`, load, and call `after_restore`. A failed load
-/// calls `drop_restore`.
+/// Which modules a checkpoint of Run-Ahead has to hold, and what becomes of their devices when it is loaded.
 ///
-/// A checkpoint has to hold every module. The C++ leaves out services that nobody uses and keeps their objects as they
-/// are. Here `Kernel::load` makes all references anew: a module that is not loaded after it holds old ones, and
-/// `Kernel::collect` frees its events and shared memory. What makes a module's state large, it leaves out itself in
-/// `StateMode::RunAhead`.
+/// A module that nobody has a session with is left out and stays as it is: its references to kernel objects are still
+/// good after `Kernel::load` in `StateMode::RunAhead`. If the replay opens the first session to it, the replay is given up
+/// (`Machine::connect`). So a checkpoint is `Kernel` and the modules that [`Self::checkpoint`] names, and to load it are
+/// `before_restore`, the kernel, [`Self::modules`] in the same order, and `after_restore`; `drop_restore` if it failed.
 ///
 /// A load goes into the live module, so a device never changes hands. What is left is to fit it to the loaded state,
-/// for example to stop a microphone that was started after the checkpoint. That is `Module::loaded`, which must keep a
-/// device that fits already: this happens many times per second.
+/// for example to stop a microphone that was started after the checkpoint. That is `Module::loaded`, for modules with
+/// `keeps_host_state`.
 #[derive(Default)]
 pub struct HostStateTransfer {
-    /// For each checkpoint, the modules that keep host state.
     checkpoints: [Vec<ModuleId>; Self::SLOTS],
     restoring: Vec<ModuleId>,
 }
@@ -89,18 +50,37 @@ impl HostStateTransfer {
     pub fn new() -> Self {
         Self::default()
     }
-    /// Notes the modules a checkpoint holds.
-    pub fn checkpoint(&mut self, m: &Machine, slot: usize) {
-        let modules = HOST_STATE.iter().filter(|(keeps, _)| *keeps).filter_map(|(_, place)| place(m));
-        self.checkpoints[slot % Self::SLOTS] = modules.collect();
+    /// The modules that the checkpoint has to hold.
+    pub fn checkpoint(&mut self, m: &Machine, slot: usize) -> &[ModuleId] {
+        let talked_to: HashSet<ModuleId> =
+            m.kernel.all::<ServerSession>().filter_map(|(_, session)| Some(session.hle?.module)).collect();
+        // Whoever has no service, like `err:f`, is always in it.
+        let services = m.kernel.services.services.values();
+        let ports = services.filter_map(|port| m.kernel.get::<ClientPort>(port.id()));
+        let targets = ports.filter_map(|port| Some(m.kernel.get::<ServerPort>(port.server)?.hle?.module));
+        let has_service: HashSet<ModuleId> = targets.collect();
+        let is_used = |id: &ModuleId| talked_to.contains(id) || !has_service.contains(id);
+        let modules = m.modules_by_id().filter(|(id, module)| module.run_ahead().always_active || is_used(id));
+        let checkpoint = &mut self.checkpoints[slot % Self::SLOTS];
+        checkpoint.clear();
+        checkpoint.extend(modules.map(|(id, _)| id));
+        checkpoint
     }
-    pub fn before_restore(&mut self, _m: &mut Machine, slot: usize) {
+    /// Those that it holds.
+    pub fn modules(&self, slot: usize) -> &[ModuleId] {
+        &self.checkpoints[slot % Self::SLOTS]
+    }
+    pub fn before_restore(&mut self, slot: usize) {
         self.restoring.clone_from(&self.checkpoints[slot % Self::SLOTS]);
     }
     /// Once per module, however many ports it has.
     pub fn after_restore(&mut self, m: &mut Machine) {
-        for module in self.restoring.drain(..) {
-            m.with_dyn(module, |module, m| module.loaded(m));
+        for id in self.restoring.drain(..) {
+            m.with_dyn(id, |module, m| {
+                if module.run_ahead().keeps_host_state {
+                    module.loaded(m);
+                }
+            });
         }
     }
     pub fn drop_restore(&mut self) {

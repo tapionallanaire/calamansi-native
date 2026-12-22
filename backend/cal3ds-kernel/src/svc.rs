@@ -8,7 +8,7 @@
 //! [`Machine::svc`] is all that the environment of a core has to call: it also frees what the call let go of, delivers
 //! wakeups and passes on changes of memory. What it needs from crates above:
 //!
-//! - `svcKernelSetState` leaves a [`ShutdownRequest`] in [`Machine::ext`], which the run loop takes.
+//! - `svcKernelSetState` leaves a [`ShutdownRequest`](crate::machine::ShutdownRequest) in [`Machine::ext`], which the run loop takes.
 //! - The plugin loader puts a [`MemoryChangedHandle`] there.
 //! - `svcBreak` calls `Hooks::guest_error`, and `svcOutputDebugString` with length 0 `Hooks::debug_io`.
 //! - `Kernel::code_changes` has the ranges of `svcInvalidateInstructionCacheRange` and the like, besides other changes.
@@ -39,10 +39,6 @@ use info::*;
 use memory::*;
 use objects::*;
 use threads::*;
-
-/// In [`Machine::ext`]: the program asked for a reboot, for which the emulation ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ShutdownRequest;
 
 /// In [`Machine::ext`]: gives a handle, in the current process, to the event that is signalled when the memory of the
 /// plugin's process changes. The plugin loader puts it there.
