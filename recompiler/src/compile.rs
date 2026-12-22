@@ -43,6 +43,23 @@ fn extra_cflags() -> Vec<String> {
     out
 }
 
+/// extra linker arguments from RECOMP_LDFLAGS, after the objects: where a sysroot's libraries are and
+/// which to link. only for a linker RECOMP_LD names, a compiler that links brings its own.
+fn extra_ldflags() -> Vec<String> {
+    std::env::var("RECOMP_LDFLAGS").map(|flags| flags.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()
+}
+
+/// what every file is compiled with after the compiler's own leading arguments. with those, the
+/// compiler's version and the C it is all that decides an object, so a cache of objects keys on it.
+pub fn object_flags(compiler: &Compiler) -> Vec<String> {
+    let own = |flags: &[&str]| flags.iter().map(|flag| flag.to_string()).collect::<Vec<_>>();
+    let mut flags = own(FLAGS);
+    flags.extend(extra_cflags());
+    flags.extend(own(if compiler.is_gcc() { GCC_FLAGS } else { &[] }));
+    flags.extend(own(if cfg!(windows) { &[] } else { UNIX_FLAGS }));
+    flags
+}
+
 /// gcc collects garbage way less often on a box w/ lots of RAM, then one generated file peaked at 7.8 GB instead of 4.8
 const GCC_FLAGS: &[&str] = &["--param", "ggc-min-expand=20", "--param", "ggc-min-heapsize=65536"];
 
@@ -136,6 +153,13 @@ impl Compiler {
         let mut command = tool_command(&self.program, &self.leading);
         die_with_parent(&mut command);
         command
+    }
+
+    /// what it says its version is, without the folder it is installed in.
+    pub fn version(&self) -> Option<String> {
+        let output = self.command().arg("--version").output().ok().filter(|output| output.status.success())?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        Some(text.lines().filter(|line| !line.starts_with("InstalledDir:")).collect::<Vec<_>>().join("\n"))
     }
 
     /// is it gcc, the others refuse its garbage options
@@ -262,7 +286,7 @@ pub fn objects(
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|&n| n > 0)
         .unwrap_or_else(|| if background { cores.saturating_sub(1).max(1) } else { cores });
-    let extra = extra_cflags();
+    let flags = object_flags(compiler);
     let estimates: Vec<u64> = sources.iter().map(|source| std::fs::read(dir.join(source)).map_or(0, |text| need(&text, gcc))).collect();
     // the biggest first, so that none of them starts last and holds the
     // others up
@@ -299,10 +323,7 @@ pub fn objects(
                         lower(&mut command);
                     }
                     let spawned = command
-                        .args(FLAGS)
-                        .args(&extra)
-                        .args(if gcc { GCC_FLAGS } else { &[] })
-                        .args(if cfg!(windows) { &[][..] } else { UNIX_FLAGS })
+                        .args(&flags)
                         .arg("-I")
                         .arg(dir)
                         .arg("-c")
@@ -690,6 +711,7 @@ pub fn shared(compiler: &Compiler, objects: &[PathBuf], library: &Path) -> Resul
                 .args(["-shared", "--eh-frame-hdr", "--no-undefined", "-o"])
                 .arg(library)
                 .args(objects)
+                .args(extra_ldflags())
                 .output();
             return match output {
                 Ok(out) if out.status.success() => Ok(()),

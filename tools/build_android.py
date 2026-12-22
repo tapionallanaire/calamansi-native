@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import sys
 
+import android_sysroot
+
 ROOT = Path(__file__).resolve().parent.parent
 NDK_BIN = Path(r"C:\Users\slash\AppData\Local\Android\Sdk\ndk\30.0.16248370\toolchains\llvm\prebuilt\windows-x86_64\bin")
 DEFAULT_TARGET_DIR = Path(os.environ.get("TEMP", r"C:\Users\slash\AppData\Local\Temp")) / "calamansi-native-target"
@@ -42,20 +44,14 @@ def main():
     shutil.copy2(so_src, jni_dst / "libcalamansi_native.so")
     print(f"Copied {so_src} ({so_src.stat().st_size / (1024 * 1024):.2f} MiB) -> {jni_dst}")
 
-    # 2. Bundle per-title overrides (e.g. Pokemon Omega Ruby lz.c) into APK assets/titles/
-    titles_src = ROOT / "titles"
-    assets_titles = ROOT / "android" / "app" / "src" / "main" / "assets" / "titles"
-    if assets_titles.exists():
-        shutil.rmtree(assets_titles)
-    for ov in titles_src.glob("*/overrides/*"):
-        tid = ov.parent.parent.name
-        dst = assets_titles / tid / "overrides" / ov.name
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ov, dst)
-        print(f"Bundled override {ov} -> {dst}")
+    # 2. The C library headers and stubs title overrides compile against. The overrides themselves are in the .so
+    assets = ROOT / "android" / "app" / "src" / "main" / "assets"
+    shutil.rmtree(assets / "titles", ignore_errors=True)
+    sysroot = android_sysroot.pack(NDK_BIN.parent / "sysroot", assets / "android-sysroot.zip")
+    print(f"Bundled C library headers: {sysroot} ({sysroot.stat().st_size / (1024 * 1024):.2f} MiB)")
 
     # 3. Verify Android LLVM 18.1.8 bundle is present in assets
-    llvm_zip = ROOT / "android" / "app" / "src" / "main" / "assets" / "llvm-18.1.8-android.zip"
+    llvm_zip = assets / "llvm-18.1.8-android.zip"
     if not llvm_zip.is_file():
         print(f"ERROR: missing {llvm_zip}", file=sys.stderr)
         sys.exit(1)

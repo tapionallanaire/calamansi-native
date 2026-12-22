@@ -36,6 +36,7 @@ parking_lot = "0.12"
 rayon = "1.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.10"
 thiserror = "2"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
@@ -56,5 +57,6 @@ opt-level = 3
 opt-level = 3
 lto = "thin"
 codegen-units = 2
-panic = "abort"
+# a panic in a build has to come back as an error, not end the app
+panic = "unwind"
 strip = "symbols"

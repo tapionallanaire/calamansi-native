@@ -3,15 +3,23 @@
 //! Powered by `recomp3ds` (3dsrecomp v9 + CRO modules + native division overrides + bundled hints)
 //! plus GARC/mini/LZ11/DVLB vertex shader extraction so Vulkan pre-warms shaders before frame 1.
 
+use crate::build_identity::CodeSources;
+use crate::object_cache::ObjectCache;
 use crate::profiles::{profile_for_title, TitleProfile};
+use crate::title_code;
+use crate::toolchain::Toolchain;
 use anyhow::{anyhow, Context, Result};
-use recomp3ds::build::{Event, Options};
+use recomp3ds::abi::Memory;
+use recomp3ds::build::Event;
+use recomp3ds::compile;
 use recomp3ds::rom::Title;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 /// Raised whenever builds made before stop running: 3 is recompiler interface 9 (`recomp_abi::ABI`),
 /// whose code reaches memory through views.
@@ -24,6 +32,9 @@ pub struct DumpInfo {
     pub app_title: String,
     pub product_code: String,
     pub is_new3ds: bool,
+    /// which revision of the title's code the file has
+    #[serde(default)]
+    pub remaster_version: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,12 +50,19 @@ pub struct BuildManifest {
     pub override_count: usize,
     pub vertex_shaders_extracted: usize,
     pub build_secs: f32,
+    #[serde(default)]
+    pub sources: CodeSources,
+    /// `CodeSources::identity` when it was built, empty for a build from before there was one
+    #[serde(default)]
+    pub identity: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct BuildProgress {
     pub pct: u32,
     pub detail: String,
+    /// about how long compiling still takes, once there is something to tell it by
+    pub seconds_left: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,202 +115,366 @@ pub fn inspect_ctr_dump(dump_path: &Path) -> Result<DumpInfo> {
         app_title,
         product_code,
         is_new3ds: false,
+        remaster_version: title.exheader.remaster_version,
     })
 }
 
-/// Build a native AOT shared library (`libtitle.so` / `title.dll`) + extracted vertex shaders
-/// from `dump_path` into `out_dir`.
+/// Percent done when compiling starts and ends, the long part of a build.
+const COMPILE_FROM: u32 = 18;
+const COMPILE_TO: u32 = 86;
+
+/// In a title's build folder: where a build works, wiped before and after.
+const WORK_DIR: &str = ".work";
+/// The objects the next build reuses.
+const CACHE_DIR: &str = "code-cache";
+/// A finished build's library and shaders, `code-<when it was built>`. The manifest names the one in use.
+const CODE_PREFIX: &str = "code-";
+
+/// The compiler and its settings are the process's, and so is the memory they take.
+static RUNNING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// What to build and with what.
+pub struct BuildRequest<'a> {
+    pub dump: &'a Path,
+    /// the title's build folder
+    pub out_dir: &'a Path,
+    /// the title the dump has to be, when the player already chose one
+    pub title_id: Option<u64>,
+    /// the title's decrypted update, whose code is built in place of the dump's
+    pub update: Option<&'a Path>,
+    /// a data folder whose mods/<title ID> changes the code
+    pub mods_dir: Option<&'a Path>,
+    /// how the code reaches memory, what this device can when none
+    pub memory: Option<Memory>,
+    /// none for this PC's own compiler and system
+    pub toolchain: Option<&'a Toolchain>,
+    pub jobs: Option<usize>,
+    /// where the dump, the update and the build folder will be on the device, when that is another one
+    pub installed_at: Option<InstalledAt>,
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstalledAt {
+    pub dump: String,
+    pub update: String,
+    pub mods_dir: String,
+    pub out_dir: String,
+}
+
+impl<'a> BuildRequest<'a> {
+    pub fn new(dump: &'a Path, out_dir: &'a Path) -> BuildRequest<'a> {
+        BuildRequest {
+            dump,
+            out_dir,
+            title_id: None,
+            update: None,
+            mods_dir: None,
+            memory: None,
+            toolchain: None,
+            jobs: None,
+            installed_at: None,
+            cancel: None,
+        }
+    }
+}
+
+/// Builds a title's native library and its vertex shader list into `request.out_dir`.
 ///
-/// If `android_llvm_dir` is provided (Android on-device build), configures `recomp3ds` to invoke
-/// the unpacked freestanding LLVM 18.1.8 toolchain via `/system/bin/linker64`.
-#[allow(clippy::too_many_arguments)]
-pub fn build_title_package<F>(
-    dump_path: &Path,
-    out_dir: &Path,
-    overrides_dir: Option<&Path>,
-    android_llvm_dir: Option<&Path>,
-    jobs: Option<usize>,
-    cancel: Option<&AtomicBool>,
-    on_progress: F,
-) -> Result<BuildManifest>
+/// The build in use stays as it is until the new one is complete, and one that ends early leaves its
+/// compiled objects to the next. One build runs at a time in a process.
+pub fn build_title_package<F>(request: &BuildRequest, on_progress: F) -> Result<BuildManifest>
 where
     F: Fn(BuildProgress) + Sync,
 {
-    let started = Instant::now();
-    on_progress(BuildProgress {
-        pct: 3,
-        detail: "Inspecting 3DS NCCH / ExHeader & CRO modules...".to_owned(),
-    });
-
-    let info = inspect_ctr_dump(dump_path)?;
-    let profile = profile_for_title(info.title_id);
-    fs::create_dir_all(out_dir)
-        .with_context(|| format!("create build dir {}", out_dir.display()))?;
-
-    let work_dir = out_dir.join(".work");
-    let _ = fs::remove_dir_all(&work_dir);
-    fs::create_dir_all(&work_dir)
-        .with_context(|| format!("create build work dir {}", work_dir.display()))?;
-
-    // Configure freestanding Android LLVM via /system/bin/linker64 when running on Android
-    if let Some(tools) = android_llvm_dir {
-        let tmp_dir = work_dir.join("tmp");
-        let _ = fs::create_dir_all(&tmp_dir);
-        let cflags = format!(
-            "-ffreestanding -nostdlibinc -mno-outline-atomics -isystem {}",
-            tools.join("include").display()
-        );
-        // SAFETY: build runs sequentially inside the dedicated builder thread/service
-        unsafe {
-            std::env::set_var("RECOMP_LOADER", "/system/bin/linker64");
-            std::env::set_var("CC", tools.join("bin/clang"));
-            std::env::set_var("RECOMP_LD", tools.join("bin/ld.lld"));
-            std::env::set_var("RECOMP_TARGET", "aarch64-linux-gnu");
-            std::env::set_var("RECOMP_CFLAGS", cflags);
-            std::env::set_var("TMPDIR", &tmp_dir);
-            if let Some(j) = jobs {
-                std::env::set_var("RECOMP_JOBS", j.max(1).to_string());
+    let Some(_running) = RUNNING.try_lock() else {
+        return Err(anyhow!("another game is being built; wait for it to finish, then try again"));
+    };
+    let work = request.out_dir.join(WORK_DIR);
+    let _ = fs::remove_dir_all(&work);
+    let finished = AtomicBool::new(false);
+    let built = std::thread::scope(|scope| {
+        // the generated C leaves hundreds of MB unwritten in memory, enough for Android to end the app
+        // over, so what is there is written out every second
+        let flusher = scope.spawn(|| {
+            while !finished.load(Ordering::Acquire) {
+                write_out_files();
+                std::thread::park_timeout(Duration::from_secs(1));
             }
+        });
+        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(request, &work, &on_progress)))
+            .unwrap_or_else(|panic| Err(anyhow!("the build failed unexpectedly: {}", panic_text(&*panic))));
+        finished.store(true, Ordering::Release);
+        flusher.thread().unpark();
+        built
+    });
+    let _ = fs::remove_dir_all(&work);
+    built.map_err(explain)
+}
+
+fn write_out_files() {
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn sync();
         }
-    } else if let Some(j) = jobs {
-        unsafe {
-            std::env::set_var("RECOMP_JOBS", j.max(1).to_string());
-        }
+        // SAFETY: takes nothing and can't fail
+        unsafe { sync() };
+    }
+}
+
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    let text = panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied());
+    text.unwrap_or("no reason given").to_owned()
+}
+
+/// Says a full disk plainly, however deep in a compiler's complaint it is.
+fn explain(error: anyhow::Error) -> anyhow::Error {
+    let text = format!("{error:#}");
+    if ["No space left on device", "os error 28", "os error 112"].iter().any(|sign| text.contains(sign)) {
+        return anyhow!("the device ran out of storage. Free about 1 GB and build again; it goes on from what is already compiled");
+    }
+    error
+}
+
+fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgress) + Sync)) -> Result<BuildManifest> {
+    let started = Instant::now();
+    let say = |pct: u32, detail: String| on_progress(BuildProgress { pct, detail, seconds_left: None });
+    let stopped = || request.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed));
+    let failed = |e: String| if e == "stopped" { anyhow!("the build was stopped") } else { anyhow!("AOT build failed: {e}") };
+    say(3, "Inspecting 3DS NCCH / ExHeader & CRO modules...".to_owned());
+
+    let info = inspect_ctr_dump(request.dump)?;
+    let title_id = info.title_id;
+    if let Some(wanted) = request.title_id.filter(|&wanted| wanted != title_id) {
+        return Err(anyhow!(
+            "{} is another game: {} ({title_id:016X}), not {}",
+            request.dump.file_name().unwrap_or_default().to_string_lossy(),
+            info.app_title,
+            profile_for_title(wanted).map_or_else(|| format!("{wanted:016X}"), |profile| profile.name)
+        ));
+    }
+    let mut sources = CodeSources::read(title_id, info.remaster_version, request.update, request.mods_dir)?;
+    let memory = request.memory.unwrap_or_else(Memory::here);
+    let identity = sources.identity(title_id, memory);
+
+    let generated = work.join("generated");
+    let hand = work.join("overrides");
+    let staged = work.join("code");
+    let temporary = work.join("tmp");
+    for dir in [&generated, &hand, &staged, &temporary] {
+        fs::create_dir_all(dir).with_context(|| format!("create build folder {}", dir.display()))?;
     }
 
-    // Resolve per-title overrides (e.g. Pokemon Omega Ruby's LZ10/LZ11 decompressor override)
-    let resolved_overrides = overrides_dir
-        .map(|d| d.join(&info.title_id_hex).join("overrides"))
-        .filter(|p| p.is_dir());
+    // SAFETY: RUNNING is held, and only builds read these
+    unsafe {
+        std::env::set_var("TMPDIR", &temporary);
+        if let Some(jobs) = request.jobs {
+            std::env::set_var("RECOMP_JOBS", jobs.max(1).to_string());
+        }
+    }
+    let compiler = request.toolchain.map(Toolchain::select);
+    let mut compiler = compile::check(compiler.as_ref()).map_err(|e| anyhow!(e))?;
+    compiler.leading.extend(memory.compiler_flags().iter().map(|flag| flag.to_string()));
 
-    on_progress(BuildProgress {
-        pct: 8,
-        detail: format!(
-            "Discovering functions & CRO modules in {}...",
-            info.app_title
-        ),
-    });
+    let overrides = title_code::overrides(title_id, sources.build());
+    for (name, source) in &overrides {
+        fs::write(hand.join(name), source).with_context(|| format!("write the override {name}"))?;
+    }
+    if overrides.is_empty() && title_code::has_overrides(title_id) {
+        log::warn!("no overrides are made for {:?} of {title_id:016X}, it is built without any", sources.build());
+    }
 
-    let gen_files = std::sync::atomic::AtomicUsize::new(0);
-    let gen_bytes = std::sync::atomic::AtomicUsize::new(0);
-    let gen_overrides = std::sync::atomic::AtomicUsize::new(0);
-
-    let options = Options {
-        dir: Some(&work_dir),
-        overrides: resolved_overrides.as_deref(),
-        cancel,
-        mods: recomp3ds::Mods::default(),
-        compiler: None,
-        // built on the device that runs it, so whatever it can give (views, or page tables on 16 KiB pages)
-        memory: None,
-        background: false,
+    say(8, format!("Discovering functions & CRO modules in {}...", info.app_title));
+    let changes = zakuro_core::recompile_changes::Changes::read(request.dump, request.update, title_id, request.mods_dir)
+        .map_err(|e| anyhow!("the code of the update or of a mod can't be read: {e}"))?;
+    if let Some(changes) = &changes {
+        log::info!("the update and mods change {}", changes.describe());
+    }
+    let module = |path: &str| changes.as_ref()?.module(path);
+    let mods = match &changes {
+        Some(changes) => recomp3ds::Mods { code: changes.code.as_deref(), exheader: changes.exheader.as_deref(), romfs: Some(&module) },
+        None => recomp3ds::Mods::default(),
     };
-
-    let built_lib = recomp3ds::build::build(dump_path, &options, &|event| match event {
-        Event::Generated {
-            files,
-            bytes,
-            overrides,
-        } => {
-            gen_files.store(files, Ordering::Relaxed);
-            gen_bytes.store(bytes, Ordering::Relaxed);
-            gen_overrides.store(overrides, Ordering::Relaxed);
-            on_progress(BuildProgress {
-                pct: 18,
-                detail: format!(
-                    "Generated {files} C units ({:.1} MiB, {overrides} overrides); compiling native arm64...",
-                    bytes as f64 / (1024.0 * 1024.0)
-                ),
-            });
+    let (generated_files, generated_bytes, override_count) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let c = recomp3ds::build::generate(request.dump, |_| generated.clone(), Some(&hand), mods, &|event| match event {
+        Event::Generated { files, bytes, overrides } => {
+            generated_files.store(files, Ordering::Relaxed);
+            generated_bytes.store(bytes, Ordering::Relaxed);
+            override_count.store(overrides, Ordering::Relaxed);
+            say(
+                COMPILE_FROM,
+                format!("Generated {files} C units ({:.1} MiB, {overrides} overrides); compiling native arm64...", bytes as f64 / (1024.0 * 1024.0)),
+            );
         }
-        Event::Note(note) => {
-            log::info!("recomp: {note}");
-        }
-        Event::Compiled { done, total } => {
-            let pct = if total > 0 {
-                18 + ((done * 68) / total) as u32
-            } else {
-                50
-            };
-            on_progress(BuildProgress {
-                pct: pct.min(86),
-                detail: format!("Compiling native AOT code ({done}/{total} units)..."),
-            });
-        }
-        Event::Built { took, .. } => {
-            on_progress(BuildProgress {
-                pct: 88,
-                detail: format!("Linked native library in {:.1}s.", took.as_secs_f32()),
-            });
-        }
-        Event::Installed(_) => {}
+        Event::Note(note) => log::info!("recomp: {note}"),
+        _ => {}
     })
-    .map_err(|e| anyhow!("AOT build failed: {e}"))?;
+    .map_err(failed)?;
+    if stopped() {
+        return Err(failed("stopped".to_owned()));
+    }
 
-    let final_lib_name = if cfg!(windows) {
+    let cache_dir = request.out_dir.join(CACHE_DIR);
+    let cache = ObjectCache::open(&cache_dir).map_err(|e| anyhow!(e))?;
+    let plan = cache.plan(&c.dir, &c.sources, &compiled_with(&compiler, request.toolchain)).map_err(|e| anyhow!(e))?;
+    let reused = c.sources.len() - plan.compile.len();
+    log::info!("{reused} of {} files reused from the last build", c.sources.len());
+    let keys: HashMap<&str, &str> =
+        c.sources.iter().zip(&plan.keys).filter_map(|(source, key)| Some((source.as_str(), key.as_deref()?))).collect();
+    let size = |source: &str| fs::metadata(c.dir.join(source)).map_or(0, |file| file.len());
+    let to_compile = plan.compile.iter().map(|source| size(source)).sum::<u64>();
+    let compiled = AtomicU64::new(0);
+    let compiling = Instant::now();
+    let progress = |done: usize, total: usize, source: Option<&str>| {
+        if let Some(source) = source {
+            // kept as soon as it is written, for the next build when this one is cut short
+            if let Some(Err(e)) = keys.get(source).map(|key| cache.keep_object(&c.dir, source, key)) {
+                log::warn!("{e}");
+            }
+            compiled.fetch_add(size(source), Ordering::Relaxed);
+        }
+        // by size: the biggest files go first, so their count says little about the time left
+        let bytes = compiled.load(Ordering::Relaxed);
+        on_progress(BuildProgress {
+            pct: compile_percent(bytes, to_compile),
+            detail: if reused > 0 {
+                format!("Compiling native AOT code ({done}/{total} units, {reused} reused)...")
+            } else {
+                format!("Compiling native AOT code ({done}/{total} units)...")
+            },
+            seconds_left: seconds_left(compiling.elapsed(), bytes, to_compile),
+        });
+        !stopped()
+    };
+    compile::objects(&compiler, &c.dir, &plan.compile, &progress, false).map_err(failed)?;
+
+    say(COMPILE_TO, "Linking the native library...".to_owned());
+    let objects: Vec<PathBuf> = c.sources.iter().map(|source| c.dir.join(source).with_extension("o")).collect();
+    let library_name = if request.toolchain.is_none() && cfg!(windows) {
         format!("{}.dll", info.title_id_hex)
     } else {
         format!("lib{}.so", info.title_id_hex)
     };
-    let final_lib = out_dir.join(&final_lib_name);
-    let _ = fs::remove_file(&final_lib);
-    fs::copy(&built_lib, &final_lib).with_context(|| {
-        format!(
-            "copy compiled library {} -> {}",
-            built_lib.display(),
-            final_lib.display()
-        )
-    })?;
-
-    // Set read-only on Android for Android 14+ W^X dynamic-load compliance
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&final_lib, fs::Permissions::from_mode(0o555));
+    let library = staged.join(&library_name);
+    if let Err(e) = compile::shared(&compiler, &objects, &library) {
+        // a kept object that a power cut left empty would fail every build from here on
+        let _ = fs::remove_dir_all(&cache_dir);
+        return Err(failed(e));
     }
-
-    // Reclaim temporary C/.o files immediately
-    let _ = fs::remove_dir_all(&work_dir);
+    if let Err(e) = cache.keep(&c.dir, &c.sources, &plan.keys) {
+        log::warn!("not every object was kept, so the next build compiles more: {e}");
+    }
+    let _ = fs::remove_dir_all(&generated);
 
     // Extract all DVLB vertex shaders from ExeFS + RomFS (GARC / mini / LZ11 / SARC / darc / NARC)
-    on_progress(BuildProgress {
-        pct: 91,
-        detail: "Extracting vertex shaders (GARC/BCH/DVLB) for zero-stutter pre-warm...".to_owned(),
-    });
-    let vertex_dir = out_dir.join("vertex");
-    let _ = fs::remove_dir_all(&vertex_dir);
-    let vertex_shaders_extracted = match Title::load(dump_path) {
+    say(91, "Extracting vertex shaders (GARC/BCH/DVLB) for zero-stutter pre-warm...".to_owned());
+    let vertex_shaders_extracted = match Title::load(request.dump) {
         Ok(title) => {
             let found = recomp3ds::shaders::find(&title);
-            recomp3ds::shaders::write_vertex_list(&found, &vertex_dir).unwrap_or(0)
+            recomp3ds::shaders::write_vertex_list(&found, &staged.join("vertex")).unwrap_or(0)
         }
         Err(_) => 0,
     };
+    if stopped() {
+        return Err(failed("stopped".to_owned()));
+    }
 
+    let code_dir = install_code(request.out_dir, &staged, &library)?;
+    let mut dump_path = request.dump.to_string_lossy().into_owned();
+    let mut installed = request.out_dir.join(&code_dir).to_string_lossy().into_owned();
+    let mut separator = std::path::MAIN_SEPARATOR;
+    if let Some(at) = &request.installed_at {
+        dump_path = at.dump.clone();
+        installed = format!("{}/{code_dir}", at.out_dir);
+        separator = '/';
+        if let Some(update) = &mut sources.update {
+            update.path = at.update.clone();
+        }
+        if !sources.mods_dir.is_empty() {
+            sources.mods_dir = at.mods_dir.clone();
+        }
+    }
     let manifest = BuildManifest {
         schema_version: BUILD_SCHEMA_VERSION,
-        dump_path: dump_path.to_string_lossy().into_owned(),
-        library_path: final_lib.to_string_lossy().into_owned(),
-        vertex_dir: vertex_dir.to_string_lossy().into_owned(),
+        dump_path,
+        library_path: format!("{installed}{separator}{library_name}"),
+        vertex_dir: format!("{installed}{separator}vertex"),
+        profile: profile_for_title(title_id),
         info,
-        profile,
-        generated_files: gen_files.load(Ordering::Relaxed),
-        generated_bytes: gen_bytes.load(Ordering::Relaxed),
-        override_count: gen_overrides.load(Ordering::Relaxed),
+        generated_files: generated_files.into_inner(),
+        generated_bytes: generated_bytes.into_inner(),
+        override_count: override_count.into_inner(),
         vertex_shaders_extracted,
         build_secs: started.elapsed().as_secs_f32(),
+        sources,
+        identity,
     };
-    save_build_manifest(out_dir, &manifest)?;
+    // the one step that puts the new build in the old one's place
+    save_build_manifest(request.out_dir, &manifest)?;
+    remove_other_code(request.out_dir, &code_dir, &library_name);
 
-    on_progress(BuildProgress {
-        pct: 100,
-        detail: format!(
-            "Build complete in {:.1}s ({vertex_shaders_extracted} vertex shaders extracted)!",
-            manifest.build_secs
-        ),
-    });
-
+    say(100, format!("Build complete in {:.1}s ({vertex_shaders_extracted} vertex shaders extracted)!", manifest.build_secs));
     Ok(manifest)
+}
+
+/// What decides an object besides its C, for the cache's keys.
+fn compiled_with(compiler: &compile::Compiler, toolchain: Option<&Toolchain>) -> String {
+    [
+        compiler.version().unwrap_or_default(),
+        compiler.leading.join(" "),
+        compile::object_flags(compiler).join(" "),
+        toolchain.map(Toolchain::sysroot_version).unwrap_or_default(),
+    ]
+    .join("\n")
+}
+
+fn compile_percent(done: u64, total: u64) -> u32 {
+    COMPILE_FROM + (u64::from(COMPILE_TO - COMPILE_FROM) * done.min(total) / total.max(1)) as u32
+}
+
+/// The rest at the pace so far, once a twentieth is done and a few seconds went by.
+fn seconds_left(elapsed: Duration, done: u64, total: u64) -> Option<u32> {
+    if done == 0 || done * 20 < total || elapsed < Duration::from_secs(5) {
+        return None;
+    }
+    Some((elapsed.as_secs_f64() * total.saturating_sub(done) as f64 / done as f64).ceil() as u32)
+}
+
+/// Moves a complete build out of the work folder under a name of its own, so the library a game runs
+/// from is never written to, and gives that name.
+fn install_code(out_dir: &Path, staged: &Path, library: &Path) -> Result<String> {
+    // Android loads code only from files nothing can write to
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(library, fs::Permissions::from_mode(0o555)).context("make the library read-only")?;
+    }
+    // opened for reading: on Windows a file only syncs through a handle that can write, and nothing there depends on it
+    if cfg!(unix) {
+        fs::File::open(library).and_then(|file| file.sync_all()).context("write out the library")?;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis());
+    let name = (now..).map(|stamp| format!("{CODE_PREFIX}{stamp:x}")).find(|name| !out_dir.join(name).exists()).unwrap_or_default();
+    fs::rename(staged, out_dir.join(&name)).with_context(|| format!("install the build as {name}"))?;
+    Ok(name)
+}
+
+/// Removes every other build of the title: the one just replaced, one whose install was cut short, and
+/// the library and shaders of a build from before each had a folder of its own.
+fn remove_other_code(out_dir: &Path, code_dir: &str, library_name: &str) {
+    let Ok(entries) = fs::read_dir(out_dir) else { return };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name == code_dir || name == CACHE_DIR {
+            continue;
+        }
+        if name.starts_with(CODE_PREFIX) || name == "vertex" {
+            let _ = fs::remove_dir_all(&path);
+        } else if name == library_name {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 pub fn load_build_manifest(build_dir: &Path) -> Result<BuildManifest> {
@@ -306,34 +488,73 @@ pub fn load_build_manifest(build_dir: &Path) -> Result<BuildManifest> {
             manifest.schema_version
         ));
     }
+    let title_id = manifest.info.title_id;
+    let now = manifest.sources.now(title_id).context("what this game was prepared with has changed; prepare it again")?;
+    if now.identity(title_id, Memory::here()) != manifest.identity {
+        let why = if now != manifest.sources { "its update or mods changed" } else { "Calamansi Native was updated" };
+        return Err(anyhow!("this game's native code is out of date: {why}. Prepare it again; what did not change is reused"));
+    }
     Ok(manifest)
+}
+
+/// Why a game that was built can't start, or none when it can or was never built.
+pub fn outdated(build_dir: &Path) -> Option<String> {
+    if !build_dir.join("manifest.json").is_file() {
+        return None;
+    }
+    load_build_manifest(build_dir).err().map(|error| format!("{error:#}"))
 }
 
 pub fn save_build_manifest(build_dir: &Path, manifest: &BuildManifest) -> Result<()> {
     let json = serde_json::to_string_pretty(manifest).context("serialize manifest.json")?;
-    fs::write(build_dir.join("manifest.json"), json).context("write manifest.json")?;
-    Ok(())
+    // whole or not at all: a build is the one its manifest names
+    let partial = build_dir.join("manifest.json.partial");
+    let write = || -> std::io::Result<()> {
+        let mut file = fs::File::create(&partial)?;
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&partial, build_dir.join("manifest.json"))
+    };
+    write().context("write manifest.json")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_build_of_another_format_is_refused_with_why() {
-        let dir = std::env::temp_dir().join(format!("ctr-builder-schema-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let mut manifest = BuildManifest {
+    const TITLE: u64 = 0x0004_0000_0003_0800;
+
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let dir = std::env::temp_dir().join(format!("ctr-builder-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Dir(dir)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn manifest() -> BuildManifest {
+        let sources = CodeSources::default();
+        BuildManifest {
             schema_version: BUILD_SCHEMA_VERSION,
             dump_path: String::new(),
             library_path: String::new(),
             vertex_dir: String::new(),
             info: DumpInfo {
-                title_id: 0,
+                title_id: TITLE,
                 title_id_hex: String::new(),
                 app_title: String::new(),
                 product_code: String::new(),
                 is_new3ds: false,
+                remaster_version: 0,
             },
             profile: None,
             generated_files: 0,
@@ -341,13 +562,107 @@ mod tests {
             override_count: 0,
             vertex_shaders_extracted: 0,
             build_secs: 0.0,
-        };
-        save_build_manifest(&dir, &manifest).unwrap();
-        assert!(load_build_manifest(&dir).is_ok());
+            identity: sources.identity(TITLE, Memory::here()),
+            sources,
+        }
+    }
+
+    #[test]
+    fn a_build_of_another_format_is_refused_with_why() {
+        let dir = Dir::new("schema");
+        let mut manifest = manifest();
+        save_build_manifest(&dir.0, &manifest).unwrap();
+        assert!(load_build_manifest(&dir.0).is_ok());
         manifest.schema_version = 2;
-        save_build_manifest(&dir, &manifest).unwrap();
-        let error = load_build_manifest(&dir).unwrap_err().to_string();
-        let _ = fs::remove_dir_all(&dir);
+        save_build_manifest(&dir.0, &manifest).unwrap();
+        let error = load_build_manifest(&dir.0).unwrap_err().to_string();
         assert!(error.contains("prepare it again"), "{error}");
+    }
+
+    #[test]
+    fn a_build_of_other_code_is_out_of_date() {
+        let dir = Dir::new("identity");
+        assert_eq!(outdated(&dir.0), None, "never built");
+        let mut manifest = manifest();
+        save_build_manifest(&dir.0, &manifest).unwrap();
+        assert_eq!(outdated(&dir.0), None);
+        manifest.identity = "of another recompiler".into();
+        save_build_manifest(&dir.0, &manifest).unwrap();
+        assert!(outdated(&dir.0).unwrap().contains("was updated"));
+
+        // a build from before builds had an identity
+        let mut old = serde_json::to_value(&manifest).unwrap();
+        old.as_object_mut().unwrap().retain(|key, _| key != "identity" && key != "sources");
+        fs::write(dir.0.join("manifest.json"), old.to_string()).unwrap();
+        assert!(outdated(&dir.0).is_some());
+    }
+
+    #[test]
+    fn a_new_build_takes_the_old_ones_place_only_when_complete() {
+        let dir = Dir::new("install");
+        let at = |name: &str| dir.0.join(name);
+        let stage = |text: &str| {
+            fs::create_dir_all(at("work/vertex")).unwrap();
+            fs::write(at("work/libX.so"), text).unwrap();
+            install_code(&dir.0, &at("work"), &at("work/libX.so")).unwrap()
+        };
+        // what an older app left, the kept objects, and the driver's cache
+        fs::create_dir_all(at("vertex")).unwrap();
+        fs::create_dir_all(at(CACHE_DIR)).unwrap();
+        fs::write(at("libX.so"), "old").unwrap();
+        fs::write(at("vk_pipeline_cache.bin"), "pipelines").unwrap();
+
+        let first = stage("first");
+        assert!(at("libX.so").is_file(), "still there until the manifest names the new one");
+        remove_other_code(&dir.0, &first, "libX.so");
+        let second = stage("second");
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(at(&first).join("libX.so")).unwrap(), "first");
+        remove_other_code(&dir.0, &second, "libX.so");
+
+        let mut left: Vec<String> = fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let mut expected = vec![CACHE_DIR.to_owned(), second, "vk_pipeline_cache.bin".to_owned()];
+        expected.sort();
+        assert_eq!(left, expected);
+    }
+
+    #[test]
+    fn a_failed_build_leaves_the_last_one_and_the_next_can_start() {
+        let dir = Dir::new("failed");
+        save_build_manifest(&dir.0, &manifest()).unwrap();
+        let missing = dir.0.join("missing.cci");
+        for _ in 0..2 {
+            let error = build_title_package(&BuildRequest::new(&missing, &dir.0), |_| {}).unwrap_err().to_string();
+            assert!(error.contains("missing.cci"), "{error}");
+        }
+        let error = build_title_package(&BuildRequest::new(&missing, &dir.0), |_| panic!("a bug")).unwrap_err().to_string();
+        assert!(error.contains("unexpectedly: a bug"), "{error}");
+        assert_eq!(outdated(&dir.0), None);
+        assert!(!dir.0.join(WORK_DIR).exists());
+
+        let _running = RUNNING.lock();
+        let error = build_title_package(&BuildRequest::new(&missing, &dir.0), |_| {}).unwrap_err().to_string();
+        assert!(error.contains("another game is being built"), "{error}");
+    }
+
+    #[test]
+    fn a_full_disk_is_said_plainly() {
+        let deep = anyhow!("AOT build failed: 1 failed to compile, code001.c (error: unable to open output file: 'No space left on device')");
+        assert!(explain(deep).to_string().contains("ran out of storage"));
+        assert_eq!(explain(anyhow!("something else")).to_string(), "something else");
+    }
+
+    #[test]
+    fn progress_follows_the_bytes_compiled() {
+        assert_eq!(compile_percent(0, 100), COMPILE_FROM);
+        assert_eq!(compile_percent(50, 100), 52);
+        assert_eq!(compile_percent(100, 100), COMPILE_TO);
+        assert_eq!(compile_percent(0, 0), COMPILE_FROM, "everything reused");
+        let after = Duration::from_secs(30);
+        assert_eq!(seconds_left(after, 25, 100), Some(90));
+        assert_eq!(seconds_left(after, 100, 100), Some(0));
+        assert_eq!(seconds_left(after, 1, 100), None, "too early to tell");
+        assert_eq!(seconds_left(Duration::from_secs(1), 25, 100), None);
     }
 }

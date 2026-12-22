@@ -3,6 +3,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod build_code;
+
 fn workspace_root() -> PathBuf {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     manifest_dir
@@ -385,4 +387,7 @@ fn main() {
     }
     profiles_rs.push_str("    ]\n}\n");
     fs::write(out_dir.join("game_profiles_gen.rs"), profiles_rs).expect("write game_profiles_gen.rs");
+
+    // 3. Embed the titles' C overrides and the recompiler's own hash
+    build_code::write(&root, &out_dir);
 }
