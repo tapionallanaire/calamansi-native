@@ -213,9 +213,12 @@ impl Applet for LibraryApplet {
         self.is_active
     }
     fn receive(&mut self, manager: &mut AppletManager, m: &mut Machine, parameter: MessageParameter) -> KResult {
-        // Answers to a dialog of before, which was cancelled.
-        while let Some(reply) = manager.take_host_reply() {
-            log::warn!("nobody waits for {reply:?}");
+        // Before a new dialog: answers to one of before, which was cancelled or answered twice. Any other signal leaves the
+        // dialog open, and so its answer has to stay.
+        if matches!(parameter.signal, SignalType::Wakeup | SignalType::Message) {
+            while let Some(reply) = manager.take_host_reply() {
+                log::warn!("nobody waits for {reply:?}");
+            }
         }
         let action = self.handle(m, parameter)?;
         self.carry_out(manager, m, action);

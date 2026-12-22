@@ -230,7 +230,8 @@ impl Keyboard {
         match self.dialog {
             Dialog::Closed => return Action::Nothing,
             Dialog::Lost => {
-                self.ask(m, String::new(), None);
+                let initial = self.read_text(m, self.config.initial_text_offset);
+                self.ask(m, initial, None);
                 return Action::Nothing;
             }
             Dialog::Open => {}

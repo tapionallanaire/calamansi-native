@@ -477,6 +477,25 @@ fn an_applet_can_start_twice() {
 }
 
 #[test]
+fn after_a_state_the_keyboard_has_its_text_to_start_with() {
+    let mut stage = Stage::new(AppletId::SOFTWARE_KEYBOARD_1);
+    let memory = stage.memory(0x1000);
+    stage.rig.m.kernel.write_shared(memory.id(), 0x10, &units("Link\0"));
+    stage.send(SignalType::Wakeup, Some(&memory), &config(&[(0x120, &[0x10, 0, 0, 0])])).unwrap();
+    let first = stage.asked();
+    assert_eq!(first.initial, "Link");
+    let mut state = Vec::new();
+    stage.applet.save(&mut StateWriter::new(&mut state, StateMode::SaveState));
+    let mut objects = vec![None; memory.id().index as usize + 1];
+    *objects.last_mut().unwrap() = Some(memory);
+    let mut r = StateReader::new(&state, StateMode::SaveState);
+    r.set_objects(objects);
+    stage.applet.load(&mut r).unwrap();
+    assert_eq!(stage.poll(None), Action::Nothing);
+    assert_eq!(stage.asked(), first);
+}
+
+#[test]
 fn a_state_asks_the_host_again() {
     for (id, reply) in [
         (AppletId::SOFTWARE_KEYBOARD_1, HostReply::Keyboard { text: "hi".into(), button: 0 }),
