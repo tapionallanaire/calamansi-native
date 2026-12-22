@@ -14,6 +14,7 @@
 //! also for an Old one, as in the C++, so that a reset or a state can change the model; see [`regions`].
 
 pub(crate) mod events;
+pub(crate) mod pending_work;
 mod schedule;
 #[cfg(test)]
 mod tests;
@@ -21,8 +22,8 @@ mod tests;
 use cal3ds_api::gpu::{GpuPort, Screenshot};
 use cal3ds_api::host::{Display, Host, HostCommand, HostEvent, NativeWindow};
 use cal3ds_api::pacing::Pacing;
-use cal3ds_api::settings::AudioEmulation;
 use cal3ds_api::regions::{FCRAM_PADDR, FCRAM_SIZE, N3DS_EXTRA_RAM_PADDR};
+use cal3ds_api::settings::AudioEmulation;
 use cal3ds_api::{CpuState, KResult, PAddr, Settings, StateMode, StateReader, StateWriter};
 use cal3ds_common::files::{self, UserDirs, UserPath};
 use cal3ds_common::hitch_tracker;
@@ -79,6 +80,7 @@ use crate::loader::LOADERS;
 use crate::rpc::RpcServer;
 use crate::run_ahead::RunAhead;
 use crate::session::{BackendHandle, MovieRequest, OpenError, OpenRequest, RunOutcome};
+use pending_work::PendingWork;
 use schedule::tally::SliceTally;
 use schedule::{DebugNotes, Watch};
 
@@ -173,6 +175,8 @@ pub struct Backend {
     pub(crate) gdb: Option<GdbStub>,
     pub(crate) rpc: Option<RpcServer>,
     pub(crate) dumper: Option<Dumper>,
+    /// Tells the wait for the next frame that `gdb` or `rpc` have something to do.
+    pub(crate) work: Arc<PendingWork>,
     pub(crate) paused: bool,
 
     /// After the machine: the modules are gone before the GPU is.
@@ -276,6 +280,7 @@ impl Backend {
             gdb: None,
             rpc: None,
             dumper: None,
+            work: Arc::default(),
             paused: false,
             video,
             video_at_start,
@@ -433,6 +438,7 @@ impl Backend {
         } else if self.rpc.is_none() {
             self.rpc = RpcServer::listen().inspect_err(|error| log::error!("RPC server: {error}")).ok();
         }
+        self.listen_in_waits();
         Ok(())
     }
 
@@ -508,6 +514,7 @@ impl Backend {
                 return if self.over { RunOutcome::Fault } else { RunOutcome::Frame };
             }
             if !goes_on {
+                self.finish_wait();
                 if self.uses_run_ahead() {
                     self.run_ahead_engaged = true;
                     self.run_ahead_boundary();
@@ -518,6 +525,11 @@ impl Backend {
     }
 
     fn wait_for_command(&mut self) -> RunOutcome {
+        if self.has_listener() {
+            // A debugger asks many small things in a row. The commands of the app are looked at right after.
+            self.work.wait_until(Instant::now() + PAUSED_WAIT);
+            return if self.over { RunOutcome::Exited } else { RunOutcome::Paused };
+        }
         match self.commands.recv_timeout(PAUSED_WAIT) {
             Ok(command) => self.handle_command(command),
             Err(RecvTimeoutError::Timeout) => {}
@@ -763,6 +775,7 @@ impl Backend {
         self.follow_speed_limit();
 
         self.toggle_debugger();
+        self.listen_in_waits();
         // The handlers for bad accesses follow `enable_exception_handler`.
         self.watch.forget_processes();
         let m = &mut self.machine;
