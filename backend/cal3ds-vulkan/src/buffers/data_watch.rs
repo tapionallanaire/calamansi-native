@@ -128,8 +128,10 @@ impl GuestDataWatch {
 }
 /// `None` if that is not memory.
 fn hash_of(memory: &GuestMemory, copy: &mut Vec<u8>, addr: PAddr, len: u32) -> Option<u64> {
+    // First: a length from a game's registers may be anything.
+    let data = memory.phys(addr, len)?;
     copy.resize(len as usize, 0);
-    memory.phys(addr, len)?.copy_to(0, copy).then(|| hash64(copy))
+    data.copy_to(0, copy).then(|| hash64(copy))
 }
 impl Figures {
     fn report(self) {

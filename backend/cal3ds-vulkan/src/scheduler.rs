@@ -317,14 +317,25 @@ impl Scheduler {
         wanted.then_some(busy)
     }
 }
-impl Drop for Scheduler {
-    fn drop(&mut self) {
-        // What was submitted is carried out, what was only recorded is not.
+impl Scheduler {
+    /// Before what the commands use goes. What was submitted is carried out, what was only recorded is not.
+    fn settle(&self) {
         self.worker.wait_idle();
         let device = &self.recorder.device;
         let _queue = device.queue_lock.lock();
         // SAFETY: the queue is ours while the lock is held. If the device is lost nothing uses the pools any more either.
         let _ = unsafe { device.raw.queue_wait_idle(device.graphics.1) };
+    }
+}
+impl Drop for Scheduler {
+    fn drop(&mut self) {
+        self.settle();
+    }
+}
+/// The render passes and their framebuffers are dropped before the scheduler, which may still be drawing with them.
+impl Drop for Gfx {
+    fn drop(&mut self) {
+        self.scheduler.settle();
     }
 }
 
@@ -370,9 +381,9 @@ impl Gfx {
     }
     pub fn finish(&mut self) {
         let _trace = trace("Vulkan::Finish");
-        let tick = self.scheduler.ticks.current();
         self.flush(None, None);
-        self.wait(tick);
+        // Not the tick from before: draws recorded as the pass ends may have had to submit for room in a buffer.
+        self.scheduler.ticks.wait(self.scheduler.ticks.current() - 1);
     }
     /// Submits first if the tick is the current one.
     pub fn wait(&mut self, tick: u64) {
