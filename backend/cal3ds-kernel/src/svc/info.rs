@@ -142,8 +142,8 @@ pub fn get_process_info(c: &mut Call<'_>) -> KResult {
             log::error!("unimplemented GetProcessInfo type={what}");
             0
         }
-        // What makes a physical address out of one in the linear heap.
-        20 => i64::from(FCRAM_PADDR - process.linear_area()),
+        // What makes a physical address out of one in the linear heap, in 32 bits: the newer area is above main memory.
+        20 => FCRAM_PADDR.wrapping_sub(process.linear_area()).into(),
         // Memory for QTM, which the header of a program can ask for.
         21..=23 => {
             log::error!("unknown GetProcessInfo type={what}");

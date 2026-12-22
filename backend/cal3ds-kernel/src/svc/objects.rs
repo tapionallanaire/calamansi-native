@@ -168,7 +168,7 @@ pub fn release_semaphore(c: &mut Call<'_>) -> KResult {
     let [handle, count] = c.args([1, 2]);
     log::trace!("ReleaseSemaphore {handle:#010X}, count={}", count as i32);
     let semaphore = c.find::<Semaphore>(handle)?.id();
-    c.trace("REL", |c| format!("{} +{}", c.describe(semaphore), count as i32));
+    c.trace("REL", |c| format!("{} +{}", c.describe_untyped(semaphore), count as i32));
     let before = c.m.kernel.release_semaphore(&mut c.m.timing, semaphore, count as i32)?;
     c.set(1, before as u32);
     Ok(())
@@ -189,7 +189,7 @@ pub fn signal_event(c: &mut Call<'_>) -> KResult {
     let [handle] = c.args([0]);
     log::trace!("SignalEvent {handle:#010X}");
     let event = c.find::<Event>(handle)?.id();
-    c.trace("SIG", |c| c.describe(event));
+    c.trace("SIG", |c| c.describe_untyped(event));
     c.m.signal(event);
     Ok(())
 }

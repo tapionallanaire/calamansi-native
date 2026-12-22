@@ -846,6 +846,10 @@ fn information() {
     ] {
         assert_eq!(info(&mut rig, 0x2B, CURRENT_PROCESS, what), value, "{what:#X}");
     }
+    // Newer programs have their linear heap above main memory, and the difference stays one of 32 bits.
+    assert_eq!(info(&mut rig, 0x2B, CURRENT_PROCESS, 20), 0x0C00_0000);
+    rig.m.kernel.get_mut::<Process>(process).unwrap().kernel_version = 0x22C;
+    assert_eq!(info(&mut rig, 0x2B, CURRENT_PROCESS, 20), 0xF000_0000);
     rig.fails(0x2B, &[0, CURRENT_PROCESS, 21], NOT_IMPLEMENTED);
     for what in [9, 19, 0x1_0008] {
         rig.fails(0x2B, &[0, CURRENT_PROCESS, what], INVALID_ENUM_VALUE);
@@ -962,7 +966,7 @@ mod messages {
         assert_eq!(rig.r(), [0]);
         assert_eq!(rig.read(to_client.0), [0x0007_0080, 0, 0x2222]);
 
-        // Now the request is there first: wake the server by hand with a second client's event instead.
+        // The next request wakes it again.
         rig.write(to_client.0, &[0x0008_0000]);
         rig.call(0x32, &[session]);
         rig.switch_to(server);
@@ -1062,7 +1066,7 @@ mod tracing {
         assert!(lines[0].starts_with("# title 0004000000123400, text 00100000+1000; columns: VBlank, ms into it,"));
         let id = rig.thread(thread).id;
         for (line, start, middle) in [
-            (lines[1], "v0 0.0", " SIG Event:event-000000aa@"),
+            (lines[1], "v0 0.0", " SIG event-000000aa@"),
             (lines[2], "v1 0.0", " W1 Event:event-000000aa@"),
             (lines[3], "v1 0.0", " WN Event:event-000000aa@"),
             (lines[4], "v1 0.", " SLEEP t=0 pc="),

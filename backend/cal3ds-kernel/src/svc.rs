@@ -142,6 +142,11 @@ impl Call<'_> {
     fn describe(&self, object: ObjId) -> String {
         describe(&self.m.kernel, object)
     }
+    /// The same without the type, for calls that only take one.
+    fn describe_untyped(&self, object: ObjId) -> String {
+        let text = self.describe(object);
+        text.split_once(':').map_or(text.clone(), |(_, rest)| rest.into())
+    }
 }
 
 fn describe(kernel: &Kernel, id: ObjId) -> String {
