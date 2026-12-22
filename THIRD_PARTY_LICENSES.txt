@@ -37,3 +37,10 @@ Third-Party Licenses
    https://github.com/syncthing/syncthing
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
+
+5. lsfg-vk 1.0 (MIT License)
+   Copyright (c) 2025 lsfg-vk
+   https://github.com/PancakeTAS/lsfg-vk, by way of https://github.com/GameNative/lsfg-vk-android
+   Which shader runs on which images in frame generation (`engine/gpu/src/backend/lsfg.rs` and the
+   table in `lossless.rs`), rewritten in Rust. The licence is the one written out under 2.
+   Nothing of Lossless Scaling itself is in this app: the player imports their own Lossless.dll.

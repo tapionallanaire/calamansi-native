@@ -29,7 +29,7 @@ pub struct RendererOptions {
     pub warm_pipelines: bool,
     /// Shade a command list's draws on other threads, ahead of the walk that draws them.
     pub shade_ahead: bool,
-    /// Let the device run frame generation: storage images without a format, the memory model.
+    /// Hand the presenter pictures frame generation can copy.
     pub frame_generation: bool,
 }
 impl RendererOptions {
@@ -71,6 +71,16 @@ pub(crate) fn renderer_options() -> Option<RendererOptions> {
     RendererOptions::decode(RENDERER_OPTIONS.load(std::sync::atomic::Ordering::Acquire))
 }
 
+static FRAME_GENERATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Has the renderer hand the presenter upright pictures frame generation can copy, from the next one on.
+pub fn set_frame_generation_wanted(wanted: bool) {
+    FRAME_GENERATION.store(wanted, std::sync::atomic::Ordering::Relaxed);
+}
+pub(crate) fn frame_generation_wanted() -> bool {
+    FRAME_GENERATION.load(std::sync::atomic::Ordering::Relaxed) || renderer_options().is_some_and(|options| options.frame_generation)
+}
+
 #[cfg(feature = "opengl")]
 pub mod gl;
 #[cfg(feature = "vulkan")]
@@ -79,6 +89,12 @@ pub mod vulkan;
 mod vulkan_overlay;
 #[cfg(feature = "vulkan")]
 pub mod framegen;
+#[cfg(feature = "vulkan")]
+mod dxbc;
+#[cfg(feature = "vulkan")]
+mod lossless;
+#[cfg(feature = "vulkan")]
+mod lsfg;
 
 /// one screen's pixels, already converted to straight RGBA8, or where they are on the GPU, for a presenter sharing the renderer's device
 pub struct ScreenImage<'a> {
@@ -140,7 +156,20 @@ pub struct Overlay {
     pub free: Vec<u64>,
 }
 
+impl Overlay {
+    /// the same drawing for one of several frames in a row: the first makes the textures, the last frees.
+    #[cfg(feature = "vulkan")]
+    fn part(&self, first: bool, last: bool) -> Overlay {
+        Overlay {
+            textures: if first { self.textures.clone() } else { Vec::new() },
+            meshes: self.meshes.clone(),
+            free: if last { self.free.clone() } else { Vec::new() },
+        }
+    }
+}
+
 /// pixels for a texture of the overlay
+#[derive(Clone)]
 pub struct OverlayTexture {
     pub id: u64,
     /// where the pixels go in a texture that exists, none to make it fresh at this size
@@ -164,6 +193,7 @@ pub struct OverlayVertex {
 }
 
 /// triangles of the overlay sharing a texture and a clip
+#[derive(Clone)]
 pub struct OverlayMesh {
     pub texture: u64,
     /// the part of the window they may draw in, left, top, right, bottom

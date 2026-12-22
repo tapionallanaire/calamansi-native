@@ -1142,6 +1142,9 @@ impl VulkanPresenter {
     pub fn set_frame_generation(&mut self, options: Option<&FrameGenOptions>) {
         if self.frame_generation.as_ref() != options {
             self.frame_generation = options.cloned();
+            if options.is_none() && self.framegen.take().is_some() {
+                log::info!("frame generation is off");
+            }
         }
     }
 
@@ -1153,7 +1156,7 @@ impl VulkanPresenter {
     /// the pictures to present for this refresh, none when this frame goes up as it is.
     fn generated_pictures(&mut self, top: &ScreenImage<'_>, right: &ScreenImage<'_>) -> Option<Vec<(GpuScreen, bool)>> {
         let options = self.frame_generation.as_ref()?;
-        let gpu = top.gpu?;
+        let gpu = top.gpu.filter(FrameGen::takes)?;
         if !right.is_empty() || self.framegen_failed || self.shared.is_none() {
             return None;
         }
@@ -1164,7 +1167,6 @@ impl VulkanPresenter {
         }
         if self.framegen.is_none() {
             let on = framegen::Device {
-                entry: &self._entry,
                 instance: &self.instance,
                 physical: self.physical_device,
                 device: &self.device,
@@ -1721,14 +1723,26 @@ impl Presenter for VulkanPresenter {
         let Some(pictures) = self.generated_pictures(&top, &right) else {
             return self.present_one(top, bottom, right, overlay);
         };
-        // ponytail: what is drawn over the screens shows on the first picture only (the right-stick
-        // cursor flickers), keep the overlay for all of them if frame generation ships
-        let nothing_over = Overlay::default();
+        // the first picture makes the overlay's new textures and the last frees its old ones, all draw it
+        let last = pictures.len() - 1;
         for (index, (gpu, generated)) in pictures.into_iter().enumerate() {
             let shown = ScreenImage { width: top.width, height: top.height, pixels: &[], gpu: Some(gpu) };
             let under = ScreenImage { width: bottom.width, height: bottom.height, pixels: bottom.pixels, gpu: bottom.gpu };
             let none = ScreenImage { width: 0, height: 0, pixels: &[], gpu: None };
-            self.present_one(shown, under, none, if index == 0 { overlay } else { &nothing_over })?;
+            let again;
+            let over = match last {
+                0 => overlay,
+                _ => {
+                    again = overlay.part(index == 0, index == last);
+                    &again
+                }
+            };
+            if let Err(error) = self.present_one(shown, under, none, over) {
+                if index < last {
+                    self.defer(&Overlay { free: overlay.free.clone(), ..Overlay::default() });
+                }
+                return Err(error);
+            }
             use std::sync::atomic::Ordering::Relaxed;
             if index > 0 {
                 framegen::EXTRA_PRESENTS.fetch_add(1, Relaxed);
