@@ -181,7 +181,9 @@ public class Sheet extends AlertDialog.Builder {
         sv.setClipToPadding(false);
         body.setPadding(dp(c, SIDE), dp(c, hasTitle ? 4 : TOP), dp(c, SIDE), dp(c, buttons ? BOTTOM : BOTTOM_ALONE));
         sv.addView(body, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        sv.setFocusable(body.getFocusables(View.FOCUS_FORWARD).isEmpty());   // words alone: the pad scrolls them; else the focus starts on a control, not on the whole column
+        java.util.ArrayList<View> controls = new java.util.ArrayList<>();
+        body.addFocusables(controls, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+        sv.setFocusable(controls.isEmpty());   // words alone: the pad scrolls them; else the focus starts on a control, not on the whole column
         return sv;
     }
 
@@ -202,10 +204,13 @@ public class Sheet extends AlertDialog.Builder {
             if (b == null) continue;
             b.setMinHeight(dp(c, 48));
             b.setMinimumHeight(dp(c, 48));
+            b.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, android.graphics.Color.TRANSPARENT, dp(c, 12), 0, 0));   // round, as every other button: Android's own lights a square
             b.setPadding(dp(c, 8), 0, dp(c, 8), 0);
             if (b.getVisibility() == View.VISIBLE) any = b;
         }
         if (any != null && any.getParent() instanceof ViewGroup) ((ViewGroup) any.getParent()).setPadding(dp(c, SIDE - 8), dp(c, 4), dp(c, SIDE - 8), dp(c, 12));
+        for (android.view.ViewParent p = any == null ? null : any.getParent(); p instanceof View; p = p.getParent())
+            if (p instanceof ScrollView) { ((View) p).setFocusable(false); break; }   // Android puts the buttons in a scroll of their own, which took a pad's first focus
         ListView l = d.getListView();
         if (l != null && any == null) { l.setPadding(0, 0, 0, dp(c, 12)); l.setClipToPadding(false); }
     }

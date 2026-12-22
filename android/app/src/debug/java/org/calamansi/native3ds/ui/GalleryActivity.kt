@@ -30,7 +30,7 @@ class GalleryActivity : Activity() {
         if (theme != Themes.current(this) || glass != UiPrefs.glassPanels(this)) {   // as the Theme page does: this page again, in the new look
             UiPrefs.glassPanels(this, glass)
             Themes.choose(this, theme)
-            startActivity(intent)
+            startActivity(Intent(this, GalleryActivity::class.java).putExtras(intent))
             return finish()
         }
         val frame = FrameLayout(this)
