@@ -162,7 +162,12 @@ impl Backend {
         }
     }
 
-    /// The whole console. `RunAhead` leaves out what Run-Ahead keeps in another way.
+    /// Whether nothing of the host is in flight, such as the read of a file. Before that there is no state to be had:
+    /// `write_state` would lose what a program waits for.
+    pub fn is_settled(&self) -> bool {
+        self.machine.kernel.async_pending == 0
+    }
+    /// The whole console, if it [`Self::is_settled`]. `RunAhead` leaves out what Run-Ahead keeps in another way.
     pub fn write_state(&mut self, mode: StateMode, out: &mut Vec<u8>) {
         match mode {
             StateMode::RunAhead => {

@@ -145,7 +145,8 @@ impl Draw<'_> {
         let inverse_w = vertices.map(|v| v.values[Semantic::POSITION_W.0 as usize]);
         let w = F24::ONE / vector::dot(inverse_w, barycentric);
 
-        // Not fully accurate. About 3 bits in precision are missing.
+        // Not fully accurate. About 3 bits in precision are missing: text on a plate at the same depth loses pixels, as in
+        // the C++ (Radiant Historia). With f64 here it does not, but then draws are not bit for bit those of the C++.
         // Z-Buffer (z / w * scale + offset)
         let z_over_w = vector::dot(vertices.map(|v| v.screen[2].get()), weights) / weight_sum;
         let scale = F24::from_raw(rasterizer.viewport_depth_range()).get();

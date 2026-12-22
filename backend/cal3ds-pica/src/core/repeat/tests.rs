@@ -196,7 +196,7 @@ impl ListResults for Painter {
     fn release(&mut self, slot: u32) {
         assert!(self.kept.remove(&slot).is_some());
     }
-    fn fits(&self, _: &PicaState, _: u32, _: &Rect<i32>, _: bool) -> bool {
+    fn fits(&mut self, _: &PicaState, _: u32, _: &Rect<i32>, _: bool) -> bool {
         self.kept.len() < self.room
     }
     fn verify(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>) -> Option<u32> {

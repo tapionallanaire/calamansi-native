@@ -621,7 +621,7 @@ impl Backend {
     /// Saves or loads once nothing of the host is in flight. The game goes on meanwhile, or that would never end.
     fn handle_pending_state(&mut self) {
         let Some((what, slot, since)) = self.pending_state else { return };
-        if self.machine.kernel.async_pending != 0 {
+        if !self.is_settled() {
             if !self.paused && since.elapsed() > STATE_PATIENCE {
                 self.pending_state = None;
                 self.tell("Cannot perform save state operation due to pending async operations".into());

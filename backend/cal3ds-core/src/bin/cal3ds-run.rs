@@ -11,7 +11,7 @@
 //! them again and compares.
 
 use cal3ds_api::host::{Host, HostCommand, HostEvent, InputState, button as buttons};
-use cal3ds_api::settings::{GraphicsApi, InitClock, SinkType};
+use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, SinkType};
 use cal3ds_api::{Settings, StateMode};
 use cal3ds_common::logging::{self, LogConfig};
 use cal3ds_common::settings::fields::{Field, Value};
@@ -166,10 +166,12 @@ fn run_frames(backend: &mut Backend, host: &Script, frames: u64) -> bool {
     true
 }
 
-fn state_of(backend: &mut Backend) -> String {
+/// At the end of the next frame with nothing in flight.
+fn state_of(backend: &mut Backend, host: &Script) -> Vec<u8> {
     let mut state = Vec::new();
+    while !backend.is_settled() && run_frames(backend, host, 1) {}
     backend.write_state(StateMode::SaveState, &mut state);
-    hash(&state)
+    state
 }
 
 fn run() -> Fallible<bool> {
@@ -184,7 +186,11 @@ fn run() -> Fallible<bool> {
         frame_limit: 0.0,
         // What the time and the load of this PC would change from run to run.
         init_clock: InitClock::FixedTime,
+        init_ticks_type: InitTicks::Fixed,
         deterministic_async_operations: true,
+        enable_realtime_audio: false,
+        // Which work for the right eye is left out is learnt while the game runs, so its image in memory differs.
+        disable_right_eye_render: false,
         async_shader_compilation: false,
         ..Settings::default()
     };
@@ -234,18 +240,22 @@ fn run() -> Fallible<bool> {
     }
 
     if good && round_trip > 0 {
-        let mut state = Vec::new();
+        let state = state_of(&mut backend, &host);
         let at = host.frame.load(Relaxed);
-        backend.write_state(StateMode::SaveState, &mut state);
         // Twice the same way: after a load, because that starts the clock of the DSP anew.
         let mut after = || {
             backend.read_state(StateMode::SaveState, &state)?;
             host.frame.store(at, Relaxed);
-            Ok::<_, Box<dyn Error>>((run_frames(&mut backend, &host, round_trip), state_of(&mut backend)))
+            let runs = run_frames(&mut backend, &host, round_trip);
+            Ok::<_, Box<dyn Error>>((runs, hash(&state_of(&mut backend, &host)), take_picture(&backend, None)?))
         };
         let (first, second) = (after()?, after()?);
         good = first == second && first.0;
-        println!("round trip: {}", if good { "the same" } else { "NOT the same" });
+        if good {
+            println!("round trip: the same");
+        } else {
+            println!("round trip: NOT the same\n{first:?}\n{second:?}");
+        }
     }
 
     println!("frames: {}", host.frame.load(Relaxed));
