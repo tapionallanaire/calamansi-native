@@ -732,10 +732,8 @@ impl Backend {
         state: Option<LleModules>,
     ) -> Result<(), OpenError> {
         self.stop_dumping();
-        if let Some(room) = &self.setup.room {
-            // The loader says which title comes next, if that has a name.
-            room.send_game(&GameInfo::default());
-        }
+        // The loader says which title comes next, if that has a name.
+        self.setup.tell_title_is_over();
         // A state has the model it was saved on. Any other start takes the one of the settings, and takes back the speed
         // that a program chose.
         let model = mode.filter(|_| state.is_some()).map_or(self.base_settings.is_new_3ds, MemoryMode::is_new_3ds);
@@ -886,9 +884,7 @@ impl Drop for Backend {
         if let Some(movie) = self.machine.ext.get_mut::<Movie>() {
             movie.stop();
         }
-        if let Some(room) = &self.setup.room {
-            room.send_game(&GameInfo::default());
-        }
+        self.setup.tell_title_is_over();
         // Whoever waits for the next frame by hand waits no more.
         self.limiter.set_frame_advancing(false);
         if self.paused {
@@ -898,6 +894,15 @@ impl Drop for Backend {
 }
 
 impl Setup {
+    /// What others show of the title goes away with it.
+    fn tell_title_is_over(&self) {
+        if let Some(room) = &self.room {
+            room.send_game(&GameInfo::default());
+        }
+        // `mcu` of the next title takes the LED for dark, and only tells of changes.
+        self.host.event(HostEvent::InfoLed([0, 0, 0, 0xFF]));
+    }
+
     fn open_loader(&self, path: &Path, settings: &Settings) -> Result<Box<dyn AppLoader>, OpenError> {
         if !is_address(path) && !files::exists(path) {
             return Err(OpenError::NoDump);

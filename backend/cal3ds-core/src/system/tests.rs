@@ -83,13 +83,14 @@ impl AppLoader for Program {
 }
 
 #[derive(Default)]
-struct Listener(Mutex<Vec<String>>);
+struct Listener(Mutex<Vec<String>>, Mutex<Vec<[u8; 4]>>);
 impl Host for Listener {
     fn input(&self) -> InputState {
         InputState::default()
     }
     fn event(&self, event: HostEvent) {
         self.0.lock().push(match event {
+            HostEvent::InfoLed(color) => return self.1.lock().push(color),
             HostEvent::Message(text) => format!("message: {text}"),
             HostEvent::GuestError { text, .. } => format!("error: {text}"),
             HostEvent::Exited => "exited".into(),
@@ -360,6 +361,19 @@ fn the_room_hears_that_the_title_ended() {
     play();
     drop(console);
     plays(0);
+}
+
+#[test]
+fn the_led_does_not_outlive_the_title() {
+    let mut console = Console::new("led", &SLEEPER);
+    let host = console.host.clone();
+    let is_dark = || host.1.lock().drain(..).next_back() == Some([0, 0, 0, 0xFF]);
+    host.event(HostEvent::InfoLed([0xFF; 4]));
+    console.backend.reset().unwrap();
+    assert!(is_dark());
+    host.event(HostEvent::InfoLed([0xFF; 4]));
+    drop(console);
+    assert!(is_dark());
 }
 
 #[test]

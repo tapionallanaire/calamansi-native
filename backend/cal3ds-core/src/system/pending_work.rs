@@ -7,6 +7,7 @@
 //! [`Backend::finish_wait`] answers and waits for the rest once the slice is over. That is between two frames, where a
 //! request may do anything to the console.
 
+use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
 use parking_lot::{Condvar, Mutex};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
@@ -70,6 +71,8 @@ impl Backend {
     /// Answers what broke off the wait of the limiter, and waits for the rest of it.
     pub(super) fn finish_wait(&mut self) {
         let Some(deadline) = self.work.rest.lock().take() else { return };
+        // As in the limiter: this is no hitch of the game.
+        let _scope = hitch_scope(Category::Limiter, ScopeMode::Absorb);
         let work = self.work.clone();
         let time = self.machine.timing.global_time_us();
         loop {
