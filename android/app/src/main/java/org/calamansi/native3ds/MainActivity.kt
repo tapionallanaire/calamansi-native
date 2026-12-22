@@ -12,7 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
@@ -74,6 +74,8 @@ class MainActivity : AppCompatActivity() {
         val defaultSwap: Boolean,
         val dumpPath: String,
         val isBuilt: Boolean,
+        /** why a game that was built has to be built again before it starts, "" when it doesn't */
+        val outdated: String,
         val libSizeMb: Double,
         val generatedFiles: Int,
         val vertexShaders: Int,
@@ -86,15 +88,6 @@ class MainActivity : AppCompatActivity() {
         val isPokemon: Boolean get() = name.contains("Pok", ignoreCase = true)
     }
 
-    private data class ActiveBuild(
-        val tid: String,
-        val name: String,
-        @Volatile var pct: Int = 2,
-        @Volatile var message: String = "Preparing on-device LLVM 18.1.8 toolchain...",
-        @Volatile var failed: Boolean = false,
-    )
-
-    private val buildExecutor = Executors.newSingleThreadExecutor()
     private val iconExecutor = Executors.newFixedThreadPool(2)
 
     private lateinit var bgView: CalamansiBackgroundView
@@ -121,7 +114,23 @@ class MainActivity : AppCompatActivity() {
 
     private var activeFilter = FILTER_ALL
     private var searchQuery = ""
-    private var activeBuild: ActiveBuild? = null
+    private val activeBuild: BuildJob.State? get() = BuildJob.current
+    private val buildListener = object : BuildJob.Listener {
+        override fun onBuildProgress(state: BuildJob.State) = showBuildProgress(state)
+
+        override fun onBuildEnded(succeeded: Boolean) {
+            BottomDisplayHelper.ScreensOffOverlay.hide()
+            if (succeeded) refreshLibrary() else renderFiltersAndGrid()
+        }
+    }
+
+    // Keeps the elapsed time going between two progress reports
+    private val buildClock = object : Runnable {
+        override fun run() {
+            activeBuild?.takeIf { !it.failed }?.let { showBuildProgress(it) }
+            bgView.postDelayed(this, 1000L)
+        }
+    }
     private var allItems: List<TitleItem> = emptyList()
     private var focusedTid: String? = null
 
@@ -284,12 +293,15 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         bgView.setRunning(true)
+        BuildJob.listener = buildListener
+        bgView.post(buildClock)
         CalamansiNativeSaveSync.home(this)
         refreshLibrary()
     }
 
     override fun onPause() {
         bgView.setRunning(false)
+        bgView.removeCallbacks(buildClock)
         super.onPause()
     }
 
@@ -303,6 +315,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (BuildJob.listener === buildListener) BuildJob.listener = null
         BottomDisplayHelper.ScreensOffOverlay.hide()
         try {
             launcherBottom?.dismiss()
@@ -734,6 +747,7 @@ class MainActivity : AppCompatActivity() {
                     defaultSwap = obj.optBoolean("default_swap_screen", false),
                     dumpPath = dump,
                     isBuilt = isBuilt,
+                    outdated = manifest?.optString("outdated", "") ?: "",
                     libSizeMb = if (isBuilt && libFile != null) libFile.length() / (1024.0 * 1024.0) else 0.0,
                     generatedFiles = manifest?.optInt("generated_files", 0) ?: 0,
                     vertexShaders = manifest?.optInt("vertex_shaders_extracted", 0) ?: 0,
@@ -864,7 +878,7 @@ class MainActivity : AppCompatActivity() {
         pushBottomSnapshot()
     }
 
-    private fun buildActiveBuildSpanCard(b: ActiveBuild): View {
+    private fun buildActiveBuildSpanCard(b: BuildJob.State): View {
         val card = LinearLayout(this).apply {
             tag = TileGrid.SPAN
             orientation = LinearLayout.VERTICAL
@@ -894,10 +908,10 @@ class MainActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         val msgView = TextView(this).apply {
-            text = b.message
+            text = b.status(SystemClock.elapsedRealtime())
             setTextColor(if (b.failed) CalamansiTheme.CORAL else CalamansiTheme.TEXT_SECONDARY)
             textSize = 12f
-            maxLines = 2
+            maxLines = 3
         }
         liveBuildMsg = msgView
         titleBlock.addView(msgView)
@@ -928,7 +942,7 @@ class MainActivity : AppCompatActivity() {
                 10,
             ) {
                 if (b.failed) {
-                    activeBuild = null
+                    BuildJob.dismiss()
                     renderFiltersAndGrid()
                 } else {
                     NativeBridge.nativeCancelBuild()
@@ -1046,6 +1060,7 @@ class MainActivity : AppCompatActivity() {
         val (badgeLabel, badgeBg, badgeFg) = when {
             isBuilding -> Triple("${activeBuild?.pct ?: 0}%", CalamansiTheme.CITRUS_GOLD, CalamansiTheme.ON_GOLD)
             item.isBuilt -> Triple("READY", CalamansiTheme.EMERALD, CalamansiTheme.ON_EMERALD)
+            item.outdated.isNotBlank() -> Triple("REBUILD", CalamansiTheme.CORAL_SOFT, CalamansiTheme.CORAL)
             item.hasDump -> Triple("ON SD", CalamansiTheme.CITRUS_GOLD_SOFT, CalamansiTheme.CITRUS_GOLD)
             else -> Triple("NO DUMP", CalamansiTheme.SURFACE_PRESSED, CalamansiTheme.TEXT_MUTED)
         }
@@ -1102,6 +1117,7 @@ class MainActivity : AppCompatActivity() {
         val hdTag = if (hasActiveTex) " • HD" else ""
         val sub = when {
             item.isBuilt -> String.format(Locale.US, "%dx Vk • %.0f MiB • %d VS%s", scale, item.libSizeMb, item.vertexShaders, hdTag)
+            item.outdated.isNotBlank() -> "Tap to see why it needs a rebuild"
             item.hasDump -> "${item.productCode} • Tap to Build$hdTag"
             else -> "${item.productCode} • Pick Dump$hdTag"
         }
@@ -1227,6 +1243,8 @@ class MainActivity : AppCompatActivity() {
                 "%.1f MiB native arm64 .so (%d C units) • %d vertex shaders extracted in %.1fs",
                 item.libSizeMb, item.generatedFiles, item.vertexShaders, item.buildSecs,
             )
+        } else if (item.outdated.isNotBlank()) {
+            item.outdated.replaceFirstChar { it.uppercase() }
         } else {
             "Compiles ARM11 + CRO modules to native arm64 .so and extracts GARC/BCH vertex shaders on-device."
         }
@@ -1235,7 +1253,7 @@ class MainActivity : AppCompatActivity() {
                 this,
                 "Native AOT Build",
                 buildSubtitle,
-                if (item.isBuilt) "READY" else "NOT BUILT",
+                if (item.isBuilt) "READY" else if (item.outdated.isNotBlank()) "REBUILD" else "NOT BUILT",
             ),
         )
 
@@ -1456,7 +1474,7 @@ class MainActivity : AppCompatActivity() {
 
         val buildBtn = CalamansiTheme.pillButton(
             this,
-            if (item.isBuilt) "Rebuild" else "Build Now",
+            if (item.isBuilt || item.outdated.isNotBlank()) "Rebuild" else "Build Now",
             CalamansiTheme.CITRUS_GOLD,
             CalamansiTheme.ON_GOLD,
             null,
@@ -1502,82 +1520,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startBuildForTitle(tid: String, name: String, dumpPath: String) {
-        val buildDir = buildDirFor(tid)
-        val state = ActiveBuild(tid = tid, name = name)
-        activeBuild = state
-        runOnUiThread { renderFiltersAndGrid() }
-
-        buildExecutor.execute {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            val wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "calamansi:aot_build")
-            wakeLock?.acquire(60 * 60 * 1000L)
-            try {
-                val llvmDir = LlvmToolchain.ensureLlvm(this)
-                val titlesDir = LlvmToolchain.ensureTitles(this)
-                val jobs = try {
-                    JSONObject(NativeBridge.nativeJudgeDeviceJson()).optInt("jobs", 4).coerceIn(1, 6)
-                } catch (_: Exception) {
-                    4
-                }
-                Log.i(TAG, "BUILD_START tid=$tid dump=$dumpPath jobs=$jobs")
-                val resJson = NativeBridge.nativeBuildTitle(
-                    dumpPath,
-                    buildDir.absolutePath,
-                    titlesDir.absolutePath,
-                    llvmDir.absolutePath,
-                    jobs,
-                    object : BuildProgressCallback {
-                        override fun onProgress(pct: Int, message: String) {
-                            Log.i(TAG, "BUILD_PROGRESS tid=$tid pct=$pct msg=$message")
-                            val clamped = pct.coerceIn(0, 100)
-                            state.pct = clamped
-                            state.message = message
-                            runOnUiThread {
-                                liveBuildBar?.progress = clamped
-                                liveBuildMsg?.text = message
-                                liveBuildPct?.text = "$clamped%"
-                                liveTileBadge?.text = "$clamped%"
-                                launcherBottom?.updateLiveBuildProgress(clamped, message)
-                            }
-                        }
-                    },
-                )
-                val parsed = try { JSONObject(resJson) } catch (_: Exception) { null }
-                val err = parsed?.optString("error", "") ?: "Unknown build error"
-                if (err.isNotBlank()) {
-                    Log.e(TAG, "BUILD_RESULT tid=$tid status=ERROR msg=$err")
-                    state.failed = true
-                    state.message = "Error: $err"
-                    runOnUiThread {
-                        BottomDisplayHelper.ScreensOffOverlay.hide()
-                        Toast.makeText(this, "Build failed: $err", Toast.LENGTH_LONG).show()
-                        renderFiltersAndGrid()
-                    }
-                } else {
-                    val secs = parsed?.optDouble("build_secs", 0.0) ?: 0.0
-                    val vs = parsed?.optInt("vertex_shaders_extracted", 0) ?: 0
-                    val files = parsed?.optInt("generated_files", 0) ?: 0
-                    Log.i(TAG, "BUILD_RESULT tid=$tid status=OK secs=%.1f files=%d vs=%d".format(secs, files, vs))
-                    activeBuild = null
-                    runOnUiThread {
-                        BottomDisplayHelper.ScreensOffOverlay.hide()
-                        Toast.makeText(this, "$name ready in %.1fs (%d VS)!".format(secs, vs), Toast.LENGTH_SHORT).show()
-                        refreshLibrary()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "BUILD_RESULT tid=$tid status=ERROR msg=${e.message}", e)
-                state.failed = true
-                state.message = "Error: ${e.message}"
-                runOnUiThread {
-                    BottomDisplayHelper.ScreensOffOverlay.hide()
-                    Toast.makeText(this, "Build error: ${e.message}", Toast.LENGTH_LONG).show()
-                    renderFiltersAndGrid()
-                }
-            } finally {
-                if (wakeLock?.isHeld == true) wakeLock.release()
-            }
+        if (!BuildJob.start(this, tid, name, dumpPath, buildDirFor(tid))) {
+            Log.e(TAG, "BUILD_RESULT tid=$tid status=ERROR msg=another build is running")
+            Toast.makeText(this, "${activeBuild?.name ?: "Another game"} is being built. Wait for it to finish, then try again.", Toast.LENGTH_LONG).show()
+            return
         }
+        renderFiltersAndGrid()
+    }
+
+    private fun showBuildProgress(state: BuildJob.State) {
+        val status = state.status(SystemClock.elapsedRealtime())
+        liveBuildBar?.progress = state.pct
+        liveBuildMsg?.text = status
+        liveBuildPct?.text = "${state.pct}%"
+        liveTileBadge?.text = "${state.pct}%"
+        launcherBottom?.updateLiveBuildProgress(state.pct, status)
     }
 
     private fun launchTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean) {
@@ -1682,7 +1639,7 @@ class MainActivity : AppCompatActivity() {
                     override fun onBottomCancelBuild() {
                         val b = activeBuild ?: return
                         if (b.failed) {
-                            activeBuild = null
+                            BuildJob.dismiss()
                             renderFiltersAndGrid()
                         } else {
                             NativeBridge.nativeCancelBuild()
@@ -1761,6 +1718,7 @@ class MainActivity : AppCompatActivity() {
                 productCode = item.productCode,
                 statusLabel = item.statusLabel,
                 isBuilt = item.isBuilt,
+                outdated = item.outdated,
                 hasDump = item.hasDump,
                 dumpFileName = if (item.hasDump) File(item.dumpPath).name else "",
                 libSizeMb = item.libSizeMb,
@@ -1773,7 +1731,7 @@ class MainActivity : AppCompatActivity() {
                 activeBuildName = b?.name,
                 activeBuildTid = b?.tid,
                 activeBuildPct = b?.pct ?: 0,
-                activeBuildMsg = b?.message ?: "",
+                activeBuildMsg = b?.status(SystemClock.elapsedRealtime()) ?: "",
                 activeBuildFailed = b?.failed ?: false,
                 readyCount = allItems.count { it.isBuilt },
                 onSdCount = allItems.count { it.hasDump },
