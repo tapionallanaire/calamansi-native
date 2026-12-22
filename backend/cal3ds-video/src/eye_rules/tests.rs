@@ -680,8 +680,14 @@ fn uniforms_that_differ() {
     // Nothing is around the last one: a value next to nothing is a large shift.
     facts.uniforms[95][0] = 1e-4;
     assert_eq!(compare(&mut facts).largest_shift, 1.0);
-    facts.uniforms[4][0] = f32::NAN;
-    assert_eq!(compare(&mut facts).largest_shift, f32::INFINITY);
+    for part in 0..4 {
+        let kept = std::mem::replace(&mut facts.uniforms[4][part], f32::NAN);
+        assert_eq!(compare(&mut facts).largest_shift, f32::INFINITY, "part {part}");
+        let record = DrawRecord::of(&mut *facts);
+        facts.uniforms[4][part] = kept;
+        assert_eq!(record.compare_uniforms(&mut *facts, 96, 1.0).largest_shift, f32::INFINITY, "was, part {part}");
+    }
+    facts.uniforms[4][3] = f32::NAN;
     assert_eq!(record.compare_uniforms(&mut *facts, 0, 1.0).differing, 1, "gives up");
     assert!(record.visible_difference(&mut *facts).is_some());
 
@@ -692,6 +698,99 @@ fn uniforms_that_differ() {
     assert!(record.visible_difference(&mut *facts).is_none(), "puts out the same");
     facts.output_hash = Some(4);
     assert!(record.visible_difference(&mut *facts).is_some());
+}
+
+#[test]
+fn the_rows_around_a_uniform_are_three_each_way() {
+    let mut facts = Facts::to(SCENE);
+    facts.uniforms_read = [u64::MAX; 2];
+    facts.uniforms[20][1] = 4.0;
+    let record = DrawRecord::of(&mut *facts);
+    for (register, shift) in [(16, 1e4), (17, 0.25), (23, 0.25), (24, 1e4)] {
+        facts.uniforms[register][0] = 1.0;
+        let found = record.compare_uniforms(&mut *facts, 96, f32::INFINITY).largest_shift;
+        assert!((found / shift - 1.0).abs() < 1e-6, "register {register}: {found}");
+        facts.uniforms[register][0] = 0.0;
+    }
+}
+
+/// One frame of a run that is a fill and `draws` draws, for each eye. The last draw of the second is another if `breaks`.
+fn filled_frame(rule: &mut dyn WorkRule, draws: u32, breaks: bool) -> u32 {
+    let mut left_out = 0;
+    for eye in [LEFT, RIGHT] {
+        let config = MemoryFillConfig::default();
+        let fill = FillFacts { start: PAddr(SCENE), end: PAddr(SCENE + SIZE), config: &config };
+        left_out += u32::from(rule.on_fill(&fill) == Vote::Redundant);
+        for n in 1..=draws {
+            let other = breaks && eye == RIGHT && n == draws;
+            left_out += u32::from(draw(rule, Facts::hashed(SCENE, if other { 0 } else { n.into() })));
+        }
+        transfer(rule, SCENE, eye);
+    }
+    end_frame(rule, true);
+    left_out
+}
+#[test]
+fn a_run_that_broke_off_is_believed_later() {
+    let mut rule = repeated_run(None);
+    end_frame(&mut *rule, true);
+    for expected in [5, 16, 64, 256, 256] {
+        assert_eq!((0..1000).find(|_| filled_frame(&mut *rule, 2, false) == 3), Some(expected));
+        assert_eq!(filled_frame(&mut *rule, 2, true), 2);
+    }
+}
+
+/// The first frame in which the second pass, of `draws` draws, is left out. Of each twin `differing` uniforms are off.
+fn frames_to_learn_twins(draws: u64, differing: usize) -> Option<u32> {
+    fn pass(rule: &mut dyn WorkRule, draws: u64, shifted: usize) -> u64 {
+        let twins = (0..draws).filter(|&n| {
+            let mut facts = Facts::hashed(SCENE, n);
+            facts.uniforms_read = [u64::MAX; 2];
+            facts.uniforms[..20].fill([1.0; 4]);
+            facts.uniforms[..shifted].iter_mut().for_each(|uniform| uniform[2] += 0.005);
+            draw(rule, facts)
+        });
+        twins.count() as u64
+    }
+    let mut rule = twin_pass(None);
+    (0..12).find(|_| {
+        assert_eq!(pass(&mut *rule, draws, 0), 0);
+        let mut quad = Facts::to(KEEP);
+        quad.quad_of(SCENE);
+        assert!(!draw(&mut *rule, quad));
+        let twins = pass(&mut *rule, draws, differing);
+        let mut blend = Facts::to(SCENE);
+        blend.quad_of(KEEP);
+        blend.regs.framebuffer.output_merger_mut().set_alphablend_enable(true);
+        blend.regs.words_mut()[0x101] = 0x0076_0000;
+        assert_eq!(draw(&mut *rule, blend), twins == draws);
+        transfer(&mut *rule, SCENE, LEFT);
+        twins == draws
+    })
+}
+#[test]
+fn runs_have_a_length_up_to_which_they_are_followed() {
+    for (draws, eyes, filled, twins) in
+        [(1023, Some(4), Some(5), Some(5)), (1024, Some(4), None, Some(5)), (1025, None, None, None)]
+    {
+        let mut run = vec![Facts::hashed(SCENE, 2); draws as usize];
+        run[0] = Facts::clear(SCENE, 1);
+        let mut rule = repeated_eye(None);
+        end_frame(&mut *rule, true);
+        assert_eq!((0..8).find(|_| eyes_frame(&mut *rule, &run, |_| ()) == run.len()), eyes, "{draws} for each eye");
+        let mut rule = repeated_run(None);
+        end_frame(&mut *rule, true);
+        assert_eq!(
+            (0..8).find(|_| filled_frame(&mut *rule, draws, false) == draws + 1),
+            filled,
+            "{draws} after a fill"
+        );
+        assert_eq!(frames_to_learn_twins(draws.into(), 1), twins, "{draws} in a pass");
+    }
+}
+#[test]
+fn a_twin_has_twelve_other_uniforms_at_the_most() {
+    assert_eq!([4, 12, 13].map(|differing| frames_to_learn_twins(4, differing)), [Some(5), Some(5), None]);
 }
 
 #[test]

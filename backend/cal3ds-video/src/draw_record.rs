@@ -97,8 +97,13 @@ impl DrawRecord {
             found.differing += 1;
             let around = &self.uniforms[i.saturating_sub(3)..(i + 4).min(self.uniforms.len())];
             let scale = around.iter().flatten().fold(1e-4, |scale, &value| max(scale, f32::from_bits(value).abs()));
-            let shift = [0, 1, 2, 3].map(|part| (is[part] - was[part]).abs()).into_iter().reduce(max).unwrap() / scale;
-            // (Also taken as too large: a value that is not a number)
+            // Also taken as too large: a value that is not a number. (The C++ means to do that and misses one behind the
+            // first part of the uniform, which its `std::max` drops: the draw would be left out as no different.)
+            let shift = if was.iter().chain(&is).any(|value| value.is_nan()) {
+                f32::INFINITY
+            } else {
+                [0, 1, 2, 3].map(|part| (is[part] - was[part]).abs()).into_iter().reduce(max).unwrap() / scale
+            };
             #[allow(clippy::neg_cmp_op_on_partial_ord)]
             if !(shift <= found.largest_shift) {
                 found.largest_shift = if shift <= f32::MAX { shift } else { f32::INFINITY };

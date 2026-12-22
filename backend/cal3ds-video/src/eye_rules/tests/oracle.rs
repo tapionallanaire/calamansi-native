@@ -113,6 +113,8 @@ impl Game {
             let at = random.below(at) as usize;
             facts.uniforms[at] =
                 [0; 4].map(|_| random.pick(&[0.0, -0.0, 1.0, 0.25, 100.0, -3.0, f32::NAN, f32::INFINITY]));
+            // The C++ misses one behind the first part, see `DrawRecord::compare_uniforms`.
+            facts.uniforms[at][1..].iter_mut().filter(|value| value.is_nan()).for_each(|value| *value = 1.0);
         }
         let words = facts.regs.words_mut();
         words[0x228] = random.pick(&[3, 6, 12, 192]);
@@ -183,6 +185,7 @@ impl Game {
             let values = facts.uniforms.as_flattened_mut();
             // Mostly one that is not 0, of which there are few.
             let at = (at..384).chain(0..at).find(|&at| values[at] != 0.0).filter(|_| at % 8 != 0).unwrap_or(at);
+            let at = if by.is_nan() { at / 4 * 4 } else { at };
             let value = &mut values[at];
             *value = if *value == 0.0 { -*value } else { *value * (1.0 + by) };
         }
