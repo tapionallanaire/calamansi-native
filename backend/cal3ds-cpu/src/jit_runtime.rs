@@ -39,7 +39,7 @@ use crate::jit_asm::{Location, abi, host_reg};
 use crate::jit_direct::{self, Guest, JUMP_TARGET, Origin, Region, STATISTICS};
 use crate::{RunContext, ref_decode, ref_exec};
 use cal3ds_api::{CpuState, Halt, SvcExit, VAddr};
-use cal3ds_mem::{AddressSpace, FaultClient, HostView, add_fault_client, remove_fault_client};
+use cal3ds_mem::{AddressSpace, FaultClient, PageTable, add_fault_client, remove_fault_client};
 use placed::{Found, PlacedCode};
 use state::{DispatchEntry, HostRegisters, StackFrame, State};
 use std::any::Any;
@@ -47,8 +47,8 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use watchdog::RunWatchdog;
 
@@ -102,7 +102,9 @@ pub enum Translated {
 }
 
 impl Translated {
-    /// [`Self::Together`], of a region and what `find` has of those it leads to.
+    /// [`Self::Together`], of a region and what `find` has of those it leads to. A region that was kept is of no use, here
+    /// or as [`Self::Direct`], if it was made from other memory, or if `guest.is_checked` of an instruction in it: it
+    /// would fault there for ever.
     pub fn together(
         location: Location,
         region: Arc<Region>,
@@ -323,8 +325,11 @@ pub struct JitRuntime(Box<Runtime>);
 struct Runtime {
     code: PlacedCode,
     config: jit_direct::Config,
-    /// Of the address space that the code was made for: its host address, 0 without a view.
+    /// Of the address space that the code was made for. It is not kept alive, but no other can be at its address.
+    table: Weak<PageTable>,
+    /// The host address of its view, 0 without one, and the bytes for its pages. A page table keeps its view.
     view: u64,
+    page_access: *const u8,
     state: Box<State>,
     halt: Box<u32>,
 
@@ -363,7 +368,7 @@ const FAULTS_WITHIN: Duration = Duration::from_secs(1);
 /// later run of the access. With the first fault deciding, 3% of the time in recompiled code was in blocks with such an
 /// access after 18 seconds of a game, and it only ever grew.
 const FAULTS_BEFORE_SLOW_WAY: u32 = 8;
-/// What the direct translator needs of [`HostView::guard`].
+/// What the direct translator needs of `HostView::guard`.
 const NEEDED_GUARD: usize = 1 << 20;
 
 impl JitRuntime {
@@ -390,7 +395,7 @@ impl JitRuntime {
     /// The code is for this address space from now on; that of another goes. [`Self::run`] does it as well: this is for
     /// who inserts direct code before the first run.
     pub fn use_space(&mut self, space: &AddressSpace) {
-        self.0.use_view(space.host_view());
+        self.0.use_space(space);
     }
     /// Not while it runs: a kernel that changes code in an SVC says [`SvcExit::Stop`], and has this called then.
     pub fn invalidate(&mut self, addr: VAddr, len: u32) {
@@ -440,7 +445,8 @@ impl JitRuntime {
         translate: &mut dyn FnMut(&TranslateContext<'_>, Location) -> Translated,
         step: bool,
     ) -> Halt {
-        let page_access = self.0.use_view(cx.space.host_view());
+        self.0.use_space(cx.space);
+        let page_access = self.0.page_access;
         self.0.state.take(cpu);
         self.0.state.exclusive = is_reserved(cx) as u32;
         *self.0.halt = 0;
@@ -532,7 +538,9 @@ impl Runtime {
         Some(Box::new(Self {
             code,
             config,
+            table: Weak::new(),
             view: 0,
+            page_access: std::ptr::null(),
             state: State::new(),
             halt: Box::new(0),
             direct_checked: Default::default(),
@@ -546,18 +554,27 @@ impl Runtime {
         }))
     }
 
-    /// Code is made for one view: where it is, is part of the code. Gives the bytes for its pages.
-    fn use_view(&mut self, view: Option<HostView>) -> *const u8 {
+    /// Code is made for one address space: where its view is, is part of the code, and without a view its page table is
+    /// all that tells it from another. (Asked for once: `host_view` takes locks that the GPU's thread takes too.)
+    fn use_space(&mut self, space: &AddressSpace) {
+        if self.table.as_ptr() == Arc::as_ptr(&space.table) {
+            return;
+        }
         // The translator makes addresses out of its upper half, and goes past its ends.
+        let view = space.host_view();
         let view = view.filter(|view| view.base.as_ptr() as u64 as u32 == 0 && view.guard >= NEEDED_GUARD);
         let base = view.map_or(0, |view| view.base.as_ptr() as u64);
-        if base != self.view {
+        // What was inserted before there was any address space is for the first.
+        if base != self.view || !self.table.ptr_eq(&Weak::new()) {
             self.clear();
-            self.view = base;
-            self.code.address_half = (base >> 32) as u32;
+            self.slow_accesses.clear();
+            self.slow_access_faults.clear();
         }
+        self.table = Arc::downgrade(&space.table);
+        self.view = base;
+        self.code.address_half = (base >> 32) as u32;
         self.config.guard_size = view.map_or(0, |view| view.guard as u64);
-        view.map_or(std::ptr::null(), |view| view.access)
+        self.page_access = view.map_or(std::ptr::null(), |view| view.access);
     }
 
     fn clear(&mut self) {
@@ -1009,4 +1026,40 @@ fn slow_jump(called: &mut Called<'_>, at: usize) -> u64 {
     }
     table.populate(target);
     at as u64
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::*;
+    use cal3ds_api::PAddr;
+    use cal3ds_api::regions::*;
+    use cal3ds_mem::GuestMemory;
+
+    /// Also where they have no view that tells them apart, as on the PC.
+    #[test]
+    fn code_is_for_one_address_space() {
+        let memory = GuestMemory::new(false).unwrap();
+        let spaces = [(); 2].map(|()| {
+            let space = memory.space(&PageTable::new());
+            space.map(VAddr(HEAP_VADDR), PAGE_SIZE, PAddr(FCRAM_PADDR));
+            space
+        });
+        let mut runtime = Runtime::new(0, true).unwrap();
+        let at = Location(HEAP_VADDR as u64);
+        let block = || Translated::Ir(Block { code: vec![0; 2], ..Block::default() });
+        runtime.use_space(&spaces[0]);
+        runtime.insert(at, block());
+        runtime.slow_accesses.insert((at, 1));
+        runtime.use_space(&spaces[0].clone());
+        assert!(runtime.code.get(at).is_some());
+        runtime.use_space(&spaces[1]);
+        assert!(runtime.code.get(at).is_none() && runtime.slow_accesses.is_empty());
+
+        // One that is gone, and another in its place.
+        let [first, second] = spaces;
+        runtime.insert(at, block());
+        drop((first, second));
+        runtime.use_space(&memory.space(&PageTable::new()));
+        assert!(runtime.code.get(at).is_none());
+    }
 }

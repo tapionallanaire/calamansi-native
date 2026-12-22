@@ -10,7 +10,7 @@ use crate::jit_direct::translate;
 use crate::{CpuEnv, ExclusiveMonitor};
 use cal3ds_api::PAddr;
 use cal3ds_api::regions::*;
-use cal3ds_mem::{GuestMemory, PageTable};
+use cal3ds_mem::{GuestMemory, PageMark, PageTable};
 use std::mem::offset_of;
 
 const CODE: u32 = HEAP_VADDR;
@@ -514,6 +514,83 @@ fn accesses_that_the_host_refuses() {
     (m.state.ctx.r[15], m.state.ctx.r[7]) = (CODE, 3);
     m.run(1_000_000);
     assert_eq!((m.r()[0], m.runtime.counters()), (77, counters));
+}
+
+/// Every kind of access, to pages that are open and to pages the renderer has taken: there the host refuses it, and the
+/// runtime carries it out. Nothing else may differ.
+#[test]
+fn refused_accesses_do_the_same() {
+    const LINEAR: u32 = LINEAR_HEAP_VADDR;
+    #[rustfmt::skip]
+    let accesses = [
+        0xE5D9_0003, // ldrb r0, [r9, #3]
+        0xE1D9_10D5, // ldrsb r1, [r9, #5]
+        0xE1D9_20B6, // ldrh r2, [r9, #6]
+        0xE159_30FA, // ldrsh r3, [r9, #-10]
+        0xE499_4004, // ldr r4, [r9], #4
+        0xE719_410A, // ldr r4, [r9, -r10, lsl #2]
+        0xE7F9_400A, // ldrb r4, [r9, r10]!
+        0xE049_40B2, // strh r4, [r9], #-2
+        0xE5C9_4001, // strb r4, [r9, #1]
+        0xE1C9_60D8, // ldrd r6, r7, [r9, #8]
+        0xE1C9_60F8, // strd r6, r7, [r9, #8]
+        0xE8B9_00FF, // ldmia r9!, {r0-r7}
+        0xE929_41FF, // stmdb r9!, {r0-r8, lr}
+        0xE999_0202, // ldmib r9, {r1, r9}
+        0xEDD9_2A02, // vldr s5, [r9, #8]
+        0xED99_3B00, // vldr d3, [r9]
+        0xED09_BB02, // vstr d11, [r9, #-8]
+        0xECB9_0A08, // vldmia r9!, {s0-s7}
+        0xED29_8B10, // vstmdb r9!, {d8-d15}
+        0xEC99_EA04, // vldmia r9, {s28-s31}
+    ];
+    // Once refused, and once not even tried.
+    for (tables, checked) in [(true, false), (true, true), (false, false)] {
+        let mut m = Machine::new(&[]);
+        if !tables {
+            m = m.without_tables();
+        }
+        m._memory.register_table(&m.space.table);
+        m.space.map(VAddr(LINEAR), 0x20_0000, PAddr(FCRAM_PADDR));
+        // The base is r9 or the stack pointer, which is a host address, in a page or at the end of one.
+        for (word, base, at) in accesses.iter().flat_map(|&word| {
+            [9, 13].into_iter().flat_map(move |base| [0x10_0100, 0x10_0FF4, 0x10_1004].map(|at| (word, base, at)))
+        }) {
+            let word = word & !0xF_0000 | base << 16;
+            m.change_code(CODE, &[word, 0xEF00_0001]);
+            m.runtime.clear();
+            if checked {
+                m.runtime.0.direct_checked.insert(CODE);
+            }
+            let mut start = CpuState::default();
+            start.ctx.r = std::array::from_fn(|n| 0x8765_4321u32.wrapping_mul(2 * n as u32 + 1));
+            start.ctx.fpr = std::array::from_fn(|n| 0x3F81_2345 + 0x0101_0101 * n as u32);
+            start.ctx.r[10] = 12;
+            start.ctx.r[base as usize] = LINEAR + at;
+            start.ctx.r[15] = CODE;
+            start.ctx.cpsr = USER | 0xB000_0000;
+            let area = 0x10_0000..0x10_2000u32;
+            let results = [false, true].map(|taken| {
+                for n in area.clone().step_by(4) {
+                    m.space.write(VAddr(CODE + n), n.wrapping_mul(0x9E37_79B1));
+                }
+                let pages = PAddr(FCRAM_PADDR + area.start);
+                m._memory.mark(pages, area.len() as u32, PageMark::Cached, taken);
+                let before = m.runtime.counters();
+                m.state = start;
+                assert_eq!(m.run(100), Halt::Reschedule);
+                let after = m.runtime.counters();
+                let slow = after.faults + after.not_open > before.faults + before.not_open;
+                assert_eq!(slow, taken, "{word:08x} at {at:#x}");
+                m._memory.mark(pages, area.len() as u32, PageMark::Cached, false);
+                let data: Vec<u32> = area.clone().step_by(4).map(|n| m.space.read(VAddr(CODE + n))).collect();
+                (m.state, data)
+            });
+            assert_eq!(results[0].0, results[1].0, "{word:08x} at {at:#x}");
+            assert!(results[0].1 == results[1].1, "memory after {word:08x} at {at:#x}");
+        }
+        assert_eq!(m.runtime.counters().not_open > 0, checked);
+    }
 }
 
 #[test]
