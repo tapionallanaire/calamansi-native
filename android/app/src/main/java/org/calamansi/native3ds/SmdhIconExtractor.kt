@@ -52,7 +52,7 @@ object SmdhIconExtractor {
         val dump = File(dumpPath)
         if (!dump.isFile) return null
         val bmp = try {
-            extractFromRom(dump)
+            readSmdh(dump)?.let { decodeSmdhLargeIcon(it, 0x24C0) }
         } catch (_: Exception) {
             null
         } ?: return null
@@ -79,7 +79,18 @@ object SmdhIconExtractor {
     private fun iconFile(ctx: Context, tid: String): File =
         File(File(ctx.filesDir, "icons"), "${tid.uppercase()}.png")
 
-    private fun extractFromRom(romFile: File): Bitmap? {
+    /** Who made the game, in English, as its file says; null when the file doesn't say or can't be read. Opens the file. */
+    fun publisher(dump: File): String? = try {
+        readSmdh(dump)?.let(::publisher)
+    } catch (_: java.io.IOException) {
+        null
+    }
+
+    /** Of the 16 titles from 0x8, each of 0x200 bytes, English is the second; the maker's name is the last 0x80 of it. */
+    internal fun publisher(smdh: ByteArray): String? =
+        String(smdh, 0x8 + 0x200 + 0x180, 0x80, Charsets.UTF_16LE).substringBefore('\u0000').trim().ifEmpty { null }
+
+    private fun readSmdh(romFile: File): ByteArray? {
         RandomAccessFile(romFile, "r").use { raf ->
             if (raf.length() < 0x4000) return null
             val hdr = ByteArray(0x200)
@@ -138,7 +149,7 @@ object SmdhIconExtractor {
             raf.readFully(smdh)
             if (String(smdh, 0, 4, Charsets.US_ASCII) != "SMDH") return null
 
-            return decodeSmdhLargeIcon(smdh, 0x24C0)
+            return smdh
         }
     }
 

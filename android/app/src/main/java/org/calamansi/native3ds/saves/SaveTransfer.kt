@@ -147,7 +147,7 @@ object SaveTransfer {
         val vault = vault(context, title)
         vault.lock().use {
             val slots = LooseSave.slots(vault, units(context, title))
-            if (slots.isEmpty()) throw IOException("This game has no save yet. Start the game and save once, then import the file over it.")
+            if (slots.isEmpty()) throw IOException("This game has no save yet. Start the game and save once, then bring in the file.")
             return slots to withCopy(context, vault, from, LooseSave.MAX_BYTES) { LooseSave.suggest(slots, displayName(context, from), it) }
         }
     }
@@ -171,7 +171,7 @@ object SaveTransfer {
         val found = AzaharSaves.find(treeNode(context, tree), program)
         val path = "title/${program.take(8)}/${program.drop(8)}/data"
         return when (found.size) {
-            0 -> throw IOException("No save for this game ($path) in that folder. Choose the emulator's own folder or its sdmc folder.")
+            0 -> throw IOException("No save for this game ($path) in that folder. Choose the other app's own folder or its sdmc folder.")
             1 -> found[0]
             else -> throw IOException("That folder holds ${found.size} saves for this game (${found.joinToString { it.where }}). Choose the folder of the one you want.")
         }

@@ -3,59 +3,78 @@
 package org.calamansi.native3ds.saves
 
 import android.app.AlertDialog
-import android.graphics.Typeface
 import android.net.Uri
-import android.util.Log
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultCallback
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
-import org.calamansi.native3ds.CalamansiTheme
+import androidx.lifecycle.Lifecycle
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.game.RowSheet
+import org.calamansi.native3ds.game.confirm
+import org.calamansi.native3ds.game.tell
+import org.calamansi.native3ds.game.working
+import org.calamansi.native3ds.ui.Sheet
+import java.io.File
+import java.lang.ref.WeakReference
+import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
 
 /**
- * The "Saves" sheet on a game's page: export, restore, import and undo. Whatever replaces a save asks first, and keeps
- * the one it replaces. Create it with the activity (it registers the file pickers).
+ * A game's saves: export, bring in and undo. Whatever replaces a save asks first, and keeps the one it replaces. An
+ * activity that makes it as it is made itself also gets the answer of a picker that Android closed the app behind.
  */
 class SaveSheet(private val activity: ComponentActivity) {
-    private val io = Executors.newSingleThreadExecutor()
+    companion object {
+        private var made = WeakReference<SaveSheet>(null)
+
+        /** The one of [activity]. Its pickers keep it alive as long as the activity. */
+        fun of(activity: ComponentActivity): SaveSheet = made.get()?.takeIf { it.activity === activity } ?: SaveSheet(activity)
+    }
+
+    init {
+        made = WeakReference(this)
+    }
 
     /** The game a picker is open for. Kept on storage: Android may close this app while the picker is in front. */
     private val pending by lazy { activity.getSharedPreferences("save_sheet", ComponentActivity.MODE_PRIVATE) }
 
-    private val exportPicker = activity.registerForActivityResult(
+    private val exportPicker = register(
+        "export saves",
         ActivityResultContracts.CreateDocument("application/zip"),
-        picked { title, _, uri -> run("Exporting saves…") { SaveTransfer.export(activity, title, uri) } },
+        picked { title, _, uri -> run("Exporting saves") { SaveTransfer.export(activity, title, uri) } },
     )
 
     // No type filter on what is opened: file managers label ZIPs and save files in many ways.
-    private val restorePicker = activity.registerForActivityResult(
+    private val restorePicker = register(
+        "restore saves",
         ActivityResultContracts.OpenDocument(),
         picked { title, name, uri ->
-            confirm("Restore saves?", "$name's saves are replaced by the ones in this backup.", "Restore") {
-                run("Restoring saves…") { SaveTransfer.restore(activity, title, uri) }
+            confirm(activity, "Bring in this backup?", "$name's saves are replaced by the ones in it.", "Bring in") {
+                run("Bringing in the saves") { SaveTransfer.restore(activity, title, uri) }
             }
         },
     )
-    private val loosePicker = activity.registerForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-        picked(::chooseSlot),
-    )
-    private val folderPicker = activity.registerForActivityResult(
+    private val loosePicker = register("save file", ActivityResultContracts.OpenDocument(), picked(::chooseSlot))
+    private val folderPicker = register(
+        "save folder",
         ActivityResultContracts.OpenDocumentTree(),
         picked { title, name, uri ->
-            work("Looking for saves…", { SaveTransfer.findEmulatorSave(activity, title, uri) }) { confirmEmulator(title, name, it) }
+            working(activity, "Looking for saves", stops = false, { SaveTransfer.findEmulatorSave(activity, title, uri) }) { confirmFound(title, name, it, "the folder you chose") }
         },
     )
+
+    /** The same name each time, so that an answer finds its way after the activity was made anew. */
+    private fun <I> register(name: String, contract: ActivityResultContract<I, Uri?>, then: ActivityResultCallback<Uri?>): ActivityResultLauncher<I> =
+        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            activity.activityResultRegistry.register(name, contract, then)
+        } else {
+            activity.activityResultRegistry.register(name, activity, contract, then)
+        }
 
     private fun picked(then: (title: String, name: String, uri: Uri) -> Unit) = ActivityResultCallback<Uri?> { uri ->
         val title = pending.getString("title", null)
@@ -69,114 +88,78 @@ class SaveSheet(private val activity: ComponentActivity) {
         try {
             picker.launch(input)
         } catch (e: android.content.ActivityNotFoundException) {
-            say("Saves", "This device has no file picker that can do this.")
+            tell(activity, "Saves", "This device has no file picker that can do this.")
         }
     }
 
-    fun show(title: String, name: String) {
-        val px = CalamansiTheme.dp(activity, 16)
-        val box = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = CalamansiTheme.roundRect(activity, CalamansiTheme.SURFACE, CalamansiTheme.STROKE, 18, 1)
-            setPadding(px, px, px, px)
-        }
-        val dialog = AlertDialog.Builder(activity).setView(ScrollView(activity).apply { addView(box) }).create()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        box.addView(TextView(activity).apply {
-            text = "Saves"
-            setTextColor(CalamansiTheme.TEXT_PRIMARY)
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        box.addView(TextView(activity).apply {
-            text = "$name • Save editors find these files under \"Calamansi Native saves\" in the file picker"
-            setTextColor(CalamansiTheme.TEXT_SECONDARY)
-            textSize = 11.5f
-            setPadding(0, CalamansiTheme.dp(activity, 2), 0, CalamansiTheme.dp(activity, 12))
-        })
-        fun row(label: String, about: String, badge: String, action: () -> Unit) = box.addView(
-            CalamansiTheme.settingRow(activity, label, about, badge) {
-                dialog.dismiss()
-                action()
-            },
-        )
-        row("Export", "Copy this game's saves to a ZIP", "ZIP") {
-            val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
-            pick(title, name, exportPicker, "${name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim().ifEmpty { title }} saves $day.zip")
-        }
-        row("Restore", "Replace the saves with an exported ZIP", "ZIP") { pick(title, name, restorePicker, arrayOf("*/*")) }
-        row("Import one save file", "Put a loose file (main, .sav, .bin) in place of one of this game's", "FILE") {
-            pick(title, name, loosePicker, arrayOf("*/*"))
-        }
-        row("Import from Azahar or Citra", "Bring in the save from another 3DS emulator", "FOLDER") { chooseEmulator(title, name) }
-        if (SaveTransfer.vault(activity, title).hasPrevious(GameKey.programId(title))) {
-            row("Undo the last restore or import", "Switch back to the saves from before it", "UNDO") {
-                confirm("Go back to the earlier saves?", "$name's current saves are kept, so you can switch again.", "Go back") {
-                    run("Switching saves…") { SaveTransfer.undo(activity, title) }
+    fun export(title: String, name: String) {
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+        pick(title, name, exportPicker, "${name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim().ifEmpty { title }} saves $day.zip")
+    }
+
+    /** The ways to replace a game's save, and back. */
+    fun bringIn(title: String, name: String) = sheet("Bring in a save", title, name, exports = false)
+
+    fun show(title: String, name: String) = sheet("Saves", title, name, exports = true)
+
+    private fun sheet(heading: String, title: String, name: String, exports: Boolean) {
+        val rows = RowSheet(activity, heading) {
+            fun choice(icon: String, label: String, about: String, action: () -> Unit) = row(icon, label, about) { close(); action() }
+            if (exports) choice("save_up", "Export saves", "Makes a copy of this game's save as a file.") { export(title, name) }
+            choice("save_down", "From a backup", "A ZIP made with Export saves.") { pick(title, name, restorePicker, arrayOf("*/*")) }
+            choice("saves", "From one save file", "A loose file (main, .sav, .bin) takes the place of one of this game's.") {
+                pick(title, name, loosePicker, arrayOf("*/*"))
+            }
+            choice("folder_saves", "From another 3DS app", "The save you made with another 3DS app on this device.") { chooseFound(title, name) }
+            if (SaveTransfer.vault(activity, title).hasPrevious(GameKey.programId(title))) {
+                choice("undo", "Undo", "Goes back to the saves from before the last one you brought in.") {
+                    confirm(activity, "Go back to the earlier saves?", "$name's current saves are kept, so you can switch again.", "Go back") {
+                        run("Switching saves") { SaveTransfer.undo(activity, title) }
+                    }
                 }
             }
+            note("The save you replace is kept. Save editors find the files under “Calamansi Native saves” in Android's file picker.")
         }
-        box.addView(CalamansiTheme.pillButton(
-            activity, "Close", CalamansiTheme.SURFACE_ELEVATED, CalamansiTheme.TEXT_SECONDARY, CalamansiTheme.STROKE, 12,
-        ) { dialog.dismiss() }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { gravity = Gravity.END }
-        })
-        dialog.show()
+        rows.show()
     }
 
-    private fun chooseEmulator(title: String, name: String) =
-        work("Looking for saves…", { SaveTransfer.installedEmulatorSaves(title) }) { found ->
-            if (found.isEmpty()) return@work pick(title, name, folderPicker, null)
-            AlertDialog.Builder(activity).setTitle("Import from")
-                .setItems((found.map { it.where } + "Choose a folder…").toTypedArray()) { _, i ->
-                    if (i < found.size) confirmEmulator(title, name, found[i]) else pick(title, name, folderPicker, null)
+    private fun chooseFound(title: String, name: String) =
+        working(activity, "Looking for saves", stops = false, { SaveTransfer.installedEmulatorSaves(title) }) { found ->
+            if (found.isEmpty()) return@working pick(title, name, folderPicker, null)
+            val labels = found.mapIndexed { i, one -> label(one, title, if (found.size > 1) i + 1 else 0) }
+            Sheet(activity).setTitle("Which save?")
+                .setItems((labels + "Choose a folder").toTypedArray()) { _, i ->
+                    if (i < found.size) confirmFound(title, name, found[i], labels[i]) else pick(title, name, folderPicker, null)
                 }
-                .setNegativeButton(android.R.string.cancel, null).show()
+                .setNegativeButton("Cancel", null).show()
         }
 
-    private fun confirmEmulator(title: String, name: String, found: AzaharSaves.Found) =
-        confirm("Import this save?", "$name's saves are replaced by the ones in ${found.where}.", "Import") {
-            run("Importing saves…") { SaveTransfer.importEmulatorSave(activity, title, found) }
+    /** Other apps' names mean less to a player than when the save was made. */
+    private fun label(found: AzaharSaves.Found, title: String, number: Int): String {
+        val program = GameKey.programId(title)
+        val at = File(Environment.getExternalStorageDirectory(), "${found.where}/${AzaharSaves.folderOf(program)}")
+        val last = at.walkTopDown().filter { it.isFile }.maxOfOrNull { it.lastModified() } ?: 0L
+        return "Save${if (number > 0) " $number" else ""}${if (last > 0) " from ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(last))}" else ""}"
+    }
+
+    private fun confirmFound(title: String, name: String, found: AzaharSaves.Found, label: String) =
+        confirm(activity, "Bring in this save?", "$name's saves are replaced by the ones in ${label.replaceFirstChar(Char::lowercase)}.", "Bring in") {
+            run("Bringing in the save") { SaveTransfer.importEmulatorSave(activity, title, found) }
         }
 
     private fun chooseSlot(title: String, name: String, uri: Uri) =
-        work("Reading the file…", { SaveTransfer.looseSlots(activity, title, uri) }) { (slots, suggested) ->
+        working(activity, "Reading the file", stops = false, { SaveTransfer.looseSlots(activity, title, uri) }) { (slots, suggested) ->
             var chosen = slots.indexOf(suggested)
-            val dialog = AlertDialog.Builder(activity).setTitle("Replace which of $name's save files?")
+            val dialog = Sheet(activity).setTitle("Replace which of $name's save files?")
                 .setSingleChoiceItems(slots.toTypedArray(), chosen) { d, i ->
                     chosen = i
                     (d as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                 }
-                .setPositiveButton("Replace") { _, _ -> run("Importing the file…") { SaveTransfer.importLoose(activity, title, slots[chosen], uri) } }
-                .setNegativeButton(android.R.string.cancel, null).show()
+                .setPositiveButton("Replace") { _, _ -> run("Bringing in the file") { SaveTransfer.importLoose(activity, title, slots[chosen], uri) } }
+                .setNegativeButton("Cancel", null).show()
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = chosen >= 0
         }
 
-    private fun confirm(title: String, message: String, yes: String, action: () -> Unit) {
-        AlertDialog.Builder(activity).setTitle(title).setMessage(message)
-            .setPositiveButton(yes) { _, _ -> action() }.setNegativeButton(android.R.string.cancel, null).show()
-    }
-
-    private fun run(doing: String, job: () -> String) = work(doing, job) { say("Saves", it) }
-
-    /** Runs [job] off the main thread behind a dialog, then [then] with what it made, or shows why it failed. */
-    private fun <T> work(doing: String, job: () -> T, then: (T) -> Unit) {
-        val busy = AlertDialog.Builder(activity).setMessage(doing).setCancelable(false).show()
-        io.execute {
-            val result = runCatching(job)
-            activity.runOnUiThread {
-                if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
-                busy.dismiss()
-                result.onSuccess(then).onFailure {
-                    Log.w("SaveSheet", doing, it)
-                    say("That didn't work", "${it.message ?: it}")
-                }
-            }
-        }
-    }
-
-    private fun say(title: String, message: String) {
-        AlertDialog.Builder(activity).setTitle(title).setMessage(message).setPositiveButton(android.R.string.ok, null).show()
-    }
+    /** Never one that can be stopped: a save is replaced whole or not at all. */
+    private fun run(doing: String, job: () -> String) = working(activity, doing, stops = false, { job() }) { tell(activity, "Saves", it) }
 }
