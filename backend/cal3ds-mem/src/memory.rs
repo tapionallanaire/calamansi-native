@@ -261,7 +261,8 @@ impl AddressSpace {
     pub fn set_watchpoint(&self, addr: VAddr, len: u32, on: bool) {
         todo!("core-root-memory")
     }
-    /// Told of each access to a watched page. The debugger installs it.
+    /// Told of each access to a watched page or to an unmapped one. The debugger installs it, and so does the run
+    /// loop when `enable_exception_handler` stops a title at its first bad access.
     pub fn set_watch_handler(&self, handler: Option<Arc<dyn Fn(VAddr, u32, AccessKind) + Send + Sync>>) {
         todo!("core-root-memory")
     }

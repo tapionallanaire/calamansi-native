@@ -293,6 +293,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "cal3ds-android"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "cal3ds-api",
+ "cal3ds-common",
+ "cal3ds-core",
+ "cal3ds-fs",
+ "cal3ds-hle",
+ "cal3ds-kernel",
+ "cal3ds-net",
+ "cal3ds-video",
+ "cal3ds-vulkan",
+ "jni",
+ "libc",
+ "libloading",
+ "log",
+ "ndk",
+ "ndk-sys",
+ "parking_lot",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cal3ds-api"
 version = "0.2.0"
 dependencies = [
@@ -331,6 +356,31 @@ dependencies = [
  "serde_json",
  "tar",
  "zstd",
+]
+
+[[package]]
+name = "cal3ds-core"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "cal3ds-api",
+ "cal3ds-audio",
+ "cal3ds-common",
+ "cal3ds-cpu",
+ "cal3ds-fs",
+ "cal3ds-hle",
+ "cal3ds-kernel",
+ "cal3ds-mem",
+ "cal3ds-net",
+ "cal3ds-pica",
+ "cal3ds-video",
+ "cal3ds-vulkan",
+ "crc32fast",
+ "libloading",
+ "log",
+ "parking_lot",
+ "png",
+ "sha2",
 ]
 
 [[package]]

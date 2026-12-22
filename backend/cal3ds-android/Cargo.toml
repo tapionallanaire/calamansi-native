@@ -1,0 +1,29 @@
+[package]
+name = "cal3ds-android"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-common.workspace = true
+cal3ds-core.workspace = true
+cal3ds-fs.workspace = true
+cal3ds-hle.workspace = true
+cal3ds-kernel.workspace = true
+cal3ds-net.workspace = true
+cal3ds-video.workspace = true
+cal3ds-vulkan.workspace = true
+jni = "0.21"
+# `libandroid` performance hints and `libcamera2ndk`, which old devices do not have.
+libloading.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+ndk = { version = "0.9", default-features = false, features = ["api-level-29"] }
+ndk-sys = "0.6"

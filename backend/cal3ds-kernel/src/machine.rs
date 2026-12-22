@@ -11,7 +11,7 @@ use cal3ds_api::dsp::{DspEvent, DspPort};
 use cal3ds_api::gpu::{GpuPort, RaisedInterrupt};
 use cal3ds_api::host::Host;
 use cal3ds_api::pacing::Pacing;
-use cal3ds_api::{ObjId, Settings, StateError, StateReader, StateWriter};
+use cal3ds_api::{ObjId, Settings, StateError, StateReader, StateWriter, VAddr};
 use cal3ds_common::files::UserDirs;
 use cal3ds_mem::GuestMemory;
 use std::any::{Any, TypeId};
@@ -64,6 +64,8 @@ pub struct Hooks {
     pub service_registered: Vec<fn(&mut Machine, &str)>,
     /// Memory layout of a process changed; the plugin loader tells its plugin.
     pub memory_changed: Vec<fn(&mut Machine, ObjId)>,
+    /// `svcOutputDebugString` with length 0: a file request to the debugger, at this address.
+    pub debug_io: Option<fn(&mut Machine, VAddr)>,
     /// `svcBreak`, a CPU fault or a failed launch.
     pub guest_error: Vec<fn(&mut Machine, &str)>,
 }

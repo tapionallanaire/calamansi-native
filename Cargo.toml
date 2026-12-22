@@ -23,8 +23,8 @@ members = [
     "backend/cal3ds-vulkan",
     "backend/cal3ds-audio",
     "backend/cal3ds-hle",
-#    "backend/cal3ds-core",
-#    "backend/cal3ds-android",
+    "backend/cal3ds-core",
+    "backend/cal3ds-android",
 ]
 
 [workspace.package]
