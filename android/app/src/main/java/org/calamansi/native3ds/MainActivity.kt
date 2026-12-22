@@ -33,6 +33,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
+import org.calamansi.native3ds.movies.HdMovies
+import org.calamansi.native3ds.movies.HdMoviesSheet
 import org.calamansi.native3ds.textures.KnownTexturePacks
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.calamansi.native3ds.textures.TexturePackSheet
@@ -157,6 +159,23 @@ class MainActivity : AppCompatActivity() {
             knownTitles = known,
             onChanged = { refreshLibrary() },
         )
+    }
+
+    private var pickingMovieForTitleId: String? = null
+    private val openMovieVideoLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val item = allItems.firstOrNull { it.tid == pickingMovieForTitleId }
+        if (uri == null || item == null) return@registerForActivityResult
+        if (!HdMovies.start(this, item.tid, item.dumpPath, uri) { refreshLibrary() }) {
+            Toast.makeText(this, "Another HD movie import is running.", Toast.LENGTH_LONG).show()
+        }
+        openHdMoviesSheet(item)
+    }
+
+    private fun openHdMoviesSheet(item: TitleItem) {
+        HdMoviesSheet.show(this, item.tid, item.name, item.hasDump) {
+            pickingMovieForTitleId = item.tid
+            openMovieVideoLauncher.launch(arrayOf("video/*", "application/octet-stream"))
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1401,6 +1420,16 @@ class MainActivity : AppCompatActivity() {
             },
         )
 
+        // HD movies from the player's own video (crates/hd-movies -> data/mods/<TID>/movies)
+        if (HdMovies.supports(item.tid)) {
+            container.addView(
+                CalamansiTheme.settingRow(this, "HD Movies", "The game's anime movies in HD, from your own video", HdMoviesSheet.badge(this, item.tid)) {
+                    dialog.dismiss()
+                    openHdMoviesSheet(item)
+                },
+            )
+        }
+
         // Peanuts-style Profile & Baseline Gate summary + Reset to Tested Defaults
         val holdsNote = if (item.holds.isEmpty()) "" else " • Holds: ${item.holds.joinToString(", ")}"
         val envNote = if (item.envOverrides.isEmpty()) "" else " • Env: ${item.envOverrides.joinToString(" ") { "${it.first}=${it.second}" }}"
@@ -1584,6 +1613,7 @@ class MainActivity : AppCompatActivity() {
         val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
         CalamansiNativeSaveSync.beforeLaunch(this) {
             prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).apply()
+            HdMovies.recover(this, tid)
             val intent = Intent(this, GameActivity::class.java).apply {
                 putExtra("title_id", tid)
                 putExtra("title_name", name)
