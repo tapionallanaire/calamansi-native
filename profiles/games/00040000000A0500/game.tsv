@@ -17,7 +17,8 @@ swap_screens	0
 texture_packs	1
 
 # ---- Engine & Runtime Overrides ----
-env	ZAKURO_ENHANCE=60 FPS,No Ghosting
+# 60 FPS keeps combat at its own speed, so none of the Combat 60 codes goes with it. 16:9 and No glow are not run on a device yet
+env	ZAKURO_ENHANCE=60 FPS,No Ghosting,16:9,No glow
 
 # ---- Build & Discovery ----
 search_tokens	fire emblem awakening

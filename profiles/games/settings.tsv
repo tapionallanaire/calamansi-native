@@ -2,7 +2,7 @@
 # Diagnostic and engine-internal switches stay in docs/env_switches.tsv and per-game profiles (profiles/games/<id>/game.tsv).
 # Columns, separated by tabs:
 #   variable  the environment variable / logical switch name (must exist in docs/env_switches.tsv with class=player)
-#   kind      choice: values value=label,...; toggle: values 1/0
+#   kind      choice: values value=label,...; toggle: values 1/0; list: names the installed build has, several at once
 #   default   value or PROFILE_<KEY> (resolved from the game's profiles/games/<id>/game.tsv tested defaults)
 #   shown     always
 #   section   Game, Display or Performance
@@ -13,4 +13,8 @@ CALAMANSI_RES_SCALE	choice	1=1x,2=2x,3=3x,4=4x	PROFILE_RES_SCALE	always	Display	
 CALAMANSI_AA	choice	0=Off,1=FXAA,2=FXAA High,3=Sharp	PROFILE_ANTI_ALIASING	always	Display	Anti-Aliasing	Vulkan FXAA 3.11 edge smoothing or Sharp-Bilinear presentation filter.	level=basic;live=1
 CALAMANSI_SWAP_SCREENS	toggle	1/0	PROFILE_SWAP_SCREENS	always	Display	Swap Top & Bottom Screens	Swaps primary and secondary 3DS displays.	live=1
 CALAMANSI_TEXTURE_PACKS	toggle	1/0	PROFILE_TEXTURE_PACKS	always	Game	Custom HD Texture Packs	Loads installed packs from mods/<title_id>/textures/.	level=basic
+CALAMANSI_ENHANCEMENTS	list	engine/core/src/enhancements.txt	PROFILE_ZAKURO_ENHANCE	always	Game	Enhancements & Frame Rate	16:9, no outlines, no glow and one 60 fps code, as the installed build has them. 16:9 also widens the top screen.	level=basic;live=1
+CALAMANSI_NEW_3DS	toggle	1/0	PROFILE_NEW_3DS	always	Game	New 3DS Mode	Console model of this game. Used from the next start.	
+CALAMANSI_LANGUAGE	choice	-1=Same as console,0=Japanese,1=English,2=French,3=German,4=Italian,5=Spanish,6=Chinese (Simplified),7=Korean,8=Dutch,9=Portuguese,10=Russian,11=Chinese (Traditional)	-1	always	Game	Language	Games only have the languages of their release. Used from the next start.	
+CALAMANSI_REGION	choice	-1=Automatic,0=Japan,1=USA,2=Europe,3=Australia,4=China,5=Korea,6=Taiwan	-1	always	Game	Region	Automatic is the game's own. Used from the next start.	
 CALAMANSI_HUD_MODE	choice	0=Full,1=Compact,2=Hidden	0	always	Performance	Performance HUD	Live FPS, frame time, AOT ratio, and audio sync readout.	live=1

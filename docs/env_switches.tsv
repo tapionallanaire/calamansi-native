@@ -1,8 +1,12 @@
 name	class	epoch	old_default	meaning
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
+CALAMANSI_ENHANCEMENTS	player			Enhancements the player turned on for a game, in place of its profile's `ZAKURO_ENHANCE`; set from Game Options or SidePanel Game (`ctr_runtime::options`)
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden
+CALAMANSI_LANGUAGE	player			Console language of one game by its 3DS number (`0` to `11`); without one the language of Console Settings; set from Game Options (`ctr_runtime::options`)
+CALAMANSI_NEW_3DS	player			`1` runs a game as a New 3DS, `0` as an Old 3DS; default from `game.tsv` `new_3ds`, else `1`; set from Game Options (`ctr_runtime::options`)
+CALAMANSI_REGION	player			Console region of one game by its 3DS number (`0` to `6`); without one the game's own; set from Game Options (`ctr_runtime::options`)
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading

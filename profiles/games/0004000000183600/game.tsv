@@ -1,0 +1,22 @@
+# Kirby: Planet Robobot (CTR-P-AT3A, USA)
+
+# ---- Identity ----
+title_id	0004000000183600
+product_code	CTR-P-AT3A
+name	Kirby: Planet Robobot
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+env	ZAKURO_ENHANCE=16:9
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	kirby robobot
+notes	16:9; not run on a device yet

@@ -1,0 +1,22 @@
+# Luigi's Mansion (CTR-P-BGNE, USA)
+
+# ---- Identity ----
+title_id	00040000001D1900
+product_code	CTR-P-BGNE
+name	Luigi's Mansion
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+env	ZAKURO_ENHANCE=16:9
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	luigi mansion
+notes	16:9; not run on a device yet

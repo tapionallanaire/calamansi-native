@@ -1,0 +1,22 @@
+# Fire Emblem Fates: Special Edition (CTR-P-BFZE, USA)
+
+# ---- Identity ----
+title_id	0004000000179800
+product_code	CTR-P-BFZE
+name	Fire Emblem Fates: Special Edition
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+env	ZAKURO_ENHANCE=16:9,Combat 60 fps
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	fire emblem fates special
+notes	16:9 and 60 fps combat. The codes are for this edition's executable only; not run on a device yet
