@@ -100,6 +100,8 @@ mod names;
 mod pipeline;
 mod rasterizer;
 mod shader;
+#[cfg(test)]
+mod tests;
 mod texturing;
 
 pub use external::*;
