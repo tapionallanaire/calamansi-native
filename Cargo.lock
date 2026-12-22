@@ -651,6 +651,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+ "zakuro-fs",
 ]
 
 [[package]]
@@ -666,6 +667,7 @@ dependencies = [
  "serde_json",
  "zakuro-common",
  "zakuro-core",
+ "zakuro-fs",
  "zakuro-gpu",
 ]
 
