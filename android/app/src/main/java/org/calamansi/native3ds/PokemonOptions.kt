@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * The player's choices for the Gen 6 and Gen 7 Pokemon games, kept per game: native 60 fps and Start skipping
- * cutscenes. The code behind them is compiled into the game's library (`titles/pokemon`).
+ * cutscenes. The code behind them is compiled into the game's library (`titles/<title id>/overrides`).
  */
 object PokemonOptions {
     private const val PROFILE_DEFAULT = -1

@@ -371,6 +371,9 @@ mod tests {
     use super::*;
     use crate::profiles::profile_for_title;
 
+    /// Held by every test that calls apply_profile_env: the environment and SESSION_OWNED_ENV are the process's.
+    static ENV_TESTS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn untested_baseline_zero_keeps_old_defaults() {
         // Mario Kart 7 starts at baseline 0 until verified on device
@@ -491,6 +494,7 @@ mod tests {
     /// launch, and taking the choice back leaves nothing to the next game.
     #[test]
     fn the_players_native60_choice_wins_over_the_gate() {
+        let _env = ENV_TESTS.lock();
         let data = std::env::temp_dir().join(format!("ctr-gates-native60-{}", std::process::id()));
         let start = |title_id: u64| {
             let profile = profile_for_title(title_id);
