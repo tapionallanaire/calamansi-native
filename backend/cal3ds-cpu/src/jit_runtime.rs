@@ -449,6 +449,9 @@ impl JitRuntime {
         let page_access = self.0.page_access;
         self.0.state.take(cpu);
         self.0.state.exclusive = is_reserved(cx) as u32;
+        // For writes that Run-Ahead has to hear of there is no way around the runtime. That is known for the whole run.
+        let logs = cx.space.mem.logs_writes();
+        self.0.state.page_table = if logs { std::ptr::null() } else { cx.space.table.ptrs.as_ptr() };
         *self.0.halt = 0;
         self.0.choose_entry_table();
         let location = self.0.state.location().with_single_step(step);

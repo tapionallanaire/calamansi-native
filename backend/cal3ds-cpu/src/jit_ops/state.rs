@@ -17,7 +17,7 @@ const FPSR: u32 = offset_of!(State, fpsr) as u32;
 const FPSR_NZCV: u32 = offset_of!(State, fpsr_nzcv) as u32;
 
 /// Bits of a register's word that an immediate can stand for.
-fn bits(mask: u32) -> u32 {
+pub(super) fn bits(mask: u32) -> u32 {
     bit_imm(mask).expect("a run of ones")
 }
 

@@ -540,6 +540,10 @@ impl GuestMemory {
         *self.write_log.write() = log;
         self.logging.store(on, Ordering::Release);
     }
+    /// Whether there is a log. Then nobody may write by [`PageTable::ptrs`] on his own.
+    pub fn logs_writes(&self) -> bool {
+        self.logging.load(Ordering::Acquire)
+    }
     /// Reads and writes of the game since the last call that went to the rasterizer, for the hitch summary
     /// (`GpuCall::MemoryRead` and `MemoryWrite`).
     pub fn take_announced(&self) -> [u32; 2] {

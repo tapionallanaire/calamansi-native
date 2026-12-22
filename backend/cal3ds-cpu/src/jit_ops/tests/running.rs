@@ -125,7 +125,7 @@ enum Content {
 }
 
 struct Machine {
-    _memory: std::sync::Arc<GuestMemory>,
+    memory: std::sync::Arc<GuestMemory>,
     space: AddressSpace,
     monitor: ExclusiveMonitor,
     env: Env,
@@ -144,7 +144,7 @@ impl Machine {
         space.map(VAddr(CODE), CODE_BYTES + 0x10_0000, PAddr(FCRAM_PADDR));
         assert!(space.host_view().is_some());
         Self {
-            _memory: memory,
+            memory,
             space,
             monitor: ExclusiveMonitor::new(1),
             env: Env::default(),
@@ -1655,4 +1655,54 @@ fn thumb_programs_of_the_c_tests() {
     (start[3], start[5], start[6]) = (0x313E_C12D, 0xDA77_178D, 0x4904_B784);
     assert_eq!((r, cpsr), (start, 0x3000_01F0));
     assert_eq!(m.space.read::<u32>(VAddr(DATA + 708)), 0x19CD_7783);
+}
+
+/// Without the view: a word in two pages that are apart in the console's memory, a page without a pointer, and writes
+/// that somebody wants to hear of.
+#[test]
+fn pages_are_looked_up() {
+    #[derive(Default)]
+    struct Log(parking_lot::Mutex<Vec<(PAddr, u32)>>);
+    impl cal3ds_mem::WriteLog for Log {
+        fn before_write(&self, addr: PAddr, len: u32) {
+            self.0.lock().push((addr, len));
+        }
+        fn view_made_writable(&self, _: *const u8, _: *mut u8, _: usize, _: usize) {}
+    }
+    let mut m = Machine::new();
+    m.fastmem = false;
+    let (page, far) = (DATA + 0x8_0000, PAddr(FCRAM_PADDR + 0x40_0000));
+    m.space.map(VAddr(page + PAGE_SIZE), PAGE_SIZE, far);
+    let (load, copy) = (|log2| IrOp::Load { log2, exclusive: false }, IrOp::Store { log2: 2, exclusive: false });
+    let mut steps = Steps::default();
+    let from = steps.r(1);
+    let value = steps.op(load(2), &[from]);
+    steps.set(0, value);
+    let to = steps.r(2);
+    steps.op(copy, &[to, value]);
+    let byte = steps.op(load(0), &[to]);
+    steps.set(3, byte);
+    let log = std::sync::Arc::new(Log::default());
+    for logs in [false, true] {
+        m.memory.set_write_log(logs.then(|| log.clone() as _));
+        for (from, to) in [(0xFFE, 0x100), (0x100, 0xFFD), (0x1000, 0x1FF8), (0x10_0000, 0x200), (0x300, 0x10_0000)] {
+            for seed in 0..8 {
+                let pc = m.place();
+                let mapped = |at: u32| at < 0x10_0000;
+                m.space.write(VAddr(page + 0xFFE), 0x4433_2211_u32 + seed);
+                m.space.write(VAddr(page + 0x100), 0x8877_6655_u32 + seed);
+                m.space.write(VAddr(page + 0x1000), 0xCCBB_AA99_u32 + seed);
+                m.space.write(VAddr(page + 0x300), 0x0102_0304_u32 + seed);
+                let want = if mapped(from) { m.space.read::<u32>(VAddr(page + from)) } else { 0 };
+                log.0.lock().clear();
+                m.state.ctx.r[15] = pc;
+                (m.state.ctx.r[1], m.state.ctx.r[2]) = (page + from, page + to);
+                m.block(&steps, &anywhere(&steps.0, &mut Random(seed as u64)));
+                let stored = if mapped(to) { want } else { 0 };
+                assert_eq!((m.state.ctx.r[0], m.state.ctx.r[3]), (want, stored & 0xFF), "{from:x} {to:x}");
+                assert_eq!(m.space.read::<u32>(VAddr(page + to)), stored, "{from:x} {to:x}");
+                assert_eq!(!log.0.lock().is_empty(), logs && mapped(to), "{from:x} {to:x}");
+            }
+        }
+    }
 }

@@ -274,11 +274,12 @@ fn accesses_have_a_slow_way() {
     );
     let calls: Vec<_> = direct.calls.iter().map(|(_, callout)| *callout).collect();
     assert_eq!(calls, [Callout::ReturnToDispatcher, Callout::Read { log2: 2 }, Callout::Write { log2: 0 }]);
-    // The one that was refused often goes that way from the start, and the other keeps its number
+    // The one that was refused often looks into the page table from the start, and the other keeps its number
     let refused = block(&[(HERE, 0)]);
     assert!(!refused.storable);
     assert_eq!(refused.fastmem.iter().map(|access| access.number).collect::<Vec<_>>(), [1]);
-    assert_eq!(refused.calls[0].1, Callout::Read { log2: 2 });
+    assert_eq!(refused.code[..2], [0x2A08_03F0, 0x1100_0E1E]); // mov w16, w8; add w30, w16, #3
+    assert!(refused.calls.iter().any(|(_, callout)| *callout == Callout::Read { log2: 2 }));
 }
 
 /// Behind the guard around the view there is memory of someone else's.

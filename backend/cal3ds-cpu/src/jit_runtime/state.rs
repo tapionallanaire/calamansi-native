@@ -6,6 +6,7 @@ use crate::jit_asm::{Location, abi, host_reg};
 use crate::jit_direct::Layout;
 use cal3ds_api::{CpuState, VAddr};
 use std::mem::offset_of;
+use std::sync::atomic::AtomicPtr;
 
 /// The bits of FPSCR that the host's FPSR holds: QC and the exceptions there have been.
 const FPSR_BITS: u32 = 0x0800_009F;
@@ -43,6 +44,8 @@ pub struct State {
     pub(super) frame: *mut Frame,
     /// What [`host_reg::ENTRY_TABLE`] holds when code is entered.
     pub(super) entry_table: *const u32,
+    /// `PageTable::ptrs`, or null: then code asks the runtime for what it does not do by the view.
+    pub page_table: *const AtomicPtr<u8>,
 }
 
 impl State {
@@ -65,6 +68,7 @@ impl State {
             thread_words: [std::ptr::null(); 8],
             frame: std::ptr::null_mut(),
             entry_table: std::ptr::null(),
+            page_table: std::ptr::null(),
         });
         let at: *const Self = &*state;
         // SAFETY: only addresses are taken.

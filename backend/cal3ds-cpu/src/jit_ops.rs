@@ -41,8 +41,6 @@
 //!
 //! - Vector instructions (`emit_arm64_vector_floating_point.cpp`, values of 128 bits): the ARM11 has no NEON, and nothing
 //!   translates it.
-//! - The look into the page table in the middle of a block: the runtime has no pointer to it in [`StackFrame`]. Without a
-//!   view, and where an access is refused often, the runtime makes the access ([`Callout::Read`]), which does the same.
 //! - The look at a block's successor in place, and the return address stack: as in the C++ with this set of options, what
 //!   the program jumps to by a register the dispatcher finds.
 
