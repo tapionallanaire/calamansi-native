@@ -111,6 +111,17 @@ impl PageTable {
         state.note_change(page);
     }
 
+    pub(super) fn clear(&self, state: &mut TableState, backing: &Backing) {
+        for page in 0..PAGE_COUNT {
+            self.kinds[page].store(PageKind::Unmapped as u8, Ordering::Release);
+            self.ptrs[page].store(null_mut(), Ordering::Release);
+        }
+        state.read_only.clear();
+        state.changed.clear();
+        state.watched.clear();
+        self.apply_to_view(state, backing, None, 0..PAGE_COUNT as u32, false);
+    }
+
     pub(super) fn told_of_access(&self, addr: u32, len: usize, access: AccessKind) {
         let handler = self.watch_handler.read().clone();
         if let Some(handler) = handler {

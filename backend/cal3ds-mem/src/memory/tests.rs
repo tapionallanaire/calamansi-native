@@ -207,6 +207,17 @@ fn only_what_is_mapped_is_valid() {
     space.map(VAddr(IO_AREA_VADDR), IO_AREA_SIZE, PAddr(IO_AREA_PADDR));
     assert!(!space.is_mapped(VAddr(IO_AREA_VADDR), 1));
 
+    let cleared = memory.space(&PageTable::new());
+    cleared.map(VAddr(VRAM_VADDR), PAGE_SIZE, PAddr(VRAM_PADDR));
+    cleared.set_watchpoint(VAddr(VRAM_VADDR), 4, true);
+    cleared.clear();
+    assert!(!cleared.is_mapped(VAddr(VRAM_VADDR), 1));
+    assert_eq!(cleared.to_phys(VAddr(VRAM_VADDR)), None);
+    // The old watch does not stand in the way of a new one.
+    cleared.map(VAddr(VRAM_VADDR), PAGE_SIZE, PAddr(VRAM_PADDR));
+    cleared.set_watchpoint(VAddr(VRAM_VADDR), 4, true);
+    assert_eq!(cleared.table.kind(VRAM_VADDR), PageKind::Watchpoint);
+
     space.unmap(VAddr(CONFIG_MEMORY_VADDR), CONFIG_MEMORY_SIZE);
     assert!(!space.is_mapped(VAddr(CONFIG_MEMORY_VADDR), 1));
     assert!(space.is_mapped(VAddr(SHARED_PAGE_VADDR), 1));
@@ -736,9 +747,20 @@ fn run_ahead_hears_of_every_write() {
     memory.write_phys_from_gpu(PAddr(VRAM_PADDR + 1), &[1]);
     memory.mark(PAddr(FCRAM_PADDR), 1, PageMark::Cached, true);
     space.write(VAddr(LINEAR + 12), 1u8);
+    // Once, before the bytes change; not when it ends.
+    memory.begin_write(PAddr(VRAM_PADDR + 8), 4).unwrap().write(0, &[1; 4]);
     let (f, v) = (FCRAM_PADDR, VRAM_PADDR);
-    let want =
-        [(f + 4, 4), (f + 0xFFF, 1), (f + 0x1000, 1), (f + 0x10, 3), (f + 8, 4), (v, 1), (v + 1, 1), (f + 12, 1)];
+    let want = [
+        (f + 4, 4),
+        (f + 0xFFF, 1),
+        (f + 0x1000, 1),
+        (f + 0x10, 3),
+        (f + 8, 4),
+        (v, 1),
+        (v + 1, 1),
+        (f + 12, 1),
+        (v + 8, 4),
+    ];
     assert_eq!(std::mem::take(&mut *log.0.lock()), want);
     memory.set_write_log(None);
     space.write(VAddr(LINEAR + 4), 1u32);
@@ -899,6 +921,11 @@ fn the_host_view_follows_the_table() {
     unsafe { view.base.as_ptr().add(HEAP_VADDR as usize).cast::<u32>().write_volatile(0xFEED) };
     assert_eq!(space.read::<u32>(VAddr(HEAP_VADDR)), 0xFEED);
     assert_eq!(memory.phys(PAddr(FCRAM_PADDR + 0x5_0000), 4).unwrap().read::<u32>(0), Some(0xFEED));
+    space.clear();
+    assert!(mirror.lock().0.is_empty());
+    assert!((0..PAGE_COUNT).all(|page| unsafe { *view.access.add(page) } == 0));
+    space.map(VAddr(HEAP_VADDR), PAGE_SIZE, PAddr(FCRAM_PADDR + 0x5_0000));
+    assert_eq!(unsafe { view.base.as_ptr().add(HEAP_VADDR as usize).cast::<u32>().read_volatile() }, 0xFEED);
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

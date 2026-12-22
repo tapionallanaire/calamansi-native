@@ -62,7 +62,8 @@ pub enum AccessKind {
 pub trait WriteLog: Send + Sync {
     fn before_write(&self, addr: PAddr, len: u32);
     /// `len` bytes at `offset` of the host view at `view` are about to be mapped writable; they show `memory`.
-    /// Write protection that the log put there is gone after this.
+    /// Write protection that the log put there is gone after this. Called with the locks of page marks and page
+    /// table held, on the decoder thread too: it must not mark, map or watch pages.
     fn view_made_writable(&self, memory: *const u8, view: *mut u8, offset: usize, len: usize);
 }
 
@@ -280,6 +281,10 @@ impl GuestMemory {
             return;
         }
         self.log_write(addr, len);
+        self.announce_phys(addr, len);
+    }
+    /// The same without the log. `len` is not 0.
+    fn announce_phys(&self, addr: PAddr, len: u32) {
         let announce = |start: u32, len: u32| {
             let pages = start >> PAGE_BITS..=(start + (len - 1)) >> PAGE_BITS;
             if pages.into_iter().any(|page| self.marks.has(page << PAGE_BITS, mark::SPECIAL)) {
@@ -605,7 +610,10 @@ impl GuestWrite<'_> {
 
 impl Drop for GuestWrite<'_> {
     fn drop(&mut self) {
-        self.memory.invalidate_phys(self.addr, self.slice.len() as u32);
+        // Not logged again: the log wants to see memory as it was before the write.
+        if !self.is_empty() {
+            self.memory.announce_phys(self.addr, self.slice.len() as u32);
+        }
     }
 }
 
@@ -950,6 +958,12 @@ impl AddressSpace {
     }
     pub fn unmap(&self, base: VAddr, len: u32) {
         self.map_pages(base, len, None);
+    }
+    /// `PageTable::Clear`: nothing is mapped or watched any more. For a process that starts over; no cache is
+    /// told, so the caller has seen to those. The host view and its mirror follow.
+    pub fn clear(&self) {
+        let _marks = self.mem.tables.lock();
+        self.table.clear(&mut self.table.state.lock(), &self.mem.backing);
     }
     fn map_pages(&self, base: VAddr, len: u32, memory: Option<*mut u8>) {
         assert!((base.0 | len) & PAGE_MASK == 0, "mapping of {len:#X} bytes at {base:?} is not page-aligned");
