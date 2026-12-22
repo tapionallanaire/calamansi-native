@@ -502,6 +502,8 @@ class SidePanel(
                 rebuildKeepFocus()
             },
         )
+        bodyBox.addView(sectionHeader("Sound"))
+        SoundSettings.addRows(act, prefs, bodyBox) { rebuildKeepFocus() }
 
         bodyBox.addView(sectionHeader("Session Controls"))
         val pausedNow = host.isPaused()
@@ -791,6 +793,7 @@ class SidePanel(
         frameVal?.text = String.format("%.1f ms (%.1f/%.1f)", frameMs, emuMs, presMs)
         aotVal?.text = String.format("%.1f%%", aotPct)
         shaderVal?.text = "$vs VS • $pipes pipes"
-        audioVal?.text = String.format("%.0f ms buf • %.3fx • %d xruns", audBehind, audRatio, audXruns)
+        audioVal?.text = String.format("%.0f ms buf • %.3fx • %d xruns", audBehind, audRatio, audXruns) +
+            if (audio?.optBoolean("low_latency") == true) " • low latency" else ""
     }
 }

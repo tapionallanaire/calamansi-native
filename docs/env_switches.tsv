@@ -1,5 +1,9 @@
 name	class	epoch	old_default	meaning
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
+CALAMANSI_AUDIO_LOW_LATENCY	player			`1` asks Android for its low-latency output and keeps 70 to 100 ms of sound queued instead of 140, falling back to the normal output when refused; `0` default, set from SidePanel Sound
+CALAMANSI_AUDIO_MUTE	player			`1` silences the game; set from SidePanel Sound
+CALAMANSI_AUDIO_QUEUE	switch	6	0	`1` trims playback by up to 1% to hold the sound queue on its target, fades out and refills when it runs dry, and matches stretched pieces by shape instead of loudness (`ctr_runtime::audio`); `0` keeps the plain WSOLA pacer
+CALAMANSI_AUDIO_VOLUME	player			Game volume in percent (`0` to `100`, default `100`); set from SidePanel Sound
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_DEVICE_BAR	player			`1` shows the time, battery, temperature and power below the bottom screen, or in the performance display on a device with one screen (`DeviceStatus.kt`); default `0`
 CALAMANSI_DISPLAY_PACE	switch	6	0	`1` lets vsync (FIFO) pace the game at normal speed on a 60 Hz panel, with the timer as a 61 Hz ceiling, at exactly 60 Hz where the panel stays faster, and back to the 59.8312 Hz timer where a "60 Hz" panel measures below 59.5 (`ctr_runtime::performance`); a `mailbox` or `immediate` named by a profile or override goes first; games with `baseline < 6` stay on `0`

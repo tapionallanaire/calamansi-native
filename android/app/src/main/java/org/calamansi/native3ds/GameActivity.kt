@@ -516,6 +516,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             NativeBridge.nativeSetAntiAliasing(antiAliasing)
         }
         NativeBridge.nativeSetHalfResBottom(halfResBottom)
+        SoundSettings.apply(prefs)
         return true
     }
 

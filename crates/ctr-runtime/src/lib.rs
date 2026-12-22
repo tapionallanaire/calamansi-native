@@ -270,7 +270,7 @@ impl NativeTitleSession {
             system.recompiled.is_some()
         );
 
-        let audio = AudioEngine::start();
+        let audio = AudioEngine::start(switched("CALAMANSI_AUDIO_QUEUE", "1"));
         if let Some(p) = presenter.as_mut() {
             p.set_swap_screens(swap_screens);
         }

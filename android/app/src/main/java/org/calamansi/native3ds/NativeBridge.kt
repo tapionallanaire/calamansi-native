@@ -72,6 +72,7 @@ object NativeBridge {
     external fun nativeSetHalfResBottom(on: Boolean)
     external fun nativeSetSwapScreens(swap: Boolean)
     external fun nativeSetAntiAliasing(mode: Int)
+    external fun nativeSetSound(volumePercent: Int, lowLatency: Boolean)
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
 }
