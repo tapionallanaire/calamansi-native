@@ -12,9 +12,11 @@ import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.WindowCompat
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.home.GameStart
 import org.calamansi.native3ds.home.Home
@@ -69,11 +71,20 @@ class MainActivity : OldLauncher() {
     private val libraryListener = { if (setup == null) home.fill() else setup!!.show() }
 
     private val buildListener = object : BuildJob.Listener {
-        override fun onBuildProgress(state: BuildJob.State) = showProgress()
+        private var building: String? = null
+
+        override fun onBuildProgress(state: BuildJob.State) {
+            building = state.tid
+            showProgress()
+        }
 
         override fun onBuildEnded(succeeded: Boolean) {
             BottomDisplayHelper.ScreensOffOverlay.hide()
-            if (succeeded) Library.refresh(this@MainActivity) else home.fill()
+            if (GameStart.stopped && !succeeded) BuildJob.dismiss()
+            GameStart.stopped = false
+            if (setup == null) { if (BuildJob.current?.failed == true) home.failed() else home.fill() }
+            val built = building
+            if (succeeded) Library.refresh(this@MainActivity) { if (built != null) home.celebrate(built) }
         }
 
         override fun onQueueChanged() { if (setup == null) home.fill() }
@@ -94,9 +105,10 @@ class MainActivity : OldLauncher() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        theme.applyStyle(R.style.Calamansi_PlainWidgets, true)
         super.onCreate(savedInstanceState)
         // a phone may be held upright; a handheld's own buttons say which way is up
-        if (!hasOwnButtons()) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        requestedOrientation = if (hasOwnButtons()) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         look = lookNow()
         Motion.refresh(this)
         Haptics.refresh(this)
@@ -108,7 +120,10 @@ class MainActivity : OldLauncher() {
         root.addView(backdrop, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         frame = FrameLayout(this)
         root.addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(root)
+        // AppCompat's own views round it keep clear of the bars, which left the edges in another colour after a change of theme
+        generateSequence(root.parent) { it.parent }.filterIsInstance<View>().forEach { it.fitsSystemWindows = false }
         PadFocus.watch(window)
 
         home = HomePage(this, frame, { launcherBottom != null }, ::openSettings, { x, y -> backdrop.popAt(x, y) }, ::pushBottomSnapshot)
@@ -116,6 +131,7 @@ class MainActivity : OldLauncher() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (setup?.back() ?: home.back()) return
+                if (setup != null && prefs.getBoolean(SetupSteps.DONE_PREF, false)) return showHome()   // opened again from Settings
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
                 isEnabled = true
@@ -321,7 +337,10 @@ class MainActivity : OldLauncher() {
             return
         }
         val dump = intent.getStringExtra("dump_path")?.takeIf { File(it).isFile }
-        if (dump != null) prefs.edit().putString("dump_$tid", dump).apply()
+        if (dump != null) {
+            prefs.edit().putString("dump_$tid", dump).apply()
+            Library.refresh(this)
+        }
         val name = intent.getStringExtra("title_name") ?: Library.find(tid)?.name ?: Library.supported.firstOrNull { it.tid == GameKey.programId(tid) }?.name ?: tid
         when (action) {
             "textures" -> openTexturePackSheet(tid, name)

@@ -119,7 +119,11 @@ object GameStart {
         Ui.confirmDanger(act, "Stop building ${build.name}?", "You can build it again later.$rest", "Stop") { stop(act) }
     }
 
+    /** The player stopped the build that runs: its end is no failure to tell about. */
+    var stopped = false
+
     fun stop(act: Activity) {
+        stopped = BuildJob.current?.failed == false
         BuildQueue.get(act).stop()
         NativeBridge.nativeCancelBuild()
         BuildJob.listener?.onQueueChanged()

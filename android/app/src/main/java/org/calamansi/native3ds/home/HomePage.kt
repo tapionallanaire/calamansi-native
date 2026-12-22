@@ -82,6 +82,9 @@ class HomePage(
     private lateinit var buildAllItem: HomeBar.Item
     private var focusFirst = true
 
+    /** The game the page chose itself, until all games are known. */
+    private var startsOn: String? = null
+
     // what a build changes while it runs
     private var buildLine: TextView? = null
     private var buildBar: ProgressBar? = null
@@ -156,7 +159,7 @@ class HomePage(
         fun item(icon: String, name: String, run: () -> Unit) =
             HomeBar.item(act, picture(icon), name, name) { run() }.also(bar::addView)
         findItem = item("search", "Find") { if (finding) endFind() else startFind() }
-        sortItem = item("list", "Sort", ::askSort)
+        sortItem = item("sort", "Sort", ::askSort)
         viewItem = item(HomeViews.ICONS[view], "View", ::askView)
         buildAllItem = item("build", "Build all") { GameStart.askBuildAll(act) }
         item("settings", "Settings", openSettings)
@@ -275,15 +278,20 @@ class HomePage(
 
         body.removeAllViews()
         nameBar.visibility = View.GONE
-        if (games.none { it.tid == focused }) focused = games.firstOrNull()?.tid
+        if (games.none { it.tid == focused } || startsOn != null && focused == startsOn) {
+            focused = games.firstOrNull()?.tid
+            // the folders are still read: another game may come first, and the page starts on that one if the player hasn't moved
+            startsOn = focused.takeIf { !Library.scanned }
+        }
         when {
             games.isEmpty() -> body.addView(nothing())
             HomeViews.shelf(view) -> strip(games, view == HomeViews.CAROUSEL)
             else -> body.addView(grid(games, view), Ui.fill())
         }
         Haptics.watch(top)
+        startCell()?.isFocusedByDefault = true   // where a pad starts after a touch
         if (hadFocus || focusFirst && !finding) {
-            focusFirst = games.isEmpty() && !Library.scanned
+            focusFirst = true   // until it has it: the games may be drawn again before that
             focusBody()
         } else if (tabHadFocus) PadFocus.first(PadFocus.focusables(top))?.requestFocus()
         changed()
@@ -306,9 +314,16 @@ class HomePage(
         Motion.fadeIn(body)
     }
 
+    private fun startCell() = focused?.let { body.findViewWithTag<View>(it) }
+        ?: ArrayList<View>().also { body.addFocusables(it, View.FOCUS_FORWARD, View.FOCUSABLES_ALL) }.firstOrNull()   // ALL: after a touch the plain call finds none
+
     private fun focusBody() {
-        val cell = focused?.let { body.findViewWithTag<View>(it) } ?: PadFocus.first(PadFocus.focusables(body))
-        cell?.post { if (!cell.isInTouchMode) cell.requestFocus() }
+        val cell = startCell()
+        cell?.post {
+            if (!cell.isAttachedToWindow) return@post
+            focusFirst = Library.games.isEmpty() && !Library.scanned
+            if (!cell.isInTouchMode) cell.requestFocus()
+        }
     }
 
     // ---- one game ----
@@ -570,6 +585,15 @@ class HomePage(
         buildLine?.text = line(now)
         buildBar?.let { Motion.progress(it, now.pct, false) }
         buildMark?.text = "${now.pct}%"
+    }
+
+    /** A build failed: what happened and what to do is in view, and a pad is on it. */
+    fun failed() {
+        fill()
+        top.post {
+            (content.parent as ScrollView).scrollTo(0, 0)
+            if (!top.isInTouchMode) PadFocus.focusables(top).firstOrNull()?.requestFocus()
+        }
     }
 
     /** A build ended well: its cover shows it. */

@@ -67,6 +67,7 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
         Haptics.watch(page)
         Motion.enterRows(text, 0)
         val first = foot.getChildAt(foot.childCount - 1)
+        first.isFocusedByDefault = true   // also when the first button is pressed after a touch
         first.post { if (!first.isInTouchMode) first.requestFocus() }
     }
 
@@ -92,12 +93,12 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
         when (step) {
             Step.WELCOME -> {
                 say("Welcome", "Play your own 3DS games on this device. A few short questions first.")
-                button("Skip", Ui.Kind.QUIET, ::finish)
+                button("Skip", Ui.Kind.TONAL, ::finish)
                 button("Start", Ui.Kind.PRIMARY) { go(1) }
             }
             Step.ACCESS -> {
                 say("May the app read your games?", "Android opens a page with one switch. Turn it on and come back. The app looks only in the folders you choose.")
-                button("Later", Ui.Kind.QUIET) { go(1) }
+                button("Later", Ui.Kind.TONAL) { go(1) }
                 button("Allow", Ui.Kind.PRIMARY) { Picks.askToRead(act) }
             }
             Step.FOLDERS -> {
@@ -117,7 +118,7 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
                     }
                     Ui.add(text, card, 14)
                 }
-                if (folders.isEmpty()) button("Later", Ui.Kind.QUIET) { go(1) }
+                if (folders.isEmpty()) button("Later", Ui.Kind.TONAL) { go(1) }
                 button(if (folders.isEmpty()) "Choose a folder" else "Add a folder", if (folders.isEmpty()) Ui.Kind.PRIMARY else Ui.Kind.TONAL) { Folders.add(act, ::look) }
                 if (folders.isNotEmpty()) button("Next", Ui.Kind.PRIMARY) { go(1) }
             }
@@ -125,7 +126,7 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
                 say("Add your console keys?", if (Keys.has(act)) "Your keys are added." else "Some of your games are encrypted. The aes_keys.txt of your own console lets the app read them. Your other games need no keys.")
                 if (Keys.has(act)) button("Next", Ui.Kind.PRIMARY) { go(1) }
                 else {
-                    button("Later", Ui.Kind.QUIET) { go(1) }
+                    button("Later", Ui.Kind.TONAL) { go(1) }
                     button("Choose the file", Ui.Kind.PRIMARY) { Keys.add(act) { go(1) } }
                 }
             }
