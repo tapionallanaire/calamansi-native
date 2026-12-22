@@ -136,7 +136,12 @@ vec4 sample_unit(uint unit, vec2 uv) {
     uint wrap_t = (config >> 8) & 7u;
     uint wrap_s = (config >> 12) & 7u;
     // precise like the combiners, the driver may still interpolate the coord itself a hair apart from one shader to another
-    precise vec2 st = vec2(uv.x, 1.0 - uv.y);
+    // units[unit].z != 0 holds (tex_height, surface_height) to sample a bottom-up color surface directly
+    precise float raw_t = 1.0 - uv.y;
+    precise vec2 st = vec2(uv.x, raw_t);
+    if (units[unit].z != 0u) {
+        st.y = 1.0 - raw_t * (float(units[unit].z) / float(units[unit].w));
+    }
     // sampled b4 the border gets decided for each fragment,
     // so a texture pack's picture picks which of its sizes to draw w/ from all of a fragment's neighbors
     vec4 sampled;
@@ -148,7 +153,7 @@ vec4 sample_unit(uint unit, vec2 uv) {
         sampled = texture(texture2, st);
     }
     bool border_s = (wrap_s & 3u) == 1u && (st.x < 0.0 || st.x >= 1.0);
-    bool border_t = (wrap_t & 3u) == 1u && (st.y < 0.0 || st.y >= 1.0);
+    bool border_t = (wrap_t & 3u) == 1u && (raw_t < 0.0 || raw_t >= 1.0);
     return border_s || border_t ? unpack_color(units[unit].y) : sampled;
 }
 
@@ -655,6 +660,48 @@ float fragment_depth() {
 }
 #endif
 
+float early_alpha_arg(uint asrc, uint aoper, vec4 primary, vec4 textures[4], float e_prev, float e_held, vec4 constant) {
+    if (asrc == 0xDu) {
+        return (aoper == 1u) ? (1.0 - e_held) : e_held;
+    }
+    if (asrc == 0xFu || (asrc > 0x6u && asrc < 0xDu)) {
+        return (aoper == 1u) ? (1.0 - e_prev) : e_prev;
+    }
+    vec4 v = (asrc == 0x0u) ? primary
+        : (asrc == 0x3u) ? textures[0]
+        : (asrc == 0x4u) ? textures[1]
+        : (asrc == 0x5u) ? textures[2]
+        : (asrc == 0x6u) ? textures[3]
+        : constant;
+    return alpha_operand(v, aoper);
+}
+
+void early_alpha_stage(
+    uint stage, uvec4 r,
+    vec4 primary, vec4 textures[4],
+    inout float e_prev, inout float e_held, inout float e_next
+) {
+    uint src = r.x;
+    uint op = r.y;
+    uint comb = r.z;
+    uint sc = r.w;
+    bool passes = (src & 0x000F000Fu) == 0x000F000Fu && (op & 0x700Fu) == 0u
+        && (comb & 0x000F000Fu) == 0u && sc == 0u;
+    if (!passes) {
+        vec4 constant = unpack_color(tev[stage * 2u].w);
+        float a0 = early_alpha_arg((src >> 16u) & 0xFu, (op >> 12u) & 0x7u, primary, textures, e_prev, e_held, constant);
+        float a1 = early_alpha_arg((src >> 20u) & 0xFu, (op >> 16u) & 0x7u, primary, textures, e_prev, e_held, constant);
+        float a2 = early_alpha_arg((src >> 24u) & 0xFu, (op >> 20u) & 0x7u, primary, textures, e_prev, e_held, constant);
+        float a = combine_alpha(operation(comb >> 16u), a0, a1, a2);
+        precise float scaled_a = clamp(a * scale_factor(sc >> 16u), 0.0, 1.0);
+        e_prev = scaled_a;
+    }
+    e_held = e_next;
+    if (stage < 4u && (UPDATE & (0x1000u << stage)) != 0u) {
+        e_next = e_prev;
+    }
+}
+
 void main() {
     vec4 primary = clamp(in_color, 0.0, 1.0);
 
@@ -676,6 +723,26 @@ void main() {
     if ((texture_config & (1u << 10)) != 0u) {
         uint set = min((texture_config >> 8) & 3u, 2u);
         textures[3] = procedural(set == 0u ? in_texcoords01.xy : (set == 1u ? in_texcoords01.zw : in_texcoord2));
+    }
+
+    // Early alpha-test discard before fragment lighting (ALPHA_TEST bit 7 set by host when
+    // alpha test + lighting are active and no TEV stage's alpha depends on lighting/DOT3_RGBA/prev.rgb).
+    bool early_alpha_done = false;
+    if (DYNAMIC == 0u && (ALPHA_TEST & 0x80u) != 0u) {
+        float e_prev = primary.a;
+        float e_held = 0.0;
+        float e_next = unpack_color(misc.y).a;
+        early_alpha_stage(0u, uvec4(SOURCE0, OPERAND0, COMBINER0, SCALE0), primary, textures, e_prev, e_held, e_next);
+        early_alpha_stage(1u, uvec4(SOURCE1, OPERAND1, COMBINER1, SCALE1), primary, textures, e_prev, e_held, e_next);
+        early_alpha_stage(2u, uvec4(SOURCE2, OPERAND2, COMBINER2, SCALE2), primary, textures, e_prev, e_held, e_next);
+        early_alpha_stage(3u, uvec4(SOURCE3, OPERAND3, COMBINER3, SCALE3), primary, textures, e_prev, e_held, e_next);
+        early_alpha_stage(4u, uvec4(SOURCE4, OPERAND4, COMBINER4, SCALE4), primary, textures, e_prev, e_held, e_next);
+        early_alpha_stage(5u, uvec4(SOURCE5, OPERAND5, COMBINER5, SCALE5), primary, textures, e_prev, e_held, e_next);
+        precise float early_a = floor(e_prev * 255.0);
+        if (!compare((ALPHA_TEST >> 4u) & 7u, early_a, float((misc.z >> 8u) & 0xFFu))) {
+            discard;
+        }
+        early_alpha_done = true;
     }
 
     // w/o fragment lighting the primary fragment color is the vertex color and there's no specular term
@@ -703,7 +770,7 @@ void main() {
     // which rounds to the other side of a byte
     precise vec4 color = floor(previous * 255.0);
     uint alpha_test = DYNAMIC != 0u ? misc.z & 0x71u : ALPHA_TEST;
-    if ((alpha_test & 1u) != 0u && !compare((alpha_test >> 4) & 7u, color.a, float((misc.z >> 8) & 0xFFu))) {
+    if (!early_alpha_done && (alpha_test & 1u) != 0u && !compare((alpha_test >> 4) & 7u, color.a, float((misc.z >> 8) & 0xFFu))) {
         discard;
     }
     // the fog, by the fragment's depth thru its table, the table's factor of the color and the rest of the fog's, the alpha test came b4

@@ -503,6 +503,8 @@ struct Surface {
     checked: bool,
     /// the rows drawn into since guest memory last got the image, rows of memory from the buffer's start, whole rows of tiles
     dirty: Option<(u32, u32)>,
+    /// tile-aligned column span drawn into since guest memory last got the image
+    dirty_x: Option<(u32, u32)>,
     /// the rows of those whose reads the CPU was told to ask for first
     guarded: Option<(u32, u32)>,
     /// and those its writes have to wait for, see guard_writes
@@ -538,6 +540,12 @@ struct Surface {
 impl Surface {
     fn size(&self) -> u32 {
         self.width * self.height * self.kind.bytes()
+    }
+
+    /// horizontal image scale factor for this surface: halves 2x1 SSAA tiled render targets
+    /// (width >= 480, e.g. 512x400 resolved to 240x400) so `scale`x stays true 1:1 `scale`x instead of 2*scale.
+    fn scale_x(&self, scale: u32, gpu_tile_ops: bool) -> u32 {
+        surface_scale_x(self.width, self.tiled, scale, gpu_tile_ops)
     }
 
     fn overlaps(&self, addr: u32, len: u32) -> bool {
@@ -645,11 +653,23 @@ impl Surface {
 
     /// the GPU changed rows of the image, rows of memory from the start
     fn drew(&mut self, (start, end): (u32, u32)) {
+        self.drew_rect((start, end), (0, self.width));
+    }
+
+    /// the GPU changed a tile-aligned rectangle of the image, rows of memory from the start and columns from the left
+    fn drew_rect(&mut self, (start, end): (u32, u32), (left, right): (u32, u32)) {
         let rows = ((start / 8 * 8).min(self.height), end.div_ceil(8).saturating_mul(8).min(self.height));
+        let cols = ((left / 8 * 8).min(self.width), right.div_ceil(8).saturating_mul(8).min(self.width));
         self.dirty = Some(match self.dirty {
             Some((from, to)) => (from.min(rows.0), to.max(rows.1)),
             None => rows,
         });
+        if cols.0 < cols.1 {
+            self.dirty_x = Some(match self.dirty_x {
+                Some((from, to)) => (from.min(cols.0), to.max(cols.1)),
+                None => cols,
+            });
+        }
         self.replaced();
     }
 
@@ -804,6 +824,14 @@ const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// drawn in other rows, it may have older ones there
 fn newest(surface: &Surface, (start, end): (u32, u32)) -> (bool, u32) {
     (surface.dirty.is_some_and(|(from, to)| from < end && start < to), surface.height)
+}
+
+fn surface_scale_x(width: u32, tiled: bool, scale: u32, gpu_tile_ops: bool) -> u32 {
+    if gpu_tile_ops && tiled && width >= 480 && scale >= 2 {
+        scale / 2
+    } else {
+        scale
+    }
 }
 
 /// the rows of memory of a tiled surface a fill covers, when it covers some of its rows of tiles whole but not all of them
@@ -1647,6 +1675,8 @@ pub struct Hardware {
     overwrite_discard: bool,
     /// keep tiled render targets on the GPU when read/transferred as the trailing rows of a taller power-of-two texture
     leading_surface: bool,
+    /// keep tiled surface row copies, in-surface tile copies, in-place tiled downscales, and undrawn margin copies on the GPU
+    gpu_tile_ops: bool,
     readback: Option<Buffer>,
     surfaces: Vec<Surface>,
     /// by the addr of the decoded texels
@@ -1913,6 +1943,7 @@ impl Hardware {
                 },
                 overwrite_discard: std::env::var("ZAKURO_OVERWRITE_DISCARD").is_ok_and(|v| v == "1"),
                 leading_surface: std::env::var("ZAKURO_LEADING_SURFACE").is_ok_and(|v| v == "1"),
+                gpu_tile_ops: std::env::var("ZAKURO_GPU_TILE_OPS").is_ok_and(|v| v == "1"),
                 readback: None,
                 surfaces: Vec::new(),
                 textures: QuickMap::default(),
@@ -2527,7 +2558,7 @@ impl Hardware {
         self.begin()?;
         let (width, height, kind) = {
             let s = &self.surfaces[index];
-            (s.width * self.scale, s.height * self.scale, s.kind)
+            (s.width * s.scale_x(self.scale, self.gpu_tile_ops), s.height * self.scale, s.kind)
         };
         let (format, usage, aspect) = surface_image(kind, self.depth_format, true);
         let new_img = self.image(width, height, format, usage, aspect)?;
@@ -2560,9 +2591,9 @@ impl Hardware {
 
     /// records clearing rows of a surface's image or its twin's
     fn clear_rows_of(&mut self, index: usize, twin: bool, rows: (u32, u32), pixel: &[u8]) {
-        let (width, height, kind) = {
+        let (width, height, kind, sx) = {
             let surface = &self.surfaces[index];
-            (surface.width, surface.height, surface.kind)
+            (surface.width, surface.height, surface.kind, surface.scale_x(self.scale, self.gpu_tile_ops))
         };
         let target_layout = match kind {
             Kind::Color(_) => vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
@@ -2584,7 +2615,7 @@ impl Hardware {
             .image_layout(target_layout)
             .load_op(vk::AttachmentLoadOp::LOAD)
             .store_op(vk::AttachmentStoreOp::STORE)];
-        let area = vk::Rect2D { offset: vk::Offset2D { x: 0, y: 0 }, extent: vk::Extent2D { width: width * scale, height: height * scale } };
+        let area = vk::Rect2D { offset: vk::Offset2D { x: 0, y: 0 }, extent: vk::Extent2D { width: width * sx, height: height * scale } };
         let info = vk::RenderingInfo::default().render_area(area).layer_count(1);
         let (info, clear) = match kind {
             Kind::Color(format) => {
@@ -2612,7 +2643,7 @@ impl Hardware {
         let rect = [vk::ClearRect::default()
             .rect(vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: ((height - rows.1) * scale) as i32 },
-                extent: vk::Extent2D { width: width * scale, height: (rows.1 - rows.0) * scale },
+                extent: vk::Extent2D { width: width * sx, height: (rows.1 - rows.0) * scale },
             })
             .layer_count(1)];
         // safe bc we're recording, outside rendering, on an image in the general layout made to be rendered into, the rectangle inside it
@@ -2643,6 +2674,21 @@ impl Hardware {
         rows: Option<(u32, u32)>,
         overwrite: bool,
     ) -> Result<usize, String> {
+        self.surface_rows_ex(memory, addr, (width, height), kind, tiled, rows, overwrite, &[])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn surface_rows_ex<M: GpuMemory>(
+        &mut self,
+        memory: &mut M,
+        addr: u32,
+        (width, height): (u32, u32),
+        kind: Kind,
+        tiled: bool,
+        rows: Option<(u32, u32)>,
+        overwrite: bool,
+        skip_others: &[usize],
+    ) -> Result<usize, String> {
         let index = match self
             .surfaces
             .iter()
@@ -2650,8 +2696,9 @@ impl Hardware {
         {
             Some(index) => index,
             None => {
-                let (format, usage, aspect) = surface_image(kind, self.depth_format, !tiled);
-                let image = self.image(width * self.scale, height * self.scale, format, usage, aspect)?;
+                let (format, usage, aspect) = surface_image(kind, self.depth_format, false);
+                let sx = surface_scale_x(width, tiled, self.scale, self.gpu_tile_ops);
+                let image = self.image(width * sx, height * self.scale, format, usage, aspect)?;
                 let native = match self.scale {
                     1 => None,
                     // scaled on the CPU on its way to and from memory
@@ -2674,6 +2721,7 @@ impl Hardware {
                     watch: None,
                     checked: false,
                     dirty: None,
+                    dirty_x: None,
                     guarded: None,
                     write_guarded: None,
                     cleared: None,
@@ -2701,7 +2749,7 @@ impl Hardware {
         let row = self.surfaces[index].row_bytes();
         let (from, to) = rows.map_or((addr, size), |(start, end)| (addr + start * row, (end - start) * row));
         let mut others: Vec<usize> = (0..self.surfaces.len())
-            .filter(|&i| i != index && self.surfaces[i].dirty_overlaps(from, to))
+            .filter(|&i| i != index && !skip_others.contains(&i) && self.surfaces[i].dirty_overlaps(from, to))
             .collect();
         if overwrite || (self.overwrite_discard && tiled) {
             let span_end = from as u64 + to as u64;
@@ -2714,9 +2762,12 @@ impl Hardware {
                     deferred_fail.push(i);
                     continue;
                 }
-                if s.addr >= from && s.addr as u64 + s.size() as u64 <= span_end {
+                if (s.addr >= from && s.addr as u64 + s.size() as u64 <= span_end)
+                    || (self.gpu_tile_ops && incompatible_vram && s.addr == addr)
+                {
                     s.untwin();
                     s.dirty = None;
+                    s.dirty_x = None;
                     s.guarded = None;
                     s.write_guarded = None;
                     s.cleared = None;
@@ -2727,6 +2778,112 @@ impl Hardware {
                 }
             }
             others = deferred_fail;
+        }
+        // GPU-to-GPU same-layout row transfer (e.g. 256x256 <-> 256x400 depth/color sharing a base address)
+        if self.gpu_tile_ops && !self.twins && !overwrite && others.len() == 1 {
+            let o = others[0];
+            let can_gpu_copy = {
+                let s = &self.surfaces[o];
+                s.addr == addr
+                    && s.width == width
+                    && s.kind == kind
+                    && s.tiled == tiled
+                    && s.stale.is_none()
+                    && s.dirty.is_some()
+            };
+            if can_gpu_copy {
+                let (d0, d1) = self.surfaces[o].dirty.unwrap();
+                let ov0 = d0;
+                let ov1 = d1.min(height);
+                if ov0 < ov1 {
+                    let full_cover = ov0 == 0 && ov1 == height;
+                    let base_ok = if full_cover {
+                        true
+                    } else {
+                        let stale = self.surfaces[index].stale.is_some();
+                        let unchanged = !stale && self.surfaces[index].watch.is_some_and(|w| memory.unchanged(addr, size, w));
+                        if unchanged {
+                            true
+                        } else if !stale {
+                            if let Some(now) = memory.slice(addr, size as usize) {
+                                self.surfaces[index].shadows(0..size as usize, now)
+                            } else {
+                                let mut tmp = std::mem::take(&mut self.scratch);
+                                tmp.resize(size as usize, 0);
+                                memory.read(addr, &mut tmp);
+                                let ok = self.surfaces[index].shadows(0..size as usize, &tmp);
+                                self.scratch = tmp;
+                                ok
+                            }
+                        } else {
+                            false
+                        }
+                    };
+                    if base_ok {
+                        self.begin()?;
+                        self.flush_clear(o)?;
+                        if full_cover {
+                            self.surfaces[index].pending_clear = None;
+                        } else {
+                            self.flush_clear(index)?;
+                        }
+                        self.end_rendering();
+                        self.mark(Work::Copy, false);
+                        self.barrier();
+                        let n = self.scale;
+                        let sx = self.surfaces[o].scale_x(self.scale, self.gpu_tile_ops);
+                        let o_height = self.surfaces[o].height;
+                        let aspect = self.surfaces[o].image.aspect;
+                        let layers = vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1);
+                        let region = [vk::ImageCopy::default()
+                            .src_subresource(layers)
+                            .dst_subresource(layers)
+                            .src_offset(vk::Offset3D { x: 0, y: ((o_height - ov1) * n) as i32, z: 0 })
+                            .dst_offset(vk::Offset3D { x: 0, y: ((height - ov1) * n) as i32, z: 0 })
+                            .extent(vk::Extent3D { width: width * sx, height: (ov1 - ov0) * n, depth: 1 })];
+                        let from_img = {
+                            let s = &mut self.surfaces[o];
+                            transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                            s.image.image
+                        };
+                        let to_img = {
+                            let s = &mut self.surfaces[index];
+                            transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+                            s.image.image
+                        };
+                        unsafe {
+                            self.unfenced = true;
+                            self.device.cmd_copy_image(
+                                self.commands,
+                                from_img,
+                                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                                to_img,
+                                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                                &region,
+                            );
+                        }
+                        let src_cols = self.surfaces[o].dirty_x.unwrap_or((0, width));
+                        let left = without((d0, d1), (ov0, ov1));
+                        let s_o = &mut self.surfaces[o];
+                        s_o.dirty = left;
+                        if left.is_none() {
+                            s_o.dirty_x = None;
+                            s_o.guarded = None;
+                            s_o.write_guarded = None;
+                            s_o.stale = None;
+                        }
+                        let s_idx = &mut self.surfaces[index];
+                        s_idx.drew_rect((ov0, ov1), src_cols);
+                        if matches!(kind, Kind::Depth(_)) {
+                            s_idx.guard(memory);
+                        }
+                        s_idx.guard_writes(memory);
+                        s_idx.checked = true;
+                        self.uploads = true;
+                        return Ok(index);
+                    }
+                }
+            }
         }
         if !others.is_empty() {
             self.write_back(memory, others)?;
@@ -2828,7 +2985,7 @@ impl Hardware {
         self.end_rendering();
         let (width, height, kind, storage) = {
             let s = &self.surfaces[index];
-            (s.width * self.scale, s.height * self.scale, s.kind, s.image.storage)
+            (s.width * s.scale_x(self.scale, self.gpu_tile_ops), s.height * self.scale, s.kind, s.image.storage)
         };
         if self.surfaces[index].twin.is_none() {
             let (format, usage, aspect) = surface_image(kind, self.depth_format, storage);
@@ -2943,13 +3100,17 @@ impl Hardware {
                 }
                 // a depth buffer w/ no image at the console's res goes straight to its scaled one,
                 // scaled here like a blit up scales, thru a buffer of its own when that's more than the ring takes
-                let n = if self.surfaces[index].native.is_some() { 1 } else { self.scale };
-                if n > 1 {
-                    values = scale_up(&values, width, height, n);
-                    stencil = scale_up(&stencil, width, height, n);
+                let (sx, sy) = if self.surfaces[index].native.is_some() {
+                    (1, 1)
+                } else {
+                    (self.surfaces[index].scale_x(self.scale, self.gpu_tile_ops), self.scale)
+                };
+                if sx > 1 || sy > 1 {
+                    values = scale_up_xy(&values, width, height, sx, sy);
+                    stencil = scale_up_xy(&stencil, width, height, sx, sy);
                 }
                 let texels = values.len() as u64;
-                let in_ring = n == 1 || (texels * 5 <= RING_PICTURE && self.used + texels * 5 + 16 <= RING_FLUSH);
+                let in_ring = (sx == 1 && sy == 1) || (texels * 5 <= RING_PICTURE && self.used + texels * 5 + 16 <= RING_FLUSH);
                 let (buffer, depths, staging) = if in_ring {
                     (self.ring.buffer, self.stage(texels * 5, 16)?, None)
                 } else {
@@ -2970,7 +3131,7 @@ impl Hardware {
                     *word = if floats { float_depth(value).to_bits() } else { value }.to_le_bytes();
                 }
                 bytes.copy_from_slice(&stencil);
-                let extent = vk::Extent3D { width: width * n, height: height * n, depth: 1 };
+                let extent = vk::Extent3D { width: width * sx, height: height * sy, depth: 1 };
                 let regions = [region(depths, vk::ImageAspectFlags::DEPTH).image_extent(extent), region(stencils, vk::ImageAspectFlags::STENCIL).image_extent(extent)];
                 // safe for the same reason, the regions lie inside the ring or the buffer made for them
                 unsafe {
@@ -3023,8 +3184,9 @@ impl Hardware {
         };
         let layers = vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1);
         let corner = |width: u32, height: u32| [vk::Offset3D::default(), vk::Offset3D { x: width as i32, y: height as i32, z: 1 }];
+        let sx = self.surfaces[index].scale_x(self.scale, self.gpu_tile_ops);
         let small = corner(width, height);
-        let big = corner(width * self.scale, height * self.scale);
+        let big = corner(width * sx, height * self.scale);
         let (from_corner, to_corner) = if up { (small, big) } else { (big, small) };
         let region = [vk::ImageBlit::default()
             .src_subresource(layers)
@@ -3417,7 +3579,24 @@ impl Hardware {
         for index in 0..self.surfaces.len() {
             let surface = &self.surfaces[index];
             let size = surface.size() as usize;
-            if let Some(rows) = rows_filled(surface, addr, bytes.len() as u32) {
+            let rows_opt = rows_filled(surface, addr, bytes.len() as u32).or_else(|| {
+                if !self.gpu_tile_ops || !surface.tiled {
+                    return None;
+                }
+                let row = surface.row_bytes() as u64;
+                let tile_row = row * 8;
+                let start = (addr as u64).max(surface.addr as u64) - surface.addr as u64;
+                let end_in = (addr as u64 + bytes.len() as u64)
+                    .min(surface.addr as u64 + surface.size() as u64)
+                    .checked_sub(surface.addr as u64)?;
+                if end_in <= start || (start == 0 && end_in == surface.size() as u64) {
+                    return None;
+                }
+                let r0 = (start.div_ceil(tile_row) * 8) as u32;
+                let r1 = ((end_in / tile_row) * 8).min(surface.height as u64) as u32;
+                (r0 < r1).then_some((r0, r1))
+            });
+            if let Some(rows) = rows_opt {
                 // whole rows of tiles of it, cleared on the GPU, the rest of what it drew stays there
                 let row = surface.row_bytes() as usize;
                 let at = (surface.addr as usize + rows.0 as usize * row) - addr as usize;
@@ -3441,6 +3620,11 @@ impl Hardware {
                     if left.is_none() {
                         // nothing it drew is left to come down around them
                         surface.stale = None;
+                        surface.dirty_x = None;
+                    } else {
+                        // rows just cleared on the GPU now match guest memory, so they are no longer stale
+                        let cleared_bytes = (rows.0 * surface.row_bytes(), rows.1 * surface.row_bytes());
+                        surface.stale = surface.stale.and_then(|stale| without(stale, cleared_bytes));
                     }
                     if left.is_some() {
                         surface.cleared = Some(surface.cleared.map_or(rows, |(from, to)| (from.min(rows.0), to.max(rows.1))));
@@ -3505,6 +3689,7 @@ impl Hardware {
             surface.untwin();
             surface.keep_pixel(&pixel);
             surface.dirty = None;
+            surface.dirty_x = None;
             surface.guarded = None;
             surface.write_guarded = None;
             surface.cleared = None;
@@ -4120,8 +4305,43 @@ impl Hardware {
         }
         self.begin()?;
 
+        let (dirty_left, dirty_bottom, dirty_right, dirty_top) = if self.gpu_tile_ops {
+            if let Geometry::Placed { vertices, .. } = draw.geometry {
+                if !vertices.is_empty() && vertices.len() <= 64 {
+                    let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
+                    let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
+                    for v in vertices {
+                        if v.x.is_finite() && v.y.is_finite() {
+                            min_x = min_x.min(v.x);
+                            max_x = max_x.max(v.x);
+                            min_y = min_y.min(v.y);
+                            max_y = max_y.max(v.y);
+                        }
+                    }
+                    if min_x <= max_x && min_y <= max_y {
+                        let vx0 = (min_x.floor() as i32).max(left);
+                        let vx1 = (max_x.ceil() as i32).min(right);
+                        let vy0 = (min_y.floor() as i32).max(bottom);
+                        let vy1 = (max_y.ceil() as i32).min(top);
+                        if vx0 < vx1 && vy0 < vy1 {
+                            (vx0, vy0, vx1, vy1)
+                        } else {
+                            (left, bottom, right, top)
+                        }
+                    } else {
+                        (left, bottom, right, top)
+                    }
+                } else {
+                    (left, bottom, right, top)
+                }
+            } else {
+                (left, bottom, right, top)
+            }
+        } else {
+            (left, bottom, right, top)
+        };
         // the rows of memory the draw can touch, window rows run up from the bottom of the buffer
-        let rows = ((draw.height as i32 - top) as u32, (draw.height as i32 - bottom) as u32);
+        let rows = ((draw.height as i32 - dirty_top) as u32, (draw.height as i32 - dirty_bottom) as u32);
         // titles draw both screens into one buffer, the bottom one into the start of the top one's memory
         // a taller buffer over the same memory takes the draw, its first rows of memory are the window's top rows,
         // so the window goes up by the rows it lacks
@@ -4171,12 +4391,23 @@ impl Hardware {
         } else {
             (false, false)
         };
-        // a flush looking one of them up drops what the other had checked
+        let mut sampled_surfaces = Vec::new();
+        if self.gpu_tile_ops {
+            for bound in draw.textures.iter().flatten() {
+                if let Some(drawn) = bound.drawn {
+                    if let Some((si, _)) = self.texture_source(&drawn) {
+                        if !sampled_surfaces.contains(&si) {
+                            sampled_surfaces.push(si);
+                        }
+                    }
+                }
+            }
+        }
         let (color, depth) = loop {
             let size = (draw.width, height);
-            let color = self.surface_rows(memory, draw.target, size, Kind::Color(draw.format), true, Some(rows), overwrite_color)?;
+            let color = self.surface_rows_ex(memory, draw.target, size, Kind::Color(draw.format), true, Some(rows), overwrite_color, &sampled_surfaces)?;
             let depth = match draw.depth {
-                Some((addr, bytes)) => Some(self.surface_rows(memory, addr, size, Kind::Depth(bytes), true, Some(rows), overwrite_depth)?),
+                Some((addr, bytes)) => Some(self.surface_rows_ex(memory, addr, size, Kind::Depth(bytes), true, Some(rows), overwrite_depth, &sampled_surfaces)?),
                 None => None,
             };
             if self.surfaces[color].checked && depth.is_none_or(|d| self.surfaces[d].checked) {
@@ -4215,14 +4446,75 @@ impl Hardware {
         let mut views = [self.blank.view; 3];
         let mut twin_views = [self.blank.view; 3];
         let mut samplers = [vk::Sampler::null(); 3];
+        let mut direct_v = [(0u32, 1u32); 3];
         let mut enabled = 0;
+        let tex2_coord1 = (draw.registers[REG_TEXTURE_CONFIG] & (1 << 13)) != 0;
+        let projected0 = ((draw.registers[TEXTURE_UNIT_BASES[0] + 2] >> 28) & 7) == 3;
         for (unit, bound) in draw.textures.iter().enumerate() {
             match bound {
                 Some(bound) => {
                     let filtering = match bound.drawn {
                         Some(drawn) => {
                             if real {
-                                views[unit] = self.copy_texture(&drawn, bound, false)?;
+                                let direct_src = if self.gpu_tile_ops && !twin {
+                                    self.texture_source(&drawn).and_then(|(source, row)| {
+                                        let s = &self.surfaces[source];
+                                        if source == color
+                                            || Some(source) == depth
+                                            || row != 0
+                                            || drawn.width != s.width
+                                            || drawn.height < s.height
+                                            || !matches!(s.kind, Kind::Color(ColorFormat::Rgba8))
+                                            || drawn.format != ColorFormat::Rgba8
+                                        {
+                                            return None;
+                                        }
+                                        if drawn.height == s.height {
+                                            return Some((source, drawn.height, s.height));
+                                        }
+                                        // Partial-height surface inside a taller power-of-two texture (e.g. 512x400 in 512x512):
+                                        // direct sampling is exact whenever every vertex samples inside the surface's rows.
+                                        if unit == 0 && projected0 {
+                                            return None;
+                                        }
+                                        let Geometry::Placed { vertices, .. } = draw.geometry else {
+                                            return None;
+                                        };
+                                        if vertices.is_empty() || vertices.len() > 64 {
+                                            return None;
+                                        }
+                                        let coord = if unit == 2 && tex2_coord1 { 1 } else { unit };
+                                        let min_v = 1.0 - (s.height as f32 / drawn.height as f32) - 1e-4;
+                                        let in_bounds = vertices.iter().all(|v| {
+                                            if !v.inv_w.is_finite() || v.inv_w == 0.0 {
+                                                return false;
+                                            }
+                                            let tv = v.texcoords_over_w[coord][1] / v.inv_w;
+                                            tv.is_finite() && tv >= min_v && tv <= 1.0 + 1e-4
+                                        });
+                                        in_bounds.then_some((source, drawn.height, s.height))
+                                    })
+                                } else {
+                                    None
+                                };
+                                if let Some((source, tex_h, surf_h)) = direct_src {
+                                    self.flush_clear(source)?;
+                                    if self.surfaces[source].image.layout != vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
+                                        self.end_rendering();
+                                        transition_image(
+                                            &self.device,
+                                            self.commands,
+                                            &mut self.barriers,
+                                            &mut self.surfaces[source].image,
+                                            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                                        );
+                                        self.uploads = true;
+                                    }
+                                    views[unit] = self.surfaces[source].image.view;
+                                    direct_v[unit] = (tex_h, surf_h);
+                                } else {
+                                    views[unit] = self.copy_texture(&drawn, bound, false)?;
+                                }
                             }
                             if twin {
                                 twin_views[unit] = self.copy_texture(&drawn, bound, true)?;
@@ -4278,8 +4570,8 @@ impl Hardware {
         }
         let texture_config = (r[REG_TEXTURE_CONFIG] & !7) | enabled;
         words.extend([r[REG_UPDATE_BUFFER], r[REG_BUFFER_COLOR], r[REG_ALPHA_TEST], texture_config]);
-        for base in TEXTURE_UNIT_BASES {
-            words.extend([r[base + 2], r[base], 0, 0]);
+        for (unit, base) in TEXTURE_UNIT_BASES.into_iter().enumerate() {
+            words.extend([r[base + 2], r[base], direct_v[unit].0, direct_v[unit].1]);
         }
         let depth_flags = depth_map.w_buffer as u32 | (shaded.is_some() as u32) << 1;
         // the depth map goes thru the viewport where it fits,
@@ -4348,7 +4640,46 @@ impl Hardware {
         let projected0 = (((r[TEXTURE_UNIT_BASES[0] + 2] >> 28) & 7) == 3) as u32;
         fragment[25] = (texture_config & 0x2707) | (projected0 << 14);
         fragment[26] = draw.lighting.map_or(0, Lighting::spec_mask);
-        fragment[27] = r[REG_ALPHA_TEST] & 0x71;
+        let mut alpha_const = r[REG_ALPHA_TEST] & 0x71;
+        if (alpha_const & 1) != 0 && fragment[26] != 0 {
+            let mut early_ok = true;
+            for i in 0..6 {
+                let src = fragment[i];
+                let op = fragment[6 + i];
+                let comb = fragment[12 + i];
+                let sc = fragment[18 + i];
+                let passes = (src & 0x000F_000F) == 0x000F_000F
+                    && (op & 0x700F) == 0
+                    && (comb & 0x000F_000F) == 0
+                    && sc == 0;
+                if passes {
+                    continue;
+                }
+                let cop = (comb & 0xF).min(9);
+                if cop == 7 {
+                    early_ok = false;
+                    break;
+                }
+                let aop = ((comb >> 16) & 0xF).min(9);
+                let n_args = if aop == 0 { 1 } else if aop == 4 || aop >= 8 { 3 } else { 2 };
+                for arg in 0..n_args {
+                    let asrc = (src >> (16 + arg * 4)) & 0xF;
+                    let aoper = (op >> (12 + arg * 4)) & 0x7;
+                    let is_prev_or_held = asrc >= 7 && asrc != 0xE;
+                    if asrc == 1 || asrc == 2 || (is_prev_or_held && aoper >= 2) {
+                        early_ok = false;
+                        break;
+                    }
+                }
+                if !early_ok {
+                    break;
+                }
+            }
+            if early_ok {
+                alpha_const |= 0x80;
+            }
+        }
+        fragment[27] = alpha_const;
         fragment[28] = depth_flags | ((writes_depth as u32) * WRITES_DEPTH) | ((draw.fog as u32) << 3);
         // Keep the active depth attachment open when drawing without depth/stencil into the same color surface
         // so mobile TBDR GPUs do not split the render pass and flush/reload GMEM tiles mid-frame.
@@ -4386,13 +4717,13 @@ impl Hardware {
                 self.begin_rendering(color, render_depth);
             }
             if color_mask != 0 {
-                self.surfaces[color].drew(rows);
+                self.surfaces[color].drew_rect(rows, (dirty_left as u32, dirty_right as u32));
                 self.surfaces[color].guard_writes(memory);
                 self.overdrawn(color, rows, depth);
             }
             if let Some(depth) = depth {
                 if depth_write || (stencil_test && writable) {
-                    self.surfaces[depth].drew(rows);
+                    self.surfaces[depth].drew_rect(rows, (dirty_left as u32, dirty_right as u32));
                     self.overdrawn(depth, rows, Some(color));
                     // only depth, titles read it to tell what's in view
                     // Super Mario 3D Land reads small color buffers back on loading a course and stalls on what
@@ -4434,21 +4765,22 @@ impl Hardware {
             _ => vk::CullModeFlags::NONE,
         };
         let scale = self.scale;
+        let sx = self.surfaces[color].scale_x(self.scale, self.gpu_tile_ops);
         let recorded = Recorded {
             color,
             depth,
             pipeline,
             viewport: vk::Viewport {
-                x: x * scale as f32,
+                x: x * sx as f32,
                 y: y * scale as f32,
-                width: viewport_width * scale as f32,
+                width: viewport_width * sx as f32,
                 height: viewport_height * scale as f32,
                 min_depth: depth_range.0,
                 max_depth: depth_range.1,
             },
             scissor: vk::Rect2D {
-                offset: vk::Offset2D { x: left * scale as i32, y: bottom * scale as i32 },
-                extent: vk::Extent2D { width: (right - left) as u32 * scale, height: (top - bottom) as u32 * scale },
+                offset: vk::Offset2D { x: left * sx as i32, y: bottom * scale as i32 },
+                extent: vk::Extent2D { width: (right - left) as u32 * sx, height: (top - bottom) as u32 * scale },
             },
             cull,
             // w/ the test off the PICA still writes depth, Vulkan only does that while testing
@@ -4658,9 +4990,10 @@ impl Hardware {
             );
             (img.view, depth_clear)
         });
+        let sx = self.surfaces[color].scale_x(self.scale, self.gpu_tile_ops);
         let area = vk::Rect2D {
             offset: vk::Offset2D { x: 0, y: 0 },
-            extent: vk::Extent2D { width: width * self.scale, height: height * self.scale },
+            extent: vk::Extent2D { width: width * sx, height: height * self.scale },
         };
         let color_att = match color_clear {
             Some(clear) => vk::RenderingAttachmentInfo::default()
@@ -4718,6 +5051,7 @@ impl Hardware {
             surface.pixel = None;
             surface.watch = None;
             surface.dirty = None;
+            surface.dirty_x = None;
             surface.guarded = None;
             surface.write_guarded = None;
             surface.cleared = None;
@@ -4765,7 +5099,6 @@ impl Hardware {
         let t = transfer;
         let input_kind = Kind::Color(t.input_format);
         let output_kind = Kind::Color(t.output_format);
-        let output_size = (t.output_width, t.output_height);
         // a tiled output of part of a tile goes to the CPU, which leaves out the pixels the layout puts past its end, like draws do
         let whole = t.output_width.is_multiple_of(8) && t.output_height.is_multiple_of(8);
         // flipped, an input shorter than the output fills the output's last rows, the CPU puts those where they go
@@ -4784,7 +5117,12 @@ impl Hardware {
             if let Some(offset) = t.input.checked_sub(s.addr) {
                 if offset % step_bytes == 0 {
                     let row = offset / step_bytes * step;
-                    return (row + rows <= s.height).then_some(row as i32);
+                    if row + rows <= s.height {
+                        return Some(row as i32);
+                    }
+                    if self.gpu_tile_ops && t.output_tiled && !t.flip && row < s.height {
+                        return Some(row as i32);
+                    }
                 }
             } else if self.leading_surface && tiled {
                 let lead_bytes = s.addr - t.input;
@@ -4799,7 +5137,7 @@ impl Hardware {
         };
         let src_range = |s: &Surface, row: i32| -> (u32, u32) {
             if row >= 0 {
-                (row as u32, row as u32 + rows)
+                (row as u32, (row as u32 + rows).min(s.height))
             } else {
                 let lead = (-row) as u32;
                 (0, (rows - lead).min(s.height))
@@ -4810,7 +5148,10 @@ impl Hardware {
             .iter()
             .filter(|s| s.kind == input_kind && s.tiled == tiled && s.width == t.input_width)
             .filter_map(|s| Some((s, row_in(s)?)))
-            .max_by_key(|&(s, row)| (row >= 0, newest(s, src_range(s, row))))
+            .max_by_key(|&(s, row)| {
+                let full = row >= 0 && (row as u32) + rows <= s.height;
+                (full, row >= 0, newest(s, src_range(s, row)))
+            })
             .map(|(s, row)| (s.addr, (s.width, s.height), row))
         else {
             return Ok(false);
@@ -4821,7 +5162,7 @@ impl Hardware {
         // and the output drawn over them is the overdrawn below
         let row_bytes = (input_size.0 * input_kind.bytes()) as u64;
         let (src_from, src_to) = if row >= 0 {
-            (row as u32, row as u32 + rows)
+            (row as u32, (row as u32 + rows).min(input_size.1))
         } else {
             let lead = (-row) as u32;
             (0, (rows - lead).min(input_size.1))
@@ -4829,20 +5170,44 @@ impl Hardware {
         let read_start = if row >= 0 { addr as u64 + row as u64 * row_bytes } else { t.input as u64 };
         let read_end = read_start + rows as u64 * row_bytes;
         let output_end = t.output as u64 + (t.output_width * t.output_height * output_kind.bytes()) as u64;
-        if read_start < output_end && (t.output as u64) < read_end {
+        let overlaps_in_place = read_start < output_end && (t.output as u64) < read_end;
+        let distinct_images = t.output_tiled
+            && !t.flip
+            && (t.input_width != t.output_width || input_kind != output_kind || t.input_linear);
+        if overlaps_in_place && !(self.gpu_tile_ops && !self.twins && distinct_images) {
             return Ok(false);
         }
+        let target_height = if self.gpu_tile_ops && t.output_tiled && !t.flip {
+            self.taller(t.output, output_kind, t.output_width, t.output_height)
+        } else {
+            t.output_height
+        };
+        let target_size = (t.output_width, target_height);
+        let target_overwrite = self.gpu_tile_ops && !self.twins && t.copy == target_size;
         self.begin()?;
         // a flush looking one of them up drops what the other had checked
         let (source, target) = loop {
             // the rows it reads, what's drawn over the rest stays on the GPU
             let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((src_from, src_to)), false)?;
-            let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled)?;
+            let skip_arr = [source];
+            let skip: &[usize] = if overlaps_in_place { &skip_arr } else { &[] };
+            let target = self.surface_rows_ex(
+                memory,
+                t.output,
+                target_size,
+                output_kind,
+                t.output_tiled,
+                if target_height > t.output_height { Some((0, t.output_height)) } else { None },
+                target_overwrite,
+                skip,
+            )?;
             if self.surfaces[source].checked && self.surfaces[target].checked {
                 break (source, target);
             }
         };
         // drawn scaled, every size and row is that many times more, and the pixels averaged stay as many
+        let src_sx = self.surfaces[source].scale_x(self.scale, self.gpu_tile_ops);
+        let dst_sx = self.surfaces[target].scale_x(self.scale, self.gpu_tile_ops);
         let n = self.scale as i32;
         // a tiled output made smaller is a texture to be blurred (Ultra Moon's bloom), its texels come out as the console's,
         // drawn scaled the bloom would keep all the detail and show copies of what glows instead of a glow
@@ -4850,13 +5215,17 @@ impl Hardware {
             true => n,
             false => 0,
         };
+        if src_sx != dst_sx && (footprint > 0 || !(t.scale.0 * src_sx).is_multiple_of(dst_sx)) {
+            return Ok(false);
+        }
+        let eff_scale_x = (t.scale.0 * src_sx) / dst_sx;
         let constants: [i32; 12] = [
-            t.copy.0 as i32 * n,
+            (t.copy.0 * dst_sx) as i32,
             t.copy.1 as i32 * n,
             // a flip turns the rows read over, not the whole input
             rows as i32 * n,
-            t.output_height as i32 * n,
-            t.scale.0 as i32,
+            target_height as i32 * n,
+            eff_scale_x as i32,
             t.scale.1 as i32,
             t.flip as i32,
             format_index(t.input_format),
@@ -4877,58 +5246,125 @@ impl Hardware {
                 }
             };
         self.flush_clear(source)?;
-        if t.copy == output_size {
+        if t.copy == target_size {
             self.surfaces[target].pending_clear = None;
         } else {
             self.flush_clear(target)?;
         }
-        self.ensure_storage(target, false)?;
-        if twinned {
-            self.ensure_storage(target, true)?;
-        }
-        let views = {
-            let src_view = {
+        let can_fast_copy = self.gpu_tile_ops
+            && !twinned
+            && eff_scale_x == 1
+            && t.scale.1 == 1
+            && !t.flip
+            && row >= 0
+            && (row as u32) + t.copy.1 <= input_size.1
+            && t.copy.0 * dst_sx <= input_size.0 * src_sx
+            && t.copy.0 <= t.output_width
+            && t.copy.1 <= target_height
+            && ((t.input_format == ColorFormat::Rgba8 && t.output_format == ColorFormat::Rgba8)
+                || (!t.output_tiled
+                    && self.direct
+                    && matches!(t.input_format, ColorFormat::Rgba8 | ColorFormat::Rgb8)
+                    && matches!(t.output_format, ColorFormat::Rgba8 | ColorFormat::Rgb8)));
+        if can_fast_copy {
+            let sy = self.scale;
+            self.end_rendering();
+            self.mark(Work::Transfer, false);
+            self.barrier();
+            let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+            let region = [vk::ImageCopy::default()
+                .src_subresource(layers)
+                .dst_subresource(layers)
+                .src_offset(vk::Offset3D { x: 0, y: ((input_size.1 - row as u32 - t.copy.1) * sy) as i32, z: 0 })
+                .dst_offset(vk::Offset3D { x: 0, y: ((target_height - t.copy.1) * sy) as i32, z: 0 })
+                .extent(vk::Extent3D { width: t.copy.0 * dst_sx, height: t.copy.1 * sy, depth: 1 })];
+            let from_img = {
                 let s = &mut self.surfaces[source];
-                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-                s.image.view
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+                s.image.image
             };
-            let dst_view = {
+            let to_img = {
                 let s = &mut self.surfaces[target];
-                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::GENERAL);
-                s.image.view
+                transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+                s.image.image
             };
-            (src_view, dst_view)
-        };
-        let size = (t.copy.0 * self.scale, t.copy.1 * self.scale);
-        self.dispatch_transfer(views, constants, size)?;
-        if twinned {
-            let twin_views = {
+            unsafe {
+                self.unfenced = true;
+                self.device.cmd_copy_image(
+                    self.commands,
+                    from_img,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    to_img,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &region,
+                );
+            }
+        } else {
+            self.ensure_storage(target, false)?;
+            if twinned {
+                self.ensure_storage(target, true)?;
+            }
+            let views = {
                 let src_view = {
                     let s = &mut self.surfaces[source];
-                    let img = match &mut s.twin {
-                        Some(t) if s.twinned => t,
-                        _ => &mut s.image,
-                    };
-                    transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-                    img.view
+                    transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                    s.image.view
                 };
                 let dst_view = {
                     let s = &mut self.surfaces[target];
-                    let img = match &mut s.twin {
-                        Some(t) if s.twinned => t,
-                        _ => &mut s.image,
-                    };
-                    transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::GENERAL);
-                    img.view
+                    transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::GENERAL);
+                    s.image.view
                 };
                 (src_view, dst_view)
             };
-            self.dispatch_transfer(twin_views, constants, size)?;
-            self.surfaces[target].twin_changed();
+            let size = (t.copy.0 * dst_sx, t.copy.1 * self.scale);
+            self.dispatch_transfer(views, constants, size)?;
+            if twinned {
+                let twin_views = {
+                    let src_view = {
+                        let s = &mut self.surfaces[source];
+                        let img = match &mut s.twin {
+                            Some(t) if s.twinned => t,
+                            _ => &mut s.image,
+                        };
+                        transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+                        img.view
+                    };
+                    let dst_view = {
+                        let s = &mut self.surfaces[target];
+                        let img = match &mut s.twin {
+                            Some(t) if s.twinned => t,
+                            _ => &mut s.image,
+                        };
+                        transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::GENERAL);
+                        img.view
+                    };
+                    (src_view, dst_view)
+                };
+                self.dispatch_transfer(twin_views, constants, size)?;
+                self.surfaces[target].twin_changed();
+            }
         }
-        self.surfaces[target].changed();
+        if target_height > t.output_height {
+            self.surfaces[target].drew_rect((0, t.copy.1), (0, t.copy.0));
+        } else {
+            self.surfaces[target].changed();
+        }
         self.surfaces[target].guard_writes(memory);
-        self.overdrawn(target, (0, self.surfaces[target].height), None);
+        self.overdrawn(target, (0, t.copy.1), None);
+        if overlaps_in_place && self.gpu_tile_ops {
+            let src = &mut self.surfaces[source];
+            if src.addr == t.output && (src.width != t.output_width || src.kind != output_kind) {
+                src.untwin();
+                src.dirty = None;
+                src.dirty_x = None;
+                src.guarded = None;
+                src.write_guarded = None;
+                src.cleared = None;
+                src.stale = None;
+                src.checked = false;
+            }
+        }
         if self.leading_surface && t.output_tiled {
             // Tiled display transfer targets are offscreen textures (e.g. bloom mips), never linear LCD screens:
             // avoid per-mip host readback blits, upright screen rotations, and mid-frame queue submits.
@@ -4959,25 +5395,43 @@ impl Hardware {
         let c = copy;
         // where in a buffer it reads, when it's whole tiles from the same place in each row of tiles into lines of tiles
         // as wide, x and the width in pixels, y and the rows in rows of memory from the buffer's start, then the output's width
-        let place = |s: &Surface| {
-            if !matches!(s.kind, Kind::Color(_)) || !s.tiled || c.input < s.addr || c.size == 0 {
+        let place_surface = |s: &Surface, allow_depth: bool| -> Option<(u32, u32, u32, u32, u32)> {
+            if (!allow_depth && !matches!(s.kind, Kind::Color(_))) || !s.tiled || c.input < s.addr || c.size == 0 {
                 return None;
             }
             let tile = 64 * s.kind.bytes();
             let tile_row = s.width / 8 * tile;
+            let offset = c.input - s.addr;
+            if !offset.is_multiple_of(tile) {
+                return None;
+            }
             // a zero width on either side copies one run, skipping nothing on both
             let ((line, skip), (out_line, out_skip)) = match (c.input_line, c.output_line) {
                 ((0, _), _) | (_, (0, _)) => ((tile_row, 0), (tile_row, 0)),
                 lines => lines,
             };
-            let offset = c.input - s.addr;
+            // Single contiguous tile-row run (e.g. bloom top/bottom border clamp where c.size <= line and skip == 0)
+            if self.gpu_tile_ops
+                && !allow_depth
+                && line > 0
+                && out_line > 0
+                && c.size <= line
+                && c.size <= out_line
+                && c.size.is_multiple_of(tile)
+                && offset % tile_row + c.size <= tile_row
+            {
+                let (x, y) = (offset % tile_row / tile * 8, offset / tile_row * 8);
+                let copy_width = c.size / tile * 8;
+                if y + 8 <= s.height && copy_width <= 1024 {
+                    return Some((x, y, copy_width, 8, copy_width));
+                }
+            }
             let whole = line > 0
                 && line.is_multiple_of(tile)
                 && line + skip == tile_row
                 && out_line == line
                 && out_skip.is_multiple_of(tile)
                 && c.size.is_multiple_of(line)
-                && offset.is_multiple_of(tile)
                 && offset % tile_row + line <= tile_row;
             if !whole {
                 return None;
@@ -4987,11 +5441,53 @@ impl Hardware {
             // textures go up to 1024
             (y + rows <= s.height && out_width <= 1024).then_some((x, y, line / tile * 8, rows, out_width))
         };
+        let place = |s: &Surface| place_surface(s, false);
         // the buffer that drew those rows last
         let Some((found, (x, y, copy_width, rows, out_width))) = (0..self.surfaces.len())
             .filter_map(|i| Some((i, place(&self.surfaces[i])?)))
             .max_by_key(|&(i, (_, y, _, rows, _))| newest(&self.surfaces[i], (y, y + rows)))
         else {
+            // Undrawn depth margin copy (e.g. Fire Emblem Echoes PICA depth-cache flush copying x=480..512 outside scissor):
+            // if the copied tiles lie strictly outside every column the GPU drew into the depth surface, guest memory already holds them.
+            if self.gpu_tile_ops {
+                let in_span = if c.input_line.0 == 0 { c.size } else { c.size + c.size.div_ceil(c.input_line.0) * c.input_line.1 };
+                let out_span = if c.output_line.0 == 0 { c.size } else { c.size + c.size.div_ceil(c.output_line.0) * c.output_line.1 };
+                let depth_match = (0..self.surfaces.len())
+                    .filter(|&i| matches!(self.surfaces[i].kind, Kind::Depth(_)))
+                    .filter_map(|i| Some((i, place_surface(&self.surfaces[i], true)?)))
+                    .max_by_key(|&(i, (_, y, _, rows, _))| newest(&self.surfaces[i], (y, y + rows)));
+                if let Some((di, (dx, dy, dw, drows, _))) = depth_match {
+                    let s = &self.surfaces[di];
+                    let cols_untouched = s.dirty_x.is_none_or(|(lx, rx)| dx + dw <= lx || dx >= rx);
+                    let no_other_dirty = (0..self.surfaces.len())
+                        .all(|i| i == di || !self.surfaces[i].dirty_overlaps(c.input, in_span));
+                    if cols_untouched && no_other_dirty && s.stale.is_none() && dy + drows <= s.height {
+                        if self.surfaces.iter().any(|s| s.dirty_overlaps(c.output, out_span)) {
+                            self.sync(memory, c.output, out_span)?;
+                        }
+                        let (mut src, mut dst) = (c.input, c.output);
+                        let (iw, iskip) = c.input_line;
+                        let (ow, oskip) = c.output_line;
+                        if iw == 0 || ow == 0 {
+                            let mut buf = vec![0u8; c.size as usize];
+                            memory.read(src, &mut buf);
+                            memory.write(dst, &buf);
+                        } else {
+                            let mut rem = c.size;
+                            let chunk = iw.min(ow);
+                            let mut buf = vec![0u8; chunk as usize];
+                            while rem >= chunk && chunk > 0 {
+                                memory.read(src, &mut buf);
+                                memory.write(dst, &buf);
+                                src += iw + iskip;
+                                dst += ow + oskip;
+                                rem -= chunk;
+                            }
+                        }
+                        return Ok(true);
+                    }
+                }
+            }
             return Ok(false);
         };
         // rows memory has already are the CPU's
@@ -5002,6 +5498,61 @@ impl Hardware {
             let s = &self.surfaces[found];
             (s.addr, s.width, s.height, s.kind)
         };
+        // In-surface GPU tile copy (e.g. bloom edge border clamp within the same tiled color surface)
+        let surface_size = self.surfaces[found].size();
+        if self.gpu_tile_ops && !self.twins && c.output >= addr && c.output < addr + surface_size {
+            let tile = 64 * kind.bytes();
+            let tile_row = width / 8 * tile;
+            let dst_off = c.output - addr;
+            if dst_off.is_multiple_of(tile) {
+                let (dst_x, dst_y) = (dst_off % tile_row / tile * 8, dst_off / tile_row * 8);
+                let out_fits = dst_x + copy_width <= width && dst_y + rows <= height;
+                let stride_ok = rows == 8
+                    || (c.output_line.0 == copy_width / 8 * tile && c.output_line.0 + c.output_line.1 == tile_row);
+                let rects_disjoint = x + copy_width <= dst_x
+                    || dst_x + copy_width <= x
+                    || y + rows <= dst_y
+                    || dst_y + rows <= y;
+                if out_fits && stride_ok && rects_disjoint {
+                    self.begin()?;
+                    let source = self.surface_rows(memory, addr, (width, height), kind, true, Some((y, y + rows)), false)?;
+                    self.flush_clear(source)?;
+                    self.end_rendering();
+                    self.mark(Work::Copy, false);
+                    self.barrier();
+                    let n = self.scale;
+                    let sx = self.surfaces[source].scale_x(self.scale, self.gpu_tile_ops);
+                    let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+                    let region = [vk::ImageCopy::default()
+                        .src_subresource(layers)
+                        .dst_subresource(layers)
+                        .src_offset(vk::Offset3D { x: (x * sx) as i32, y: ((height - y - rows) * n) as i32, z: 0 })
+                        .dst_offset(vk::Offset3D { x: (dst_x * sx) as i32, y: ((height - dst_y - rows) * n) as i32, z: 0 })
+                        .extent(vk::Extent3D { width: copy_width * sx, height: rows * n, depth: 1 })];
+                    let img = {
+                        let s = &mut self.surfaces[source];
+                        transition_image(&self.device, self.commands, &mut self.barriers, &mut s.image, vk::ImageLayout::GENERAL);
+                        s.image.image
+                    };
+                    unsafe {
+                        self.unfenced = true;
+                        self.device.cmd_copy_image(
+                            self.commands,
+                            img,
+                            vk::ImageLayout::GENERAL,
+                            img,
+                            vk::ImageLayout::GENERAL,
+                            &region,
+                        );
+                    }
+                    self.uploads = true;
+                    self.surfaces[source].drew_rect((dst_y, dst_y + rows), (dst_x, dst_x + copy_width));
+                    self.surfaces[source].guard_writes(memory);
+                    self.overdrawn(source, (dst_y, dst_y + rows), None);
+                    return Ok(true);
+                }
+            }
+        }
         // an output over the rows read is the CPU's too, which goes in order
         let row_bytes = (width * kind.bytes()) as u64;
         let (read, read_end) = (addr as u64 + y as u64 * row_bytes, addr as u64 + (y + rows) as u64 * row_bytes);
@@ -5039,13 +5590,26 @@ impl Hardware {
         self.mark(Work::Copy, false);
         self.barrier();
         let n = self.scale;
+        let src_sx = self.surfaces[source].scale_x(self.scale, self.gpu_tile_ops);
+        let dst_sx = self.surfaces[target].scale_x(self.scale, self.gpu_tile_ops);
         let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
         // the images hold rows bottom first, the output's rows are all of it
         let region = [vk::ImageCopy::default()
             .src_subresource(layers)
             .dst_subresource(layers)
-            .src_offset(vk::Offset3D { x: (x * n) as i32, y: ((height - y - rows) * n) as i32, z: 0 })
-            .extent(vk::Extent3D { width: copy_width * n, height: rows * n, depth: 1 })];
+            .src_offset(vk::Offset3D { x: (x * src_sx) as i32, y: ((height - y - rows) * n) as i32, z: 0 })
+            .extent(vk::Extent3D { width: copy_width * src_sx, height: rows * n, depth: 1 })];
+        let blit_region = [vk::ImageBlit::default()
+            .src_subresource(layers)
+            .src_offsets([
+                vk::Offset3D { x: (x * src_sx) as i32, y: ((height - y - rows) * n) as i32, z: 0 },
+                vk::Offset3D { x: ((x + copy_width) * src_sx) as i32, y: ((height - y) * n) as i32, z: 1 },
+            ])
+            .dst_subresource(layers)
+            .dst_offsets([
+                vk::Offset3D { x: 0, y: 0, z: 0 },
+                vk::Offset3D { x: (copy_width * dst_sx) as i32, y: (rows * n) as i32, z: 1 },
+            ])];
         let mut copies = Vec::with_capacity(2);
         {
             let from = {
@@ -5086,14 +5650,26 @@ impl Hardware {
             // the regions inside them
             unsafe {
                 self.unfenced = true;
-                self.device.cmd_copy_image(
-                    self.commands,
-                    from,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    to,
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                    &region,
-                );
+                if src_sx == dst_sx {
+                    self.device.cmd_copy_image(
+                        self.commands,
+                        from,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        to,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &region,
+                    );
+                } else {
+                    self.device.cmd_blit_image(
+                        self.commands,
+                        from,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        to,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &blit_region,
+                        vk::Filter::NEAREST,
+                    );
+                }
             }
         }
         if twinned {
@@ -5300,10 +5876,11 @@ impl Hardware {
                 return Ok(copy.image.view);
             }
         }
+        let sx = self.surfaces[source].scale_x(self.scale, self.gpu_tile_ops);
         if !self.copies(twin).contains_key(texture) {
             let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST;
             self.end_rendering();
-            let image = self.image(texture.width * self.scale, texture.height * self.scale, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
+            let image = self.image(texture.width * sx, texture.height * self.scale, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
             self.copies(twin).insert(*texture, Copied { image, surface: source, generation, memory: None, used: batch });
         }
         self.flush_clear(source)?;
@@ -5328,7 +5905,7 @@ impl Hardware {
             let format = format_index(texture.format);
             let n = self.scale;
             let copy_height = lead + rows;
-            let (width, height) = ((texture.width * n) as i32, (copy_height * n) as i32);
+            let (width, height) = ((texture.width * sx) as i32, (copy_height * n) as i32);
             let (src_row_scaled, source_height) = (row * n as i32, (self.surfaces[source].height * n) as i32);
             let constants = [width, height, height, height, 1, 1, 1, format, format, src_row_scaled, source_height, 0];
             let from = {
@@ -5340,7 +5917,7 @@ impl Hardware {
                 transition_image(&self.device, self.commands, &mut self.barriers, img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
                 img.view
             };
-            self.dispatch_transfer((from, view), constants, (texture.width * n, copy_height * n))?;
+            self.dispatch_transfer((from, view), constants, (texture.width * sx, copy_height * n))?;
         }
         if memory.is_some() {
             // the rows outside the surface as memory has them, scaled up, the copy's rows run like memory's do
@@ -5367,13 +5944,15 @@ impl Hardware {
             let n = self.scale;
             let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
             let make_blit = |top_row: u32, bot_row: u32| {
-                let rect = |s: u32| {
-                    [
-                        vk::Offset3D { x: 0, y: (top_row * s) as i32, z: 0 },
-                        vk::Offset3D { x: (texture.width * s) as i32, y: (bot_row * s) as i32, z: 1 },
-                    ]
-                };
-                vk::ImageBlit::default().src_subresource(layers).src_offsets(rect(1)).dst_subresource(layers).dst_offsets(rect(n))
+                let src_rect = [
+                    vk::Offset3D { x: 0, y: top_row as i32, z: 0 },
+                    vk::Offset3D { x: texture.width as i32, y: bot_row as i32, z: 1 },
+                ];
+                let dst_rect = [
+                    vk::Offset3D { x: 0, y: (top_row * n) as i32, z: 0 },
+                    vk::Offset3D { x: (texture.width * sx) as i32, y: (bot_row * n) as i32, z: 1 },
+                ];
+                vk::ImageBlit::default().src_subresource(layers).src_offsets(src_rect).dst_subresource(layers).dst_offsets(dst_rect)
             };
             let mut regions = Vec::new();
             if lead > 0 {
@@ -5436,7 +6015,8 @@ impl Hardware {
     #[allow(clippy::too_many_arguments)]
     fn copy_depth(&mut self, source: usize, row: u32, bytes: u32, view: vk::ImageView, texture: &DrawnTexture, twin: bool) -> Result<(), String> {
         let n = self.scale;
-        let (width, height) = (self.surfaces[source].width * n, self.surfaces[source].height * n);
+        let sx = self.surfaces[source].scale_x(self.scale, self.gpu_tile_ops);
+        let (width, height) = (self.surfaces[source].width * sx, self.surfaces[source].height * n);
         let pixels = (width * height) as u64;
         let samples = self.samples(pixels * 5)?;
         let (layout, pipeline) = self.depth_pipeline()?;
@@ -5467,7 +6047,7 @@ impl Hardware {
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
                 .image_info(&target),
         ];
-        let (texture_width, texture_height) = (texture.width * n, texture.height * n);
+        let (texture_width, texture_height) = (texture.width * sx, texture.height * n);
         let floats = self.depth_format == FLOAT_DEPTH_FORMAT;
         let constants = [texture_width as i32, texture_height as i32, width as i32, height as i32, (row * n) as i32, (bytes == 4) as i32, floats as i32];
         let constants: Vec<u8> = constants.iter().flat_map(|c| c.to_le_bytes()).collect();
@@ -6264,9 +6844,17 @@ impl Hardware {
         // one w/ no image at the console's res (a depth buffer on a GPU that can't blit them) comes back at its
         // scaled size and gets scaled down here
         let scale = self.scale;
-        let factor = move |s: &Surface| if scale > 1 && s.native.is_none() && matches!(s.kind, Kind::Depth(_)) { scale } else { 1 };
+        let gpu_tile_ops = self.gpu_tile_ops;
+        let factors = move |s: &Surface| -> (u32, u32) {
+            if scale > 1 && s.native.is_none() && matches!(s.kind, Kind::Depth(_)) {
+                (s.scale_x(scale, gpu_tile_ops), scale)
+            } else {
+                (1, 1)
+            }
+        };
         let size_of = |s: &Surface| {
-            let pixels = (s.width * s.height * factor(s) * factor(s)) as u64;
+            let (sx, sy) = factors(s);
+            let pixels = (s.width * sx * s.height * sy) as u64;
             match s.kind {
                 Kind::Color(_) => pixels * 4,
                 Kind::Depth(_) => pixels * 5,
@@ -6298,18 +6886,18 @@ impl Hardware {
         let readback = self.readback.as_ref().map_or(vk::Buffer::null(), |b| b.buffer);
         let mut offset = 0;
         for &i in &dirty {
-            let (width, height, kind, n, bytes) = {
+            let (width, height, kind, (sx, sy), bytes) = {
                 let s = &self.surfaces[i];
-                (s.width, s.height, s.kind, factor(s), size_of(s))
+                (s.width, s.height, s.kind, factors(s), size_of(s))
             };
-            let extent = vk::Extent3D { width: width * n, height: height * n, depth: 1 };
+            let extent = vk::Extent3D { width: width * sx, height: height * sy, depth: 1 };
             let region = |at: u64, aspect: vk::ImageAspectFlags| {
                 vk::BufferImageCopy::default()
                     .buffer_offset(at)
                     .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1))
                     .image_extent(extent)
             };
-            let pixels = (width * height * n * n) as u64;
+            let pixels = (width * sx * height * sy) as u64;
             let regions: Vec<_> = match kind {
                 Kind::Color(_) => vec![region(offset, vk::ImageAspectFlags::COLOR)],
                 Kind::Depth(_) => vec![
@@ -6349,11 +6937,11 @@ impl Hardware {
         for (&i, &offset) in dirty.iter().zip(&offsets) {
             // safe bc the GPU finished writing the buffer, and the range was sized for this surface
             let data = unsafe { std::slice::from_raw_parts(mapped.add(offset as usize), size_of(&self.surfaces[i]) as usize) };
-            match factor(&self.surfaces[i]) {
-                1 => self.store(memory, i, data),
-                n => {
+            match factors(&self.surfaces[i]) {
+                (1, 1) => self.store(memory, i, data),
+                (sx, sy) => {
                     let (width, height) = (self.surfaces[i].width, self.surfaces[i].height);
-                    let data = scale_down_depth(data, width, height, n);
+                    let data = scale_down_depth_xy(data, width, height, sx, sy);
                     self.store(memory, i, &data);
                 }
             }
@@ -6597,39 +7185,50 @@ fn logic_op(op: LogicOp) -> vk::LogicOp {
     }
 }
 
-/// texels, rows of width, at n times their size each way, each the square of them a nearest blit up makes of it
-fn scale_up<T: Copy>(texels: &[T], width: u32, height: u32, n: u32) -> Vec<T> {
-    let (width, height, n) = (width as usize, height as usize, n as usize);
-    let mut scaled = Vec::with_capacity(texels.len() * n * n);
+/// texels, rows of width, at sx by sy times their size, each the rectangle of them a nearest blit up makes of it
+fn scale_up_xy<T: Copy>(texels: &[T], width: u32, height: u32, sx: u32, sy: u32) -> Vec<T> {
+    let (width, height, sx, sy) = (width as usize, height as usize, sx as usize, sy as usize);
+    let mut scaled = Vec::with_capacity(texels.len() * sx * sy);
     for row in texels.chunks(width).take(height) {
         let start = scaled.len();
-        scaled.extend(row.iter().flat_map(|&texel| std::iter::repeat_n(texel, n)));
-        for _ in 1..n {
-            scaled.extend_from_within(start..start + width * n);
+        scaled.extend(row.iter().flat_map(|&texel| std::iter::repeat_n(texel, sx)));
+        for _ in 1..sy {
+            scaled.extend_from_within(start..start + width * sx);
         }
     }
     scaled
 }
 
-/// a depth buffer read back at n times its size (its words then its stencil bytes) at its own size,
-/// each pixel the one a nearest blit down takes, the one at the middle of the square it was scaled to
-/// at an even n the middle falls between two texels, where GPUs' blits pick either one as their rounding goes,
+/// texels, rows of width, at n times their size each way, each the square of them a nearest blit up makes of it
+#[cfg(test)]
+fn scale_up<T: Copy>(texels: &[T], width: u32, height: u32, n: u32) -> Vec<T> {
+    scale_up_xy(texels, width, height, n, n)
+}
+
+/// a depth buffer read back at sx by sy times its size (its words then its stencil bytes) at its own size,
+/// each pixel the one a nearest blit down takes, the one at the middle of the rectangle it was scaled to
+/// at an even scale the middle falls between two texels, where GPUs' blits pick either one as their rounding goes,
 /// and this takes the one the spec's floor does
-fn scale_down_depth(data: &[u8], width: u32, height: u32, n: u32) -> Vec<u8> {
-    let (width, height, n) = (width as usize, height as usize, n as usize);
-    let scaled = width * n;
-    let (words, stencil) = data.split_at(width * height * n * n * 4);
+fn scale_down_depth_xy(data: &[u8], width: u32, height: u32, sx: u32, sy: u32) -> Vec<u8> {
+    let (width, height, sx, sy) = (width as usize, height as usize, sx as usize, sy as usize);
+    let scaled = width * sx;
+    let (words, stencil) = data.split_at(width * height * sx * sy * 4);
     let mut out = vec![0u8; width * height * 5];
     let (out_words, out_stencil) = out.split_at_mut(width * height * 4);
     for y in 0..height {
         for x in 0..width {
-            let from = (y * n + n / 2) * scaled + x * n + n / 2;
+            let from = (y * sy + sy / 2) * scaled + x * sx + sx / 2;
             let to = y * width + x;
             out_words[to * 4..to * 4 + 4].copy_from_slice(&words[from * 4..from * 4 + 4]);
             out_stencil[to] = stencil[from];
         }
     }
     out
+}
+
+#[cfg(test)]
+fn scale_down_depth(data: &[u8], width: u32, height: u32, n: u32) -> Vec<u8> {
+    scale_down_depth_xy(data, width, height, n, n)
 }
 
 /// the float FLOAT_DEPTH_FORMAT holds a 24 bit depth as, the one nearest what it stands for,
@@ -6960,6 +7559,7 @@ mod tests {
                 watch: None,
                 checked: false,
                 dirty: None,
+                dirty_x: None,
                 guarded: None,
                 write_guarded: None,
                 cleared: None,

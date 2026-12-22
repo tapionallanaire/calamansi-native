@@ -257,6 +257,10 @@ pub fn apply_profile_env(
     set_managed(&leading_surface.key, &leading_surface.value);
     resolved_list.push(leading_surface);
 
+    let gpu_tile_ops = resolve_switch("ZAKURO_GPU_TILE_OPS", "1", profile, &explicit);
+    set_managed(&gpu_tile_ops.key, &gpu_tile_ops.value);
+    resolved_list.push(gpu_tile_ops);
+
     // Apply any additional per-game `env KEY=VALUE` rows from profiles/games/<id>/game.tsv
     // and any extra keys from `<data_dir>/env/<TID>.txt`
     let mut already: HashSet<String> = resolved_list.iter().map(|s| s.key.clone()).collect();
@@ -355,22 +359,25 @@ mod tests {
         assert_eq!(od_or.value, "0");
         assert_eq!(od_or.source, "gate");
 
-        // Baseline 3 title (Shadows of Valentia) opts into epoch 3, stays gated off for epoch 4
-        let sov = profile_for_title(0x00040000001B4000).expect("Shadows of Valentia profile");
-        assert_eq!(sov.baseline, 3);
-        let od_sov = resolve_switch("ZAKURO_OVERWRITE_DISCARD", "1", Some(&sov), &empty);
-        assert_eq!(od_sov.value, "1");
-        assert_eq!(od_sov.source, "default");
-        let ls_sov = resolve_switch("ZAKURO_LEADING_SURFACE", "1", Some(&sov), &empty);
-        assert_eq!(ls_sov.value, "0");
-        assert_eq!(ls_sov.source, "gate");
-
-        // Baseline 4 title (Fire Emblem: Awakening) opts into epoch 4
+        // Baseline 4 title (Fire Emblem: Awakening) opts into epoch 3 & 4, stays gated off for epoch 5
         let fea = profile_for_title(0x00040000000A0500).expect("Fire Emblem Awakening profile");
-        assert_eq!(fea.baseline, ENV_CURRENT_EPOCH);
+        assert_eq!(fea.baseline, 4);
+        let od_fea = resolve_switch("ZAKURO_OVERWRITE_DISCARD", "1", Some(&fea), &empty);
+        assert_eq!(od_fea.value, "1");
+        assert_eq!(od_fea.source, "default");
         let ls_fea = resolve_switch("ZAKURO_LEADING_SURFACE", "1", Some(&fea), &empty);
         assert_eq!(ls_fea.value, "1");
         assert_eq!(ls_fea.source, "default");
+        let tile_fea = resolve_switch("ZAKURO_GPU_TILE_OPS", "1", Some(&fea), &empty);
+        assert_eq!(tile_fea.value, "0");
+        assert_eq!(tile_fea.source, "gate");
+
+        // Baseline 5 title (Shadows of Valentia) opts into epoch 5 (ENV_CURRENT_EPOCH)
+        let sov = profile_for_title(0x00040000001B4000).expect("Shadows of Valentia profile");
+        assert_eq!(sov.baseline, ENV_CURRENT_EPOCH);
+        let tile_sov = resolve_switch("ZAKURO_GPU_TILE_OPS", "1", Some(&sov), &empty);
+        assert_eq!(tile_sov.value, "1");
+        assert_eq!(tile_sov.source, "default");
     }
 
     #[test]
