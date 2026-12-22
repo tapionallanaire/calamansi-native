@@ -3,6 +3,7 @@ package org.calamansi.native3ds
 import android.app.AlertDialog
 import android.app.Presentation
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.hardware.Sensor
@@ -48,6 +49,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     companion object {
         private const val TAG = "CalamansiNative"
+        private const val TOUCH_POPUP = -2 // nativeMapTouch: open or close the one-screen popup
         private const val FRAME_NS = 16_713_680L // exact 3DS VBlank cadence (268111856 / 4481136 = 59.8312 Hz)
     }
 
@@ -77,8 +79,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var saveRoot = ""
     private var customDriver = ""
     private var resScale = 2
-    private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
+    private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp, 4=Pixels
     private var swapScreens = false
+    private var screens = ScreenSettings.from(emptyMap())
+    /** The screens moved while the game is paused: one frame draws them where they are now. */
+    private val redrawPaused = AtomicBoolean(false)
     private var hudMode = 0 // 0=Full, 1=Compact, 2=Hidden
     @Volatile private var hybridFramePace = true
     @Volatile private var allowBgPause = true
@@ -176,8 +181,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         saveRoot = intent.getStringExtra("save_root") ?: ""
         customDriver = intent.getStringExtra("custom_driver") ?: ""
         resScale = intent.getIntExtra("res_scale", 2).coerceIn(1, 4)
-        antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 3)
+        antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 4)
         swapScreens = intent.getBooleanExtra("swap_screens", false)
+        screens = ScreenSettings.load(prefs, titleId)
+        requestedOrientation = screens.requestedOrientation()
+        NativeBridge.nativeSetScreens(screens.toJson())
         hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 2)
         keyMap = Controls.load(prefs)
 
@@ -194,6 +202,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                         startNativeSessionAndLoop(holder.surface, width, height)
                     } else {
                         NativeBridge.nativeSetSurface(0, holder.surface, width, height)
+                        redrawPaused.set(true)
                     }
                 }
                 override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -203,8 +212,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 }
             })
             setOnTouchListener { v, ev ->
-                if (bottomPresentation == null && sidePanel?.isOpen() != true) {
-                    handleTouchEvent(v.width, v.height, ev)
+                if (sidePanel?.isOpen() != true) {
+                    handleTouchEvent(0, v.width, v.height, ev)
                 }
                 true
             }
@@ -271,16 +280,20 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
             override fun currentAntiAliasing(): Int = antiAliasing
             override fun setAntiAliasing(mode: Int) {
-                antiAliasing = mode.coerceIn(0, 3)
+                antiAliasing = mode.coerceIn(0, 4)
                 if (titleId.isNotBlank()) prefs.edit().putInt("aa_$titleId", antiAliasing).apply()
                 NativeBridge.nativeSetAntiAliasing(antiAliasing)
+                redrawPaused.set(true)
             }
             override fun isSwapScreens(): Boolean = swapScreens
-            override fun setSwapScreens(swap: Boolean) {
-                swapScreens = swap
-                if (titleId.isNotBlank()) prefs.edit().putBoolean("swap_$titleId", swapScreens).apply()
-                NativeBridge.nativeSetSwapScreens(swapScreens)
-                bottomPresentation?.updateStripButtons(paused.get(), swapScreens, bottomDimmed)
+            override fun setSwapScreens(swap: Boolean) = this@GameActivity.setSwapScreens(swap)
+            override fun screens(): ScreenSettings = screens
+            override fun setScreens(settings: ScreenSettings) {
+                screens = settings
+                settings.save(prefs, titleId)
+                NativeBridge.nativeSetScreens(settings.toJson())
+                redrawPaused.set(true)
+                requestedOrientation = settings.requestedOrientation()
             }
             override fun currentHudMode(): Int = hudMode
             override fun setHudMode(mode: Int) {
@@ -366,6 +379,20 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         super.onStop()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        hideSystemBars()
+        sidePanel?.displaysChanged()
+    }
+
+    private fun setSwapScreens(swap: Boolean) {
+        swapScreens = swap
+        if (titleId.isNotBlank()) prefs.edit().putBoolean("swap_$titleId", swap).apply()
+        NativeBridge.nativeSetSwapScreens(swap)
+        redrawPaused.set(true)
+        bottomPresentation?.updateStripButtons(paused.get(), swap, bottomDimmed)
+    }
+
     private fun startNativeSessionAndLoop(surface: Surface, width: Int, height: Int) {
         // Explicit 8 MiB native stack so recomp_abi::stack_limit() (1 MiB below SP) never underflows ART's 1 MiB default stack
         gameThread = Thread(null, {
@@ -404,7 +431,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).
             var nextFrameNs = System.nanoTime()
             while (running.get()) {
-                if (paused.get() || (allowBgPause && backgroundPaused.get())) {
+                val redraw = redrawPaused.getAndSet(false)
+                if ((paused.get() && !redraw) || (allowBgPause && backgroundPaused.get())) {
                     try { Thread.sleep(16) } catch (_: InterruptedException) {}
                     nextFrameNs = System.nanoTime()
                     continue
@@ -507,6 +535,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                         }
                         bottomPresentation = null
                         attachSecondaryDisplayIfPresent()
+                        sidePanel?.displaysChanged()
                     }
                 }
             }
@@ -524,7 +553,17 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         val secondary = BottomDisplayHelper.secondDisplay(this, dm)
         if (secondary != null) {
             try {
-                bottomPresentation = BottomScreenPresentation(this, secondary).apply { show() }
+                val presentation = BottomScreenPresentation(this, secondary)
+                // Android ends a Presentation whose display changed (its density, say): make another
+                presentation.setOnDismissListener {
+                    if (bottomPresentation === presentation) {
+                        bottomPresentation = null
+                        attachSecondaryDisplayIfPresent()
+                    }
+                }
+                presentation.show()
+                bottomPresentation = presentation
+                sidePanel?.displaysChanged()
                 Log.i(TAG, "Attached secondary display id=${secondary.displayId} \"${secondary.name}\"")
             } catch (e: Exception) {
                 Log.w(TAG, "Secondary presentation attach failed: ${e.message}")
@@ -532,25 +571,20 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun handleTouchEvent(viewW: Int, viewH: Int, ev: MotionEvent) {
+    /** [slot] is the display's, 0 the top one. The bottom screen can be on either, or be only part of a view. */
+    private fun handleTouchEvent(slot: Int, viewW: Int, viewH: Int, ev: MotionEvent) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                if (viewW > 0 && viewH > 0) {
-                    val dstAspect = viewW.toFloat() / viewH.toFloat()
-                    val srcAspect = 320f / 240f
-                    val (rx0, ry0, rw, rh) = if (dstAspect > srcAspect) {
-                        val w = viewH * srcAspect
-                        arrayOf((viewW - w) * 0.5f, 0f, w, viewH.toFloat())
-                    } else {
-                        val h = viewW / srcAspect
-                        arrayOf(0f, (viewH - h) * 0.5f, viewW.toFloat(), h)
-                    }
-                    val nx = ((ev.x - rx0) / rw).coerceIn(0f, 1f)
-                    val ny = ((ev.y - ry0) / rh).coerceIn(0f, 1f)
-                    touchX = (nx * 319f).toInt().coerceIn(0, 319)
-                    touchY = (ny * 239f).toInt().coerceIn(0, 239)
+                val dragging = ev.actionMasked == MotionEvent.ACTION_MOVE
+                if (dragging && !touchPressed) return
+                val hit = NativeBridge.nativeMapTouch(slot, ev.x, ev.y, viewW, viewH, dragging)
+                if (hit >= 0) {
+                    touchX = hit and 0xFFFF
+                    touchY = hit shr 16
                     touchPressed = true
                     touchLatchFrames = 3
+                } else if (hit == TOUCH_POPUP) {
+                    setSwapScreens(!swapScreens)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -606,7 +640,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                         v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
-                    handleTouchEvent(v.width, v.height, ev)
+                    handleTouchEvent(1, v.width, v.height, ev)
                     true
                 }
             }
@@ -677,10 +711,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
             swapBtn = stripPill(if (swapScreens) "Swapped" else "Swap", CalamansiTheme.SKY) {
                 runOnUiThread {
-                    swapScreens = !swapScreens
-                    if (titleId.isNotBlank()) prefs.edit().putBoolean("swap_$titleId", swapScreens).apply()
-                    NativeBridge.nativeSetSwapScreens(swapScreens)
-                    updateStripButtons(paused.get(), swapScreens, bottomDimmed)
+                    setSwapScreens(!swapScreens)
                 }
             }
             strip.addView(swapBtn)

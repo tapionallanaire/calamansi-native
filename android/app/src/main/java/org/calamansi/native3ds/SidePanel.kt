@@ -1,6 +1,7 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
@@ -40,10 +41,12 @@ class SidePanel(
         fun setPaused(paused: Boolean)
         fun currentResScale(): Int
         fun setResScale(scale: Int)
-        fun currentAntiAliasing(): Int // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
+        fun currentAntiAliasing(): Int // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp, 4=Pixels
         fun setAntiAliasing(mode: Int)
         fun isSwapScreens(): Boolean
         fun setSwapScreens(swap: Boolean)
+        fun screens(): ScreenSettings
+        fun setScreens(settings: ScreenSettings)
         fun currentHudMode(): Int // 0=Full, 1=Compact, 2=Hidden
         fun setHudMode(mode: Int)
         fun readStats(): JSONObject?
@@ -95,9 +98,7 @@ class SidePanel(
         }
         addView(scrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        val panelWidth = (act.resources.displayMetrics.widthPixels * 0.44f)
-            .toInt()
-            .coerceIn(CalamansiTheme.dp(act, 320), CalamansiTheme.dp(act, 460))
+        val panelWidth = panelWidth(act.resources.displayMetrics.widthPixels)
 
         sheet = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -177,6 +178,22 @@ class SidePanel(
 
         addView(sheet, LayoutParams(panelWidth, LayoutParams.MATCH_PARENT, Gravity.END))
         visibility = GONE
+    }
+
+    private fun panelWidth(width: Int): Int = (width * 0.44f)
+        .toInt()
+        .coerceIn(CalamansiTheme.dp(act, 320), CalamansiTheme.dp(act, 460))
+        .coerceAtMost(width)
+
+    /** The window may have turned since the sheet was made. */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        sheet.layoutParams.width = panelWidth(MeasureSpec.getSize(widthMeasureSpec))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    /** The rows depend on the displays and the way the device is held. */
+    fun displaysChanged() {
+        if (open && capture == null) rebuildKeepFocus()
     }
 
     fun isOpen(): Boolean = open
@@ -517,12 +534,13 @@ class SidePanel(
         }
 
         bodyBox.addView(sectionHeader("Anti-Aliasing"))
-        val curAa = host.currentAntiAliasing().coerceIn(0, 3)
+        val curAa = host.currentAntiAliasing().coerceIn(0, 4)
         val aaOptions = arrayOf(
             "Off (Bilinear)" to "Native linear scaling with zero post-processing",
             "FXAA (Balanced)" to "Fast edge-directed anti-aliasing — smooths 3D jaggies",
             "FXAA High" to "Stronger sub-pixel edge search for ultra-smooth outlines",
             "Sharp-Bilinear" to "Crisp pixel-preserving edges for 2D/UI clarity",
+            "Pixels" to "Every 3DS pixel a hard-edged square",
         )
         for (i in aaOptions.indices) {
             bodyBox.addView(
@@ -538,19 +556,33 @@ class SidePanel(
             )
         }
 
-        bodyBox.addView(sectionHeader("Dual-Screen Layout"))
+        bodyBox.addView(sectionHeader("Screens"))
         val swapped = host.isSwapScreens()
+        val upright = act.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val popup = !host.isDualScreen() && !upright && host.screens()[ScreenSettings.LAYOUT] == "one_screen"
         bodyBox.addView(
             CalamansiTheme.settingRow(
                 act,
-                "Swap Top & Bottom Screens",
-                if (host.isDualScreen()) "Dual display active (AYN Thor external bottom screen)" else "Single display mode",
-                if (swapped) "SWAPPED" else "NORMAL",
+                if (popup) "Touch Screen" else "Swap Top & Bottom Screens",
+                when {
+                    host.isDualScreen() -> "Dual display active (AYN Thor external bottom screen)"
+                    popup -> "Or tap the top screen to open it, and beside it to close it"
+                    else -> "Single display mode"
+                },
+                if (popup) (if (swapped) "OPEN" else "CLOSED") else if (swapped) "SWAPPED" else "NORMAL",
             ) {
                 host.setSwapScreens(!swapped)
-                rebuild()
+                rebuildKeepFocus()
             }
         )
+        for ((option, offered) in ScreenSettings.rows(host.screens(), host.isDualScreen(), upright)) {
+            bodyBox.addView(
+                CalamansiTheme.settingRow(act, option.label, option.help, host.screens().name(option)) {
+                    host.setScreens(host.screens().next(option, offered))
+                    rebuildKeepFocus()
+                },
+            )
+        }
         if (host.isDualScreen()) {
             val dimmed = host.isBottomDimmed()
             bodyBox.addView(
