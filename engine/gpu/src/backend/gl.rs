@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use glow::HasContext;
 
-use super::{place, Overlay, Panel, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
+use super::{Overlay, Panel, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenOrientation, Shown, StereoMode, View, Viewport};
 
 const VERTEX_SHADER: &str = r#"#version 330 core
 // a single oversized triangle covers the viewport with no vertex buffer.
@@ -155,13 +155,9 @@ pub struct GlPresenter {
     /// the size each texture was last allocated at, so uploads can use tex_sub_image_2d when nothing changed
     sizes: [(u32, u32); 3],
     window: (u32, u32),
-    arrangement: ScreenLayout,
-    orientation: ScreenOrientation,
-    top_width: f32,
+    view: View,
+    /// its scaling only, this shader smooths no edges
     filter: ScreenFilter,
-    integer: bool,
-    stereo: Stereo,
-    /// pieces of the bottom screen drawn over the top one.
     panels: Vec<Panel>,
 }
 
@@ -228,12 +224,8 @@ impl GlPresenter {
             textures: [textures[0], textures[1], textures[2]],
             sizes: [(0, 0); 3],
             window,
-            arrangement: ScreenLayout::default(),
-            orientation: ScreenOrientation::default(),
-            top_width: super::TOP_WIDTH,
+            view: View::default(),
             filter: ScreenFilter::default(),
-            integer: false,
-            stereo: Stereo::default(),
             panels: Vec::new(),
         })
     }
@@ -280,10 +272,10 @@ impl GlPresenter {
                 gl.uniform_1_i32(Some(&location), 0);
             }
             if let Some(location) = gl.get_uniform_location(program, "mode") {
-                gl.uniform_1_i32(Some(&location), self.filter.mode());
+                gl.uniform_1_i32(Some(&location), self.filter.scaling as i32);
             }
             if let Some(location) = gl.get_uniform_location(program, "orientation") {
-                gl.uniform_1_i32(Some(&location), self.orientation.clockwise_angle());
+                gl.uniform_1_i32(Some(&location), self.view.orientation.clockwise_angle());
             }
             // the whole screen unless a panel asks for part of it
             if let Some(location) = gl.get_uniform_location(program, "area") {
@@ -341,8 +333,8 @@ impl GlPresenter {
                 }
             };
             set("right_eye", 1);
-            set("stereo", if self.stereo.mode == StereoMode::Anaglyph { 1 } else { 2 });
-            set("swap", self.stereo.swap as i32);
+            set("stereo", if self.view.stereo.mode == StereoMode::Anaglyph { 1 } else { 2 });
+            set("swap", self.view.stereo.swap as i32);
             if let Some(location) = gl.get_uniform_location(program, "height") {
                 gl.uniform_1_f32(Some(&location), self.window.1 as f32);
             }
@@ -386,7 +378,7 @@ impl Presenter for GlPresenter {
             gl.bind_vertex_array(Some(self.vertex_array));
         }
 
-        for (viewport, shown) in place(self.window.0, self.window.1, self.arrangement, self.orientation, self.top_width, self.integer, self.stereo, has_right) {
+        for (viewport, shown) in self.view.places(self.window, has_right) {
             match shown {
                 Shown::Top if !top.is_empty() => self.draw_screen(0, viewport),
                 Shown::Bottom if !bottom.is_empty() => self.draw_screen(1, viewport),
@@ -395,14 +387,14 @@ impl Presenter for GlPresenter {
                 _ => {}
             }
             // the panels over each top screen drawn, upright only
-            if shown != Shown::Bottom && self.orientation == ScreenOrientation::North && !bottom.is_empty() {
+            if shown != Shown::Bottom && self.view.orientation == ScreenOrientation::North && !bottom.is_empty() {
                 // laid over the top screen by their premultiplied alpha
                 unsafe {
                     self.gl.enable(glow::BLEND);
                     self.gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
                 }
                 // a top screen the bottom one floats over is dimmed first
-                if self.arrangement.floats_bottom() {
+                if self.view.arrangement.floats_bottom() {
                     self.set_veil(super::FLOAT_VEIL);
                     self.draw_part(self.panel_program, 1, viewport, [0.0, 0.0, 1.0, 1.0]);
                     self.set_veil(0.0);
@@ -425,8 +417,8 @@ impl Presenter for GlPresenter {
         self.window = (width.max(1), height.max(1));
     }
 
-    fn set_layout(&mut self, arrangement: ScreenLayout) {
-        self.arrangement = arrangement;
+    fn set_view(&mut self, view: View) {
+        self.view = view;
     }
 
     fn set_panels(&mut self, panels: &[Panel]) {
@@ -434,21 +426,8 @@ impl Presenter for GlPresenter {
         self.panels.extend_from_slice(panels);
     }
 
-    fn set_orientation(&mut self, orientation: ScreenOrientation) {
-        self.orientation = orientation;
-    }
-
-    fn set_top_width(&mut self, width: f32) {
-        self.top_width = width;
-    }
-
-    fn set_scaling(&mut self, filter: ScreenFilter, integer: bool) {
+    fn set_filter(&mut self, filter: ScreenFilter) {
         self.filter = filter;
-        self.integer = integer;
-    }
-
-    fn set_stereo(&mut self, stereo: Stereo) {
-        self.stereo = stereo;
     }
 }
 

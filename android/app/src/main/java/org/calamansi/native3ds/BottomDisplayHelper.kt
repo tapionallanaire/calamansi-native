@@ -7,6 +7,7 @@ import android.content.Context
 import android.database.ContentObserver
 import android.graphics.Color
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -19,12 +20,14 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import org.calamansi.native3ds.screens.Displays
+import org.calamansi.native3ds.screens.GameScreens
+import org.calamansi.native3ds.screens.ScreenRole
+import org.calamansi.native3ds.ui.RunningGame
 
 /**
- * Peanuts-Native-style second-display helpers for dual-screen handhelds (AYN Thor Screen-2):
- *  - Excludes phantom secondary displays that share the primary display's name (Odin 2's fake HDMI bridge).
- *  - Syncs Screen-2 brightness with Android's system brightness using config_screenBrightnessSettingMaximum.
- *  - Provides an OLED-safe "Screens Off" blackout across both displays while long on-device builds run.
+ * The device's second screen (AYN Thor and other handhelds with two): which display it is, its brightness, which follows
+ * Android's, and both screens black for as long as a game builds. What each display is says [Displays].
  */
 object BottomDisplayHelper {
     private const val TAG = "CalamansiNative"
@@ -50,31 +53,15 @@ object BottomDisplayHelper {
         }
     }
 
-    fun allDisplays(dm: DisplayManager): Collection<Display> {
-        val map = LinkedHashMap<Int, Display>()
-        for (d in dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) map[d.displayId] = d
-        for (d in dm.displays) map[d.displayId] = d
-        return map.values
-    }
+    /** The display [activity] is on. */
+    @Suppress("DEPRECATION") // Activity.getDisplay came with Android 11
+    fun displayOf(activity: Activity): Display? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else activity.windowManager.defaultDisplay
 
-    /**
-     * Returns the first valid secondary display that is not the activity's own display and does not share
-     * the primary display's name (matching Peanuts Native's Companion.secondDisplay).
-     */
-    fun secondDisplay(activity: Activity, dm: DisplayManager): Display? {
-        val mine = activity.display
-        val ownId = mine?.displayId ?: Display.DEFAULT_DISPLAY
-        val ownName = mine?.name
-        for (d in allDisplays(dm)) {
-            if (d.displayId == ownId || d.displayId == Display.DEFAULT_DISPLAY || !d.isValid) continue
-            if (ownName != null && ownName == d.name) {
-                Log.i(TAG, "Ignoring display ${d.displayId} \"${d.name}\" (matches primary display name)")
-                continue
-            }
-            return d
-        }
-        return null
-    }
+    /** The device's second screen, null without one, and for a game that was told not to use it. */
+    fun secondDisplay(activity: Activity, dm: DisplayManager): Display? =
+        if (activity is RunningGame && !GameScreens.usesSecondScreen) null
+        else Displays.second(dm, displayOf(activity)?.displayId ?: Display.DEFAULT_DISPLAY)
 
     /**
      * Keeps a Presentation window's brightness locked to Android's system brightness setting
@@ -159,7 +146,7 @@ object BottomDisplayHelper {
     }
 
     /**
-     * Peanuts-Native-style OLED blackout overlay during long on-device builds: covers every display
+     * Both screens dark during long on-device builds: covers each screen of the device, and no TV,
      * with pure black at BRIGHTNESS_OVERRIDE_OFF while keeping the CPU awake. Tap or press any button to wake.
      */
     object ScreensOffOverlay {
@@ -174,9 +161,9 @@ object BottomDisplayHelper {
             shown.add(own)
 
             val dm = activity.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
-            val ownId = activity.display?.displayId ?: Display.DEFAULT_DISPLAY
-            for (d in allDisplays(dm)) {
-                if (d.displayId == ownId || !d.isValid) continue
+            val ownId = displayOf(activity)?.displayId ?: Display.DEFAULT_DISPLAY
+            for (d in Displays.all(dm)) {
+                if (d.displayId == ownId || !d.isValid || Displays.role(dm, d) != ScreenRole.DEVICE) continue
                 try {
                     val p = Presentation(activity, d, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
                     cover(p, hint = false)
@@ -211,7 +198,7 @@ object BottomDisplayHelper {
             }
             if (hint) {
                 val tv = TextView(dialog.context).apply {
-                    text = "Build continues in background. Tap either screen or press any button to wake."
+                    text = "The screens are off and the work goes on. Touch a screen or press a button to come back."
                     setTextColor(0xFF8A8A8A.toInt())
                     textSize = 15f
                     gravity = Gravity.CENTER

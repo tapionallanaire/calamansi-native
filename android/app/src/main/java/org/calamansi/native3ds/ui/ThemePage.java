@@ -75,7 +75,7 @@ public final class ThemePage extends Activity {
         View first = null;
         for (String k : Themes.ALL) {
             View card = card(k, k.equals(now), !wide);
-            GridLayout.LayoutParams lp = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f));
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED, GridLayout.FILL), GridLayout.spec(GridLayout.UNDEFINED, 1f));   // as high as the row
             lp.width = 0;
             int m = PUi.dp(this, 6);
             lp.setMargins(m, m, m, m);

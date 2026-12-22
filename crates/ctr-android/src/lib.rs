@@ -9,6 +9,7 @@
 mod log_level;
 mod awakening;
 mod content;
+mod emulation;
 mod input;
 mod performance;
 mod screens;
@@ -21,7 +22,7 @@ mod framegen;
 mod wireless;
 
 use ctr_runtime::builder::{
-    build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest, outdated, BuildRequest,
+    build_title_package, judge_android_device, load_build_manifest, outdated, BuildRequest,
 };
 use ctr_runtime::profiles::supported_titles;
 use ctr_runtime::toolchain::Toolchain;
@@ -238,21 +239,6 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeJudgeDevi
     android_log::init();
     let json = session::caught(|| Ok(serde_json::to_string(&judge_android_device())?)).unwrap_or_else(|_| "{}".to_owned());
     ret_jstr(&env, &json)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeInspectDumpJson(
-    mut env: JNIEnv,
-    _cls: JClass,
-    dump_path: JString,
-) -> jstring {
-    android_log::init();
-    let path_s = jstr(&mut env, &dump_path);
-    let out = match session::caught(|| inspect_ctr_dump(&PathBuf::from(&path_s))) {
-        Ok(info) => serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_owned()),
-        Err(e) => serde_json::json!({ "error": format!("{e:#}") }).to_string(),
-    };
-    ret_jstr(&env, &out)
 }
 
 #[unsafe(no_mangle)]

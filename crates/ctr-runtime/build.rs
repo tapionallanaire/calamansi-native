@@ -116,6 +116,7 @@ struct ParsedProfile {
     default_swap_screen: bool,
     default_texture_packs: bool,
     new_3ds: Option<bool>,
+    route: String,
     env_overrides: Vec<(String, String)>,
     overrides: Vec<String>,
     search_tokens: Vec<String>,
@@ -141,6 +142,7 @@ fn parse_game_tsv(
     let mut default_swap_screen = false;
     let mut default_texture_packs = true;
     let mut new_3ds = None;
+    let mut route = String::new();
     let mut env_overrides = Vec::new();
     let mut overrides = Vec::new();
     let mut search_tokens = Vec::new();
@@ -207,6 +209,10 @@ fn parse_game_tsv(
                 assert!(val == "0" || val == "1", "{}:{}: new_3ds must be 0 or 1, got {:?}", path.display(), lineno, val);
                 new_3ds = Some(val == "1");
             }
+            "route" => {
+                assert!(val == "emulation", "{}:{}: route can only be emulation, got {:?}", path.display(), lineno, val);
+                route = val.to_owned();
+            }
             "env" => {
                 let (ek, ev) = val
                     .split_once('=')
@@ -253,6 +259,7 @@ fn parse_game_tsv(
         default_swap_screen,
         default_texture_packs,
         new_3ds,
+        route,
         env_overrides,
         overrides,
         search_tokens,
@@ -369,6 +376,7 @@ fn main() {
              \x20           default_swap_screen: {},\n\
              \x20           default_texture_packs: {},\n\
              \x20           new_3ds: {:?},\n\
+             \x20           route: {}.to_owned(),\n\
              \x20           env_overrides: vec![{}],\n\
              \x20           overrides: vec![{}],\n\
              \x20           notes: {}.to_owned(),\n\
@@ -388,6 +396,7 @@ fn main() {
             p.default_swap_screen,
             p.default_texture_packs,
             p.new_3ds,
+            rust_str(&p.route),
             envs.join(", "),
             ovrs.join(", "),
             rust_str(&p.notes),

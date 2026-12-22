@@ -4,10 +4,11 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.View
+import org.calamansi.native3ds.ui.Ui
 
 /** The right stick's cursor over the bottom screen, on whichever display shows it. Takes no touches. */
 class CursorView(context: Context) : View(context) {
-    private val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CalamansiTheme.LIME_BRIGHT }
+    private val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.col(context, R.color.pn_accent) }
     private val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xB0000000.toInt() }
     private var centerX = -1f
     private var centerY = -1f
@@ -30,7 +31,7 @@ class CursorView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (centerX < 0f) return
-        val radius = CalamansiTheme.dpF(context, 5f)
+        val radius = Ui.dp(context, 5f).toFloat()
         canvas.drawCircle(centerX, centerY, radius * 1.4f, outer)
         canvas.drawCircle(centerX, centerY, radius, inner)
     }

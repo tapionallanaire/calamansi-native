@@ -4,7 +4,6 @@
 
 use crate::screens::Screens;
 use pokemon_screen::one_screen::{game, BattleButtons, Director};
-pub use pokemon_screen::ATTRIBUTION;
 use zakuro_core::System;
 use zakuro_gpu::{Overlay, Panel, ScreenLayout, Shown, Viewport};
 

@@ -15,7 +15,7 @@ import android.widget.ListView;
 import java.util.ArrayList;
 
 /**
- * A controller in the launcher, in the style of the in-game panel (SidePanel): the D-pad moves the View focus (Android's own focus search, so the tile grid moves in
+ * A controller in the launcher: the D-pad moves the View focus (Android's own focus search, so the tile grid moves in
  * two dimensions), A presses what has the focus (Android's confirm), B goes back one level (a dialog cancels, a page returns to the list: MainActivity.dispatchKeyEvent,
  * the dialogs through Sheet), L1 / R1 switch a game page's tabs. The focus is drawn as a frame in the app's accent colour (not touch mode, where nothing has the
  * focus): {@link #watch} for a window, the list of a choice dialog through Sheet. Touch is unchanged.

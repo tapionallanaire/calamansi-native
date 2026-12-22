@@ -337,11 +337,7 @@ public final class PUi {
         WindowCompat.setDecorFitsSystemWindows(a.getWindow(), false);
         View scrim = new View(a);
         ThemeParts.paint(scrim, ThemeParts.Part.TOPBAR, (col(a, R.color.pn_bg) & 0x00FFFFFF) | 0xEE000000);
-        ScrollView scroll = new ScrollView(a);
-        scroll.setFillViewport(true);
-        scroll.setFocusable(false);   // else a pad's first focus could be the whole page, framed; it still scrolls from the part that has the focus
-        scroll.setClipToPadding(false);
-        scroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        ScrollView scroll = new PageScroll(a);
         LinearLayout content = new LinearLayout(a);
         content.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -373,7 +369,7 @@ public final class PUi {
     /** A page's header, the same on every screen: 56 dp high; a leading view (the app's mark, or a back button), the title, and an optional trailing button */
     public static LinearLayout header(Context c, View leading, CharSequence title, View trailing) { return header(c, leading, title, null, trailing); }
 
-    /** The same, with a small line under the title in the accent yellow (Home: the build identifier, Prefs.buildId), or none when null */
+    /** The same, with a small line under the title, or none when null */
     public static LinearLayout header(Context c, View leading, CharSequence title, CharSequence subtitle, View trailing) {
         LinearLayout h = row(c);
         h.setMinimumHeight(dp(c, 56));
@@ -389,8 +385,8 @@ public final class PUi {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(pad, 0, dp(c, 8), 0);
             col.addView(t);
-            TextView s = text(c, subtitle, 11, R.color.pn_accent, 600);
-            s.setSingleLine(true);
+            TextView s = text(c, subtitle, 13, R.color.pn_text_2, 400);
+            s.setMaxLines(2);
             s.setEllipsize(TextUtils.TruncateAt.END);
             s.setTextIsSelectable(true);
             col.addView(s);
@@ -567,8 +563,6 @@ public final class PUi {
             t.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(t);
             value = small(c, "");
-            value.setMaxLines(2);
-            value.setEllipsize(TextUtils.TruncateAt.END);
             value.setVisibility(View.GONE);   // shown by value(…) when there is one
             col.addView(value);
             view.addView(col, weight());

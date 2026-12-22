@@ -1,14 +1,14 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
-import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import org.calamansi.native3ds.ui.ThemeParts
+import org.calamansi.native3ds.ui.Ui
 import org.json.JSONObject
 
 /**
@@ -25,53 +25,19 @@ object ShaderWarmup {
     private external fun nativeHeld(heldMs: Long): IntArray?
     private external fun nativeSetSwitches(json: String)
 
-    private class Choice(val switch: String, val key: String, val title: String, val subtitle: String)
+    /** The switches that are a game's to choose, and where each is kept. */
+    private val CHOICES = mapOf("CALAMANSI_WARM_HOLD" to "warm_hold", "CALAMANSI_TU_SYSMEM" to "tu_sysmem")
 
-    private val HOLD = Choice(
-        "CALAMANSI_WARM_HOLD",
-        "warm_hold",
-        "Finish Shaders Before Start",
-        "Waits up to 30 s for the shaders of earlier play • any button skips • next start",
-    )
-    private val SYSMEM = Choice(
-        "CALAMANSI_TU_SYSMEM",
-        "tu_sysmem",
-        "Turnip: Render in System Memory",
-        "Try it for black blocks with a Turnip driver • can be slower • restart the app after changing",
-    )
-    private val CHOICES = listOf(HOLD, SYSMEM)
-
-    /** The player's switches for a game, as the native side takes them. Only what they turned on is there. */
+    /** The player's switches for a game, as the native side takes them: the game's own choice, or the one for all games. */
     fun switches(prefs: SharedPreferences, tid: String): String {
-        val on = CHOICES.filter { prefs.getBoolean("${it.key}_$tid", false) }
-        return JSONObject(on.associate { it.switch to "1" }).toString()
+        val chosen = CHOICES.mapNotNull { (switch, key) ->
+            listOf("${key}_$tid", key).firstOrNull(prefs::contains)?.let { switch to if (prefs.getBoolean(it, false)) "1" else "0" }
+        }
+        return JSONObject(chosen.toMap()).toString()
     }
 
     /** Hands the game's switches over; before its session starts. */
     fun apply(prefs: SharedPreferences, tid: String) = nativeSetSwitches(switches(prefs, tid))
-
-    /**
-     * Adds a row for each switch the game can use, for the game sheet and the side panel. What it
-     * returns shows the switches' state again after [SettingsTransfer.resetGame].
-     */
-    fun addRows(context: Context, prefs: SharedPreferences, tid: String, into: ViewGroup): () -> Unit {
-        val refresh = mutableListOf<() -> Unit>()
-        val custom = !prefs.getString("custom_driver_path", "").isNullOrBlank()
-        for (choice in CHOICES) {
-            if (choice === SYSMEM && !custom) continue
-            val key = "${choice.key}_$tid"
-            fun label() = if (prefs.getBoolean(key, false)) "ON" else "OFF"
-            lateinit var badge: TextView
-            val row = CalamansiTheme.settingRow(context, choice.title, choice.subtitle, label()) {
-                prefs.edit().putBoolean(key, !prefs.getBoolean(key, false)).apply()
-                badge.text = label()
-            }
-            badge = row.getChildAt(row.childCount - 1) as TextView
-            into.addView(row)
-            refresh += { badge.text = label() }
-        }
-        return { refresh.forEach { it() } }
-    }
 
     /**
      * On the game thread, after its session started: waits for the shaders of earlier play where the
@@ -100,22 +66,14 @@ object ShaderWarmup {
         activity.runOnUiThread { note?.let { (it.parent as? ViewGroup)?.removeView(it) } }
     }
 
-    private fun noteView(activity: Activity) = TextView(activity).apply {
-        setTextColor(CalamansiTheme.TEXT_PRIMARY)
-        textSize = 14f
-        typeface = Typeface.DEFAULT_BOLD
+    private fun noteView(activity: Activity) = Ui.text(activity, "", 14f, R.color.pn_text, 600).apply {
         gravity = Gravity.CENTER
-        background = CalamansiTheme.roundRect(activity, CalamansiTheme.SURFACE, CalamansiTheme.STROKE, 14, 1)
-        val pad = CalamansiTheme.dp(activity, 16)
-        setPadding(pad, pad, pad, pad)
-        activity.addContentView(
-            this,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
-            ),
+        background = ThemeParts.surface(
+            activity, ThemeParts.Part.CARD, Ui.col(activity, R.color.pn_card), Ui.dp(activity, 16f).toFloat(), Ui.col(activity, R.color.pn_card_stroke), Ui.dp(activity, 1f),
         )
+        val pad = Ui.dp(activity, 16f)
+        setPadding(pad, pad, pad, pad)
+        activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
 }
 

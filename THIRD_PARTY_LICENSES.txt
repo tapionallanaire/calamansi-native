@@ -140,9 +140,11 @@ permission notice below, as that license requires.
    Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
    https://github.com/igawa6/peanuts-native, commit 1cce6793b857232a407ad42a255848a185fd175f
    The app's themes and interface parts: the Java files, colours, styles, motion and icons under
-   `android/app/src/main/java/org/calamansi/native3ds/ui` and `android/app/src/main/res` whose first
-   lines name Peanuts Native, changed for this app (`tools/port_peanuts_ui.py` lists the renames), and
-   the tests beside them. Its name, its marks and its own theme's art are not used.
+   `android/app/src/main/java/org/calamansi/native3ds/ui`, `setup/SetupPage.kt` beside it, and
+   `android/app/src/main/res` whose first lines name Peanuts Native, changed for this app
+   (`tools/port_peanuts_ui.py` lists the renames), and the tests beside them. In `screens` beside it, what
+   each display is (`ScreenRole.kt`, `Displays.kt`) and its test. Its name, its marks and its own theme's
+   art are not used.
    The license text is in `LICENSE`.
 
    Peanuts Native keeps this notice for portions that come from nxnative, Swap2-Native and Anka Native:

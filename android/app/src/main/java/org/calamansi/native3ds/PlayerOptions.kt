@@ -49,9 +49,6 @@ object PlayerOptions {
 
     private fun countries(first: Int, codes: String) = codes.chunked(2).mapIndexed { i, code -> first + i to code }
 
-    fun countryName(id: Int): String =
-        (AMERICAS + EUROPE_AND_AUSTRALIA).firstOrNull { it.first == id }?.let { displayCountry(it.second) } ?: "Automatic"
-
     fun displayCountry(code: String): String = Locale("", code).getDisplayCountry(Locale.ENGLISH)
 
     fun enhancementsKey(tid: String) = "enhancements_$tid"
@@ -67,11 +64,28 @@ object PlayerOptions {
     fun sound(prefs: SharedPreferences): Int = prefs.getInt(SOUND, STEREO)
     fun mii(prefs: SharedPreferences): String = prefs.getString(MII, "") ?: ""
 
+    /** Set once the player asked for a new console number: until then the console stays the one the saves were made on. */
+    const val CONSOLE_ID = "console_id"
+    /** What the others in a wireless room know this install by. */
+    const val WIRELESS_ID = "wireless_console_id"
+
+    private fun newNumber(): Long = generateSequence(java.security.SecureRandom()::nextLong).first { it != 0L }
+
+    /** This install's own number, which games in a room tell the players' consoles apart by. Made when it is first asked for. */
+    fun wirelessId(prefs: SharedPreferences): Long =
+        prefs.getLong(WIRELESS_ID, 0L).takeIf { it != 0L } ?: newNumber().also { prefs.edit().putLong(WIRELESS_ID, it).apply() }
+
+    /** Gives this console a new number, for its games and for wireless play alike. */
+    fun renumber(prefs: SharedPreferences) {
+        val made = newNumber()
+        prefs.edit().putLong(CONSOLE_ID, made).putLong(WIRELESS_ID, made).commit()
+    }
+
     /** The game's own choices, or null where it has none. */
     fun gameLanguage(prefs: SharedPreferences, tid: String): Int? = prefs.optInt(languageKey(tid))
     fun gameRegion(prefs: SharedPreferences, tid: String): Int? = prefs.optInt(regionKey(tid))
-    fun gameNew3ds(prefs: SharedPreferences, tid: String): Boolean? =
-        new3dsKey(tid).let { if (prefs.contains(it)) prefs.getBoolean(it, true) else null }
+
+    private fun SharedPreferences.optBoolean(vararg keys: String): Boolean? = keys.firstOrNull(::contains)?.let { getBoolean(it, true) }
 
     private fun SharedPreferences.optInt(key: String): Int? = if (contains(key)) getInt(key, 0) else null
 
@@ -85,7 +99,10 @@ object PlayerOptions {
         .put("sound_output", sound(prefs))
         .put("mii", mii(prefs))
         .put("region", gameRegion(prefs, tid) ?: JSONObject.NULL)
-        .put("new_3ds", gameNew3ds(prefs, tid) ?: JSONObject.NULL)
+        // the game's own, or the one for all games; with neither the runtime goes by the profile
+        .put("new_3ds", prefs.optBoolean(new3dsKey(tid), "new3ds") ?: JSONObject.NULL)
+        .put("texture_packs", prefs.optBoolean("textures_$tid", "textures") ?: JSONObject.NULL)
+        .put("console_id", if (prefs.contains(CONSOLE_ID)) prefs.getLong(CONSOLE_ID, 0L) else JSONObject.NULL)
         .put(
             "enhancements",
             prefs.getString(enhancementsKey(tid), null)?.let { names -> JSONArray(names.lines().filter { it.isNotEmpty() }) }

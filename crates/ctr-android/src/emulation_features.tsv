@@ -1,0 +1,105 @@
+# The settings and functions the app has a row for in emulation (`Row.emulation` in SettingsTable.kt), and the units of
+# backend/port_map.tsv that read them. One is told to the app when all its units are done (emulation.rs).
+# Not here: play_coins. Coins are spent in the game, so handing over the row's number would refill them at each start.
+# setting	units
+allow_plugin_loader	core-root-system svc-d-plgldr
+apply_region_free_patch	fs-ncch-container
+async_custom_loading	raster-cache-codec-packs
+async_fs_operations	fs-user-service
+async_shader_compilation	vulkan-rasterizer
+audio_muted	audio-output
+bg_blue	vulkan-renderer
+bg_green	vulkan-renderer
+bg_red	vulkan-renderer
+birthday	svc-a-cfg
+bottom_resolution_factor	video-root-frame-output
+camera_inner_flip	svc-a-cam-y2r
+camera_outer_left_flip	svc-a-cam-y2r
+camera_outer_left_name	svc-a-cam-y2r rf-delta-host-devices
+camera_outer_right_flip	svc-a-cam-y2r
+cardboard_screen_size	applets-misc-frontend-surface
+cardboard_x_shift	applets-misc-frontend-surface
+cardboard_y_shift	applets-misc-frontend-surface
+cheats	core-root-cheats-movie-y2r
+compress_cia_installs	svc-a-am-install
+console_id	svc-a-cfg
+content	svc-a-am-install fs-title-formats
+country	svc-a-cfg
+cpu_clock_percentage	core-root-system
+custom_textures	raster-cache-core raster-cache-codec-packs
+delay_game_render_thread_us	svc-b-gsp
+delay_start_for_lle_modules	kernel-core-objects-scheduler
+deterministic_async_operations	kernel-ipc fs-user-service
+disable_right_eye_render	video-root-gpu video-root-liveness
+disable_spirv_optimizer	vulkan-pipelines
+download_play	svc-b-dlp
+dump_textures	raster-cache-core
+dynamic_resolution	video-root-frame-output
+enable_audio_stretching	audio-output core-root-system
+enable_realtime_audio	audio-output core-root-system
+enable_required_online_lle_modules	svc-a-framework
+enable_rpc_server	applets-misc-rpc
+external_mods	rf-delta-external-mods fs-romfs-layered-patch
+factor_3d	svc-b-hid
+filter_mode	vulkan-renderer vulkan-present
+fps_mod	rf-delta-bundled-mods fs-boot-mods-plugins
+frame_limit	core-root-timing-pacing
+game_card_read_timing	fs-romfs-layered-patch
+hitch_overlay_enable	common-hitch-tracker
+init_clock	kernel-memory-process
+init_time	kernel-memory-process
+input_type	svc-c-ir-mic rf-delta-host-devices
+instant_debug_log	common-logging-diagnostics
+is_new_3ds	core-root-system svc-a-apt-manager
+language	svc-a-cfg
+latency_mode	vulkan-present
+lle_applets	svc-a-apt-manager
+mac_address	svc-c-nwm
+menu_emulation_amiibo_load	svc-c-nfc
+mii	kernel-mii-romfs applets-misc-hle-applets
+movies	core-root-cheats-movie-y2r
+network_token	applets-misc-multiplayer-rooms
+output_resolution	vulkan-present
+performance_overlay_enable	common-hitch-tracker
+plugin_loader	svc-d-plgldr
+pp_shader_name	vulkan-shader-preset vulkan-renderer rf-delta-shader-presets
+preload_textures	raster-cache-codec-packs
+region_value	svc-a-cfg fs-app-loaders
+render_3d	vulkan-renderer svc-b-hid
+render_3d_which_display	applets-misc-frontend-surface
+renderer_debug	vulkan-device
+resolution_factor	video-root-frame-output raster-cache-core
+rooms	applets-misc-multiplayer-rooms svc-c-nwm
+run_ahead_frames	core-root-run-ahead
+save_states	core-root-system
+screen_supersampling	vulkan-renderer
+screen_upscaling	vulkan-renderer vulkan-present
+screen_upscaling_bottom	vulkan-renderer
+screen_upscaling_sharpness	vulkan-renderer
+setup_system_files	core-root-system-titles svc-a-am-install
+shaders_accurate_mul	video-root-gpu pica-vs-spirv
+simulate_3ds_gpu_timings	svc-b-gsp
+simulate_headphones_plugged	svc-b-dsp-err-frd
+sound_output_mode	svc-a-cfg
+spirv_shader_gen	pica-fs-spirv vulkan-pipelines
+stand_in_shaders	vulkan-stand-in
+steps_per_hour	svc-d-system
+swap_eyes_3d	vulkan-renderer
+texture_filter	vulkan-blit-helper raster-cache-core
+texture_sampling	raster-cache-core
+toggle_unique_data_console_type	svc-a-am-install
+turbo_limit	core-root-timing-pacing
+use_artic_base_controller	fs-artic applets-misc-artic-client
+use_cpu_jit	arm-jit-runtime arm-jit-glue-ahead
+use_disk_shader_cache	vulkan-shader-disk-cache
+use_fastinterp	arm-fastinterp-exec-arm arm-fastinterp-exec-thumb
+use_frame_limit	core-root-timing-pacing
+use_hw_shader	pica-core vulkan-rasterizer
+use_limit_frames_ahead_of_gpu	video-root-frame-output
+use_native_execution	arm-nce-host arm-nce-runner
+use_shader_jit	pica-shader-jit-a64
+use_skip_duplicate_frames	vulkan-renderer
+use_vsync	vulkan-present
+username	svc-a-cfg
+volume	audio-output
+web_api_url	applets-misc-multiplayer-rooms svc-b-http

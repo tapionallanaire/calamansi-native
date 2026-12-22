@@ -141,6 +141,29 @@ class GameInputTest {
     }
 
     @Test
+    fun aComboPressesItsButtonsTogether() {
+        val lr = (1 shl 9) or (1 shl 8)
+        input.configure(Controls.withCombo(mapOf(b to AppAction.COMBO.target), setOf(9, 8)), InputSettings())
+        input.keyDown(b, 0)
+        assertEquals(lr, buttons(5).last())
+        input.keyUp(b)
+        assertEquals(0, input.step().buttons)
+        input.keyDown(b, 0) // a tap shorter than a frame shows too
+        input.keyUp(b)
+        assertEquals(lr, buttons(1).last())
+    }
+
+    @Test
+    fun theDpadTakesTheStickItIsSwappedWith() {
+        input.configure(map, InputSettings(deadZone = 0f, leftStickDpad = true))
+        input.keyDown(KeyEvent.KEYCODE_DPAD_UP, 0)
+        input.step().let { assertEquals(listOf(0, 0f, 1f), listOf(it.buttons, it.stickX, it.stickY)) }
+        input.keyUp(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(0, buttons(5).last())
+        assertEquals(0f, input.step().stickY)
+    }
+
+    @Test
     fun onScreenControlsActLikeTheirButtons() {
         input.configure(emptyMap(), InputSettings())
         input.touchButton(0, true)

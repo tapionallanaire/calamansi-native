@@ -29,6 +29,14 @@
     <!-- Glass: the same widgets (they read nothing behind them); the panels are what differ -->
     <style name="CalamansiParts.Glass" parent="CalamansiParts.Frost" />
 
+    <!-- Android's own calendar and clock, on the dialog's card in the theme's colours -->
+    <style name="CalamansiParts.DatePicker" parent="android:Widget.Material.DatePicker">
+        <item name="android:headerBackground">@android:color/transparent</item>
+    </style>
+    <style name="CalamansiParts.TimePicker" parent="android:Widget.Material.TimePicker">
+        <item name="android:headerBackground">@android:color/transparent</item>
+        <item name="android:numbersBackgroundColor">@color/pn_tint</item>
+    </style>
     <style name="CalamansiParts.Switch" parent="android:Widget.Material.CompoundButton.Switch">
         <item name="android:textColor">@color/pn_text</item>
         <item name="android:track">@drawable/pn_parts_switch_track</item>

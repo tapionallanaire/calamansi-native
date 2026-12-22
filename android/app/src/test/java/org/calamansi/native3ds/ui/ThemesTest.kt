@@ -180,7 +180,7 @@ class ThemesTest {
         }
     }
 
-    /** Their name, their mark and their art stay out of the app; the first line of a file from there says where it came from */
+    /** Their name, their mark and their art stay out of the app, but for the one line that thanks them in the credits; the first line of a file from there says where it came from */
     @Test
     fun nothingOfTheirsShows() {
         val theirs = Regex("peanut|seedds|nextendo", RegexOption.IGNORE_CASE)
@@ -188,6 +188,7 @@ class ThemesTest {
             f.readLines().filter { theirs.containsMatchIn(it) && "From Peanuts Native (GPL-3.0-or-later)" !in it && !it.trimStart().startsWith("//") && !it.trimStart().startsWith("*") && !it.trimStart().startsWith("/**") }
                 .map { "${f.name}: ${it.trim()}" }
         }.toList()
-        assertEquals(emptyList<String>(), bad)
+        assertEquals(listOf("AboutPage.kt"), bad.map { it.substringBefore(':') })
+        assertTrue(bad.single().startsWith("AboutPage.kt: Credit("))
     }
 }

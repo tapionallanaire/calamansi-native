@@ -1,10 +1,10 @@
 //! JNI for the screens' layout, picture and touch (`ctr_runtime::screens`).
 
-use super::{jstr, ret_jstr, session};
+use super::{jstr, session};
 use ctr_runtime::screens::{ScreenSettings, Screens, Touch};
 use ctr_runtime::NativeTitleSession;
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jfloat, jint, jstring};
+use jni::sys::{jboolean, jfloat, jint};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 use std::sync::LazyLock;
@@ -24,7 +24,11 @@ pub(super) fn follow(session: &NativeTitleSession) {
 
 /// A session that just started gets the settings chosen before it.
 pub(super) fn start(session: &mut NativeTitleSession) {
-    let settings = SCREENS.lock().settings;
+    let (settings, tv, border) = {
+        let chosen = SCREENS.lock();
+        (chosen.settings, chosen.tv, chosen.border)
+    };
+    session.set_displays(tv, border);
     session.set_screens(settings);
     follow(session);
 }
@@ -44,6 +48,17 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetScreen
     };
     SCREENS.lock().settings = settings;
     session::post(move |session| session.set_screens(settings));
+}
+
+/// Which display slot is a TV, -1 for none, and the colour around the screens, 0xRRGGBB.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_screens_TvBridge_nativeSetDisplays(_env: JNIEnv, _cls: JClass, tv: jint, border: jint) {
+    let (tv, border) = (usize::try_from(tv).ok().filter(|slot| *slot < 2), border as u32 & 0xff_ffff);
+    {
+        let mut screens = SCREENS.lock();
+        (screens.tv, screens.border) = (tv, border);
+    }
+    session::post(move |session| session.set_displays(tv, border));
 }
 
 /// The bottom screen's pixel under a finger, x in the low 16 bits and y above them, or why there is none.
@@ -75,10 +90,4 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeDismissTo
         session::post(NativeTitleSession::dismiss_touch_screen);
     }
     jboolean::from(floated)
-}
-
-/// The credit PokeDaisy's licence asks for where the app shows its credits.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeOneScreenCredit(env: JNIEnv, _cls: JClass) -> jstring {
-    ret_jstr(&env, ctr_runtime::one_screen::ATTRIBUTION)
 }

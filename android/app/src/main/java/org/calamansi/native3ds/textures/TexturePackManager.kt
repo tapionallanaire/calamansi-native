@@ -65,8 +65,8 @@ object TexturePackManager {
         val avResult: String,
     )
 
-    class NotATexturePackException : IOException("Archive does not contain Citra/Azahar custom textures (pack.json or tex1_*.png).")
-    class ChecksumMismatchException : IOException("Downloaded file MD5 checksum did not match.")
+    class NotATexturePackException : IOException("There are no textures for a game in that file (pack.json or tex1_*.png).")
+    class ChecksumMismatchException : IOException("The download is damaged. Try it again.")
 
     // ---- Zakuro directory layout: <filesDir>/data/mods/<TID_UPPER>/textures ----
 
@@ -127,13 +127,13 @@ object TexturePackManager {
         if (pngs == 0 && unsupported == 0) return null
         val meta = runCatching { JSONObject(File(dir, META_FILE).readText()) }.getOrNull()
         val packJson = runCatching { JSONObject(File(dir, "pack.json").readText()) }.getOrNull()
-        val defaultName = if (isExternal) "Shared Citra/Azahar Pack" else "Custom Texture Pack"
+        val defaultName = if (isExternal) "Pack of another 3DS app" else "Custom Texture Pack"
         val name = meta?.optString("name")?.takeIf { it.isNotBlank() }
             ?: packJson?.optString("description")?.takeIf { it.isNotBlank() }
             ?: defaultName
         val author = meta?.optString("author")?.takeIf { it.isNotBlank() }
             ?: packJson?.optString("author")?.takeIf { it.isNotBlank() }
-            ?: if (isExternal) dir.parentFile?.parentFile?.parentFile?.name.orEmpty() else ""
+            ?: ""
         return InstalledInfo(
             titleId = tid,
             enabled = enabled,

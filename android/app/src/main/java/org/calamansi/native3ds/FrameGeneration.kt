@@ -1,18 +1,15 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.view.Display
 import android.view.Surface
-import android.view.View
 import android.view.Window
-import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContracts
+import org.calamansi.native3ds.home.Picks
+import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.ui.Toasts
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -30,14 +27,11 @@ object FrameGeneration {
 
     @Volatile private var importing = false
 
-    private fun prefs(ctx: Context) = appPrefs(ctx)
     private fun dir(ctx: Context) = File(ctx.filesDir, "lsfg")
 
-    fun multiplier(ctx: Context, titleId: String): Int =
-        prefs(ctx).getInt("fg_$titleId", 0).takeIf { it in MULTIPLIERS } ?: 0
+    fun multiplier(ctx: Context, titleId: String): Int = SettingsStore.of(ctx).run { number("fg", titleId, docked(titleId)) }
 
-    private fun flow(ctx: Context, titleId: String): Int =
-        prefs(ctx).getInt("fg_flow_$titleId", 100).takeIf { it in FLOWS } ?: 100
+    private fun flow(ctx: Context, titleId: String): Int = SettingsStore.of(ctx).run { number("fg_flow", titleId, docked(titleId)) }
 
     /** Tells the renderer what the player chose for this game, before it starts or while it runs. */
     fun configure(ctx: Context, titleId: String) {
@@ -74,72 +68,21 @@ object FrameGeneration {
     /** What the running game's frame generation has to say, once. */
     fun tell(act: Activity, stats: JSONObject) {
         val notice = stats.optJSONObject("frame_generation")?.optString("notice", "").orEmpty()
-        if (notice != lastNotice && notice.isNotEmpty()) Toast.makeText(act, notice, Toast.LENGTH_LONG).show()
+        if (notice != lastNotice && notice.isNotEmpty()) Toasts.makeText(act, notice, 1).show()
         lastNotice = notice
     }
 
-    /** The side panel's rows. [changed] applies the choice to the running game. */
-    fun rows(act: ComponentActivity, titleId: String, changed: () -> Unit, rebuild: () -> Unit): List<View> {
-        val ready = NativeBridge.nativeFrameGenerationReady(dir(act).path)
-        val multiplier = multiplier(act, titleId)
-        val flow = flow(act, titleId)
-        fun put(key: String, value: Int) {
-            prefs(act).edit().putInt(key, value).apply()
-            changed()
-            rebuild()
-        }
-        val rows = mutableListOf<View>()
-        if (ready) {
-            rows += CalamansiTheme.settingRow(
-                act,
-                "Frame Generation",
-                if (multiplier == 4) "Smoother top screen, with more input delay. 4× needs the panel at 120 Hz"
-                else "Smoother top screen in 30 FPS games, with more input delay. Text can smear",
-                if (multiplier == 0) "OFF" else "$multiplier×",
-            ) { put("fg_$titleId", next(MULTIPLIERS, multiplier)) }
-            if (multiplier != 0) {
-                rows += CalamansiTheme.settingRow(
-                    act,
-                    "Motion Detail",
-                    "Lower takes less of the GPU and follows fast motion less closely",
-                    "$flow%",
-                ) { put("fg_flow_$titleId", next(FLOWS, flow)) }
-            }
-        }
-        rows += CalamansiTheme.settingRow(
-            act,
-            if (ready) "Import Lossless.dll Again" else "Import Lossless.dll",
-            "Frame generation uses the shaders of your own copy of Lossless Scaling. The file stays on this device and is deleted once read",
-            when {
-                importing -> "READING"
-                ready -> "IMPORTED"
-                else -> "CHOOSE"
-            },
-        ) {
-            if (!importing) pick(act) { changed(); rebuild() }
-        }
-        return rows
+    /** Asks for the player's Lossless.dll and reads it. */
+    fun pick(act: Activity, done: () -> Unit) {
+        if (!importing) Picks.file(act) { import(act, it, done) }
     }
 
-    fun next(choices: IntArray, current: Int): Int = choices[(choices.indexOf(current) + 1) % choices.size]
-
-    private fun pick(act: ComponentActivity, done: () -> Unit) {
-        var launcher: ActivityResultLauncher<Array<String>>? = null
-        launcher = act.activityResultRegistry.register("lossless", ActivityResultContracts.OpenDocument()) { uri ->
-            launcher?.unregister()
-            if (uri != null) import(act, uri, done)
-        }
-        try {
-            launcher.launch(arrayOf("*/*"))
-        } catch (_: ActivityNotFoundException) {
-            launcher.unregister()
-            Toast.makeText(act, "This device has no file picker", Toast.LENGTH_LONG).show()
-        }
-    }
+    /** Whether they are here. */
+    fun ready(ctx: Context): Boolean = NativeBridge.nativeFrameGenerationReady(dir(ctx).path)
 
     private fun import(act: Activity, uri: Uri, done: () -> Unit) {
         importing = true
-        Toast.makeText(act, "Reading Lossless.dll...", Toast.LENGTH_SHORT).show()
+        Toasts.makeText(act, "Reading Lossless.dll...", 0).show()
         val app = act.applicationContext
         thread(name = "lossless import") {
             val copy = File(dir(app).apply { mkdirs() }, "Lossless.dll")
@@ -158,10 +101,11 @@ object FrameGeneration {
             }
             importing = false
             act.runOnUiThread {
-                val said = if (error.isEmpty()) "Frame generation is ready. Turn it on for each game."
-                else "Import failed: $error. Choose Lossless.dll from your own Lossless Scaling folder."
-                Toast.makeText(app, said, Toast.LENGTH_LONG).show()
-                if (!act.isDestroyed) done()
+                if (act.isDestroyed) return@runOnUiThread
+                val said = if (error.isEmpty()) "Frame generation is ready."
+                else "The file can't be used: $error. Choose Lossless.dll from your own Lossless Scaling folder."
+                Toasts.makeText(act, said, 1).show()
+                done()
             }
         }
     }

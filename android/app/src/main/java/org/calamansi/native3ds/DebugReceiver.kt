@@ -3,6 +3,7 @@ package org.calamansi.native3ds
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import org.calamansi.native3ds.settings.SettingsStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +38,7 @@ class DebugReceiver : BroadcastReceiver() {
         val file = File(context.filesDir, "data/env/$tid.txt")
         val env = parseEnv(if (file.isFile) file.readText() else "")
         val prefs = appPrefs(context)
+        val store = SettingsStore.of(context)
         intent.getStringExtra("set")?.let { text ->
             val changes = JSONObject(text)
             val edit = prefs.edit()
@@ -44,7 +46,7 @@ class DebugReceiver : BroadcastReceiver() {
                 val value = if (changes.isNull(key)) null else changes.get(key).toString()
                 when (key) {
                     "res_scale" -> if (value == null) edit.remove("scale_$tid") else edit.putInt("scale_$tid", number(key, value, 1..4))
-                    "anti_aliasing" -> if (value == null) edit.remove("aa_$tid") else edit.putInt("aa_$tid", number(key, value, 0..4))
+                    "anti_aliasing" -> if (value == null) edit.remove("aa_$tid").remove("upscaler_$tid") else store.setPictureMode(tid, false, number(key, value, MODES))
                     "swap_screens" -> if (value == null) edit.remove("swap_$tid") else edit.putBoolean("swap_$tid", value.toBooleanStrict())
                     else -> {
                         require(key in switches()) { "$key is not a registered switch" }
@@ -58,19 +60,22 @@ class DebugReceiver : BroadcastReceiver() {
         }
         return JSONObject(env as Map<*, *>).apply {
             if (prefs.contains("scale_$tid")) put("res_scale", prefs.getInt("scale_$tid", 1))
-            if (prefs.contains("aa_$tid")) put("anti_aliasing", prefs.getInt("aa_$tid", 0))
+            if (prefs.contains("aa_$tid") || prefs.contains("upscaler_$tid")) put("anti_aliasing", store.pictureMode(tid))
             if (prefs.contains("swap_$tid")) put("swap_screens", prefs.getBoolean("swap_$tid", false))
         }
     }
 
-    private fun number(key: String, value: String, range: IntRange): Int =
-        requireNotNull(value.toIntOrNull()?.takeIf { it in range }) { "$key must be in $range" }
+    private fun number(key: String, value: String, range: Iterable<Int>): Int =
+        requireNotNull(value.toIntOrNull()?.takeIf { it in range }) { "$key must be one of ${range.joinToString()}" }
 
     /** Every switch name in the registry, whatever shape its JSON has around them. */
     private fun switches(): Set<String> =
         Regex("\"((?:CALAMANSI|ZAKURO)_[A-Z0-9_]+)\"").findAll(NativeBridge.nativeGetEnvSwitchesJson()).map { it.groupValues[1] }.toSet()
 
     companion object {
+        /** [SettingsStore.pictureMode]'s. */
+        private val MODES = (0..4) + listOf(11, 12, 21, 22)
+
         fun parseEnv(text: String): LinkedHashMap<String, String> {
             val out = LinkedHashMap<String, String>()
             for (line in text.lines()) {

@@ -8,8 +8,11 @@ import java.nio.ByteOrder
 
 /** Reads the title ID from a 3DS dump header (plaintext in both encrypted and decrypted dumps). */
 object DumpHeader {
-    /** A CIA's title, a game's or an update's or DLC's, and where its first content (a game's program) begins. */
-    class Cia(val titleId: String, val contentOffset: Long) {
+    /**
+     * A CIA's title, a game's or an update's or DLC's, where its first content (a game's program) begins, and whether that
+     * is [encrypted] with the console's keys.
+     */
+    class Cia(val titleId: String, val contentOffset: Long, val encrypted: Boolean) {
         val isGame get() = titleId.startsWith("00040000")
     }
 
@@ -32,7 +35,11 @@ object DumpHeader {
                 else -> return null
             }
             r.seek(header + 0x4C)
-            Cia("%016X".format(r.readLong()), after(tmd, sizes.getInt(0x10)))
+            val id = "%016X".format(r.readLong())
+            // the first content's record comes after the TMD's header and its table of hashes
+            val type = header + 0xC4 + 0x900 + 6
+            r.seek(type)
+            Cia(id, after(tmd, sizes.getInt(0x10)), type + 2 <= r.length() && r.readShort().toInt() and 1 != 0)
         }
     } catch (_: IOException) {
         null

@@ -3,6 +3,7 @@ package org.calamansi.native3ds
 import android.app.Activity
 import android.app.AlertDialog
 import android.util.Log
+import org.calamansi.native3ds.ui.Sheet
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Tells one SurfaceView's surfaces from another's, so a late callback of a replaced view can't touch its successor. */
@@ -58,7 +59,7 @@ fun gameStoppedDialog(
     onRestart: () -> Unit,
     onRebuild: () -> Unit,
     onLeave: () -> Unit,
-): AlertDialog = AlertDialog.Builder(activity)
+): AlertDialog = Sheet(activity)
     .setTitle("Game stopped")
     .setMessage(message)
     .setCancelable(false)

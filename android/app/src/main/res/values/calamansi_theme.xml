@@ -45,6 +45,8 @@
         <item name="android:textColorAlertDialogListItem">@color/pn_text</item>
         <item name="android:windowBackground">@drawable/pn_dialog_bg</item>
         <item name="android:buttonBarButtonStyle">@style/Calamansi.DialogButton</item>
+        <item name="android:datePickerStyle">@style/CalamansiParts.DatePicker</item>
+        <item name="android:timePickerStyle">@style/CalamansiParts.TimePicker</item>
     </style>
 
     <style name="Calamansi.DialogButton" parent="android:Widget.Material.Light.Button.Borderless.Colored">

@@ -6,6 +6,7 @@ import android.text.InputFilter
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import org.calamansi.native3ds.ui.Sheet
 import org.json.JSONObject
 
 /** The 3DS software keyboard: the game's own buttons, which it is told of, and its rules for the text. */
@@ -42,14 +43,16 @@ class GameKeyboard(private val act: Activity) {
         // left to right as on the console, where the last button confirms: a dialog has a place for each of the three
         val places = listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
             .take(last) + AlertDialog.BUTTON_POSITIVE
-        val shown = AlertDialog.Builder(act)
-            .setTitle(hint.ifBlank { "Enter text" })
-            .setView(edit)
-            .setCancelable(false)
-            .create()
+        val sheet = Sheet(act).setTitle(hint.ifBlank { "Enter text" }).setView(Sheet.Body(act).apply { group(edit) }).setCancelable(false)
         for ((button, place) in places.withIndex()) {
-            shown.setButton(place, labels[button].ifBlank { "OK" }) { _, _ -> }
+            val label = labels[button].ifBlank { "OK" }
+            when (place) {
+                AlertDialog.BUTTON_NEGATIVE -> sheet.setNegativeButton(label, null)
+                AlertDialog.BUTTON_NEUTRAL -> sheet.setNeutralButton(label, null)
+                else -> sheet.setPositiveButton(label, null)
+            }
         }
+        lateinit var shown: AlertDialog
         fun answer(button: Int) {
             if (NativeBridge.nativeAnswerKeyboard(edit.text.toString(), button)) {
                 shown.dismiss()
@@ -61,8 +64,8 @@ class GameKeyboard(private val act: Activity) {
         edit.setOnEditorActionListener { _, action, _ ->
             (action == EditorInfo.IME_ACTION_DONE).also { if (it) answer(last) }
         }
+        shown = sheet.show()
         shown.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        shown.show()
         // set after show(), so that a refused text leaves the dialog open
         for ((button, place) in places.withIndex()) {
             shown.getButton(place)?.setOnClickListener { answer(button) }

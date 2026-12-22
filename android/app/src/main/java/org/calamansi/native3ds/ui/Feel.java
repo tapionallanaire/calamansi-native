@@ -27,22 +27,19 @@ import android.widget.TextView;
  * confirm: CLICK. A switch: CLICK on, TICK off. Play, Build with mods: HEAVY. A refusal or a failed job: REJECT. A build that ended well: DONE.</li>
  * <li>Quiet, as everywhere in the launcher: Back, Cancel, a dialog that only says something (OK), a control that is off, and the focus moving.</li>
  * <li>One word per press: a listener that has its word already ({@link #launch}, {@link #heavy}, {@link #row}) is not wrapped again by the widget.</li>
- * <li>Only in the launcher's process: the game's and the readiness check's processes use the same widgets and get nothing (the in-game pad has its own).</li>
  * </ul>
  */
 public final class Feel {
     private Feel() {}
 
-    private static int state;   // 0: not asked yet; 1: the launcher's process; -1: another process of the app (the game, the readiness check): nothing plays or moves
+    private static boolean read;
 
-    /** Whether this process is the launcher's; the first call reads the settings, as a game's page can be the first thing built (the activity made again after a fold) */
-    private static boolean ready(Context c) {
-        if (state == 0) {
-            String p = Application.getProcessName();
-            state = p != null && p.indexOf(':') >= 0 ? -1 : 1;
-            if (state > 0) { Haptics.refresh(c); Motion.refresh(c); }
-        }
-        return state > 0;
+    /** Reads the settings at the first word of a process: a game's page can be the first thing built (the activity made again after a fold) */
+    private static void ready(Context c) {
+        if (read) return;
+        read = true;
+        Haptics.refresh(c);
+        Motion.refresh(c);
     }
 
     private static Activity activity(Context c) {
@@ -61,10 +58,11 @@ public final class Feel {
         Click(Haptics.Word word, View.OnClickListener l, boolean launch) { this.word = word; this.l = l; this.launch = launch; }
 
         @Override public void onClick(View v) {
-            boolean on = ready(v.getContext());
-            if (on) { Haptics.play(v, word); Motion.pressed(v); }
+            ready(v.getContext());
+            Haptics.play(v, word);
+            Motion.pressed(v);
             l.onClick(v);
-            Activity a = on && launch ? activity(v.getContext()) : null;
+            Activity a = launch ? activity(v.getContext()) : null;
             if (a != null) Motion.launched(a);
         }
     }
@@ -85,11 +83,13 @@ public final class Feel {
 
     /** A switch changed under the user's finger: CLICK on, TICK off. One set by code says nothing: while its page is built (not attached), or on a resume (no window focus) */
     public static void toggled(CompoundButton b, boolean on) {
-        if (b.isAttachedToWindow() && b.isShown() && b.hasWindowFocus() && ready(b.getContext())) Haptics.toggle(b, on);
+        if (!b.isAttachedToWindow() || !b.isShown() || !b.hasWindowFocus()) return;
+        ready(b.getContext());
+        Haptics.toggle(b, on);
     }
 
     /** Another choice of a segmented control was picked (Recommended | Custom): CLICK */
-    public static void picked(View v) { if (ready(v.getContext())) Haptics.play(v, Haptics.Word.CLICK); }
+    public static void picked(View v) { ready(v.getContext()); Haptics.play(v, Haptics.Word.CLICK); }
 
     // ---- A page, its tabs and its rail ----
 
@@ -106,17 +106,17 @@ public final class Feel {
 
     /** A page was opened under root: what shows of its column from child first on enters (Motion.enterPage). Not for a page built again after a choice */
     public static void page(View root, int first) {
-        if (!ready(root.getContext())) return;
+        ready(root.getContext());
         ViewGroup c = column(root);
         if (c != null) Motion.enterPage(c, first);
     }
 
     /** Another tab of a page was picked, by a tap or by L1 / R1: CLICK, the page built again (build, always run), and what is under the tabs (from child first on) enters */
     public static void tab(View root, int first, Runnable build) {
-        boolean on = ready(root.getContext());
-        if (on) Haptics.play(root, Haptics.Word.CLICK);
+        ready(root.getContext());
+        Haptics.play(root, Haptics.Word.CLICK);
         build.run();
-        if (on) page(root, first);
+        page(root, first);
     }
 
     /**
@@ -126,7 +126,8 @@ public final class Feel {
     public static View.OnClickListener nav(View.OnClickListener l) {
         if (l == null) return null;
         return v -> {
-            if (v.isSelected() || !ready(v.getContext())) { l.onClick(v); return; }
+            if (v.isSelected()) { l.onClick(v); return; }
+            ready(v.getContext());
             Haptics.play(v, Haptics.Word.CLICK);
             CharSequence label = v instanceof TextView ? ((TextView) v).getText() : null;
             Activity a = activity(v.getContext());
@@ -150,12 +151,13 @@ public final class Feel {
 
     /** Rows that came after their card was on screen (a list read off the main thread): the first eight fade in (ENTER), once. Not for a section that draws itself again on a progress tick */
     public static void added(ViewGroup box) {
-        if (!box.isShown() || !ready(box.getContext())) return;
+        if (!box.isShown()) return;
+        ready(box.getContext());
         for (int i = 0; i < Math.min(box.getChildCount(), 8); i++) Motion.fadeIn(box.getChildAt(i));
     }
 
     /** One view that was not there before (a section's buttons, once its catalog is read): it fades in (ENTER) */
-    public static void appeared(View v) { if (ready(v.getContext())) Motion.fadeIn(v); }
+    public static void appeared(View v) { ready(v.getContext()); Motion.fadeIn(v); }
 
     // ---- Dialogs ----
 
@@ -167,7 +169,8 @@ public final class Feel {
     public static void dialog(AlertDialog d) {
         if (!DIALOGS.add(d)) return;   // once: a dialog made by Sheet that its caller hands in again would click twice
         ListView list = d.getListView();
-        if (list == null || !ready(d.getContext())) return;
+        if (list == null) return;
+        ready(d.getContext());
         AdapterView.OnItemClickListener was = list.getOnItemClickListener();
         if (was != null) list.setOnItemClickListener((p, v, at, id) -> { Haptics.play(p, Haptics.Word.CLICK); was.onItemClick(p, v, at, id); });
     }
@@ -175,7 +178,9 @@ public final class Feel {
     /** A choice was picked in a dialog whose list is not Sheet's: CLICK */
     public static void picked(DialogInterface d) {
         View v = view(d);
-        if (v != null && ready(v.getContext())) Haptics.play(v, Haptics.Word.CLICK);
+        if (v == null) return;
+        ready(v.getContext());
+        Haptics.play(v, Haptics.Word.CLICK);
     }
 
     /** A dialog's confirm button (Delete, Remove, Reset): CLICK, then the listener. null stays null: an OK that only closes is as quiet as Cancel */
@@ -190,7 +195,9 @@ public final class Feel {
         Activity a = activity(c);
         if (a == null || a.isFinishing() || a.isDestroyed() || a.getWindow() == null) return;
         View v = a.getWindow().getDecorView();
-        if (v.getWindowVisibility() == View.VISIBLE && ready(a)) Haptics.play(v, w);
+        if (v.getWindowVisibility() != View.VISIBLE) return;
+        ready(a);
+        Haptics.play(v, w);
     }
 
     /** A short job the user started ended well (a companion or a mod installed): CLICK */
