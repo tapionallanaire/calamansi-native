@@ -110,6 +110,42 @@ fn there_is_a_budget() {
     bench.finish();
 }
 
+/// Depth that nothing reads is not stored any more after a while. The first list that is to be kept then finds none.
+#[test]
+fn depth_that_was_not_stored_is_not_kept() {
+    let Some(mut bench) = Bench::new(Mode::Never, 1.0) else { return };
+    let begin = |bench: &mut Bench| {
+        let stencil = bench.regs().framebuffer.output_merger_mut().stencil_test_mut();
+        stencil.set_enable(true);
+        stencil.set_func(CompareFunc::ALWAYS);
+        stencil.set_action_depth_pass(StencilAction::REPLACE);
+        stencil.set_write_mask(0xFF);
+        scene(bench);
+        bench.tick();
+    };
+    for _ in 0..100 {
+        begin(&mut bench);
+    }
+    assert!(!bench.gpu.capture(&bench.core.state, 0, &WHOLE, true));
+    assert_eq!(bench.gpu.results.told, 1 << 7);
+    assert!(!bench.gpu.restore(&bench.core.state, 0, &WHOLE, false), "nothing of it is left");
+    // From here on it is.
+    for _ in 0..3 {
+        begin(&mut bench);
+        assert!(bench.gpu.capture(&bench.core.state, 0, &WHOLE, true));
+    }
+    let want = bench.pictures();
+    bench.draw_quad(ALL, 0.1, GREEN);
+    assert!(bench.pictures() != want);
+    assert!(bench.gpu.restore(&bench.core.state, 0, &WHOLE, true));
+    assert!(bench.pictures() == want);
+
+    bench.regs().framebuffer.framebuffer_mut().set_depth_buffer_address(0);
+    assert!(!bench.gpu.capture(&bench.core.state, 1, &WHOLE, true));
+    assert_eq!(bench.gpu.results.told, 1 << 7 | 1 << 1);
+    bench.finish();
+}
+
 /// A list that sets the registers of the bench and draws a quad, for each quad.
 fn list(bench: &mut Bench, quads: u32) -> Vec<u32> {
     let mut list = Vec::new();

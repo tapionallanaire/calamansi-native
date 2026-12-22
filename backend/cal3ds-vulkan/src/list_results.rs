@@ -251,6 +251,9 @@ impl VulkanRasterizer {
             //
             // What a pass that has ended did not store of it is not there to keep: the list is drawn again this time, and
             // its depth is stored from here on (the read is noted).
+            //
+            // Said of depth without a stencil too. The C++ (`NoteRead`) says it only of depth with one, and may keep what was not
+            // stored.
             let surface = &self.cache.surfaces[params.depth];
             let image = surface.image(Slot::Current);
             let within = (params.depth_level == 0).then_some(&rect);

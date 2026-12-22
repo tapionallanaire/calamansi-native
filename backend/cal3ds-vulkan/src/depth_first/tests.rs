@@ -142,3 +142,10 @@ fn only_passes_of_one_kind_are_counted() {
     assert_eq!(first.policy.passes(framebuffer), (3, 6));
     assert!(first.is_empty());
 }
+
+/// Another driver than the app's own has hung with it.
+#[test]
+fn it_is_off_where_the_driver_is_not_known_to_bear_it() {
+    let mode = |by_default| DepthFirst::default().mode(&DepthFirstFacts { by_default, ..Default::default() });
+    assert_eq!((mode(false), mode(true)), (Mode::Never, Mode::ByTurns));
+}
