@@ -19,8 +19,8 @@
 
 use crate::memory::WriteLog;
 use crate::{AddressSpace, FaultClient, GuestMemory, PageTable, add_fault_client, remove_fault_client};
-use cal3ds_api::PAddr;
 use cal3ds_api::regions::{AXI_WRAM_PADDR, DSP_RAM_PADDR, FCRAM_PADDR, PAGE_BITS, PAGE_COUNT, PAGE_SIZE, VRAM_PADDR};
+use cal3ds_api::{PAddr, VAddr};
 use memmap2::{MmapMut, MmapRaw};
 use parking_lot::Mutex;
 use std::ffi::c_void;
@@ -320,7 +320,8 @@ struct Slot {
     overflowed: bool,
 }
 
-/// The undo log of guest memory. Emulation thread, and between frames: the GPU is idle.
+/// The undo log of guest memory. Emulation thread, and between frames: the GPU is idle, or a page that its thread is
+/// about to keep is counted in the wrong slot.
 pub struct RamDelta {
     log: Arc<UndoLog>,
     /// `None` for a test's own memory. The log points into it.
@@ -333,7 +334,7 @@ pub struct RamDelta {
     /// The newest slot is being written.
     running: bool,
     armed: bool,
-    /// Parts of the view that show memory, in order.
+    /// Parts of the view that may show memory, in order.
     runs: Vec<Range<u32>>,
 
     /// Pages that are copied ahead, apart from the regions where all are.
@@ -401,8 +402,8 @@ impl RamDelta {
         self.log.table.store(Arc::as_ptr(table).cast_mut(), Release);
         self.log.view.store(view, Release);
         self.table = Some(table.clone());
-        let shown = |at: u32| self.log.shown(table, at).inspect(|&page| self.log.note_shown(table, page, at)).is_some();
-        self.runs = runs_of(0..PAGE_COUNT as u32, shown);
+        // Also what the rasterizer has now: it may give it back while there is no log to hear of that.
+        self.runs = runs_of(0..PAGE_COUNT as u32, |at| space.is_mapped(VAddr(at << PAGE_BITS), PAGE_SIZE));
         if self.client.is_none() {
             let client: Arc<dyn FaultClient> = self.log.clone();
             add_fault_client(client.clone());
@@ -572,9 +573,9 @@ impl RamDelta {
     pub fn hot_pages(&self) -> usize {
         self.hot.len()
     }
-    /// Of the last frame that ended: stores that found a page shut and came here.
+    /// Of the frame that runs, or of the last one: stores that found a page shut and came here.
     pub fn last_faults(&self) -> u32 {
-        self.last_faults
+        if self.running { self.log.faults.load(Relaxed) } else { self.last_faults }
     }
     pub fn filled_slots(&self) -> usize {
         self.filled

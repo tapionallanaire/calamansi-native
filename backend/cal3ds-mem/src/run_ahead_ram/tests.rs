@@ -4,6 +4,7 @@
 //! Unit `core-root-run-ahead`: tests of the undo log.
 
 use super::*;
+use crate::PageMark;
 use cal3ds_api::VAddr;
 use cal3ds_api::regions::*;
 use cal3ds_common::logging::checked::{Role, set_role};
@@ -365,5 +366,28 @@ fn threads_keep_a_page_once() {
         });
         assert_eq!(c.delta.restore(true).len(), USED as usize);
         assert!(c.content() == before);
+    }
+}
+
+/// Run-Ahead pauses, without a log, and the rasterizer gives back a page that it had when the view was looked at.
+#[test]
+fn a_page_given_back_in_a_pause_is_shut_again() {
+    let mut c = console();
+    let at = VAddr(LINEAR_HEAP_VADDR + 20 * PAGE_SIZE);
+    c.memory.mark(page_addr(20), PAGE_SIZE, PageMark::Cached, true);
+    c.delta.forget_space();
+    c.delta.set_space(&c.table, &c.space);
+    c.delta.begin();
+    c.delta.end();
+    c.memory.set_write_log(None);
+    c.memory.mark(page_addr(20), PAGE_SIZE, PageMark::Cached, false);
+    c.space.write(at, 1u32);
+
+    c.memory.set_write_log(Some(c.delta.write_log()));
+    c.delta.set_space(&c.table, &c.space);
+    c.delta.begin();
+    if c.store(at, 2) {
+        assert_eq!(c.delta.restore(false), [page_addr(20)]);
+        assert_eq!(c.space.read::<u32>(at), 1);
     }
 }

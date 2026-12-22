@@ -93,6 +93,10 @@ pub struct RunAhead {
     ram: Option<RamDelta>,
     /// Oldest first. As many are in use as `ram` has slots filled.
     checkpoints: [Checkpoint; SLOTS],
+    /// Written before the oldest one is given up.
+    spare: Checkpoint,
+    /// Stands in for the memory of the process while a state is written or read. To make one takes 9 MiB each time.
+    stand_in: Option<VmManager>,
     depth: u32,
     /// Frames that follow before one is shown.
     remaining: u32,
@@ -133,13 +137,17 @@ impl RunAhead {
         }
     }
     fn holds_memory(&self) -> bool {
-        self.ram.is_some() || self.checkpoints.iter().any(|checkpoint| checkpoint.state.capacity() != 0)
+        self.ram.is_some()
+            || self.stand_in.is_some()
+            || self.checkpoints.iter().chain([&self.spare]).any(|checkpoint| checkpoint.state.capacity() != 0)
     }
     /// Some 64 MiB.
     fn release(&mut self) {
         self.ram = None;
         self.protected = None;
         self.checkpoints = Default::default();
+        self.spare = Checkpoint::default();
+        self.stand_in = None;
     }
 }
 
@@ -150,13 +158,14 @@ struct SetAside {
 }
 
 impl SetAside {
-    fn take(kernel: &mut Kernel) -> Self {
+    fn take(kernel: &mut Kernel, stand_in: &mut Option<VmManager>) -> Self {
         let processes: Vec<ObjId> = kernel.all::<Process>().map(|(id, _)| id).collect();
         let codes: Vec<ObjId> = kernel.all::<CodeSet>().map(|(id, _)| id).collect();
         let mem = kernel.mem.clone();
         let mut take_space = |id| {
             let process = kernel.get_mut::<Process>(id)?;
-            Some((id, std::mem::replace(&mut process.vm, VmManager::new(mem.space(&new_page_table())))))
+            let empty = stand_in.take().unwrap_or_else(|| VmManager::new(mem.space(&new_page_table())));
+            Some((id, std::mem::replace(&mut process.vm, empty)))
         };
         let spaces = processes.into_iter().filter_map(&mut take_space).collect();
         let mut take_image = |id| Some((id, std::mem::take(&mut kernel.get_mut::<CodeSet>(id)?.memory)));
@@ -165,7 +174,7 @@ impl SetAside {
     }
 
     /// To what was there before, or was loaded since.
-    fn put_back(self, kernel: &mut Kernel) {
+    fn put_back(self, kernel: &mut Kernel, stand_in: &mut Option<VmManager>) {
         for (id, memory) in self.images {
             if let Some(code) = kernel.get_mut::<CodeSet>(id) {
                 code.memory = memory;
@@ -174,11 +183,14 @@ impl SetAside {
         let mem = kernel.mem.clone();
         for (id, space) in self.spaces {
             // The table of the empty space, or of a process that did not exist yet.
-            let unused = match kernel.get_mut::<Process>(id) {
-                Some(process) => std::mem::replace(&mut process.vm, space),
-                None => space,
-            };
-            mem.unregister_table(&unused.space.table);
+            match kernel.get_mut::<Process>(id) {
+                Some(process) => {
+                    let empty = std::mem::replace(&mut process.vm, space);
+                    mem.unregister_table(&empty.space.table);
+                    *stand_in = Some(empty);
+                }
+                None => mem.unregister_table(&space.space.table),
+            }
         }
     }
 }
@@ -323,7 +335,7 @@ impl Backend {
             run_ahead.phase = Phase::Running;
         } else {
             self.sync_limiter();
-            self.play_ahead(self.run_ahead.remaining, keep_margin);
+            self.play_ahead(0, self.run_ahead.remaining, keep_margin);
         }
     }
 
@@ -338,7 +350,7 @@ impl Backend {
         self.freeze_input(Some(input));
         self.run_ahead.policy.set_input(snapshot(&input));
         self.sync_limiter();
-        self.play_ahead(depth, configured > 0);
+        self.play_ahead(0, depth, configured > 0);
     }
 
     fn after_shown_frame(&mut self) {
@@ -380,37 +392,28 @@ impl Backend {
                     self.run_ahead.defer_intermediate = false;
                     self.set_audio(self.run_ahead.muted, decision.depth);
                     self.freeze_input(Some(input));
-                    self.play_ahead(decision.depth, keep_margin);
+                    self.play_ahead(0, decision.depth, keep_margin);
                 }
             }
             Action::CommitAndStep => {
                 self.note_step();
                 let filled = self.run_ahead.filled() as u32;
-                if filled > 1 {
-                    // The log of the frame that stays is closed below.
-                    self.machine.gpu.wait_idle(GpuWait::Other);
-                }
                 let run_ahead = &mut self.run_ahead;
                 run_ahead.depth = decision.depth;
                 run_ahead.defer_intermediate = false;
-                let needed = if std::mem::take(&mut run_ahead.coalesced) {
+                let (commits, needed) = if std::mem::take(&mut run_ahead.coalesced) {
                     // Two frames at once. One more now, and the depth is reached again with the next.
-                    run_ahead.commit();
-                    1
-                } else if decision.depth > filled && filled > 0 {
+                    (1, 1)
+                } else if decision.depth > filled {
                     // One frame further ahead, without a hidden one.
-                    decision.depth - filled
+                    (0, decision.depth - filled)
                 } else {
-                    // At least one. More when it goes from two frames ahead to one.
-                    run_ahead.commit();
-                    while run_ahead.filled() as u32 >= decision.depth && run_ahead.filled() > 0 {
-                        run_ahead.commit();
-                    }
-                    decision.depth.saturating_sub(run_ahead.filled() as u32).max(1)
+                    // One. Two when it goes from two frames ahead to one.
+                    (filled + 1 - decision.depth, 1)
                 };
                 self.set_audio(self.run_ahead.muted, decision.depth);
                 self.freeze_input(Some(input));
-                self.play_ahead(needed, keep_margin);
+                self.play_ahead(commits, needed, keep_margin);
             }
             Action::RollbackAndReplay => {
                 self.note_step();
@@ -436,10 +439,10 @@ impl Backend {
         speculation::take_abort() | self.run_ahead.ram.as_ref().is_some_and(RamDelta::overflowed)
     }
 
-    /// Takes a checkpoint and starts the first of `frames`, of which the last is shown.
-    fn play_ahead(&mut self, frames: u32, keep_margin: bool) {
+    /// Commits that many frames, takes a checkpoint and starts the first of `frames`, of which the last is shown.
+    fn play_ahead(&mut self, commits: u32, frames: u32, keep_margin: bool) {
         self.hide(frames > 1);
-        if self.take_checkpoint() {
+        if self.take_checkpoint(commits) {
             self.run_ahead.remaining = frames - 1;
             self.run_ahead.phase = if frames > 1 { Phase::Priming } else { Phase::Running };
         } else {
@@ -447,17 +450,19 @@ impl Backend {
         }
     }
 
-    fn take_checkpoint(&mut self) -> bool {
+    /// The frames to commit are closed only once the state is written: until then the thread that decodes commands may
+    /// still write what the last one drew, and the log has to see that.
+    fn take_checkpoint(&mut self, commits: u32) -> bool {
         let start = Instant::now();
         let m = &mut self.machine;
         // `write_state` does that too, but while it needs what is set aside.
         m.run_deferred();
         m.collect();
-        let slot = self.run_ahead.filled();
+        let slot = self.run_ahead.filled() - commits as usize;
         let title = m.kernel.all::<Process>().next().map(|(id, process)| (id, process.vm.changes()));
         let Some(title) = title.filter(|_| slot < SLOTS && m.kernel.async_pending == 0) else { return false };
 
-        let mut checkpoint = std::mem::take(&mut self.run_ahead.checkpoints[slot]);
+        let mut checkpoint = std::mem::take(&mut self.run_ahead.spare);
         let areas = |(process, it): (ObjId, &Process)| Areas {
             process,
             changes: it.vm.changes(),
@@ -467,12 +472,14 @@ impl Backend {
         checkpoint.areas.extend(m.kernel.all::<Process>().map(areas));
         checkpoint.state.clear();
         m.mem.set_checkpoint_mode(true);
-        let set_aside = SetAside::take(&mut m.kernel);
+        let set_aside = SetAside::take(&mut m.kernel, &mut self.run_ahead.stand_in);
         self.write_state(StateMode::RunAhead, &mut checkpoint.state);
         let (m, run_ahead) = (&mut self.machine, &mut self.run_ahead);
-        set_aside.put_back(&mut m.kernel);
+        set_aside.put_back(&mut m.kernel, &mut run_ahead.stand_in);
         m.mem.set_checkpoint_mode(false);
-        run_ahead.checkpoints[slot] = checkpoint;
+        debug_assert!(!m.gpu.has_pending(), "writing the state waits for it");
+        (0..commits).for_each(|_| run_ahead.commit());
+        run_ahead.spare = std::mem::replace(&mut run_ahead.checkpoints[slot], checkpoint);
 
         // Nothing may write between this and the state.
         let ram = run_ahead.ram.get_or_insert_with(|| RamDelta::new(m.mem.clone()));
@@ -511,12 +518,12 @@ impl Backend {
         let Some(ram) = &mut self.run_ahead.ram else { return false };
         let pages = ram.restore(keep_armed);
         m.gpu.invalidate_run_ahead_pages(&pages);
-        let set_aside = SetAside::take(&mut m.kernel);
+        let set_aside = SetAside::take(&mut m.kernel, &mut self.run_ahead.stand_in);
         let checkpoint = std::mem::take(&mut self.run_ahead.checkpoints[0]);
         let result = self.read_state(StateMode::RunAhead, &checkpoint.state);
         self.run_ahead.coalesced = false;
         if result.is_ok() {
-            set_aside.put_back(&mut self.machine.kernel);
+            set_aside.put_back(&mut self.machine.kernel, &mut self.run_ahead.stand_in);
             for (addr, len) in restore_areas(&mut self.machine, &checkpoint.areas, &pages) {
                 self.cores.iter_mut().for_each(|core| core.cpu.invalidate_code(addr, len));
             }
@@ -554,6 +561,8 @@ impl Backend {
         self.set_audio(false, if keep_margin { self.run_ahead.audio_depth } else { 0 });
         self.hide(false);
         self.freeze_input(None);
+        // Its last writes would come after the log is closed, and a page they are kept from is missing in the next one.
+        self.machine.gpu.wait_idle(GpuWait::Other);
         if let Some(ram) = &mut self.run_ahead.ram {
             ram.end();
         }
