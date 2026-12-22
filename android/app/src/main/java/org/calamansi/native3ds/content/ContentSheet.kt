@@ -138,7 +138,7 @@ object ContentSheet {
             section("Update")
             val update = status.update
             if (update == null) {
-                row("add", "Add an update", "The update's .cia, dumped from your console") { free(::add) }
+                row("add", "Add an update", "The update's .cia, dumped from your console.") { free(::add) }
             } else {
                 row("update", "Update ${update.version}", update.name, "Select to remove it") {
                     free {
@@ -177,7 +177,7 @@ object ContentSheet {
                 }
             }
             fun notes(found: List<String>) { if (found.isNotEmpty()) tell(activity, "Added", found.joinToString("\n")) }
-            row("add", "Add a mod", "A .zip or .7z with romfs, exefs or code patches, or a single file of the game's") {
+            row("add", "Add a mod", "A .zip or .7z with romfs, exefs or code patches, or a single file of the game's.") {
                 free {
                     pick { uri ->
                         change("Adding the mod", { state ->
@@ -188,7 +188,7 @@ object ContentSheet {
             }
             val gameId = ModSearch.gameId(key)
             if (gameId != null) {
-                row("search", "Find mods", "Looks on GameBanana") {
+                row("search", "Find mods", "Looks on GameBanana.") {
                     free {
                         search(gameId, "", 1) { mod ->
                             chooseFile(mod) { offered ->
@@ -207,7 +207,7 @@ object ContentSheet {
                 }
             }
             if (held.mods.isNotEmpty()) {
-                row("trash", "Remove a mod", "Deletes its files from the app") {
+                row("trash", "Remove a mod", "Deletes its files from the app.") {
                     val names = held.mods.map { it.name }
                     free {
                         Sheet(activity).setTitle("Remove a mod").setItems(names.toTypedArray()) { _, i ->
@@ -237,7 +237,7 @@ object ContentSheet {
             section("ROM hacks")
             if (GameKey.isHack(key)) {
                 note("A game of its own, made from the original's file. Its saves are kept apart and are not part of Save Sync.")
-                row("trash", "Remove ${game.name}", "Deletes its files, its saves and its build") {
+                row("trash", "Remove ${game.name}", "Deletes its files, its saves and its build.") {
                     free {
                         // it would write its saves again, or lose them halfway
                         if (GameSession.playing(activity)) return@free toast(activity, "Close the running game first.")
@@ -265,7 +265,7 @@ object ContentSheet {
                     free { working(activity, "Setting up ${hack.name}", stops = false, { RomHacks.add(activity, hack) }) { added(it, hack.name) } }
                 }
             }
-            row("add", "Add a ROM hack", "Plays beside the original, with its own saves and settings") {
+            row("add", "Add a ROM hack", "Plays beside the original, with its own saves and settings.") {
                 free {
                     ask(activity, "New ROM hack of ${game.name}", null, "Set up", listOf(Field("Name", hint = "Name of the ROM hack"))) { (name) ->
                         if (name.isEmpty()) return@ask "Give it a name."

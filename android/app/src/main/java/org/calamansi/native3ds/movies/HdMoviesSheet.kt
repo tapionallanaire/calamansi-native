@@ -42,7 +42,7 @@ object HdMoviesSheet {
             if (importing != null) {
                 if (importing != titleIdHex) warn("An import is running for another game.")
                 status = note(HdMovies.status())
-                row("stop", "Stop the import", "HD movies you already have stay as they are") {
+                row("stop", "Stop the import", "HD movies you already have stay as they are.") {
                     HdMovies.cancel()
                     toast(activity, "Stopping…")
                 }
@@ -50,7 +50,7 @@ object HdMoviesSheet {
                 val why = HdMovies.unavailable() ?: "Choose the game's file first, under Files.".takeIf { !hasDump }
                 row("add", "Import from your video", why ?: "MP4, MKV, TS, AVI or FLV of any size. Needs about 1.2 GB free.", run = if (why != null) null else ({ close(); onPickVideo() }))
                 if (folders.installed()) {
-                    row("trash", "Remove the HD movies", "The game plays its own again") {
+                    row("trash", "Remove the HD movies", "The game plays its own again.") {
                         if (GameSession.playing(activity)) return@row toast(activity, "Close the running game first.")
                         confirm(activity, "Remove the HD movies?", "You can import them again from your video.", "Remove") {
                             val said = try {

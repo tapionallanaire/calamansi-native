@@ -1,5 +1,7 @@
 package org.calamansi.native3ds.home
 
+import android.view.WindowInsets
+import android.os.Build
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -489,7 +491,9 @@ class HomePage(
         }
         val upright = screen.screenHeightDp > screen.screenWidthDp
         val view = if (carousel) HomeViews.CAROUSEL else HomeViews.ROW
-        val big = HomeViews.bigCover(view, contentDp, screen.screenHeightDp, upright, if (twoScreens()) 62 else 116)
+        // from Android 15 on the height counts the navigation bar too
+        val bar = if (Build.VERSION.SDK_INT < 35) 0 else act.windowManager.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        val big = HomeViews.bigCover(view, contentDp, screen.screenHeightDp - (bar / act.resources.displayMetrics.density).toInt(), upright, if (twoScreens()) 62 else 116)
         val strip = HomeShelf(act, carousel, object : HomeShelf.Listener {
             override fun chosen(index: Int, byUser: Boolean) {
                 facts(index)

@@ -57,9 +57,9 @@ object TexturePackSheet {
                         draw()
                         onChanged()
                     }
-                    row("add", "Add textures to it", "From another .zip or .7z") { close(); onImportLocalRequested(true) }
+                    row("add", "Add textures to it", "From another .zip or .7z.") { close(); onImportLocalRequested(true) }
                     if (!pack.isExternal) {
-                        row("trash", "Remove the pack", "Deletes its textures from the app") {
+                        row("trash", "Remove the pack", "Deletes its textures from the app.") {
                             Ui.confirmDanger(activity, "Remove ${pack.packName}?", "Its textures are deleted from the app. The game shows its own again.", "Remove") {
                                 working(activity, "Removing the pack", stops = false, { TexturePackManager.purge(activity, titleIdHex) }) {
                                     toast(activity, "The texture pack is removed.")
@@ -80,13 +80,13 @@ object TexturePackSheet {
                     }
                 }
                 section("Find more")
-                row("search", "Search GameBanana", "Texture packs that players share") {
+                row("search", "Search GameBanana", "Texture packs that players share.") {
                     close()
                     search(activity, titleIdHex, titleName, onChanged)
                 }
                 section("Your own")
-                row("folder", "From a file", "A texture pack as .zip or .7z") { close(); onImportLocalRequested(false) }
-                row("download", "From your downloads", "Looks for .zip and .7z files in Downloads and texture folders") {
+                row("folder", "From a file", "A texture pack as .zip or .7z.") { close(); onImportLocalRequested(false) }
+                row("download", "From your downloads", "Looks for .zip and .7z files in Downloads and texture folders.") {
                     close()
                     downloads(activity, titleIdHex, titleName, onChanged)
                 }

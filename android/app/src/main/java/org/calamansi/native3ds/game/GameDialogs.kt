@@ -46,7 +46,7 @@ internal object EnhancementsSheet {
                 val (rates, others) = all.partition { it.rate }
                 if (rates.isNotEmpty()) {
                     section("Frame rate")
-                    row("frame", "Original", "The game's own frame rate", tag = "Used".takeIf { rates.none { it.on } }) { choose(Enhancement.chooseOwnRate(all)) }
+                    row("frame", "Original", "The game's own frame rate.", tag = "Used".takeIf { rates.none { it.on } }) { choose(Enhancement.chooseOwnRate(all)) }
                     for (rate in rates) row("fast_forward", rate.label, rate.summary, tag = "Used".takeIf { rate.on }) { choose(Enhancement.choose(all, rate.name, true)) }
                 }
                 if (others.isNotEmpty()) {
@@ -55,7 +55,7 @@ internal object EnhancementsSheet {
                 }
                 if (prefs.contains(key)) {
                     section("This game")
-                    row("undo", "Use the tested choice", "What works best with this game, as it was tested") {
+                    row("undo", "Use the tested choice", "What works best with this game, as it was tested.") {
                         prefs.edit().remove(key).apply()
                         close()
                         changed()
@@ -99,7 +99,7 @@ internal object CheatSheet {
                 }
             }
             section("Your cheats")
-            row("add", "Add a cheat", "Action Replay and Gateway codes") {
+            row("add", "Add a cheat", "Action Replay and Gateway codes.") {
                 val fields = listOf(Field("Name"), Field("Code", hint = "00100000 00000063", most = 1 shl 16, code = true))
                 ask(act, "Add a cheat", null, "Add", fields) { (name, code) ->
                     try {
@@ -112,7 +112,7 @@ internal object CheatSheet {
                 }
             }
             if (Picks.fits(act)) {
-                row("folder", "Import a file", "A cheat file for this game, or a JSON list of cheats for many") {
+                row("folder", "Import a file", "A cheat file for this game, or a JSON list of cheats for many.") {
                     Picks.file(act) { uri ->
                         working(act, "Reading the cheats", stops = false, {
                             val text = (act.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the chosen file.")).use { input ->
@@ -136,7 +136,7 @@ internal object CheatSheet {
             }
             val mine = cheats.filter { it.getBoolean("mine") }.map { it.getString("name") }
             if (mine.isNotEmpty()) {
-                row("trash", "Remove a cheat", "One you added or imported from a cheat file") {
+                row("trash", "Remove a cheat", "One you added or imported from a cheat file.") {
                     Sheet(act).setTitle("Remove a cheat").setItems(mine.toTypedArray()) { _, i ->
                         attempt(JSONObject().put("do", "remove").put("name", mine[i]))
                         draw()
@@ -161,9 +161,9 @@ internal object DumpSheet {
             }
             section("Another file")
             if (Picks.fits(act)) {
-                row("folder", "Choose a file", ".3ds, .cci, .cxi or .cia") { GameStart.chooseFile(act, tid) { draw(); changed() } }
+                row("folder", "Choose a file", ".3ds, .cci, .cxi or .cia.") { GameStart.chooseFile(act, tid) { draw(); changed() } }
             }
-            row("terminal", "Type where it is", "For a file the picker can't reach") {
+            row("terminal", "Type where it is", "For a file the picker can't reach.") {
                 ask(act, "Type where it is", null, "Use", listOf(Field("Path", now, "/storage/…/Game.3ds", most = 4096))) { (path) -> use(path) }
             }
         }.show()
