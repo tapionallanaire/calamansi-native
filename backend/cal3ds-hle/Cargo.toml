@@ -26,9 +26,9 @@ log.workspace = true
 md-5 = "0.10"
 num-bigint = "0.4"
 parking_lot.workspace = true
-# TLS on guest sockets. `ring`, as `ureq` uses, so that one provider is built.
+# TLS on guest sockets. Only `ring`: with a second provider rustls refuses to choose.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha1 = "0.10"
 sha2 = "0.10"
 socket2 = "0.6"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

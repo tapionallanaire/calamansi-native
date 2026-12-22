@@ -2,21 +2,21 @@
 //! Unit `svc-b-http`: http:C client service with client certificates and URL replacement.
 //!
 //! `http:C`. Requests run with `ureq` through `Request::run_async`.
+//! Build agents from `cal3ds_net::http_config`.
 //! The client certificate and the encrypted defaults come from the console files of the user; none are in this repository.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Http {
     _private: (),
 }
 impl Module for Http {
     const NAME: &'static str = "HTTP";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "http:C", kind: PortKind::Service, max_sessions: 32, commands: HTTP_C },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "http:C", kind: PortKind::Service, max_sessions: 32, commands: HTTP_C }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-b-http")
