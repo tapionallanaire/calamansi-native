@@ -214,7 +214,8 @@ pub struct Inset {
 }
 
 /// the edge or corner of the top screen the inset touches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Anchor {
     /// centred on the lower edge.
     #[default]
@@ -439,7 +440,8 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout, 
 }
 
 /// how the top screen's two pictures (one per eye) get shown when the title draws in 3D
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StereoMode {
     /// the left eye's picture alone, like w/ the 3D slider down
     #[default]
