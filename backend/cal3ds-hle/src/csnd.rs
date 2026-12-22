@@ -22,7 +22,7 @@ use cal3ds_audio::csnd::{Csnd, Format, LOOP_ADPCM_RELOAD, capture_cnt, cnt};
 use cal3ds_common::logging::experiments::Experiment;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::errors::OUT_OF_MEMORY;
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind, Target};
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy, Target};
 use cal3ds_kernel::ipc::Request;
 use cal3ds_kernel::process::{RegionId, SharedMemory, perm};
 use cal3ds_kernel::timing::{EventId, us_to_cycles};
@@ -156,6 +156,9 @@ impl Module for CsndSnd {
     const NAME: &'static str = "CSND";
     const PORTS: &'static [Port<Self>] =
         &[Port { name: "csnd:SND", kind: PortKind::Service, max_sessions: 4, commands: CSND_SND }];
+    /// Its timers go on without a client. The C++ leaves it out of a checkpoint without sessions: if a speculative frame
+    /// then comes to `Initialize`, `is_ticking` outlives the rollback, the event does not, and there is never any sound.
+    const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: true, keeps_host_state: false };
 
     fn create(m: &mut Machine) -> Self {
         Self {

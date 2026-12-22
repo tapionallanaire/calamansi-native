@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::services::testing::Rig;
+use crate::sm::HostStateTransfer;
 use cal3ds_api::dsp::{DspEvent, DspPipe, DspPort, Record};
 use cal3ds_api::regions::FCRAM_PADDR;
 use cal3ds_api::{Settings, StateMode};
@@ -61,12 +62,20 @@ struct Bench {
     frames: Frames,
 }
 impl Bench {
-    /// With all channels.
-    fn new() -> Self {
+    /// Without a client.
+    fn idle() -> (Rig, Frames) {
         let mut rig = Rig::new();
         let frames = Frames::default();
         rig.m.dsp = Box::new(Recorder(frames.clone()));
         install::<CsndSnd>(&mut rig.m);
+        (rig, frames)
+    }
+    /// With all channels.
+    fn new() -> Self {
+        let (rig, frames) = Self::idle();
+        Self::connect(rig, frames)
+    }
+    fn connect(mut rig: Rig, frames: Frames) -> Self {
         let session = rig.connect("csnd:SND").unwrap();
         let mut bench = Self { rig, session, frames };
         let reply = bench.initialize();
@@ -403,4 +412,29 @@ fn a_state_goes_on_in_the_middle_of_a_fade() {
         assert_eq!(go_on(&mut b), expected);
         assert_eq!(b.csnd(|csnd| csnd.clients[&session].capture_mask), 1);
     }
+}
+
+#[test]
+fn sound_starts_again_after_a_rollback_to_before_the_first_client() {
+    let (mut rig, frames) = Bench::idle();
+    let mut transfer = HostStateTransfer::new();
+    let mut state = Vec::new();
+    let mut w = StateWriter::new(&mut state, StateMode::RunAhead);
+    rig.m.timing.save(&mut w);
+    for id in transfer.checkpoint(&rig.m, 0).to_vec() {
+        rig.m.with_dyn(id, |module, _| module.save(&mut w));
+    }
+
+    // The speculative frame
+    let Bench { mut rig, frames, .. } = Bench::connect(rig, frames);
+    let mut r = StateReader::new(&state, StateMode::RunAhead);
+    rig.m.timing.load(&mut r).unwrap();
+    for id in transfer.modules(0).to_vec() {
+        rig.m.with_dyn(id, |module, _| module.load(&mut r)).unwrap().unwrap();
+    }
+    assert_eq!(r.remaining(), 0);
+
+    let mut b = Bench::connect(rig, frames);
+    b.wait(3 * FRAME_NS);
+    assert_eq!(b.frames.lock().len(), 3);
 }
