@@ -28,10 +28,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod host_file;
+#[cfg(any(target_os = "android", test))]
+mod jni;
 mod paths;
 mod storage;
 
 pub use host_file::{HostFile, OpenMode};
+#[cfg(any(target_os = "android", test))]
+pub use jni::JavaStorage;
 pub use paths::*;
 use storage::{Place, place};
 pub use storage::{StorageProvider, set_storage_provider};
