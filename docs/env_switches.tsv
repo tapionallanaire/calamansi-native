@@ -6,7 +6,9 @@ CALAMANSI_AUDIO_QUEUE	switch	6	0	`1` trims playback by up to 1% to hold the soun
 CALAMANSI_AUDIO_VOLUME	player			Game volume in percent (`0` to `100`, default `100`); set from SidePanel Sound
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_DEVICE_BAR	player			`1` shows the time, battery, temperature and power below the bottom screen, or in the performance display on a device with one screen (`DeviceStatus.kt`); default `0`
+CALAMANSI_DEVICE_MOTION	switch	6	0	`1` gives the game the handheld's accelerometer and gyroscope as they read, calibrated at rest and turned with the display (`ctr_runtime::motion`); `0` keeps a tilt made from the accelerometer alone, as games with `baseline` below 6 get unless the player picks Gyroscope in the side panel
 CALAMANSI_DISPLAY_PACE	switch	6	0	`1` lets vsync (FIFO) pace the game at normal speed on a 60 Hz panel, with the timer as a 61 Hz ceiling, at exactly 60 Hz where the panel stays faster, and back to the 59.8312 Hz timer where a "60 Hz" panel measures below 59.5 (`ctr_runtime::performance`); a `mailbox` or `immediate` named by a profile or override goes first; games with `baseline < 6` stay on `0`
+CALAMANSI_ENHANCEMENTS	player			Enhancements the player turned on for a game, in place of its profile's `ZAKURO_ENHANCE`; set from Game Options or SidePanel Game (`ctr_runtime::options`)
 CALAMANSI_FAST_FORWARD	player			Top fast forward speed, `2` or `3` times the normal one; default `3` (`PaceControls.kt`)
 CALAMANSI_FAST_FORWARD_MODE	player			`0` each press of the fast forward button goes one speed up and from the top one back to normal, `1` the top speed while it is held; default `0`
 CALAMANSI_FRAME_CAP	player			Most pictures shown a second, `60` (default), `30` or `20`; the game's own speed stays the same
@@ -14,17 +16,30 @@ CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS 
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden, `3` Graph (frame times, worst frame, battery and temperatures)
 CALAMANSI_INTERPOLATE	player			`1` draws a picture between every two of a game that draws at 30 fps, resting while the device runs late (`zakuro_gpu` interpolation, `ctr_runtime::pacing::TwinRest`); default `0`, as some games show artefacts and slow drivers lose speed
 CALAMANSI_INTERPRET	diagnostic			`1` starts a game whose recompiled library is missing in the interpreter, which is far too slow to play; without it the launch stops and offers to build the game again (`ctr-runtime`)
+CALAMANSI_LANGUAGE	player			Console language of one game by its 3DS number (`0` to `11`); without one the language of Console Settings; set from Game Options (`ctr_runtime::options`)
+CALAMANSI_NEW_3DS	player			`1` runs a game as a New 3DS, `0` as an Old 3DS; default from `game.tsv` `new_3ds`, else `1`; set from Game Options (`ctr_runtime::options`)
 CALAMANSI_PACE_DEBT	switch	6	0	`1` keeps up to one frame of lateness, so alternating heavy and light frames hold the timeline; `0` starts the timeline over once a frame is late (`ctr_runtime::pacing::next_deadline`); games with `baseline < 6` stay on `0`
 CALAMANSI_PERF_HINTS	switch	6	0	`1` reports each frame's work for the game thread and its shading workers to Android's performance hints (API 31+), so the clocks follow the game (`PerformanceHints.kt`); measure heat and speed with it on and off per device; games with `baseline < 6` stay on `0`
+CALAMANSI_REGION	player			Console region of one game by its 3DS number (`0` to `6`); without one the game's own; set from Game Options (`ctr_runtime::options`)
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
+CALAMANSI_SAFE_GPU_SHADERS	switch			`0` lets GPU vertex shaders run on Qualcomm's own Vulkan driver, which crashes making their pipelines; default `1` shades on the CPU there whatever `ZAKURO_GPU_SHADERS` says (`zakuro_gpu::raster::hardware`)
 CALAMANSI_SHORT_VSYNC	switch			`1` keeps the fewest swapchain images the display allows while presenting in `fifo` mode, for less input delay; a GPU that runs late then stalls sooner (`ctr-runtime`, `VulkanPresenter::set_short_queue`)
 CALAMANSI_SKIP_REPEATS	switch	6	0	Presents that would only repeat the last picture: `1` leaves them out while the GPU has not finished the last one, `2` always, `0` shows them all (`ctr-runtime`); games with `baseline < 6` stay on `0`
 CALAMANSI_SPEED_LIMIT	player			The game's speed in percent, `50` to `200`, `0` for no limit; default `100`
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
-CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver
+CALAMANSI_TU_SYSMEM	switch			`1` sets `TU_DEBUG=sysmem` before a custom Turnip driver loads, unless `TU_DEBUG` is set already; default `0`, it can cost performance. Turnip reads it once per process, so a change needs the app restarted
+CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver, on Android through libadrenotools; the system's draws when it does not load
+CALAMANSI_WARM_HOLD	switch			`1` holds a game's start, 30 s at most, until the pipelines and vertex programs of its earlier runs are made (`ctr_runtime::warmup`); default `0` makes them behind the running game
+GEN7_NATIVE60	switch	6	0	Native 60 fps of Pokemon Sun, Moon, Ultra Sun and Ultra Moon (their `native60.c` under `titles/`), a mask read once when the game starts: `0` off, `0x3` on, `0x7` a self-test whose halfway picture is the tick itself. The app's "60 FPS" row sets it per game
+GEN7_NATIVE60_LOG	diagnostic			How many of the first ticks the Gen 7 native 60 logs (logcat tag `gen7native60`)
+GEN7_START_SKIP	player			`1` lets Start skip a cutscene in Pokemon Sun, Moon, Ultra Sun and Ultra Moon by seeking to 60 ticks before its end (their `start_skip.c`); default `0`
 MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
+ORAS_NATIVE60	switch	6	0	Native 60 fps of Pokemon Omega Ruby, Alpha Sapphire, X, Y and X/Y Legacy (their `native60.c` under `titles/`), a mask of the `N60_` bits read once when the game starts: `0` off, `0x3D87` on. The app's "60 FPS" row sets it per game
+ORAS_NATIVE60_LOG	diagnostic			How many of the first ticks the Gen 6 native 60 logs (logcat tag `native60`)
+ORAS_NATIVE60_PART	diagnostic			Where between two ticks the Gen 6 native 60 puts its extra picture, above `0` to `1` (default `0.5`; `1` is the tick itself, to compare with 30 fps)
 RAYON_NUM_THREADS	switch	6	0	Threads of the worker pool that decodes textures and shades vertices, `0` for one per core; `3` leaves the other cores to the game's own threads. The pool is made once per process, so the first game started decides; games with `baseline < 6` stay on `0`
+TU_DEBUG	switch			Mesa Turnip's own debug options, read by the driver itself; `CALAMANSI_TU_SYSMEM` sets it to `sysmem`
 ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)
 ZAKURO_CAMERA	path			Headless runner camera image source path
 ZAKURO_CHECK_REUSE	diagnostic			`1` works out the color words the OpenGL ES renderer uses again and checks them (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
@@ -63,7 +78,7 @@ ZAKURO_GENERIC_LIGHTING	diagnostic			`1` lights every draw with the generic code
 ZAKURO_GENERIC_SHADERS	switch			`1` uses the generic fragment ubershader instead of specialized per-state PICA fragment pipelines (`zakuro_gpu::raster::hardware`)
 ZAKURO_GLES_TIMES	diagnostic			`1` logs what the OpenGL ES renderer spends its time on (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_GLSL_DUMP	test			Folder a test writes translated vertex programs to (`zakuro_gpu::shader::glsl` tests)
-ZAKURO_GPU_SHADERS	switch			`1` forces PICA200 vertex shading on the GPU even on mobile/integrated GPUs (`zakuro_gpu::raster::hardware`; default off on mobile/integrated where CPU NEON batch shading avoids geometry-shader stalls)
+ZAKURO_GPU_SHADERS	switch			`1` forces PICA200 vertex shading on the GPU even on mobile/integrated GPUs, except on Qualcomm's own driver (see `CALAMANSI_SAFE_GPU_SHADERS`) (`zakuro_gpu::raster::hardware`; default off on mobile/integrated where CPU NEON batch shading avoids geometry-shader stalls)
 ZAKURO_GPU_TILE_OPS	switch	5	0	`1` keeps same-layout surface row copies, in-surface tiled texture copies, in-place tiled display transfers, and undrawn depth-margin copies on the GPU (`zakuro_gpu::raster::hardware`, e.g. Fire Emblem Echoes bloom mip chain and shadow/depth surfaces); eliminates per-frame synchronous GPU readback stalls; games with `baseline < 5` stay on `0`
 ZAKURO_GPU_TIMES	diagnostic			`1` enables Vulkan pipeline statistics queries when supported (`zakuro_gpu::raster::hardware`)
 ZAKURO_HANDLES	diagnostic			Headless runner `1` prints open kernel handle summary at exit
@@ -111,7 +126,7 @@ ZAKURO_RECORD	path			File a run's inputs are recorded to from boot, with the clo
 ZAKURO_REPLAY	path			Input recording played back from boot with its clock, then live input, in the headless runner and the app (`ctr_runtime::run_inputs`); in the app a relative path is in the data folder
 ZAKURO_REQUEST_WAIT	switch	6	1	`1` puts a thread to sleep on every service request, `0` only when another thread is ready to run, which spares the idle core a wait for the GPU (`zakuro_core` `Config::request_wait_idle`, set by `ctr-runtime`); games with `baseline < 6` stay on `1`
 ZAKURO_RESOLUTION	switch			Headless runner internal resolution scale (`1` to `4`)
-ZAKURO_RIGHT_EYE	switch	6	1	`0` leaves out drawing and copying the right eye's picture, which no screen of ours shows (`zakuro_gpu` `Gpu::right_eye_shown`, set by `ctr-runtime` and the headless runner); games with `baseline < 6` stay on `1`
+ZAKURO_RIGHT_EYE	switch	6	1	`0` leaves out drawing and copying the right eye's picture, unless a 3D mode shows it (`zakuro_gpu` `Gpu::right_eye_shown`, set by `ctr-runtime` and the headless runner); games with `baseline < 6` stay on `1`
 ZAKURO_RIGHT_EYE_DRAWS	diagnostic			Headless runner `1` still draws the right eye's picture with `ZAKURO_RIGHT_EYE=0`, to compare the two
 ZAKURO_ROBUST	diagnostic			`1` makes shader reads past a buffer give zero instead of failing the GPU (`zakuro_gpu::raster::hardware`)
 ZAKURO_ROMFS_BUCKETS	diagnostic			Forces RomFS hash bucket count when building a synthetic RomFS (`zakuro_fs::romfs_build`)

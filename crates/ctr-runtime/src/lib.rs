@@ -3,41 +3,54 @@
 pub mod audio;
 pub mod build_identity;
 pub mod builder;
+pub mod capture;
+pub mod cheat_list;
+pub mod console_files;
+pub mod content;
+pub mod driver;
+pub mod framegen;
 pub mod gates;
+pub mod motion;
 mod object_cache;
+pub mod one_screen;
+pub mod options;
 pub mod pacing;
 pub mod performance;
+pub mod player;
+pub mod precompile;
 mod presentation;
 pub mod profiles;
+pub mod pokemon60;
 pub mod run_inputs;
-pub mod saves;
+pub mod screens;
 pub mod states;
 pub mod title_code;
 pub mod toolchain;
+pub mod warmup;
+pub mod wireless;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
+use crate::framegen::{FrameGenStats, FrameGeneration};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
+use crate::one_screen::OneScreen;
 use crate::performance::{PerfStats, Performance};
 pub use crate::presentation::clear_shader_cache;
 use crate::presentation::{cpu_pixels, rebuild, CpuImage, Repeats};
 use crate::profiles::profile_for_title;
 use crate::run_inputs::RunInputs;
-use crate::saves::maybe_import_existing_save;
 use crate::states::StateFiles;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use zakuro_common::{ConsoleModel, Screen};
+use zakuro_common::Screen;
+pub use zakuro_core::services::hid::MotionSample;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::backend::{Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout};
-
-/// The file in a game's build folder that keeps its compiled pipelines.
-const PIPELINE_CACHE: &str = "vk_pipeline_cache.bin";
+use zakuro_gpu::backend::{PresentError, Presenter, ScreenFilter, ScreenImage, StereoMode};
 
 /// The game's native code is missing or not for this version: building the game again helps.
 #[derive(Debug)]
@@ -66,6 +79,8 @@ pub struct CtrInputState {
     pub touch_y: u16,
     pub tilt_x: f32,
     pub tilt_y: f32,
+    /// the handheld's own sensors, instead of the tilt
+    pub motion: Option<MotionSample>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,7 +120,11 @@ pub struct RuntimeStats {
     pub frame_pace: String,
     pub bg_pause: bool,
     pub perf: PerfStats,
+    pub frame_generation: FrameGenStats,
     pub active_switches: Vec<ResolvedSwitch>,
+    /// Why the driver the player picked is not the one drawing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver_warning: Option<String>,
 }
 
 /// Active Play session for an AOT-recompiled 3DS title.
@@ -118,9 +137,18 @@ pub struct NativeTitleSession {
     pub audio: AudioEngine,
     pub res_scale: u32,
     pub swap_screens: bool,
+    one_screen: OneScreen,
+    /// the bottom screen's pixel the player touches
+    touch: Option<(u16, u16)>,
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
     pub perf: Performance,
+    pub screens: screens::Screens,
+    filter: ScreenFilter,
+    /// the right eye's picture is drawn even while nothing shows it (`ZAKURO_RIGHT_EYE`)
+    right_eye_always: bool,
+    frame_generation: FrameGeneration,
+    seat: wireless::Seat,
     frame_count: u64,
     last_frame_ms: f32,
     last_emu_ms: f32,
@@ -131,13 +159,12 @@ pub struct NativeTitleSession {
     rebuilds: [u32; 2],
     second_failed: bool,
     failure: Option<String>,
-    anti_aliasing: u32,
     short_vsync: bool,
     repeats: Repeats,
     /// the pixels the presenter holds of the screens the CPU read
-    cpu_images: [Option<CpuImage>; 2],
+    cpu_images: [Option<CpuImage>; 3],
     /// the pictures of the last present, when both came straight from the GPU
-    last_pictures: Option<[Option<(u64, [u32; 4], u64)>; 2]>,
+    last_pictures: Option<[Option<(u64, [u32; 4], u64)>; 3]>,
     run_inputs: RunInputs,
 }
 
@@ -160,33 +187,46 @@ impl NativeTitleSession {
         primary_h: u32,
     ) -> Result<Self> {
         let manifest = load_build_manifest(build_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
+        let laid = content::laid(data_dir, manifest.info.title_id)?;
+        // a Download Play program that was not prepared: wireless.rs says so, and it runs interpreted
+        let unbuilt = manifest.library_path.is_empty();
+        if !unbuilt {
+            manifest.check_sources(laid.update.as_deref(), data_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
+        }
         let scale = res_scale.clamp(1, 4);
 
         // Resolve per-game profile switches & baseline epoch gates (never blindly apply new defaults to untested titles)
         let active_profile =
             profile_for_title(manifest.info.title_id).or_else(|| manifest.profile.clone());
-        let cache_path = build_dir.join(PIPELINE_CACHE);
-        let resolved_env = apply_profile_env(
+        let cache_path = precompile::pipeline_cache_path(build_dir);
+        let mut resolved_env = apply_profile_env(
             &manifest.info.title_id_hex,
             active_profile.as_ref(),
             data_dir,
             &cache_path,
             custom_driver,
         );
+        // The switch does nothing in a library built without native 60, so it isn't shown either
+        if !pokemon60::built_in(manifest.info.title_id, manifest.sources.build()) {
+            if let Some((key, _)) = pokemon60::native60_switch(manifest.info.title_id) {
+                resolved_env.active_switches.retain(|switch| switch.key != key);
+            }
+        }
 
         std::fs::create_dir_all(data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;
-        maybe_import_existing_save(manifest.info.title_id, data_dir);
+        // The app brings in another emulator's save before this, under its save lock (SaveTransfer.kt).
+        let save_dir = data_dir.join(format!("user/savedata/{:016X}", manifest.info.title_id));
+        std::fs::create_dir_all(&save_dir)
+            .with_context(|| format!("create save dir {}", save_dir.display()))?;
         StateFiles::new(data_dir, manifest.info.title_id).recover();
 
         let short_vsync = std::env::var("CALAMANSI_SHORT_VSYNC").is_ok_and(|v| v == "1");
 
         // Create shared Vulkan 1.3 presenter if primary ANativeWindow is already available
-        let mut presenter = if !primary_window.is_null() && primary_w > 0 && primary_h > 0 {
+        let presenter = if !primary_window.is_null() && primary_w > 0 && primary_h > 0 {
             let mut p = VulkanPresenter::from_android_window(primary_window, (primary_w, primary_h))
                 .map_err(|e| anyhow!("Vulkan presenter init failed: {e}"))?;
-            p.set_layout(ScreenLayout::LargeTop);
-            p.set_swap_screens(swap_screens);
             p.set_short_queue(short_vsync);
             Some(p)
         } else {
@@ -198,7 +238,7 @@ impl NativeTitleSession {
         let lib_path = PathBuf::from(&manifest.library_path);
         let recompiled = lib_path.is_file().then_some(lib_path);
         // interpreted, a game crawls and looks broken, so only a developer may ask for it
-        if recompiled.is_none() && std::env::var("CALAMANSI_INTERPRET").map_or(true, |v| v != "1") {
+        if recompiled.is_none() && !unbuilt && std::env::var("CALAMANSI_INTERPRET").map_or(true, |v| v != "1") {
             return Err(NeedsBuild(format!("The game's native code is missing ({}).", manifest.library_path)).into());
         }
 
@@ -206,22 +246,10 @@ impl NativeTitleSession {
             resolved_env.active_switches.iter().any(|s| s.key == key && s.value == value)
         };
         let use_hw = !switched("ZAKURO_RASTERIZER", "software");
-        let mut enhancements = std::collections::BTreeMap::new();
-        if let Ok(val) = std::env::var("ZAKURO_ENHANCE") {
-            let names: Vec<String> = val
-                .split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !names.is_empty() {
-                enhancements.insert(manifest.info.title_id, names);
-            }
-        }
         let (run_inputs, clock) = RunInputs::from_env(data_dir);
-        let config = Config {
+        let options = options::take_next_launch();
+        let mut config = Config {
             clock,
-            model: ConsoleModel::New3ds,
-            new3ds: true,
             // a library this engine can't run stops the launch with why (loader::load),
             // rather than the whole game crawling in the interpreter
             require_recompiled: recompiled.is_some(),
@@ -232,11 +260,14 @@ impl NativeTitleSession {
             texture_packs: active_profile.as_ref().map_or(true, |p| p.default_texture_packs),
             resolution: scale,
             device: if use_hw { shared_device } else { None },
-            enhancements,
             request_wait_idle: !switched("ZAKURO_REQUEST_WAIT", "0"),
-            username: "Cal".to_owned(),
+            update: laid.update.clone(),
+            dlc: laid.dlc.clone(),
             ..Config::default()
         };
+        options.apply(&mut config, manifest.info.title_id, data_dir, &laid, active_profile.as_ref(), &resolved_env);
+
+        wireless::configure(&mut config, manifest.info.title_id, Path::new(&manifest.dump_path));
 
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| match e {
@@ -251,9 +282,14 @@ impl NativeTitleSession {
             );
             return Err(anyhow!("The GPU renderer could not start on {driver}. Calamansi Native needs a driver for Vulkan 1.3; choose another one in the launcher."));
         }
+        capture::attach(&mut system);
+        let seat = wireless::Seat::take(&mut system, &manifest.info.app_title);
 
-        // No screen of ours shows the right eye
-        system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
+        options.apply_loaded(&mut system);
+
+        // Only a 3D mode shows the right eye (`apply_screens`)
+        let right_eye_always = !switched("ZAKURO_RIGHT_EYE", "0");
+        system.gpu.right_eye_shown = right_eye_always;
 
         // Pre-warm all extracted GARC/BCH/DVLB vertex shaders BEFORE frame 1 (zero shader stutter!)
         let vertex_dir = PathBuf::from(&manifest.vertex_dir);
@@ -279,11 +315,7 @@ impl NativeTitleSession {
         );
 
         let audio = AudioEngine::start(switched("CALAMANSI_AUDIO_QUEUE", "1"));
-        if let Some(p) = presenter.as_mut() {
-            p.set_swap_screens(swap_screens);
-        }
-
-        Ok(Self {
+        let mut session = Self {
             manifest,
             build_dir: build_dir.to_path_buf(),
             data_dir: data_dir.to_path_buf(),
@@ -292,12 +324,19 @@ impl NativeTitleSession {
             audio,
             res_scale: scale,
             swap_screens,
+            one_screen: OneScreen::default(),
+            touch: None,
             custom_driver: custom_driver.map(Path::to_path_buf),
             repeats: Repeats::from_switch(
                 resolved_env.active_switches.iter().find(|s| s.key == "CALAMANSI_SKIP_REPEATS").map_or("", |s| &s.value),
             ),
             perf: Performance::new(&resolved_env),
             resolved_env,
+            screens: screens::Screens::default(),
+            filter: ScreenFilter::default(),
+            right_eye_always,
+            frame_generation: FrameGeneration::default(),
+            seat,
             frame_count: 0,
             last_frame_ms: 0.0,
             last_emu_ms: 0.0,
@@ -310,12 +349,13 @@ impl NativeTitleSession {
             rebuilds: [0; 2],
             second_failed: false,
             failure: None,
-            anti_aliasing: 0,
             short_vsync,
-            cpu_images: [None, None],
+            cpu_images: [None, None, None],
             last_pictures: None,
             run_inputs,
-        })
+        };
+        session.apply_screens();
+        Ok(session)
     }
 
     /// Attach or detach Android `ANativeWindow*` (`slot`: 0 = primary top, 1 = secondary bottom).
@@ -329,8 +369,8 @@ impl NativeTitleSession {
         let window = (!native_window.is_null() && width > 0 && height > 0).then_some((native_window, width, height));
         self.windows[slot] = window;
         self.rebuilds[slot] = 0;
-        self.forget_presented();
         let attached = self.attach_window(slot, native_window, width, height);
+        self.apply_screens();
         if let (Some(_), Err(error)) = (window, &attached) {
             match slot {
                 0 => self.failure = Some(format!("The picture could not be shown: {error}")),
@@ -342,7 +382,7 @@ impl NativeTitleSession {
 
     /// The next present shows both screens again, whatever the last one did.
     fn forget_presented(&mut self) {
-        self.cpu_images = [None, None];
+        self.cpu_images = [None, None, None];
         self.last_pictures = None;
     }
 
@@ -355,9 +395,6 @@ impl NativeTitleSession {
             } else if !native_window.is_null() && width > 0 && height > 0 {
                 let mut p = VulkanPresenter::from_android_window(native_window, (width, height))
                     .map_err(|e| anyhow!("init primary surface: {e}"))?;
-                p.set_layout(ScreenLayout::LargeTop);
-                p.set_swap_screens(self.swap_screens);
-                p.set_scaling(screen_filter(self.anti_aliasing), false);
                 p.set_short_queue(self.short_vsync);
                 if let Some(dev) = p.shared_device().filter(|_| self.system.config.hardware_renderer) {
                     self.system.config.device = Some(dev.clone());
@@ -396,6 +433,7 @@ impl NativeTitleSession {
         let clamped = scale.clamp(1, 4);
         if clamped != self.system.gpu.scale() {
             self.restart_renderer(clamped);
+            options::follow_resolution(&mut self.system);
         }
     }
 
@@ -436,19 +474,13 @@ impl NativeTitleSession {
 
     pub fn set_swap_screens(&mut self, swap: bool) {
         self.swap_screens = swap;
-        self.forget_presented();
-        if let Some(p) = self.presenter.as_mut() {
-            p.set_swap_screens(swap);
-        }
+        self.apply_screens();
     }
 
-    /// 0 = Off (Linear), 1 = FXAA, 2 = FXAA High, 3 = Sharp-Bilinear
+    /// 0 = Off (Linear), 1 = FXAA, 2 = FXAA High, 3 = Sharp-Bilinear, 4 = Nearest pixel
     pub fn set_anti_aliasing(&mut self, mode: u32) {
-        self.anti_aliasing = mode;
-        self.forget_presented();
-        if let Some(p) = self.presenter.as_mut() {
-            p.set_scaling(screen_filter(mode), false);
-        }
+        self.filter = screen_filter(mode);
+        self.apply_screens();
     }
 
     /// Check if the 3DS game opened the software keyboard (e.g. Pokemon Trainer Name entry).
@@ -461,9 +493,29 @@ impl NativeTitleSession {
         })
     }
 
-    /// Submit the user's software keyboard response back to the game.
-    pub fn answer_keyboard(&mut self, text: &str, button: usize) {
-        self.system.answer_keyboard(text, button);
+    /// Submit the user's software keyboard response back to the game. False, with the keyboard still open,
+    /// when its last button, which confirms, does not take that text.
+    pub fn answer_keyboard(&mut self, text: &str, button: usize) -> bool {
+        let refused = self
+            .system
+            .keyboard_request()
+            .is_some_and(|request| button + 1 >= request.buttons.len() && !request.accepts(text));
+        if !refused {
+            self.system.answer_keyboard(text, button);
+        }
+        !refused
+    }
+
+    /// Whether the game gets the gyroscope as it reads (epoch 6) or, as before, a tilt made from gravity.
+    pub fn device_motion(&self) -> bool {
+        let switches = &self.resolved_env.active_switches;
+        switches.iter().any(|s| s.key == "CALAMANSI_DEVICE_MOTION" && s.value != "0")
+    }
+
+    /// Where the bottom screen is drawn, for a cursor over it: the display slot, then left, top, width and height.
+    pub fn bottom_place(&self) -> Option<(usize, [f32; 4])> {
+        let (slot, place) = self.presenter.as_ref()?.bottom_place()?;
+        Some((slot, [place.x, place.y, place.width, place.height]))
     }
 
     /// Step one full 3DS frame (~60 Hz VBlank), push stereo PCM to AAudio, and present zero-copy
@@ -501,10 +553,11 @@ impl NativeTitleSession {
             c_stick_y: input.cstick_y.clamp(-1.0, 1.0),
             touch: input.touch_pressed.then_some((input.touch_x.min(319), input.touch_y.min(239))),
             tilt: [input.tilt_x, input.tilt_y],
-            motion: None,
+            motion: input.motion,
         });
         self.system.set_input(input);
 
+        self.seat.follow(&mut self.system);
         self.perf.begin(&mut self.system);
         let outcome = self.system.run_frame();
         self.perf.emulated(&mut self.system);
@@ -517,11 +570,11 @@ impl NativeTitleSession {
             self.audio.push(audio_samples);
         }
 
-        // Present zero-copy from Vulkan GPU images (fallback to CPU pixels for 2D/CPU LCD buffers)
         let t_pres = Instant::now();
+        self.touch = input.touch;
         if self.perf.wants_present() && self.present_screens(self.repeats) == Shown::Picture {
             let waited = self.presenter.as_ref().is_some_and(VulkanPresenter::waits_for_display);
-            self.perf.presented(waited);
+            self.perf.presented(waited, self.presenter.as_ref().map_or(1, VulkanPresenter::last_pictures));
         }
 
         self.perf.end(self.system.cpu.cycles);
@@ -545,9 +598,20 @@ impl NativeTitleSession {
         let (Some(p), Some(window)) = (self.presenter.as_mut(), self.windows[0]) else {
             return Shown::Nothing;
         };
+        self.frame_generation.apply(p, self.perf.normal());
+        self.perf.generate(self.frame_generation.on());
         p.set_vsync(self.perf.wants_vsync());
+        let (followed, panels) = self.one_screen.follow(&mut self.system, &self.screens, (window.1, window.2));
+        self.screens.panels = panels;
+        if self.screens.followed != followed {
+            self.screens.followed = followed;
+            self.screens.configure(p, self.filter, (window.1, window.2));
+            self.last_pictures = None;
+        }
+        let (overlay, buttons_changed) = self.one_screen.overlay(&self.screens, p.window_size(), self.touch);
         // zero-copy from the renderer's images, or the CPU's pixels for what the GPU didn't draw
         let shows = p.shows();
+        let eyes = self.screens.settings.stereo != StereoMode::Off && self.system.gpu.right_eye_shown;
         let (system, perf) = (&mut self.system, &mut self.perf);
         let mut read = |screen: Screen, shown: bool| match shown.then(|| system.gpu_screen(screen)) {
             None => (None, None),
@@ -559,24 +623,27 @@ impl NativeTitleSession {
         };
         let top = read(Screen::Top, shows[0]);
         let bottom = read(Screen::Bottom, shows[1]);
-        let all_gpu = top.1.is_none() && bottom.1.is_none() && (top.0.is_some() || bottom.0.is_some());
-        let key = [top.0, bottom.0].map(|gpu| gpu.map(|gpu| gpu.picture_key()));
-        let skip = match repeats {
+        let right_gpu = if eyes { system.gpu_right_eye() } else { None };
+        let right_cpu = if eyes && right_gpu.is_none() { system.read_right_eye_scaled() } else { None };
+        let all_gpu = top.1.is_none() && bottom.1.is_none() && right_cpu.is_none() && (top.0.is_some() || bottom.0.is_some());
+        let key = [top.0, bottom.0, right_gpu].map(|gpu| gpu.map(|gpu| gpu.picture_key()));
+        let skip = !self.frame_generation.on() && match repeats {
             Repeats::Show => false,
             Repeats::SkipWhileBehind => p.behind(),
             Repeats::Skip => true,
         };
-        if skip && all_gpu && self.last_pictures == Some(key) {
+        if skip && all_gpu && !buttons_changed && self.last_pictures == Some(key) {
             return Shown::Nothing;
         }
-        let [top_last, bottom_last] = &mut self.cpu_images;
+        let [top_last, bottom_last, right_last] = &mut self.cpu_images;
         let top_pixels = cpu_pixels(top_last, top.1.as_ref());
         let bottom_pixels = cpu_pixels(bottom_last, bottom.1.as_ref());
+        let right_pixels = cpu_pixels(right_last, right_cpu.as_ref());
         let result = p.present(
             screen_image(Screen::Top, top.0, top.1.as_ref(), top_pixels),
             screen_image(Screen::Bottom, bottom.0, bottom.1.as_ref(), bottom_pixels),
-            ScreenImage { width: 0, height: 0, pixels: &[], gpu: None },
-            &Overlay::default(),
+            screen_image(Screen::Top, right_gpu, right_cpu.as_ref(), right_pixels),
+            &overlay,
         );
         self.last_pictures = (result.is_ok() && all_gpu && !p.missed_second()).then_some(key);
         if let (Some(error), Some((window, w, h))) = (p.take_second_error(), self.windows[1]) {
@@ -593,7 +660,7 @@ impl NativeTitleSession {
         match result {
             Ok(()) => Shown::Picture,
             Err(error) => {
-                self.cpu_images = [None, None];
+                self.cpu_images = [None, None, None];
                 if let PresentError::Backend(error) = error {
                     let (window, w, h) = window;
                     let again = rebuild(&mut self.rebuilds[0], "main display", error, || {
@@ -665,7 +732,13 @@ impl NativeTitleSession {
             frame_pace: self.resolved_env.frame_pace.clone(),
             bg_pause: self.resolved_env.bg_pause,
             perf,
+            frame_generation: self.frame_generation.stats(),
             active_switches: self.resolved_env.active_switches.clone(),
+            driver_warning: self.resolved_env.driver_warning.clone().or_else(|| {
+                zakuro_gpu::CUSTOM_DRIVER_FAILED
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .then(|| "The graphics driver picked did not load on this device".to_owned())
+            }),
         }
     }
 }
@@ -699,6 +772,7 @@ fn screen_filter(mode: u32) -> ScreenFilter {
         1 => ScreenFilter::Fxaa,
         2 => ScreenFilter::FxaaHigh,
         3 => ScreenFilter::Sharp,
+        4 => ScreenFilter::Pixels,
         _ => ScreenFilter::Smooth,
     }
 }

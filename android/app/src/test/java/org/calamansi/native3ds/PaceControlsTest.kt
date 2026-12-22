@@ -23,6 +23,14 @@ class PaceControlsTest {
     }
 
     @Test
+    fun slowerStopsAtTheNormalSpeed() {
+        val ff = FastForward()
+        ff.press()
+        ff.press()
+        assertEquals(listOf(2, 1, 1), List(3) { ff.slower(); ff.level })
+    }
+
+    @Test
     fun frameTimeFollowsTheSpeedAndChoicesGoRound() {
         assertEquals(16_713_680L, PaceControls.frameNs(100))
         assertEquals(8_356_840L, PaceControls.frameNs(200))

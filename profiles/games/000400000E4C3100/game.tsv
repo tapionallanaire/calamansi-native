@@ -1,0 +1,22 @@
+# Pokemon X Legacy (CTR-P-EKJA, USA)
+
+# ---- Identity ----
+title_id	000400000E4C3100
+product_code	CTR-P-EKJA
+name	Pokemon X Legacy
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+overrides	native60.c
+search_tokens	pokemon x legacy
+notes	ROM hack of X v1.5. native 60 fps, 16:9 and No Outlines are choices, off; not run on a device yet

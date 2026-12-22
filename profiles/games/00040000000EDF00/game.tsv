@@ -1,0 +1,22 @@
+# Super Smash Bros. for Nintendo 3DS (CTR-P-AXCE, USA)
+
+# ---- Identity ----
+title_id	00040000000EDF00
+product_code	CTR-P-AXCE
+name	Super Smash Bros. for Nintendo 3DS
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+env	ZAKURO_ENHANCE=16:9
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	super smash
+notes	16:9. Needs New 3DS mode, the runtime's default: it reads the C-stick only as one; not run on a device yet

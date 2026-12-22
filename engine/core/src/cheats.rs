@@ -401,6 +401,8 @@ pub fn run(system: &mut System) {
     }
     let mut ranges = CodeRanges::of(system);
     let pad = system.services.hid.previous.bits();
+    // all that went off first: one turned on in its place may change the same bytes, and would else take the other's
+    // for the game's own and put them back later
     for index in 0..system.cheats.len() {
         let cheat = &mut system.cheats[index];
         if !cheat.enabled && !cheat.overwrote.is_empty() {
@@ -408,6 +410,8 @@ pub fn run(system: &mut System) {
             log::info!("enhancement {} is off, {} bytes it changed go back", cheat.name, overwrote.len());
             restore(system, &mut ranges, overwrote);
         }
+    }
+    for index in 0..system.cheats.len() {
         let cheat = &mut system.cheats[index];
         if cheat.enabled && cheat.unsupported.is_none() {
             let code = std::mem::take(&mut cheat.code);
@@ -745,6 +749,29 @@ mod tests {
         system.memory.read_bytes(0x0800_0010, &mut memory);
         assert_eq!(memory, [1, 0x99, 3, 4, 5, 6, 7, 0x77]);
         assert!(system.cheats[0].overwrote.is_empty());
+    }
+
+    /// two enhancements changing the same bytes, as a game's frame rates do: whichever way one takes the other's
+    /// place, the game's own bytes are what goes back in the end.
+    #[test]
+    fn an_enhancement_in_anothers_place_puts_back_the_games_bytes() {
+        use crate::memory::{MemoryRegion, MemoryState, Permission};
+        let (mut system, _) = crate::services::tests::system_with_thread();
+        let page = system.memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+        system.memory.map(0x0800_0000, page.addr, 0x1000, Permission::RW, MemoryState::Private);
+        system.memory.write_bytes(0x0800_0010, &[1, 2, 3, 4]);
+        system.cheats = ["AABBCCDD", "AABBCCEE"].map(|value| Cheat { builtin: true, ..Cheat::new(value, vec![format!("08000010 {value}")], Vec::new()) }).to_vec();
+        let mut memory = [0; 4];
+        for (first, last) in [(1, 0), (0, 1)] {
+            for on in [Some(first), Some(last), None] {
+                for (index, cheat) in system.cheats.iter_mut().enumerate() {
+                    cheat.enabled = Some(index) == on;
+                }
+                run(&mut system);
+                system.memory.read_bytes(0x0800_0010, &mut memory);
+                assert_eq!(memory, on.map_or([1, 2, 3, 4], |on| [[0xDD, 0xEE][on], 0xCC, 0xBB, 0xAA]), "{first} then {last}, {on:?} on");
+            }
+        }
     }
 
     #[test]

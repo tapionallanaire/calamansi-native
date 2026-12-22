@@ -66,7 +66,7 @@ pub(crate) fn rebuild(
 /// Deletes the pipelines kept for the game built in `build_dir`, and says how many bytes went.
 /// The game must be closed, since it writes them once more as it closes.
 pub fn clear_shader_cache(build_dir: &Path) -> std::io::Result<u64> {
-    let cache = build_dir.join(crate::PIPELINE_CACHE);
+    let cache = crate::precompile::pipeline_cache_path(build_dir);
     let mut freed = 0;
     for file in [cache.clone(), cache.with_extension("keys"), cache.with_extension("precompiled")] {
         match std::fs::metadata(&file) {

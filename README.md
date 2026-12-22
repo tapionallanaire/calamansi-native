@@ -2,7 +2,7 @@
 
 Nintendo 3DS games statically recompiled ahead-of-time and running natively on Android arm64 dual-screen handhelds (AYN Thor).
 
-Pick your own decrypted `.cci` / `.3ds` game dump, tap **Build**, and **Play** directly at 2x (up to 4x) native Vulkan 1.3 with dual-screen swapchain presentation, zero shader stutter, and AAudio WSOLA synchronized audio.
+Pick your own `.cci` / `.3ds` / `.cia` game dump, tap **Build**, and **Play** directly at 2x (up to 4x) native Vulkan 1.3 with dual-screen swapchain presentation, zero shader stutter, and AAudio WSOLA synchronized audio.
 
 ## Architecture
 
@@ -15,7 +15,12 @@ Pick your own decrypted `.cci` / `.3ds` game dump, tap **Build**, and **Play** d
 - **Calamansi-Compatible Save Sync (`android/app/src/main/java/org/calamansi/native3ds/sync/`):** Embedded Syncthing (`libsyncthing.so` v2.1.7.0 on dedicated non-colliding ports `18388`/`22104`) syncing into the shared `calamansi-saves` folder (`3ds/<hi>/<lo>/00000001` mapped 1-to-1 with Zakuro's `data/savedata/<HI><LO>`) with `.stignore` scoped strictly to `!/3ds`, three-way SQLite merge, conflict resolution dialogs, before-launch pull, expedited `JobScheduler` after-exit upload, and 15-minute periodic sync.
 - **Save States (`crates/ctr-runtime/src/states.rs`):** A quick state, the one it last replaced, and nine slots with pictures and dates, in `data/states/<TID>/` (`SidePanel` > `General`). A state only loads in the version that saved it, and Save Sync never copies them.
 - **Input Recordings (`crates/ctr-runtime/src/run_inputs.rs`):** For repeatable performance runs, `ZAKURO_RECORD=<file>` in `data/env/<TID>.txt` records a run's inputs and `ZAKURO_REPLAY=<file>` plays them back from boot with the same clock (start both from the same in-game save).
+- **Save Export, Import & Recovery (`android/app/src/main/java/org/calamansi/native3ds/saves/`):** Saves on a game's page exports and restores a ZIP, imports an Azahar/Citra save (with format metadata and extdata) or one loose save file, and undoes the last replacement. One lock covers games, sync, imports and save editors, and an interrupted replacement is finished at the next start. Save editors reach the files through the "Calamansi Native saves" file-picker root; the newest 3 backups are kept. Sync also carries `00000001.metadata` and `3ds/extdata/<hi>/<lo>/{user,metadata}`.
+- **Updates, DLC, Mods & ROM Hacks (`crates/ctr-runtime/src/content.rs`, `android/app/src/main/java/org/calamansi/native3ds/content/`):** A game's page takes its update and DLC as `.cia` files, decrypted on the device with the `aes_keys.txt` of the player's own console when they are encrypted (the app has no keys). Mods come in as `.zip`/`.7z` (Luma3DS, Citra, 3DSFE loader and loose-file layouts) or from GameBanana, and stack, switch and come off; whatever changes the code is compiled in, and the game asks to be rebuilt when that changes. A ROM hack is a game of its own beside the original, with its own saves. C overrides for a game's update go in `titles/<TID>/overrides/update-<remaster version>/`.
 - **Known HD Texture Pack Loader (`android/app/src/main/java/org/calamansi/native3ds/textures/`):** Curated catalog of known 3DS HD texture packs keyed by Title ID (Pokémon ORAS/USUM/XY, Zelda ALBW/OoT3D/MM3D, SM3DL, Paper Jam, Fire Emblem Awakening/Fates/Echoes, DQ VIII, Radiant Historia, Metroid Samus Returns) plus live GameBanana apiv11 lookup and local `.zip`/`.7z` import, with zip-slip sanitization, multi-part extraction, and instant enable/disable directly into Zakuro's Vulkan PNG texture loader (`data/mods/<TID>/textures/`).
+- **Frame Generation (`engine/gpu/src/backend/{framegen,lsfg,lossless,dxbc}.rs`):** 2x or 4x on the top screen with the shaders of the player's own `Lossless.dll` (Lossless Scaling). The app reads the file once, translates its shaders on the device and deletes the copy. Nothing of it ships with the app.
+- **Local Wireless and Download Play (`crates/ctr-runtime/src/wireless.rs`):** Rooms over the local network, opened or joined from the launcher or the side panel, and Download Play as a guest.
+- **Microphone and Cameras (`crates/ctr-runtime/src/capture.rs`, `PhoneCapture.kt`):** The phone's own, open only while a game uses them. Android asks for the permission the first time one does.
 
 ## Supported Titles (30 Profiles)
 
@@ -23,9 +28,22 @@ Pick your own decrypted `.cci` / `.3ds` game dump, tap **Build**, and **Play** d
 - **Action / Platformers / Racing:** Mario Kart 7 (`0004000000030800`), Super Mario 3D Land (`0004000000054000`), The Legend of Zelda: A Link Between Worlds (`00040000000EC300`), New Super Mario Bros. 2 (`000400000007AE00`), Kirby: Triple Deluxe (`000400000010BF00`), Metroid: Samus Returns (`00040000001BB200`), Castlevania: Lords of Shadow - Mirror of Fate (`0004000000096600`), One Piece: Unlimited World Red (`0004000000123D00`), Shinobi (`0004000000055B00`), Tekken 3D: Prime Edition (`0004000000080300`)
 - **RPG & Strategy:** Fire Emblem: Awakening (`00040000000A0500`), Fire Emblem Fates: Birthright (`0004000000179400`), Fire Emblem Fates: Conquest (`0004000000179600`), Fire Emblem Echoes: Shadows of Valentia (`00040000001B4000`), Dragon Quest VII (`000400000018EF00`), Dragon Quest VIII (`000400000018F100`), Fantasy Life (`0004000000113200`), Mario & Luigi: Dream Team (`00040000000D5A00`), Mario & Luigi: Paper Jam (`0004000000132700`), Mario & Luigi: Superstar Saga + Bowser's Minions (`00040000001B8F00`), Paper Mario: Sticker Star (`00040000000A5E00`), Radiant Historia: Perfect Chronology (`00040000001CD900`)
 
+## Starting Games, Reports, Storage & Updates
+
+- **Links:** `calamansi3ds://game/<title ID>` starts a built game. `VIEW` with a `content://` document also works, for a `.c3ds` launch file or your own `.3ds`/`.cci`/`.cxi` (only its title ID is read). `file://` links and unknown titles are refused. *Tools > Launch files for a frontend* writes a `.c3ds` per game and a Cocoon player; a game's page can add a home screen icon.
+- **adb:** `am start -n org.calamansi.native3ds/.MainActivity --es action play --es title_id <ID> [--ez no_prompt true]` and `--es action exit`. Without `no_prompt`, another running game is asked first.
+- **Process:** the game runs in its own process (`:game`), a fresh one per launch. The launcher and the game share settings through `appPrefs()` and files, not statics.
+- **Reports:** a flight log (`crates/ctr-android/src/flight.rs`) keeps the last minutes of a game. After a crash, hang or kill the launcher saves it with Android's exit record to `Download/CalamansiNative`; *Save log* does it by hand. Paths, addresses and device names are removed; nothing is sent.
+- **Storage:** *Tools > Storage* lists builds, textures, installed content and leftovers, never saves or dumps, and moves texture packs to a memory card and back.
+- **Queue:** *Build all* builds one game after another, waits while the device is hot, low on battery or playing, and can be resumed after a restart.
+- **Updates:** from this project's GitHub releases, installed only after a yes and only when SHA-256, package, version code and signer match.
+- **Tools:** `tools/device_test.py` changes settings over adb and runs on/off comparisons; `tools/release_apk.py` builds, signs with the owner's key and checks a release.
+
 ## Credits
 
-Built on components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64) and 3comp (fearkov, Sekyleky), a Rust port of the [Azahar](https://github.com/rfandango/azahar-rf) 3DS emulator, LLVM 18.1.8 and Syncthing / Syncthing-Fork v2.1.7.0. No copyrighted game data, keys, or proprietary logos are included.
+The one-screen layout for the Pokémon games (`crates/pokemon-screen`), taken from [3comp](https://github.com/teton-dev/3comp): Based on PokeDaisy by Lidor Itzhari - https://pokedaisy.com (GPL-3.0-only with an attribution term, see `crates/pokemon-screen/NOTICE`). A build that includes it is conveyed under the GPL version 3.
+
+Built on components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64) and 3comp (fearkov, Sekyleky), [Zakuroishi](https://github.com/Sekyleky/Zakuroishi) (Sekyleky), the [Fire Emblem: Awakening recompilation](https://github.com/Zelkin1/fe-awakening-recomp), a Rust port of the [Azahar](https://github.com/rfandango/azahar-rf) 3DS emulator, LLVM 18.1.8 and Syncthing / Syncthing-Fork v2.1.7.0. No copyrighted game data, keys, or proprietary logos are included.
 
 ## License
 

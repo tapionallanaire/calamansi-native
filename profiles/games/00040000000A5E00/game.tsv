@@ -9,6 +9,8 @@ status	Supported
 
 # ---- Baseline & Gates ----
 baseline	0
+# not run on a device yet
+env	ZAKURO_ENHANCE=16:9
 
 # ---- Tested Defaults ----
 res_scale	2

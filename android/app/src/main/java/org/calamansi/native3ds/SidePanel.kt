@@ -1,6 +1,6 @@
 package org.calamansi.native3ds
 
-import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
@@ -12,17 +12,20 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import org.calamansi.native3ds.content.GameKey
 import org.json.JSONObject
 
 /**
  * Peanuts-caliber slide-in in-game overlay panel for Calamansi Native.
- * Slides from the right over the running 3DS title in four tabs:
- *   Performance | Display | Controls | General
+ * Slides from the right over the running 3DS title in five tabs:
+ *   Performance | Display | Controls | General | Game
  * Full gamepad navigation: D-pad/left stick moves focus, L1/R1 switches tabs,
  * A (Nintendo B / Enter) activates, B (Nintendo A / Back) closes.
  */
 class SidePanel(
-    private val act: Activity,
+    private val act: ComponentActivity,
     private val host: Host,
 ) : FrameLayout(act) {
 
@@ -43,10 +46,12 @@ class SidePanel(
         fun setResScale(scale: Int)
         fun isHalfResBottom(): Boolean
         fun setHalfResBottom(on: Boolean)
-        fun currentAntiAliasing(): Int // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
+        fun currentAntiAliasing(): Int // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp, 4=Pixels
         fun setAntiAliasing(mode: Int)
         fun isSwapScreens(): Boolean
-        fun setSwapScreens(swap: Boolean)
+        fun toggleScreens()
+        fun screens(): ScreenSettings
+        fun setScreens(settings: ScreenSettings)
         fun currentHudMode(): Int // 0=Full, 1=Compact, 2=Hidden, 3=Graph
         fun setHudMode(mode: Int)
         fun pace(): PaceControls
@@ -56,16 +61,21 @@ class SidePanel(
         fun releaseGameInputs()
         fun controlsChanged()
         fun restartGame(clearShaders: Boolean)
+        fun appActions(): Set<AppAction>
+        fun recalibrateMotion()
+        fun editTouchControls()
+        fun frameGenerationChanged()
         fun exitGame()
     }
 
     companion object {
         private const val DETECT_THOR = -1
-        private val TAB_NAMES = arrayOf("Performance", "Display", "Controls", "General")
+        private val TAB_NAMES = arrayOf("Performance", "Display", "Controls", "General", "Game")
         private const val TAB_PERF = 0
         private const val TAB_DISPLAY = 1
         private const val TAB_CONTROLS = 2
         private const val TAB_GENERAL = 3
+        private const val TAB_GAME = 4
     }
 
     private val sheet: LinearLayout
@@ -75,10 +85,13 @@ class SidePanel(
     private var open = false
     private var activeTab = TAB_PERF
     private var stickHeldDir = 0
-    private val prefs = act.getSharedPreferences("calamansi_native_prefs", android.content.Context.MODE_PRIVATE)
+    private val prefs get() = appPrefs(act)
 
-    /** Waiting for a key: [DETECT_THOR] for the one-press auto-map, else the 3DS bit to rebind. */
+    /** Waiting for a key: [DETECT_THOR] for the one-press auto-map, else the 3DS bit or [AppAction.target] to rebind. */
     private var capture: Int? = null
+
+    /** A trigger just bound by its axis: its key, if it sends one too, is the same press. */
+    private var boundByAxis: Int? = null
 
     // Live Performance readout views updated every 500ms while open
     private var fpsVal: TextView? = null
@@ -105,9 +118,7 @@ class SidePanel(
         }
         addView(scrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        val panelWidth = (act.resources.displayMetrics.widthPixels * 0.44f)
-            .toInt()
-            .coerceIn(CalamansiTheme.dp(act, 320), CalamansiTheme.dp(act, 460))
+        val panelWidth = panelWidth(act.resources.displayMetrics.widthPixels)
 
         sheet = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -189,6 +200,22 @@ class SidePanel(
         visibility = GONE
     }
 
+    private fun panelWidth(width: Int): Int = (width * 0.44f)
+        .toInt()
+        .coerceIn(CalamansiTheme.dp(act, 320), CalamansiTheme.dp(act, 460))
+        .coerceAtMost(width)
+
+    /** The window may have turned since the sheet was made. */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        sheet.layoutParams.width = panelWidth(MeasureSpec.getSize(widthMeasureSpec))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    /** The rows depend on the displays and the way the device is held. */
+    fun displaysChanged() {
+        if (open && capture == null) rebuildKeepFocus()
+    }
+
     fun isOpen(): Boolean = open
 
     fun toggle() {
@@ -235,32 +262,40 @@ class SidePanel(
                 cap == DETECT_THOR -> {
                     if (code != KeyEvent.KEYCODE_BUTTON_A && code != KeyEvent.KEYCODE_BUTTON_B) return true
                     // The RIGHT face button sends BUTTON_A in Nintendo mode, BUTTON_B in Xbox mode.
-                    Controls.applyThor(prefs, nintendo = code == KeyEvent.KEYCODE_BUTTON_A)
+                    Controls.applyThor(prefs, host.titleId(), nintendo = code == KeyEvent.KEYCODE_BUTTON_A)
                 }
                 Controls.isFixed(code) -> return true
-                cap == PaceControls.CAPTURE_KEY -> host.pace().bindKey(code)
-                else -> Controls.rebind(prefs, cap, code)
+                else -> Controls.rebind(prefs, host.titleId(), cap, code)
             }
-            capture = null
-            host.controlsChanged()
-            rebuildKeepFocus()
+            captured()
             return true
         }
+        if (code == boundByAxis) return true
         if (back) {
             if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) close()
             return true
         }
         if (ev.action != KeyEvent.ACTION_DOWN) return true
+        val direction = code in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
+        // Only the D-pad repeats: a button still held from before must not confirm or close again.
+        if (ev.repeatCount != 0 && !direction) return true
 
         // Confirm and close follow the mapped 3DS A / 3DS B, so the panel works in either Thor mode.
-        when (Controls.load(prefs)[code]) {
-            1 -> {
+        val map = Controls.load(prefs, host.titleId())
+        val confirms = code == KeyEvent.KEYCODE_BUTTON_A && Controls.keyFor(map, 0) == null
+        when (if (confirms) 0 else map[code]) {
+            1, AppAction.PANEL.target -> {
                 close()
                 return true
             }
             0 -> {
                 val cur = findFocus()
                 if (cur != null && cur.isClickable) cur.performClick() else focusFirstControl()
+                return true
+            }
+            10 -> {
+                // 3DS X clears the focused binding, as a long press on it does
+                findFocus()?.takeIf { it.isLongClickable }?.performLongClick()
                 return true
             }
         }
@@ -296,6 +331,17 @@ class SidePanel(
     fun handleMotionEvent(ev: MotionEvent): Boolean {
         if (!open) return false
         if (ev.action != MotionEvent.ACTION_MOVE) return true
+        val trigger = PadAxes(ev).trigger()
+        val cap = capture
+        if (cap != null) {
+            if (cap != DETECT_THOR && trigger != null) {
+                Controls.rebind(prefs, host.titleId(), cap, trigger)
+                boundByAxis = trigger
+                captured()
+            }
+            return true
+        }
+        if (trigger == null) boundByAxis = null
         val hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y)
         val lx = ev.getAxisValue(MotionEvent.AXIS_X)
@@ -312,6 +358,12 @@ class SidePanel(
             if (dir != 0) moveFocus(dir)
         }
         return true
+    }
+
+    private fun captured() {
+        capture = null
+        host.controlsChanged()
+        rebuildKeepFocus()
     }
 
     private fun moveFocus(direction: Int) {
@@ -366,10 +418,14 @@ class SidePanel(
         deviceVal = null
 
         when (activeTab) {
-            TAB_PERF -> buildPerfTab()
+            TAB_PERF -> {
+                buildPerfTab()
+                buildNextStartRows()
+            }
             TAB_DISPLAY -> buildDisplayTab()
             TAB_CONTROLS -> buildControlsTab()
             TAB_GENERAL -> buildGeneralTab()
+            TAB_GAME -> buildGameTab()
         }
         refreshLiveStats()
     }
@@ -496,8 +552,6 @@ class SidePanel(
             bodyBox,
             act,
             host.pace(),
-            capturing = capture == PaceControls.CAPTURE_KEY,
-            capture = { capture = PaceControls.CAPTURE_KEY },
             rebuild = {
                 host.paceChanged()
                 rebuildKeepFocus()
@@ -533,6 +587,17 @@ class SidePanel(
                 rebuild()
             }
         )
+
+        val pokemonRows = PokemonOptions.rows(act, prefs, host.titleId(), host.readStats(), ::rebuildKeepFocus)
+        if (pokemonRows.isNotEmpty()) {
+            bodyBox.addView(sectionHeader("Pokemon"))
+            pokemonRows.forEach(bodyBox::addView)
+        }
+    }
+
+    private fun buildNextStartRows() {
+        bodyBox.addView(sectionHeader("Next Start"))
+        ShaderWarmup.addRows(act, prefs, host.titleId(), bodyBox)
     }
 
     private fun buildDisplayTab() {
@@ -574,12 +639,13 @@ class SidePanel(
         )
 
         bodyBox.addView(sectionHeader("Anti-Aliasing"))
-        val curAa = host.currentAntiAliasing().coerceIn(0, 3)
+        val curAa = host.currentAntiAliasing().coerceIn(0, 4)
         val aaOptions = arrayOf(
             "Off (Bilinear)" to "Native linear scaling with zero post-processing",
             "FXAA (Balanced)" to "Fast edge-directed anti-aliasing — smooths 3D jaggies",
             "FXAA High" to "Stronger sub-pixel edge search for ultra-smooth outlines",
             "Sharp-Bilinear" to "Crisp pixel-preserving edges for 2D/UI clarity",
+            "Pixels" to "Every 3DS pixel a hard-edged square",
         )
         for (i in aaOptions.indices) {
             bodyBox.addView(
@@ -595,19 +661,36 @@ class SidePanel(
             )
         }
 
-        bodyBox.addView(sectionHeader("Dual-Screen Layout"))
+        bodyBox.addView(sectionHeader("Frame Generation"))
+        FrameGeneration.rows(act, host.titleId(), host::frameGenerationChanged, ::rebuildKeepFocus).forEach(bodyBox::addView)
+
+        bodyBox.addView(sectionHeader("Screens"))
         val swapped = host.isSwapScreens()
+        val upright = act.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val popup = !host.isDualScreen() && !upright && host.screens()[ScreenSettings.LAYOUT] == "one_screen"
         bodyBox.addView(
             CalamansiTheme.settingRow(
                 act,
-                "Swap Top & Bottom Screens",
-                if (host.isDualScreen()) "Dual display active (AYN Thor external bottom screen)" else "Single display mode",
-                if (swapped) "SWAPPED" else "NORMAL",
+                if (popup) "Touch Screen" else "Swap Top & Bottom Screens",
+                when {
+                    host.isDualScreen() -> "Dual display active (AYN Thor external bottom screen)"
+                    popup -> "Tap the top screen to open it and beside it to close it, or use the Touch button or L3. Most Pokemon games open it by themselves for menus"
+                    else -> "Single display mode"
+                },
+                if (popup) (if (swapped) "OPEN" else "CLOSED") else if (swapped) "SWAPPED" else "NORMAL",
             ) {
-                host.setSwapScreens(!swapped)
-                rebuild()
+                host.toggleScreens()
+                rebuildKeepFocus()
             }
         )
+        for ((option, offered) in ScreenSettings.rows(host.screens(), host.isDualScreen(), upright)) {
+            bodyBox.addView(
+                CalamansiTheme.settingRow(act, option.label, option.help, host.screens().name(option)) {
+                    host.setScreens(host.screens().next(option, offered))
+                    rebuildKeepFocus()
+                },
+            )
+        }
         if (host.isDualScreen()) {
             val dimmed = host.isBottomDimmed()
             bodyBox.addView(
@@ -640,6 +723,8 @@ class SidePanel(
     }
 
     private fun buildControlsTab() {
+        val tab = ControlsTab(act, prefs, host, bodyBox, { bodyBox.addView(sectionHeader(it)) }, ::rebuildKeepFocus)
+        tab.scope()
         bodyBox.addView(sectionHeader("AYN Thor"))
         val detecting = capture == DETECT_THOR
         bodyBox.addView(
@@ -648,7 +733,7 @@ class SidePanel(
                 "Auto-map AYN Thor controls",
                 if (detecting) "Press the RIGHT face button once • Back cancels"
                 else "One press detects Nintendo or Xbox button mode and maps every button",
-                if (detecting) "PRESS RIGHT" else Controls.layoutName(prefs)?.uppercase() ?: "XBOX (DEFAULT)",
+                if (detecting) "PRESS RIGHT" else Controls.layoutName(prefs, host.titleId())?.uppercase() ?: "XBOX (DEFAULT)",
             ) {
                 capture = DETECT_THOR
                 rebuildKeepFocus()
@@ -656,31 +741,47 @@ class SidePanel(
         )
 
         bodyBox.addView(sectionHeader("Buttons"))
-        val map = Controls.load(prefs)
-        for ((label, bit) in Controls.BUTTONS) {
-            val waiting = capture == bit
-            bodyBox.addView(
-                CalamansiTheme.settingRow(
-                    act,
-                    "3DS $label",
-                    if (waiting) "Press a button to bind • Back cancels" else "Select, then press a button",
-                    if (waiting) "PRESS" else Controls.keyLabel(Controls.keyFor(map, bit)),
-                ) {
-                    capture = bit
-                    rebuildKeepFocus()
-                },
-            )
-        }
+        val map = Controls.load(prefs, host.titleId())
+        for ((label, bit) in Controls.BUTTONS) bindingRow("3DS $label", bit, map)
+        tab.buttons()
+
+        bodyBox.addView(sectionHeader("Shortcuts"))
+        val actions = host.appActions()
+        for (action in AppAction.entries) if (action in actions) bindingRow(action.label, action.target, map)
+
+        tab.sticks()
+        tab.motion()
+        tab.touchControls()
 
         bodyBox.addView(sectionHeader("Fixed"))
         val mappings = listOf(
-            "Analog & D-Pad" to "Left Stick = Circle Pad  •  Right Stick = C-Stick  •  D-Pad = 3DS D-Pad",
-            "Touchscreen & Motion" to "Bottom OLED = Direct 3DS Touch  •  Accelerometer = 3DS Tilt",
-            "In-Game Side Panel" to "Back / Escape / Tap HUD Pill opens this panel",
+            "D-Pad" to "D-Pad = 3DS D-Pad",
+            "Touchscreen" to "Bottom OLED = Direct 3DS Touch",
+            "In-Game Side Panel" to "Back / Escape / Tap HUD Pill / Swipe in from a bottom-screen edge opens this panel",
         )
         for ((k, v) in mappings) {
             bodyBox.addView(CalamansiTheme.settingRow(act, k, v))
         }
+    }
+
+    private fun bindingRow(label: String, target: Int, map: Map<Int, Int>) {
+        val waiting = capture == target
+        val row = CalamansiTheme.settingRow(
+            act,
+            label,
+            if (waiting) "Press a button to bind • Back cancels" else "Select, then press a button • X or a long press clears",
+            if (waiting) "PRESS" else Controls.keyLabel(Controls.keyFor(map, target)),
+        ) {
+            capture = target
+            rebuildKeepFocus()
+        }
+        row.setOnLongClickListener {
+            CalamansiTheme.confirmHaptic(it)
+            Controls.clear(prefs, host.titleId(), target)
+            captured()
+            true
+        }
+        bodyBox.addView(row)
     }
 
     private fun buildGeneralTab() {
@@ -698,6 +799,14 @@ class SidePanel(
                 "Shared calamansi-saves/3ds folder • pushes automatically on exit",
                 host.saveSyncStatus(),
             ),
+        )
+
+        bodyBox.addView(sectionHeader("Microphone, Camera & Wireless"))
+        PhoneCapture.rows(act, ::rebuildKeepFocus).forEach(bodyBox::addView)
+        bodyBox.addView(
+            CalamansiTheme.settingRow(act, "Local Wireless", "Open, join or leave a room on your network", "OPEN") {
+                WirelessDialog(act, emptyList(), onStart = null).show()
+            },
         )
 
         bodyBox.addView(sectionHeader("Profile & Active Switches"))
@@ -748,6 +857,15 @@ class SidePanel(
             }
         )
 
+        bodyBox.addView(sectionHeader("Report"))
+        bodyBox.addView(
+            CalamansiTheme.settingRow(act, "Save log", "Device, settings and the last minutes of this game to Download/CalamansiNative • no paths or names") {
+                LogExport.saveInBackground(act, stats)
+            },
+        )
+        bodyBox.addView(sectionHeader("Credits"))
+        bodyBox.addView(CalamansiTheme.settingRow(act, "One-screen layout for Pokemon", NativeBridge.nativeOneScreenCredit()))
+
         bodyBox.addView(sectionHeader("Exit"))
         val exitBtn = CalamansiTheme.pillButton(
             act,
@@ -766,6 +884,35 @@ class SidePanel(
             ).apply { topMargin = CalamansiTheme.dp(act, 6) }
         }
         bodyBox.addView(exitBtn)
+    }
+
+    /** The game's enhancements and cheats, which it takes from its next frame on. */
+    private fun buildGameTab() {
+        val tid = host.titleId()
+        if (host.readStats() == null) {
+            // a game that is starting holds the native side until it is up, and this would wait for it
+            bodyBox.addView(CalamansiTheme.settingRow(act, "Not Available", "The game is still starting. Open this tab again once it runs."))
+            return
+        }
+        try {
+            val enhancements = Enhancement.list(OptionsBridge.nativeLiveEnhancements(null))
+            enhancementRows(bodyBox, enhancements) { names ->
+                OptionsBridge.nativeLiveEnhancements(names)
+                prefs.edit().putString(PlayerOptions.enhancementsKey(tid), names).apply()
+                rebuildKeepFocus()
+            }
+            fun ask(request: JSONObject) = nativeAnswer(OptionsBridge.nativeCheats(host.saveRoot(), GameKey.programId(tid), request.toString()))
+            cheatRows(bodyBox, ask(JSONObject().put("do", "list")).getJSONArray("cheats").objects()) { name, on ->
+                try {
+                    ask(JSONObject().put("do", "set").put("name", name).put("on", on))
+                } catch (e: java.io.IOException) {
+                    Toast.makeText(act, e.message, Toast.LENGTH_LONG).show()
+                }
+                rebuildKeepFocus()
+            }
+        } catch (e: java.io.IOException) {
+            bodyBox.addView(CalamansiTheme.settingRow(act, "Not Available", e.message ?: e.toString()))
+        }
     }
 
     private fun refreshLiveStats() {

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const USAGE: &str = "usage: cross_build_android <rom> <out_dir> <rom path on the device> <ndk_dir> [options]
-  --update <update.cia> <its path on the device>   build the game's decrypted update's code
+  --update <update.cia> <its path on the device>   build the game's decrypted update's code; add it on the game's page too
   --mods <data_dir> <its path on the device>       build in the code of data_dir/mods/<title id>
   --page-tables                                    for a device with 16 KiB pages
   --jobs <n>                                       compilers at once, 12 when not given";

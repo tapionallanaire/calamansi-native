@@ -50,6 +50,12 @@ def main():
     sysroot = android_sysroot.pack(NDK_BIN.parent / "sysroot", assets / "android-sysroot.zip")
     print(f"Bundled C library headers: {sysroot} ({sysroot.stat().st_size / (1024 * 1024):.2f} MiB)")
 
+    # Licence texts travel with the APK
+    licenses = ROOT / "android" / "app" / "src" / "main" / "assets" / "licenses"
+    licenses.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.txt", licenses)
+    run([sys.executable, "-I", ROOT / "tools" / "rust_licenses.py", ROOT, licenses / "RUST-CRATES.txt"], cwd=ROOT, env=env)
+
     # 3. Verify Android LLVM 18.1.8 bundle is present in assets
     llvm_zip = assets / "llvm-18.1.8-android.zip"
     if not llvm_zip.is_file():

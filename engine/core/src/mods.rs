@@ -101,8 +101,8 @@ pub fn code_files(data_dir: &Path, program_id: u64) -> std::io::Result<Vec<PathB
                 }
                 let Ok(inside) = path.strip_prefix(&root) else { continue };
                 let inside = inside.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-                // a patch is named after the file it changes
-                let changes = inside.strip_suffix(".ips").or_else(|| inside.strip_suffix(".bps")).unwrap_or(&inside);
+                // a patch, or a .stub that takes a file out, is named after the file it changes
+                let changes = [".ips", ".bps", ".stub"].iter().find_map(|end| inside.strip_suffix(end)).unwrap_or(&inside);
                 if crate::recompile_changes::is_module(changes) {
                     files.push(path);
                 }

@@ -262,7 +262,7 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
     let identity = sources.identity(title_id, memory);
 
     let generated = work.join("generated");
-    let hand = work.join("overrides");
+    let mut hand = work.join("overrides");
     let staged = work.join("code");
     let temporary = work.join("tmp");
     for dir in [&generated, &hand, &staged, &temporary] {
@@ -293,6 +293,7 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
         .map_err(|e| anyhow!("the code of the update or of a mod can't be read: {e}"))?;
     if let Some(changes) = &changes {
         log::info!("the update and mods change {}", changes.describe());
+        hand = crate::content::overrides_that_fit(request.update, &hand, request.dump, changes, &work.join("fitting"))?;
     }
     let module = |path: &str| changes.as_ref()?.module(path);
     let mods = match &changes {
@@ -493,6 +494,8 @@ fn remove_other_code(out_dir: &Path, code_dir: &str, library_name: &str) {
     }
 }
 
+/// The build in `build_dir`, unless this version of the app can't run it. Whether it still fits the game's
+/// update and mods is for [`BuildManifest::check_sources`].
 pub fn load_build_manifest(build_dir: &Path) -> Result<BuildManifest> {
     let raw = fs::read_to_string(build_dir.join("manifest.json"))
         .with_context(|| format!("read manifest.json in {}", build_dir.display()))?;
@@ -504,13 +507,27 @@ pub fn load_build_manifest(build_dir: &Path) -> Result<BuildManifest> {
             manifest.schema_version
         ));
     }
-    let title_id = manifest.info.title_id;
-    let now = manifest.sources.now(title_id).context("what this game was prepared with has changed; prepare it again")?;
-    if now.identity(title_id, Memory::here()) != manifest.identity {
-        let why = if now != manifest.sources { "its update or mods changed" } else { "Calamansi Native was updated" };
-        return Err(anyhow!("this game's native code is out of date: {why}. Prepare it again; what did not change is reused"));
+    if manifest.sources.identity(manifest.info.title_id, Memory::here()) != manifest.identity {
+        return Err(out_of_date("Calamansi Native was updated"));
     }
     Ok(manifest)
+}
+
+fn out_of_date(why: &str) -> anyhow::Error {
+    anyhow!("this game's native code is out of date: {why}. Prepare it again; what did not change is reused")
+}
+
+impl BuildManifest {
+    /// Refuses code made for another update or other mods than the game has now. Reads the update and
+    /// every mod that changes code, so not for the main thread.
+    pub fn check_sources(&self, update: Option<&Path>, data_dir: &Path) -> Result<()> {
+        let title_id = self.info.title_id;
+        let now = CodeSources::read(title_id, self.sources.remaster_version, update, Some(data_dir))?;
+        if now.identity(title_id, Memory::here()) != self.identity {
+            return Err(out_of_date("its update or a mod that changes its code was added, switched or removed"));
+        }
+        Ok(())
+    }
 }
 
 /// Why a game that was built can't start, or none when it can or was never built.

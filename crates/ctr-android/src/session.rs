@@ -83,11 +83,16 @@ pub(crate) fn post(command: impl FnOnce(&mut NativeTitleSession) + Send + 'stati
     SHARED.lock().commands.push(Box::new(command));
 }
 
-pub(crate) fn answer_keyboard(text: String, button: usize) {
-    let mut shared = SHARED.lock();
-    // gone at once, or the keyboard would open again before the game has the answer
-    shared.keyboard = None;
-    shared.commands.push(Box::new(move |session| session.answer_keyboard(&text, button)));
+/// Waits for the frame that runs, since the player is told whether the game takes the text. False when it does not.
+pub(crate) fn answer_keyboard(text: &str, button: usize) -> bool {
+    let mut holder = state().lock();
+    let Some(session) = holder.session.as_mut() else { return true };
+    let taken = caught(|| Ok(session.answer_keyboard(text, button))).unwrap_or(true);
+    if taken {
+        SHARED.lock().keyboard = None;
+        crate::input::see_keyboard(false);
+    }
+    taken
 }
 
 pub(crate) fn stats_json() -> String {
@@ -113,7 +118,11 @@ pub(crate) fn detach_surface(slot: usize, generation: i32) {
     let mut holder = state().lock();
     if holder.windows[slot].as_ref().is_some_and(|(attached, _)| *attached == generation) {
         let detached = caught(|| match holder.session.as_mut() {
-            Some(session) => session.set_android_surface(slot, std::ptr::null_mut(), 0, 0),
+            Some(session) => {
+                let detached = session.set_android_surface(slot, std::ptr::null_mut(), 0, 0);
+                crate::screens::follow(session);
+                detached
+            }
             None => Ok(()),
         });
         if let Err(error) = detached {
@@ -160,7 +169,11 @@ pub(crate) fn turn(holder: &mut SessionHolder, run: impl FnOnce(&mut NativeTitle
         for command in commands {
             command(session);
         }
+        if changed {
+            crate::screens::follow(session);
+        }
         let outcome = run(session, changed);
+        crate::screens::follow(session); // a game that is followed moves the screens itself
         publish(session, changed);
         Ok(ending(session.failure(), outcome, &session.system.debug_output))
     });
@@ -193,10 +206,9 @@ fn ending(failure: Option<&str>, outcome: FrameOutcome, debug_output: &str) -> O
 
 fn publish(session: &NativeTitleSession, now: bool) {
     let mut shared = SHARED.lock();
-    // an answer on its way: what the game asks for is out of date
-    if shared.commands.is_empty() {
-        shared.keyboard = session.keyboard_prompt();
-    }
+    shared.keyboard = session.keyboard_prompt();
+    // after the prompt, which the app reads once it sees a new keyboard
+    crate::input::see_keyboard(shared.keyboard.is_some());
     if now || shared.published.is_none_or(|last| last.elapsed() >= Duration::from_millis(500)) {
         shared.stats = Some(session.stats());
         shared.published = Some(Instant::now());
@@ -218,6 +230,7 @@ pub(crate) fn start(launch: impl FnOnce(*mut c_void, u32, u32) -> anyhow::Result
                 log::error!("could not attach the bottom screen: {error:#}");
             }
         }
+        crate::screens::start(&mut session);
         publish(&session, true);
         Ok(session)
     })?;
@@ -240,6 +253,7 @@ pub(crate) fn close(holder: &mut SessionHolder) {
     }
     let mut shared = SHARED.lock();
     (shared.stats, shared.published, shared.keyboard) = (None, None, None);
+    crate::input::see_keyboard(false);
 }
 
 /// The activity goes: closes the game and lets go of its surfaces.

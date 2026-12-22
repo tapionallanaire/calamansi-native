@@ -19,7 +19,9 @@ import android.widget.TextView
 import android.widget.Toast
 import org.calamansi.native3ds.CalamansiTheme
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -41,7 +43,23 @@ object TexturePackSheet {
         titleName: String,
         onImportLocalRequested: (mergeIntoExisting: Boolean) -> Unit,
         onChanged: () -> Unit,
+        recovered: Boolean = false,
     ) {
+        val pack = TexturePackManager.activeDir(activity, titleIdHex)
+        if (!recovered && PackMerge.unfinished(pack)) {
+            // may have a whole pack to move or delete
+            val wait = showSimpleWait(activity, "HD Texture Packs", "Finishing the last install…")
+            io.execute {
+                val failed = runCatching { PackMerge.recover(pack) }.exceptionOrNull()
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (wait.isShowing) wait.dismiss()
+                    if (failed != null) Toast.makeText(activity, "The last install could not be finished: ${failed.message}", Toast.LENGTH_LONG).show()
+                    show(activity, titleIdHex, titleName, onImportLocalRequested, onChanged, recovered = true)
+                }
+            }
+            return
+        }
         val installed = TexturePackManager.inspect(activity, titleIdHex)
         val known = KnownTexturePacks.packsFor(titleIdHex)
 
@@ -716,6 +734,7 @@ object TexturePackSheet {
                     packName = displayName.substringBeforeLast('.'),
                     author = "Local Import",
                     mergeIntoExisting = mergeIntoExisting,
+                    overwrite = { askOverwrite(activity, it, cancelled) },
                     cancelled = { cancelled.get() },
                 ) { pct, msg ->
                     activity.runOnUiThread {
@@ -796,6 +815,7 @@ object TexturePackSheet {
                     packName = displayName,
                     author = "Local Import",
                     mergeIntoExisting = mergeIntoExisting,
+                    overwrite = { askOverwrite(activity, it, cancelled) },
                     cancelled = { cancelled.get() },
                 ) { pct, msg ->
                     activity.runOnUiThread {
@@ -820,6 +840,27 @@ object TexturePackSheet {
                 }
             }
         }
+    }
+
+    /** Asks, from the installing thread, what to do with textures the pack has already; null when dismissed. */
+    private fun askOverwrite(activity: Activity, clashes: Int, cancelled: AtomicBoolean): Boolean? {
+        val answered = CountDownLatch(1)
+        var answer: Boolean? = null
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread answered.countDown()
+            AlertDialog.Builder(activity)
+                .setTitle("Textures already in the pack")
+                .setMessage("$clashes of the new textures are for ones the installed pack has already. Use the new ones, or keep the pack's?")
+                .setPositiveButton("Overwrite") { _, _ -> answer = true }
+                .setNegativeButton("Skip those") { _, _ -> answer = false }
+                .setNeutralButton("Cancel", null)
+                .setOnDismissListener { answered.countDown() }
+                .show()
+        }
+        // a window that goes with its activity says nothing of it
+        while (!answered.await(1, TimeUnit.SECONDS)) if (activity.isDestroyed) break
+        if (answer == null) cancelled.set(true)
+        return answer
     }
 
     private fun showSimpleWait(activity: Activity, title: String, msg: String): AlertDialog {

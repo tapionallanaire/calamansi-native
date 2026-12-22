@@ -1787,7 +1787,9 @@ fn save_if_dirty() {
 static WARM_START: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 fn warmed_one() {
-    if crate::WARM_LEFT[0].fetch_sub(1, Ordering::Relaxed) == 1 {
+    // a program of the title before may still be made after this one's count is set
+    #[allow(deprecated)] // try_update is newer than Rust 1.95
+    if crate::WARM_LEFT[0].fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1)) == Ok(1) {
         let started = WARM_START.lock().unwrap_or_else(|e| e.into_inner()).take();
         log::info!("warmed up the shader programs of the last launch in {:?}", started.map(|at| at.elapsed()).unwrap_or_default());
     }

@@ -7,9 +7,17 @@
 
 #[cfg(any(target_os = "android", test))]
 mod log_level;
+mod content;
+mod input;
 mod performance;
+mod screens;
 mod session;
 mod states;
+mod warmup;
+mod options;
+mod capture;
+mod framegen;
+mod wireless;
 
 use ctr_runtime::builder::{
     build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest, outdated, BuildRequest,
@@ -25,6 +33,8 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+
+mod flight;
 
 #[cfg(target_os = "android")]
 mod android_log {
@@ -61,6 +71,7 @@ mod android_log {
             }
             .max(self.floor);
             let msg = format!("[{}] {}", record.target(), record.args());
+            crate::flight::record(&msg);
             if let Ok(cmsg) = CString::new(msg.replace('\0', " ")) {
                 unsafe {
                     (self.write)(prio, c"CalamansiNative".as_ptr(), cmsg.as_ptr());
@@ -268,6 +279,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     dump_path: JString,
     build_dir: JString,
     title_id: JString,
+    save_root: JString,
     llvm_dir: JString,
     sysroot_dir: JString,
     jobs: jint,
@@ -278,7 +290,8 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
 
     let dump = PathBuf::from(jstr(&mut env, &dump_path));
     let out_dir = PathBuf::from(jstr(&mut env, &build_dir));
-    let title_id = u64::from_str_radix(&jstr(&mut env, &title_id), 16).ok();
+    let title_id = jstr(&mut env, &title_id);
+    let data_dir = PathBuf::from(jstr(&mut env, &save_root));
     let llvm = PathBuf::from(jstr(&mut env, &llvm_dir));
     let toolchain = Toolchain::on_device(&llvm, &PathBuf::from(jstr(&mut env, &sysroot_dir)));
 
@@ -290,9 +303,13 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     };
 
     let build_res = session::caught(|| {
+        let title_id = u64::from_str_radix(&title_id, 16).map_err(|_| anyhow::anyhow!("{title_id} is not a title ID"))?;
+        let update = ctr_runtime::content::laid(&data_dir, title_id)?.update;
         build_title_package(
             &BuildRequest {
-                title_id,
+                title_id: Some(title_id),
+                update: update.as_deref(),
+                mods_dir: Some(&data_dir),
                 toolchain: Some(&toolchain),
                 jobs: usize::try_from(jobs).ok().filter(|&jobs| jobs > 0),
                 cancel: Some(&BUILD_CANCEL),
@@ -423,6 +440,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStepFrame
             touch_y: touch_y.clamp(0, 239) as u16,
             tilt_x,
             tilt_y,
+            motion: input::motion(sess.device_motion()),
         })
     })
 }
@@ -488,9 +506,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeAnswerKey
     _cls: JClass,
     text: JString,
     button: jint,
-) {
+) -> jboolean {
     let t = jstr(&mut env, &text);
-    session::answer_keyboard(t, button.max(0) as usize);
+    session::answer_keyboard(&t, button.max(0) as usize).into()
 }
 
 #[unsafe(no_mangle)]
@@ -540,6 +558,22 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSound(
         sess.audio.set_volume(volume_percent.max(0) as u32);
         sess.audio.set_low_latency(low_latency != 0);
     });
+}
+
+/// native60: 1 on, 0 off, -1 as the game's profile has it
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetPokemonOptions(
+    _env: JNIEnv,
+    _cls: JClass,
+    native60: jint,
+    start_skip: jboolean,
+) {
+    let choose = move || ctr_runtime::pokemon60::choose((native60 >= 0).then_some(native60 != 0), start_skip != 0);
+    // under the lock the game runs with: its code reads these from the environment
+    match state().try_lock() {
+        Some(_holder) => choose(),
+        None => session::post(move |_| choose()),
+    }
 }
 
 #[unsafe(no_mangle)]

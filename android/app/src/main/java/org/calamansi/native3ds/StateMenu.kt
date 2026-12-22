@@ -39,11 +39,14 @@ class StateMenu(
         /** Run [job] on the game thread between two frames, paused or not. */
         fun onGameThread(job: () -> Unit)
 
+        /** A state is about to replace the game. On the game thread. */
+        fun beforeLoad()
+
         /** A state replaced the game: run on even if it was paused. */
         fun stateLoaded()
     }
 
-    private val prefs = act.getSharedPreferences("calamansi_native_prefs", android.content.Context.MODE_PRIVATE)
+    private val prefs get() = appPrefs(act)
     private var holds = 0
     private val dates = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
 
@@ -125,6 +128,7 @@ class StateMenu(
     private fun load(slot: Int, previous: Boolean = false, anyway: Boolean = false) {
         hold()
         host.onGameThread {
+            host.beforeLoad()
             val result = JSONObject(NativeBridge.nativeLoadState(slot, previous, anyway))
             val error = result.optString("error")
             val changed = result.optString("files_changed")
@@ -166,7 +170,7 @@ class StateMenu(
     }
 
     private fun loses(entry: StateFiles.Entry) =
-        "Saved ${savedAt(entry)}. Progress since then is lost, and saving in the game afterwards replaces a newer in-game save."
+        "Saved ${savedAt(entry)}. Progress since then is lost, and saving in the game afterwards replaces a newer in-game save (a copy is kept in its backups)."
 
     private fun askLoadAnyway(slot: Int, previous: Boolean, why: String) = show(
         MaterialAlertDialogBuilder(act)
@@ -256,7 +260,7 @@ class StateMenu(
         val dialog = question.create()
         dialog.setOnDismissListener { release() }
         dialog.setOnKeyListener { _, code, event ->
-            val bit = Controls.load(prefs)[code]
+            val bit = Controls.load(prefs, files.titleId)[code]
             if (Controls.isFixed(code) || (bit != 0 && bit != 1)) return@setOnKeyListener false
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 if (bit == 1) dialog.cancel() else dialog.currentFocus?.performClick()

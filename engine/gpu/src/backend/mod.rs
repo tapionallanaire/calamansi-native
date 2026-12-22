@@ -29,10 +29,35 @@ pub struct RendererOptions {
     pub warm_pipelines: bool,
     /// Shade a command list's draws on other threads, ahead of the walk that draws them.
     pub shade_ahead: bool,
-    /// Let the device run frame generation: storage images without a format, the memory model.
+    /// Hand the presenter pictures frame generation can copy.
     pub frame_generation: bool,
 }
 impl RendererOptions {
+    /// What a renderer with no options installed takes from the environment, so
+    /// that a shader precompile makes the pipelines of a run set up by it.
+    pub fn from_environment() -> Self {
+        let set = |name: &str| std::env::var_os(name).is_some();
+        let on = |name: &str| std::env::var_os(name).is_none_or(|value| value != "0");
+        Self {
+            gpu_shaders: gpu_shaders_asked(),
+            translate_shaders: !set("ZAKURO_INTERPRET_SHADERS"),
+            cpu_shader_jit: on("ZAKURO_SHADER_JIT"),
+            wait_for_shaders: set("ZAKURO_WAIT_FOR_SHADERS"),
+            generic_shaders: set("ZAKURO_GENERIC_SHADERS"),
+            depth_blits: on("ZAKURO_DEPTH_BLITS"),
+            float_depth: set("ZAKURO_FLOAT_DEPTH"),
+            static_blend: set("ZAKURO_STATIC_BLEND"),
+            pooled_uploads: true,
+            upload_size_budget: true,
+            threaded_picture_copy: true,
+            fast_texture_decode: true,
+            async_pack_lookup: true,
+            warm_vertex_programs: true,
+            warm_pipelines: true,
+            shade_ahead: on("ZAKURO_SHADE_AHEAD"),
+            frame_generation: false,
+        }
+    }
     fn encode(self) -> u32 {
         let placement = match self.gpu_shaders { None => 0, Some(false) => 1, Some(true) => 2 };
         (1 << 31) | placement | ((self.translate_shaders as u32) << 2)
@@ -71,6 +96,25 @@ pub(crate) fn renderer_options() -> Option<RendererOptions> {
     RendererOptions::decode(RENDERER_OPTIONS.load(std::sync::atomic::Ordering::Acquire))
 }
 
+/// Where the environment has vertices shaded: ZAKURO_CPU_SHADERS on the CPU,
+/// ZAKURO_GPU_SHADERS on the GPU unless it is 0, neither what suits the device.
+pub(crate) fn gpu_shaders_asked() -> Option<bool> {
+    if std::env::var_os("ZAKURO_CPU_SHADERS").is_some() {
+        return Some(false);
+    }
+    std::env::var_os("ZAKURO_GPU_SHADERS").filter(|value| value != "0").map(|_| true)
+}
+
+static FRAME_GENERATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Has the renderer hand the presenter upright pictures frame generation can copy, from the next one on.
+pub fn set_frame_generation_wanted(wanted: bool) {
+    FRAME_GENERATION.store(wanted, std::sync::atomic::Ordering::Relaxed);
+}
+pub(crate) fn frame_generation_wanted() -> bool {
+    FRAME_GENERATION.load(std::sync::atomic::Ordering::Relaxed) || renderer_options().is_some_and(|options| options.frame_generation)
+}
+
 #[cfg(feature = "opengl")]
 pub mod gl;
 #[cfg(feature = "vulkan")]
@@ -79,6 +123,12 @@ pub mod vulkan;
 mod vulkan_overlay;
 #[cfg(feature = "vulkan")]
 pub mod framegen;
+#[cfg(feature = "vulkan")]
+mod dxbc;
+#[cfg(feature = "vulkan")]
+mod lossless;
+#[cfg(feature = "vulkan")]
+mod lsfg;
 
 /// one screen's pixels, already converted to straight RGBA8, or where they are on the GPU, for a presenter sharing the renderer's device
 pub struct ScreenImage<'a> {
@@ -140,7 +190,20 @@ pub struct Overlay {
     pub free: Vec<u64>,
 }
 
+impl Overlay {
+    /// the same drawing for one of several frames in a row: the first makes the textures, the last frees.
+    #[cfg(feature = "vulkan")]
+    fn part(&self, first: bool, last: bool) -> Overlay {
+        Overlay {
+            textures: if first { self.textures.clone() } else { Vec::new() },
+            meshes: self.meshes.clone(),
+            free: if last { self.free.clone() } else { Vec::new() },
+        }
+    }
+}
+
 /// pixels for a texture of the overlay
+#[derive(Clone)]
 pub struct OverlayTexture {
     pub id: u64,
     /// where the pixels go in a texture that exists, none to make it fresh at this size
@@ -164,6 +227,7 @@ pub struct OverlayVertex {
 }
 
 /// triangles of the overlay sharing a texture and a clip
+#[derive(Clone)]
 pub struct OverlayMesh {
     pub texture: u64,
     /// the part of the window they may draw in, left, top, right, bottom
@@ -214,7 +278,8 @@ pub struct Inset {
 }
 
 /// the edge or corner of the top screen the inset touches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Anchor {
     /// centred on the lower edge.
     #[default]
@@ -439,7 +504,8 @@ pub fn layout(window_width: u32, window_height: u32, arrangement: ScreenLayout, 
 }
 
 /// how the top screen's two pictures (one per eye) get shown when the title draws in 3D
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StereoMode {
     /// the left eye's picture alone, like w/ the 3D slider down
     #[default]

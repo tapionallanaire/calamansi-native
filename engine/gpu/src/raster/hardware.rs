@@ -1203,6 +1203,36 @@ fn keys_path(cache: &std::path::Path) -> std::path::PathBuf {
     cache.with_extension("keys")
 }
 
+/// the file of vertex programs that goes with a pipeline cache's: in the programs folder beside
+/// pipelines, or beside a cache kept anywhere else (ZAKURO_PIPELINE_CACHE), where the file's name
+/// need not tell one game from another.
+fn programs_path(cache: &std::path::Path) -> std::path::PathBuf {
+    match (cache.parent().filter(|dir| dir.ends_with("pipelines")).and_then(std::path::Path::parent), cache.file_name()) {
+        (Some(zakuro), Some(title)) => zakuro.join("programs").join(title),
+        _ => cache.with_extension("programs"),
+    }
+}
+
+/// the driver a GPU runs on, as it names itself.
+fn driver_id(instance: &ash::Instance, physical: vk::PhysicalDevice) -> vk::DriverId {
+    let mut driver = vk::PhysicalDeviceDriverProperties::default();
+    // safe bc it's a query on a GPU of the instance, which is of Vulkan 1.3
+    unsafe { instance.get_physical_device_properties2(physical, &mut vk::PhysicalDeviceProperties2::default().push_next(&mut driver)) };
+    driver.driver_id
+}
+
+/// whether vertices are shaded on the GPU: as asked, else where the GPU is not integrated.
+/// Qualcomm's own driver throws a C++ exception out of making a pipeline of a translated vertex
+/// shader, which ends the process, so guarded keeps them off it whatever is asked.
+fn shades_on(asked: Option<bool>, device: vk::PhysicalDeviceType, driver: vk::DriverId, guarded: bool) -> bool {
+    let shades = asked.unwrap_or(device != vk::PhysicalDeviceType::INTEGRATED_GPU);
+    if shades && guarded && driver == vk::DriverId::QUALCOMM_PROPRIETARY {
+        log::warn!("vertices are shaded on the CPU: Qualcomm's driver crashes making GPU vertex shaders (CALAMANSI_SAFE_GPU_SHADERS=0 tries anyway)");
+        return false;
+    }
+    shades
+}
+
 /// the keys as a file holds them. translated vertex stages hold a module of
 /// this run and can't be rebuilt, those keys are left out.
 fn encode_keys(keys: &[PipelineKey], dynamic: Dynamic) -> Vec<u8> {
@@ -2145,7 +2175,7 @@ impl Compiler {
         log::info!("{} pipelines of earlier runs are made in the background", keys.len());
         let count = keys.len();
         crate::WARM_QUEUED[1].store(count, std::sync::atomic::Ordering::Relaxed);
-        crate::WARM_LEFT[1].store(count, std::sync::atomic::Ordering::Relaxed);
+        crate::WARM_LEFT[1].fetch_add(count, std::sync::atomic::Ordering::Relaxed);
         waiting.warm_left = count;
         waiting.warm_started = Some(std::time::Instant::now());
         waiting.warm.extend(keys.into_iter().map(&mut job));
@@ -2213,8 +2243,11 @@ impl Compiler {
         waiting.translations.clear();
         waiting.generic.clear();
         waiting.compiles.clear();
+        // one a thread is on counts itself down
+        let dropped = waiting.warm.len();
         waiting.warm.clear();
-        crate::WARM_LEFT[1].store(0, std::sync::atomic::Ordering::Relaxed);
+        waiting.warm_left -= dropped;
+        crate::WARM_LEFT[1].fetch_sub(dropped, std::sync::atomic::Ordering::Relaxed);
         ready.notify_all();
         drop(waiting);
         for thread in self.threads.drain(..) {
@@ -2890,11 +2923,12 @@ impl Hardware {
                 // an integrated GPU does worse at it than the CPU,
                 // its draws read each vertex's inputs and uniforms out of storage buffers, one load after another
                 // ZAKURO_GPU_SHADERS=1 makes it shade anyway
-                shades: crate::backend::renderer_options().map_or_else(|| match (std::env::var_os("ZAKURO_CPU_SHADERS"), std::env::var_os("ZAKURO_GPU_SHADERS")) {
-                    (Some(_), _) => false,
-                    (None, Some(_)) => true,
-                    (None, None) => properties.device_type != vk::PhysicalDeviceType::INTEGRATED_GPU,
-                }, |options| options.gpu_shaders.unwrap_or(properties.device_type != vk::PhysicalDeviceType::INTEGRATED_GPU)),
+                shades: shades_on(
+                    crate::backend::renderer_options().map_or_else(crate::backend::gpu_shaders_asked, |options| options.gpu_shaders),
+                    properties.device_type,
+                    driver_id(&instance, physical),
+                    std::env::var("CALAMANSI_SAFE_GPU_SHADERS").map_or(true, |v| v != "0"),
+                ),
                 // interpreting them all instead, to tell the two apart
                 translates: crate::backend::renderer_options().map_or_else(|| std::env::var_os("ZAKURO_INTERPRET_SHADERS").is_none(), |options| options.translate_shaders),
                 scratch: Vec::new(),
@@ -3087,10 +3121,7 @@ impl Hardware {
                     hardware.compiler.warm(keys, |key| Job::Compile(key, if key.vertex == VertexStage::Placed { modules[0] } else { modules[1] }));
                 }
                 if warms_programs() {
-                    let programs = path.parent().and_then(std::path::Path::parent).zip(path.file_stem()).map(|(zakuro, title)| {
-                        zakuro.join("programs").join(title).with_extension("bin")
-                    });
-                    crate::shader::jit::start_title(programs);
+                    crate::shader::jit::start_title(Some(programs_path(&path)));
                 }
             }
             Ok(hardware)
@@ -9114,7 +9145,7 @@ impl Hardware {
         self.direct
             && self.direct_screens
             && crate::EXPERIMENT.load(std::sync::atomic::Ordering::Relaxed) & (1 << 21) == 0
-            && !crate::backend::renderer_options().is_some_and(|options| options.frame_generation)
+            && !crate::backend::frame_generation_wanted()
     }
 
     /// the surface's picture that Shot left, while nothing changed it since.
@@ -9497,7 +9528,7 @@ impl Hardware {
         };
         let ready_batch = upright.batch;
         // frame generation copies the picture out of the general layout, a presenter samples it in the one made for that
-        let layout = match crate::backend::renderer_options().is_some_and(|options| options.frame_generation) {
+        let layout = match crate::backend::frame_generation_wanted() {
             true => vk::ImageLayout::GENERAL,
             false => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         };
@@ -10674,7 +10705,6 @@ pub(crate) fn render_device(
     let mut logic_op_state = vk::PhysicalDeviceExtendedDynamicState2FeaturesEXT::default().extended_dynamic_state2_logic_op(true);
     // what the GPU shades counted along w/ its times
     let statistics = std::env::var_os("ZAKURO_GPU_TIMES").is_some() && supported.pipeline_statistics_query == vk::TRUE;
-    let frame_generation = crate::backend::renderer_options().is_some_and(|options| options.frame_generation);
     // development switch: ZAKURO_ROBUST (debug.zakuro.robust on Android) makes reads past a bound buffer
     // range give zero rather than fault the GPU, to tell an out-of-range read from other device losses
     let robust = std::env::var_os("ZAKURO_ROBUST").is_some() && supported.robust_buffer_access == vk::TRUE;
@@ -10686,9 +10716,8 @@ pub(crate) fn render_device(
         .depth_clamp(true)
         .logic_op(logic_ops)
         .pipeline_statistics_query(statistics)
-        .shader_storage_image_extended_formats(frame_generation && supported.shader_storage_image_extended_formats == vk::TRUE)
-        .shader_storage_image_write_without_format(frame_generation && supported.shader_storage_image_write_without_format == vk::TRUE);
-    let mut features12 = vk::PhysicalDeviceVulkan12Features::default().vulkan_memory_model(true);
+        // what frame generation writes its images with, which a player can turn on while a game runs
+        .shader_storage_image_extended_formats(supported.shader_storage_image_extended_formats == vk::TRUE);
     // the cache control, to make a pipeline only when the disk cache has it, every Vulkan 1.3 device does
     let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
@@ -10701,9 +10730,6 @@ pub(crate) fn render_device(
         .push_next(&mut features13);
     if dynamic.blend {
         info = info.push_next(&mut blend_state);
-    }
-    if frame_generation {
-        info = info.push_next(&mut features12);
     }
     if dynamic.logic_op {
         info = info.push_next(&mut logic_op_state);
@@ -10798,6 +10824,25 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qualcomms_driver_is_kept_from_gpu_vertex_shaders() {
+        use vk::{DriverId, PhysicalDeviceType as Device};
+        let (stock, turnip) = (DriverId::QUALCOMM_PROPRIETARY, DriverId::MESA_TURNIP);
+        assert!(!shades_on(Some(true), Device::INTEGRATED_GPU, stock, true));
+        assert!(shades_on(Some(true), Device::INTEGRATED_GPU, stock, false));
+        assert!(shades_on(Some(true), Device::INTEGRATED_GPU, turnip, true));
+        assert!(!shades_on(None, Device::INTEGRATED_GPU, turnip, true));
+        assert!(shades_on(None, Device::DISCRETE_GPU, DriverId::NVIDIA_PROPRIETARY, true));
+        assert!(!shades_on(Some(false), Device::DISCRETE_GPU, DriverId::NVIDIA_PROPRIETARY, true));
+    }
+
+    #[test]
+    fn each_game_keeps_vertex_programs_of_its_own() {
+        let path = std::path::Path::new;
+        assert_eq!(programs_path(path("/c/zakuro/pipelines/0004.bin")), path("/c/zakuro/programs/0004.bin"));
+        assert_eq!(programs_path(path("/builds/0004/vk_pipeline_cache.bin")), path("/builds/0004/vk_pipeline_cache.programs"));
+    }
 
     #[test]
     fn tiles_read_at_another_width_move_in_runs_within_rows_of_both() {

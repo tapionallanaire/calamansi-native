@@ -6,7 +6,7 @@ import java.io.File
  * One title's save states as the app shows them: slot 0 is the quick state, 1 to 9 the numbered ones.
  * The native side (`ctr_runtime::states`) writes them under the same names, and moves a picture with its state.
  */
-class StateFiles(saveRoot: File, titleId: String) {
+class StateFiles(saveRoot: File, val titleId: String) {
     private val dir = File(File(saveRoot, "states"), titleId.uppercase())
 
     /** One saved state and the picture of the game taken with it, which may be missing. */

@@ -1,0 +1,22 @@
+# The Legend of Zelda: Majora's Mask 3D (CTR-P-AJRE, USA)
+
+# ---- Identity ----
+title_id	0004000000125500
+product_code	CTR-P-AJRE
+name	The Legend of Zelda: Majora's Mask 3D
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+env	ZAKURO_ENHANCE=16:9
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	majora mask
+notes	16:9 with the v1.1 update's code only, 5:3 without it; not run on a device yet

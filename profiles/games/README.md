@@ -25,15 +25,18 @@ Every runtime switch registered in [docs/env_switches.tsv](../../docs/env_switch
 | `baseline` | yes | no | Highest epoch in `docs/env_switches.tsv` verified on hardware for this title (`0` keeps all pre-epoch `old_default` values) |
 | `hold` | no | yes | Keeps one specific gated switch at its `old_default` even when `baseline >= epoch` |
 | `res_scale` | no | no | Tested default internal Vulkan scale (`1`-`4`, default `2`) |
-| `anti_aliasing` | no | no | Tested default presentation AA (`0`=Off, `1`=FXAA, `2`=FXAA High, `3`=Sharp) |
+| `anti_aliasing` | no | no | Tested default presentation AA (`0`=Off, `1`=FXAA, `2`=FXAA High, `3`=Sharp, `4`=Pixels) |
 | `swap_screens` | no | no | Tested default top/bottom swap (`0` or `1`) |
 | `texture_packs` | no | no | Tested default custom HD texture pack toggle (`0` or `1`) |
+| `new_3ds` | no | no | Console model: `1` New 3DS (the default), `0` Old 3DS for a title that misbehaves on the New one |
 | `env` | no | yes | Per-game `KEY=VALUE` switch override (must be registered in `docs/env_switches.tsv`) |
-| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/<build>/` (`titles/README.md`) |
+| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/<build>/` (`titles/README.md`). The Pokemon games' `native60.c` and `start_skip.c` are written by `tools/pokemon_native60.py` |
 | `search_tokens` | no | no | Space-separated tokens used to match ROM filenames on storage |
 | `notes` | no | no | Short summary of profile characteristics and verification notes |
 
 ## Validation
+
+A profile's `env ZAKURO_ENHANCE=...` names the enhancements a game starts with, from `engine/core/src/enhancements.txt`. The player's own choice in the app replaces the whole list. Names the installed build has no code for do nothing. `16:9` also shows the top screen 16:9, and of the frame rates (`60 FPS`, `Combat ...`) only the first named runs.
 
 Run `python tools/check_profiles.py --gates` after editing `docs/env_switches.tsv` or any `game.tsv`.
 
@@ -71,3 +74,12 @@ Run `python tools/check_profiles.py --gates` after editing `docs/env_switches.ts
 | [Pokemon Y](0004000000055E00/game.tsv) | `0004000000055E00` | `CTR-P-EK2A` | USA | 0 | Supported |
 | [Pokemon Sun](0004000000164800/game.tsv) | `0004000000164800` | `CTR-P-BNDA` | USA | 0 | Supported |
 | [Pokemon Moon](0004000000175E00/game.tsv) | `0004000000175E00` | `CTR-P-BNEA` | USA | 0 | Supported |
+| [Fire Emblem: Awakening (Europe)](000400000009F100/game.tsv) | `000400000009F100` | `CTR-P-AFEP` | EUR | 0 | Supported |
+| [Fire Emblem Fates: Special Edition](0004000000179800/game.tsv) | `0004000000179800` | `CTR-P-BFZE` | USA | 0 | Supported |
+| [Super Smash Bros. for Nintendo 3DS](00040000000EDF00/game.tsv) | `00040000000EDF00` | `CTR-P-AXCE` | USA | 0 | Supported |
+| [Kirby: Planet Robobot](0004000000183600/game.tsv) | `0004000000183600` | `CTR-P-AT3A` | USA | 0 | Supported |
+| [The Legend of Zelda: Ocarina of Time 3D](0004000000033500/game.tsv) | `0004000000033500` | `CTR-P-AQEE` | USA | 0 | Supported |
+| [The Legend of Zelda: Majora's Mask 3D](0004000000125500/game.tsv) | `0004000000125500` | `CTR-P-AJRE` | USA | 0 | Supported |
+| [Luigi's Mansion](00040000001D1900/game.tsv) | `00040000001D1900` | `CTR-P-BGNE` | USA | 0 | Supported |
+| [Pokemon X Legacy](000400000E4C3100/game.tsv) | `000400000E4C3100` | `CTR-P-EKJA` | USA | 0 | Supported |
+| [Pokemon Y Legacy](000400000E4C3200/game.tsv) | `000400000E4C3200` | `CTR-P-EK2A` | USA | 0 | Supported |

@@ -9,6 +9,7 @@ anyhow.workspace = true
 libloading.workspace = true
 log.workspace = true
 parking_lot.workspace = true
+pokemon-screen = { path = "../pokemon-screen" }
 rayon.workspace = true
 recomp3ds.workspace = true
 serde.workspace = true
@@ -21,3 +22,6 @@ zakuro-gpu = { workspace = true, features = ["vulkan"] }
 
 [build-dependencies]
 sha2.workspace = true
+
+[dev-dependencies]
+zakuro-fs = { workspace = true, features = ["testing"] }

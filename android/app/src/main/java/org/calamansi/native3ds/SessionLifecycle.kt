@@ -44,7 +44,9 @@ class RunStateLog(private val tag: String) {
     fun set(what: String, on: Boolean) {
         if (state.put(what, on) == on) return
         val running = state.all { (key, value) -> value == (key != "paused") }
-        Log.i(tag, "RUN_STATE ${state.entries.joinToString(" ")} -> ${if (running) "running" else "not running"}")
+        val line = "RUN_STATE ${state.entries.joinToString(" ")} -> ${if (running) "running" else "not running"}"
+        Log.i(tag, line)
+        FlightLog.note(line)
     }
 }
 

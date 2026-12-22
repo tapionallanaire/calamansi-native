@@ -85,6 +85,9 @@ pub static TEXTURES_AHEAD: [std::sync::atomic::AtomicU32; 4] = [const { std::syn
 pub static WARM_LEFT: [std::sync::atomic::AtomicUsize; 2] = [std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)];
 pub static WARM_QUEUED: [std::sync::atomic::AtomicUsize; 2] = [std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)];
 
+/// the driver CALAMANSI_VK_DRIVER names did not load and the system's took its place.
+pub static CUSTOM_DRIVER_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// emulation-thread time this frame, in ns: GPU command lists, texture
 /// decode, vertex processing, texture upload, batch submit, flush, and the
 /// HD pack lookup inside decode. The

@@ -29,6 +29,7 @@ fn load(number: jint, previous: bool, anyway: bool) -> Result<(), LoadError> {
     let files = state().lock().session.as_ref().map(|s| s.state_files()).ok_or_else(|| refused(NO_GAME))?;
     let bytes = files.load(slot, previous).map_err(LoadError::Refused)?;
     state().lock().session.as_mut().ok_or_else(|| refused(NO_GAME))?.load_state(&bytes, anyway)?;
+    crate::input::see_keyboard(false); // one still open is another than before
     if previous {
         // the one being played on is the quick state now, and the newer one is kept
         if let Err(error) = files.swap_quick() {

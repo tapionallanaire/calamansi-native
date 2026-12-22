@@ -32,6 +32,7 @@ VALID_GAME_KEYS = {
     "anti_aliasing",
     "swap_screens",
     "texture_packs",
+    "new_3ds",
     "env",
     "overrides",
     "search_tokens",
@@ -153,11 +154,11 @@ def parse_game_tsv(path: Path, switches: dict[str, dict], max_epoch: int, errors
             else:
                 data["res_scale"] = int(val)
         elif key == "anti_aliasing":
-            if not val.isdigit() or not (0 <= int(val) <= 3):
-                errors.append(f"{rel}:{idx}: anti_aliasing must be 0..3, got {val!r}")
+            if not val.isdigit() or not (0 <= int(val) <= 4):
+                errors.append(f"{rel}:{idx}: anti_aliasing must be 0..4, got {val!r}")
             else:
                 data["anti_aliasing"] = int(val)
-        elif key in ("swap_screens", "texture_packs"):
+        elif key in ("swap_screens", "texture_packs", "new_3ds"):
             if val not in ("0", "1"):
                 errors.append(f"{rel}:{idx}: {key} must be 0 or 1, got {val!r}")
             else:

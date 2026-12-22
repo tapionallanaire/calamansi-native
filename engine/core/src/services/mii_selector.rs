@@ -21,6 +21,7 @@ const FORMAT_VERSION: u8 = 3;
 /// a Mii's id and the MAC address it was made with, which no two Miis share.
 const MII_IDENTITY: std::ops::Range<usize> = 0x0C..0x16;
 const MII_MAC: std::ops::Range<usize> = 0x10..0x16;
+const MII_NAME: std::ops::Range<usize> = 0x1A..0x2E;
 /// the MAC address imported Miis get, which tells them from the player's own
 /// and the console's. it is no device's, the second lowest bit of its first
 /// byte says so.
@@ -89,6 +90,13 @@ fn imported(data: &[u8]) -> Option<StoreData> {
     put_identity(&mut mii, NORMAL_MII | hash >> 4, IMPORTED_MAC);
     put_mii_checksum(&mut mii);
     Some(mii)
+}
+
+/// the name of the Mii in a `.cfsd` or `.ffsd` file, none when the file isn't a valid one.
+pub fn name_in_file(data: &[u8]) -> Option<String> {
+    let mii = imported(data)?;
+    let units = mii[MII_NAME].chunks_exact(2).map(|unit| u16::from_le_bytes([unit[0], unit[1]])).take_while(|&unit| unit != 0);
+    Some(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
 }
 
 /// what the selector hands back, a Mii picked, not a guest, the owner's.

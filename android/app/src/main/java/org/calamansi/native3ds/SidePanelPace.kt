@@ -3,13 +3,11 @@ package org.calamansi.native3ds
 import android.app.Activity
 import android.view.ViewGroup
 
-/** The Performance tab's rows for speed, fast forward and interpolation. [capturing]: a key is awaited for the button. */
+/** The Performance tab's rows for speed, fast forward and interpolation. */
 internal fun addPaceRows(
     body: ViewGroup,
     act: Activity,
     pace: PaceControls,
-    capturing: Boolean,
-    capture: () -> Unit,
     rebuild: () -> Unit,
 ) {
     fun row(title: String, note: String, badge: String, onClick: () -> Unit) = body.addView(
@@ -28,14 +26,8 @@ internal fun addPaceRows(
         ) { pace.press() }
     }
     row(
-        "Fast Forward Button",
-        if (capturing) "Press a button to bind, or the bound one to clear it • Back cancels"
-        else "Works in place of the button's 3DS one",
-        if (capturing) "PRESS" else pace.fastForwardKey?.let(Controls::keyLabel)?.uppercase() ?: "NONE",
-    ) { capture() }
-    row(
         "Fast Forward Mode",
-        if (pace.fastForwardHold) "Top speed while the button is held" else "Each press steps through the speeds",
+        if (pace.fastForwardHold) "Top speed while the button is held (Controls, Shortcuts)" else "Each press steps through the speeds (Controls, Shortcuts)",
         if (pace.fastForwardHold) "HOLD" else "TOGGLE",
     ) { pace.fastForwardHold = !pace.fastForwardHold }
     row("Fast Forward Top Speed", "Leaves out pictures when the device can't draw them all", "${pace.fastForwardMax}×") {
