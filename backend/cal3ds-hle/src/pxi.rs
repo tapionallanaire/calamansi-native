@@ -1,30 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/hle/service/pxi. Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `svc-d-system`: Small system services: ptm, ps, ssl, pm, pxi, qtm.
 //!
-//! `pxi:dev`.
+//! `pxi:dev`: the ports of a development console. Only the names of its commands, as in the C++.
 
 use cal3ds_api::{State, StateError, StateReader, StateWriter};
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 
-pub struct Pxi {
-    _private: (),
-}
+pub struct Pxi;
 impl Module for Pxi {
     const NAME: &'static str = "PXI";
     const PORTS: &'static [Port<Self>] =
         &[Port { name: "pxi:dev", kind: PortKind::Service, max_sessions: 1, commands: DEV }];
 
-    fn create(m: &mut Machine) -> Self {
-        todo!("svc-d-system")
+    fn create(_: &mut Machine) -> Self {
+        Self
     }
 }
 impl State for Pxi {
-    fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("svc-d-system")
-    }
-    fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("svc-d-system")
+    fn save(&self, _: &mut StateWriter<'_>) {}
+    fn load(&mut self, _: &mut StateReader<'_>) -> Result<(), StateError> {
+        Ok(())
     }
 }
 
