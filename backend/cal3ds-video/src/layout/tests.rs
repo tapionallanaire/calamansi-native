@@ -192,7 +192,7 @@ fn layouts_and_touches_are_those_of_the_cpp() {
 
 /// Every layout without paddings, custom places or cardboard lies in the window, for a window of at least the minimum.
 #[test]
-fn screens_lie_in_the_window_and_every_pixel_can_be_touched() {
+fn screens_lie_in_the_window_and_touches_on_the_bottom_one() {
     use SmallScreenPosition::*;
     let options = [
         LayoutOption::Default,
@@ -223,13 +223,19 @@ fn screens_lie_in_the_window_and_every_pixel_can_be_touched() {
                         assert!(rect.top <= rect.bottom && rect.bottom <= height, "{layout:?}");
                     }
                     let Some(bottom) = layout.bottom else { continue };
-                    if bottom.width() < 320 || bottom.height() < 240 || settings.upright_screen {
+                    // An upright console lies on its left side: its x goes up in the window, its y to the right.
+                    let upright = settings.upright_screen;
+                    let (across, down) = if upright { (240, 320) } else { (320, 240) };
+                    if bottom.width() < across || bottom.height() < down {
                         continue;
                     }
                     for [x, y] in [[0, 0], [319, 239], [17, 200], [160, 1]] {
                         let at = |pixel: u32, of: u32, size: u32| (2 * pixel + 1) * size / (2 * of);
-                        let window =
-                            (bottom.left + at(x, 320, bottom.width()), bottom.top + at(y, 240, bottom.height()));
+                        let (right, below) = if upright { (y, 319 - x) } else { (x, y) };
+                        let window = (
+                            bottom.left + at(right, across, bottom.width()),
+                            bottom.top + at(below, down, bottom.height()),
+                        );
                         let [touched_x, touched_y] = layout.touch(window.0, window.1, false).unwrap();
                         assert!(touched_x.abs_diff(x as u16) <= 1 && touched_y.abs_diff(y as u16) <= 1);
                     }
@@ -237,6 +243,19 @@ fn screens_lie_in_the_window_and_every_pixel_can_be_touched() {
             }
         }
     }
+}
+
+#[test]
+fn a_proportion_out_of_range_counts_as_the_nearest_one() {
+    let layout = |large_screen_proportion| {
+        let settings =
+            Settings { layout_option: LayoutOption::LargeScreen, large_screen_proportion, ..Settings::default() };
+        let scaled = FramebufferLayout::from_scale(2, false, false, &settings);
+        (FramebufferLayout::from_settings(Display::Primary, 1920, 1080, false, &settings), scaled)
+    };
+    assert_eq!(layout(0.0), layout(1.0));
+    assert_eq!(layout(-3.0), layout(1.0));
+    assert_eq!(layout(100.0), layout(16.0));
 }
 
 #[test]

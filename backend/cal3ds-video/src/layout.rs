@@ -65,6 +65,11 @@ fn is_vertical(position: SmallScreenPosition) -> bool {
     matches!(position, SmallScreenPosition::AboveLarge | SmallScreenPosition::BelowLarge)
 }
 
+/// How many times larger the large screen is. The setting of the C++ has this range; at 0 the small one has no end.
+fn large_proportion(settings: &Settings) -> f32 {
+    settings.large_screen_proportion.clamp(1.0, 16.0)
+}
+
 /// The 3D mode of one display (`EmuWindow::get3DMode`, as on Android).
 pub fn stereo_mode(display: Display, settings: &Settings) -> StereoRenderOption {
     let shown = match settings.render_3d_which_display {
@@ -147,8 +152,8 @@ impl FramebufferLayout {
                 }
                 LayoutOption::LargeScreen => {
                     let (large, small) = if swapped { (BOTTOM_WIDTH, top_width) } else { (top_width, BOTTOM_WIDTH) };
-                    let small = (small as f32 / settings.large_screen_proportion) as u32;
-                    let small_height = (HEIGHT as f32 / settings.large_screen_proportion) as u32;
+                    let small = (small as f32 / large_proportion(settings)) as u32;
+                    let small_height = (HEIGHT as f32 / large_proportion(settings)) as u32;
                     if is_vertical(settings.small_screen_position) {
                         (large.max(small) * scale, ((HEIGHT + small_height) * scale).wrapping_add(gap))
                     } else {
@@ -255,8 +260,8 @@ impl FramebufferLayout {
             LayoutOption::SingleScreen => (if swapped { BOTTOM_WIDTH } else { TOP_WIDTH }, HEIGHT),
             LayoutOption::LargeScreen => {
                 let (large, small) = if swapped { (BOTTOM_WIDTH, TOP_WIDTH) } else { (TOP_WIDTH, BOTTOM_WIDTH) };
-                let small = (small as f32 / settings.large_screen_proportion) as u32;
-                let small_height = (HEIGHT as f32 / settings.large_screen_proportion) as u32;
+                let small = (small as f32 / large_proportion(settings)) as u32;
+                let small_height = (HEIGHT as f32 / large_proportion(settings)) as u32;
                 if is_vertical(settings.small_screen_position) {
                     (large.max(small), HEIGHT + small_height)
                 } else {
@@ -425,7 +430,7 @@ fn landscape(settings: &Settings, width: u32, height: u32, swapped: bool) -> Pla
         LayoutOption::CustomLayout => custom(settings, width, height, false),
         LayoutOption::SingleScreen => single(settings, width, height, swapped, upright, false),
         LayoutOption::LargeScreen => {
-            let (proportion, position) = (settings.large_screen_proportion, settings.small_screen_position);
+            let (proportion, position) = (large_proportion(settings), settings.small_screen_position);
             large(settings, width, height, swapped, upright, proportion, position)
         }
         LayoutOption::HybridScreen => hybrid(settings, width, height, swapped, upright),
@@ -445,7 +450,7 @@ fn secondary(settings: &Settings, width: u32, height: u32) -> Placed {
         SecondaryDisplayLayout::TopScreenOnly => single(false),
         SecondaryDisplayLayout::BottomScreenOnly => single(true),
         SecondaryDisplayLayout::SideBySide => large(1.0, SmallScreenPosition::MiddleRight),
-        SecondaryDisplayLayout::LargeScreen => large(settings.large_screen_proportion, settings.small_screen_position),
+        SecondaryDisplayLayout::LargeScreen => large(large_proportion(settings), settings.small_screen_position),
         SecondaryDisplayLayout::Original => large(1.0, SmallScreenPosition::BelowLarge),
         SecondaryDisplayLayout::Hybrid => hybrid(settings, width, height, false, upright),
         // Nobody should ask with `None`.
