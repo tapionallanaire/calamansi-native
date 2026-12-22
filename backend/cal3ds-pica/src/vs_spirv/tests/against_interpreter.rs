@@ -217,6 +217,32 @@ fn a_piece_that_was_part_of_another_keeps_its_jumps() {
 }
 
 #[test]
+fn a_piece_that_begins_inside_of_a_loop_of_jumps_can_end_the_program() {
+    // 10 and 12 jump to each other, and each is called with the same end. How 12 is left is not known yet where the
+    // piece from 10 comes to it, so that must not be kept for the call of 12.
+    let program = [
+        flow(CALL, 0, 10, 4),
+        arithmetic(MOV, 0, 0, 0, 0, 0),
+        compare(0, 0, 0, 0),
+        flow(CALL, 0, 12, 2),
+        arithmetic(MOV, 1, 0, 0, 0, 0),
+        END,
+        NOP,
+        NOP,
+        NOP,
+        NOP,
+        flow(JMPC, 0b0010, 12, 0),
+        END,
+        flow(JMPC, IF_Y, 10, 0),
+        NOP,
+    ];
+    let mut setup = setup(&program, &[PLAIN]);
+    validate(&vertex(&setup, &all_outputs(), &raw(true)).unwrap());
+    let result = check(&mut setup, &all_outputs(), &raw(true), &[[3.0; 4]]);
+    assert_eq!(result[..2], [[3.0; 4], [0.0, 0.0, 0.0, 1.0]]);
+}
+
+#[test]
 fn what_cannot_be_translated() {
     let add = arithmetic(ADD, 0, 0, 0, 0, 0);
     let failures: [(&str, &[u32]); 9] = [

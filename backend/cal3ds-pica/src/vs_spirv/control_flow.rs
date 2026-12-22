@@ -155,6 +155,7 @@ pub struct Program<'a> {
     pub usage: Usage,
     /// Some loop runs inside of another.
     pub nested_loops: bool,
+    /// Of the piece being looked at, from each label to its end.
     exits: HashMap<Range, Exit>,
     depth: u32,
 }
@@ -192,9 +193,13 @@ impl<'a> Program<'a> {
         if let Some(piece) = self.pieces.get(&range) {
             return Ok(piece.exit);
         }
+        // What comes out for a label on the way can lack what was not known then, so it is good for this piece only. The
+        // C++ keeps it, and lets a program go on that has ended. A piece that runs itself comes to `MAX_DEPTH`.
+        let outer = std::mem::take(&mut self.exits);
         let exit = self.exit_of(range)?;
+        self.exits = outer;
         if exit == Exit::Undetermined {
-            return Err(Failure("recursive function"));
+            return Err(Failure("jumps that never end"));
         }
         let (loops, callees) = (BTreeSet::new(), BTreeSet::new());
         let piece = Piece { exit, labels: BTreeSet::from([range.0]), jumps: false, forward: true, loops, callees };
@@ -206,7 +211,7 @@ impl<'a> Program<'a> {
             return Ok(exit);
         }
         if self.depth == MAX_DEPTH {
-            return Err(Failure("too much inside of each other"));
+            return Err(Failure("recursive function, or too much inside of each other"));
         }
         self.depth += 1;
         self.exits.insert(range, Exit::Undetermined);
