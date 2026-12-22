@@ -10,8 +10,8 @@
 
 use crate::custom_textures::Material;
 use crate::surface::{
-    BufferTextureCopy, FramebufferParams, SamplerParams, SurfaceBase, SurfaceParams, TextureBlit,
-    TextureClear, TextureCopy, TextureRelayout,
+    BufferTextureCopy, FramebufferParams, SamplerParams, SurfaceBase, SurfaceParams, TextureBlit, TextureClear,
+    TextureCopy, TextureRelayout,
 };
 use cal3ds_common::math::{Rect, ResolutionScale};
 use std::sync::Arc;

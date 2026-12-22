@@ -4,18 +4,17 @@
 //! `soc:U`: BSD sockets, on `socket2`. A call that would block runs through `Request::run_async`.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Soc {
     _private: (),
 }
 impl Module for Soc {
     const NAME: &'static str = "SOC";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "soc:U", kind: PortKind::Service, max_sessions: 18, commands: SOC_U },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "soc:U", kind: PortKind::Service, max_sessions: 18, commands: SOC_U }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-d-soc")

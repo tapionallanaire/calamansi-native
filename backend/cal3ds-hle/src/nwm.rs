@@ -3,12 +3,12 @@
 //!
 //! `nwm::UDS` (local wireless over a multiplayer room) and its siblings. Frame formats go in the folder `nwm/`.
 
-use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
-use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 use bytemuck::{Pod, Zeroable};
 use cal3ds_api::ObjId;
+use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
+use cal3ds_kernel::ipc::Request;
 
 pub const MAX_NODES: usize = 16;
 
@@ -83,7 +83,13 @@ impl State for Nwm {
 }
 /// Local wireless for `dlp`, which has no `nwm` session of its own.
 impl Nwm {
-    pub fn uds_initialize(&mut self, m: &mut Machine, shared_memory: u32, version: u16, node: &NodeInfo) -> KResult<ObjId> {
+    pub fn uds_initialize(
+        &mut self,
+        m: &mut Machine,
+        shared_memory: u32,
+        version: u16,
+        node: &NodeInfo,
+    ) -> KResult<ObjId> {
         todo!("svc-c-nwm")
     }
     pub fn uds_shutdown(&mut self, m: &mut Machine) {
@@ -161,17 +167,11 @@ static NWM_UDS: &[Command<Nwm>] = &[
     Command { id: 0x0022, name: "ScanOnConnection", run: None },
 ];
 
-static NWM_SOC: &[Command<Nwm>] = &[
-    Command { id: 0x0008, name: "GetMACAddress", run: Some(Nwm::get_mac_address) },
-];
+static NWM_SOC: &[Command<Nwm>] = &[Command { id: 0x0008, name: "GetMACAddress", run: Some(Nwm::get_mac_address) }];
 
-static NWM_CEC: &[Command<Nwm>] = &[
-    Command { id: 0x000D, name: "SendProbeRequest", run: None },
-];
+static NWM_CEC: &[Command<Nwm>] = &[Command { id: 0x000D, name: "SendProbeRequest", run: None }];
 
-static NWM_EXT: &[Command<Nwm>] = &[
-    Command { id: 0x0008, name: "ControlWirelessEnabled", run: None },
-];
+static NWM_EXT: &[Command<Nwm>] = &[Command { id: 0x0008, name: "ControlWirelessEnabled", run: None }];
 
 static NWM_INF: &[Command<Nwm>] = &[
     Command { id: 0x0006, name: "RecvBeaconBroadcastData", run: None },

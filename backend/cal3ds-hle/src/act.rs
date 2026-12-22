@@ -4,9 +4,9 @@
 //! `act:a` and `act:u`: the Nintendo Network account.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 /// `act_errors.h`: turns an account error into the code an applet shows.
 pub fn error_code(result: cal3ds_api::ResultCode) -> u32 {

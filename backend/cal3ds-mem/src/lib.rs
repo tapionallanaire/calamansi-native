@@ -8,4 +8,6 @@ pub mod memory;
 pub mod run_ahead_ram;
 
 pub use gpu_guard::{ArmedReads, GpuUse, WriteCounts};
-pub use memory::{AccessKind, AddressSpace, GuestMemory, GuestSlice, GuestWrite, HostView, PageKind, PageMark, PageTable};
+pub use memory::{
+    AccessKind, AddressSpace, GuestMemory, GuestSlice, GuestWrite, HostView, PageKind, PageMark, PageTable,
+};

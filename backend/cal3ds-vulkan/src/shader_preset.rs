@@ -15,7 +15,13 @@ impl ShaderPreset {
         todo!("vulkan-shader-preset")
     }
     /// Pass and framebuffer that a screen (0 to 2) is drawn to before the preset runs.
-    pub fn source(&mut self, gfx: &mut Gfx, screen: usize, width: u32, height: u32) -> (vk::RenderPass, vk::Framebuffer) {
+    pub fn source(
+        &mut self,
+        gfx: &mut Gfx,
+        screen: usize,
+        width: u32,
+        height: u32,
+    ) -> (vk::RenderPass, vk::Framebuffer) {
         todo!("vulkan-shader-preset")
     }
     /// The result at output size.

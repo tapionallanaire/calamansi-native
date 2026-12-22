@@ -3,11 +3,11 @@
 //!
 //! `hid:USER` and `hid:SPVR`: buttons, touch, motion.
 
+use cal3ds_api::host::InputState;
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
-use cal3ds_api::host::InputState;
 use cal3ds_net::artic::{Client, UdpStream};
 use std::sync::Arc;
 
@@ -83,7 +83,11 @@ static HID_USER: &[Command<Hid>] = &[
     Command { id: 0x0012, name: "DisableAccelerometer", run: Some(Hid::disable_accelerometer) },
     Command { id: 0x0013, name: "EnableGyroscopeLow", run: Some(Hid::enable_gyroscope_low) },
     Command { id: 0x0014, name: "DisableGyroscopeLow", run: Some(Hid::disable_gyroscope_low) },
-    Command { id: 0x0015, name: "GetGyroscopeLowRawToDpsCoefficient", run: Some(Hid::get_gyroscope_low_raw_to_dps_coefficient) },
+    Command {
+        id: 0x0015,
+        name: "GetGyroscopeLowRawToDpsCoefficient",
+        run: Some(Hid::get_gyroscope_low_raw_to_dps_coefficient),
+    },
     Command { id: 0x0016, name: "GetGyroscopeLowCalibrateParam", run: Some(Hid::get_gyroscope_low_calibrate_param) },
     Command { id: 0x0017, name: "GetSoundVolume", run: Some(Hid::get_sound_volume) },
 ];
@@ -98,7 +102,11 @@ static HID_SPVR: &[Command<Hid>] = &[
     Command { id: 0x0012, name: "DisableAccelerometer", run: Some(Hid::disable_accelerometer) },
     Command { id: 0x0013, name: "EnableGyroscopeLow", run: Some(Hid::enable_gyroscope_low) },
     Command { id: 0x0014, name: "DisableGyroscopeLow", run: Some(Hid::disable_gyroscope_low) },
-    Command { id: 0x0015, name: "GetGyroscopeLowRawToDpsCoefficient", run: Some(Hid::get_gyroscope_low_raw_to_dps_coefficient) },
+    Command {
+        id: 0x0015,
+        name: "GetGyroscopeLowRawToDpsCoefficient",
+        run: Some(Hid::get_gyroscope_low_raw_to_dps_coefficient),
+    },
     Command { id: 0x0016, name: "GetGyroscopeLowCalibrateParam", run: Some(Hid::get_gyroscope_low_calibrate_param) },
     Command { id: 0x0017, name: "GetSoundVolume", run: Some(Hid::get_sound_volume) },
 ];

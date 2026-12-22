@@ -123,9 +123,17 @@ pub struct KeyboardRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostEvent {
     Keyboard(KeyboardRequest),
-    MiiSelector { title: String, cancel: bool, names: Vec<String>, initial: usize },
+    MiiSelector {
+        title: String,
+        cancel: bool,
+        names: Vec<String>,
+        initial: usize,
+    },
     /// `err:f` or a failed launch.
-    GuestError { code: u32, text: String },
+    GuestError {
+        code: u32,
+        text: String,
+    },
     /// Notification LED: pattern of RGBA and its timing, as `ptm:sysm` got it.
     InfoLed([u8; 4]),
     /// The frame pacer wants another display refresh rate.
@@ -133,12 +141,19 @@ pub enum HostEvent {
     /// Text for the overlay.
     Message(String),
     /// Stage and progress of the shader load.
-    ShaderProgress { stage: u8, done: u32, total: u32 },
+    ShaderProgress {
+        stage: u8,
+        done: u32,
+        total: u32,
+    },
     Exited,
 }
 
 pub enum HostCommand {
-    Keyboard { text: String, button: usize },
+    Keyboard {
+        text: String,
+        button: usize,
+    },
     /// `None` is cancel.
     Mii(Option<usize>),
     Settings(Arc<Settings>),

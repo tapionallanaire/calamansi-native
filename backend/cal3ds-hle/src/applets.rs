@@ -5,8 +5,8 @@
 //! one, calls `update` from a timing event, and passes the answers of the host on.
 
 use cal3ds_api::{KResult, State};
-use cal3ds_fs::mii::MiiData;
 use cal3ds_common::files::UserDirs;
+use cal3ds_fs::mii::MiiData;
 use cal3ds_kernel::Machine;
 
 use crate::applet_manager::{AppletId, AppletManager, MessageParameter};
@@ -14,7 +14,10 @@ use crate::applet_manager::{AppletId, AppletManager, MessageParameter};
 /// `HostCommand::Keyboard` and `HostCommand::Mii`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostReply {
-    Keyboard { text: String, button: usize },
+    Keyboard {
+        text: String,
+        button: usize,
+    },
     /// `None` is cancel.
     Mii(Option<usize>),
 }

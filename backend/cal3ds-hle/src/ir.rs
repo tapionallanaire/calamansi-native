@@ -3,13 +3,13 @@
 //!
 //! `ir:u`, `ir:USER` (Circle Pad Pro) and `ir:rst` (C-stick, ZL and ZR of a New 3DS).
 
+use crate::hid::ArticController;
+use cal3ds_api::host::InputState;
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
-use cal3ds_api::host::InputState;
 use std::sync::Arc;
-use crate::hid::ArticController;
 
 pub struct Ir {
     _private: (),

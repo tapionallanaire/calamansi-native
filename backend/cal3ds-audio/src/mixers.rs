@@ -25,7 +25,13 @@ impl Mixers {
         todo!("audio-dsp-hle-core")
     }
     /// `sent` is what the application gives back in the aux busses.
-    pub fn tick(&mut self, config: &mut DspConfig, sent: &MixBuffers, returned: &mut MixBuffers, input: &[QuadFrame; 3]) {
+    pub fn tick(
+        &mut self,
+        config: &mut DspConfig,
+        sent: &MixBuffers,
+        returned: &mut MixBuffers,
+        input: &[QuadFrame; 3],
+    ) {
         todo!("audio-dsp-hle-core")
     }
     pub fn tick_without_frame(&mut self, config: &mut DspConfig) {

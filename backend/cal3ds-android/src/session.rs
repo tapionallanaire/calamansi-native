@@ -19,7 +19,11 @@ pub struct BackendSession {
 
 impl BackendSession {
     /// Blocks for the load. Progress of the shader cache comes as `HostEvent::ShaderProgress`.
-    pub fn open(request: OpenRequest, host: Arc<AndroidHost>, windows: [Option<NativeWindow>; 2]) -> Result<Self, OpenError> {
+    pub fn open(
+        request: OpenRequest,
+        host: Arc<AndroidHost>,
+        windows: [Option<NativeWindow>; 2],
+    ) -> Result<Self, OpenError> {
         todo!("rf-delta-jni-session")
     }
     /// On the emulation thread. Paces itself; the app must not.

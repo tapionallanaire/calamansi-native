@@ -37,7 +37,12 @@ pub enum DriverChoice {
 }
 
 /// Tries the drivers in order and remembers one that crashed, for this app version and system build.
-pub fn choose_driver(custom: Option<PathBuf>, built_in: Option<PathBuf>, state_dir: &Path, build: &str) -> DriverChoice {
+pub fn choose_driver(
+    custom: Option<PathBuf>,
+    built_in: Option<PathBuf>,
+    state_dir: &Path,
+    build: &str,
+) -> DriverChoice {
     todo!("rf-delta-android-runtime")
 }
 /// For `OpenRequest::driver`.

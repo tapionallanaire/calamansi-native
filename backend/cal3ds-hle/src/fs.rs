@@ -4,14 +4,16 @@
 //! `fs:USER` and the sessions of the files and directories it opens. `Target::object` of a `File` or `Directory`
 //! session is its key in the module. Formats and archives are in `cal3ds-fs`.
 
-use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
-use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 use cal3ds_api::ObjId;
-use cal3ds_fs::archive::{ArchiveDirectory, ArchiveFactory, ArchiveFile, ArchiveId, ArchivePath, FormatInfo, MediaType, Mode};
+use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_fs::archive::{
+    ArchiveDirectory, ArchiveFactory, ArchiveFile, ArchiveId, ArchivePath, FormatInfo, MediaType, Mode,
+};
 use cal3ds_fs::ncch_archive::SelfNcch;
 use cal3ds_fs::save::SecureValueBackend;
+use cal3ds_kernel::Machine;
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
+use cal3ds_kernel::ipc::Request;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,7 +51,13 @@ impl ArchiveManager {
     pub fn close(&mut self, archive: u64) -> KResult {
         todo!("fs-user-service")
     }
-    pub fn open_file(&mut self, archive: u64, path: &ArchivePath, mode: Mode, attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
+    pub fn open_file(
+        &mut self,
+        archive: u64,
+        path: &ArchivePath,
+        mode: Mode,
+        attributes: u32,
+    ) -> KResult<Box<dyn ArchiveFile>> {
         todo!("fs-user-service")
     }
     pub fn open_directory(&mut self, archive: u64, path: &ArchivePath) -> KResult<Box<dyn ArchiveDirectory>> {

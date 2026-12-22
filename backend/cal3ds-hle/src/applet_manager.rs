@@ -228,11 +228,20 @@ impl AppletManager {
     }
 
     /// Attributes, state and the lock.
-    pub fn lock_handle(&mut self, m: &mut Machine, attributes: AppletAttributes) -> KResult<(AppletAttributes, u32, ObjId)> {
+    pub fn lock_handle(
+        &mut self,
+        m: &mut Machine,
+        attributes: AppletAttributes,
+    ) -> KResult<(AppletAttributes, u32, ObjId)> {
         todo!("svc-a-apt-manager")
     }
     /// Notification and parameter event.
-    pub fn initialize(&mut self, m: &mut Machine, app: AppletId, attributes: AppletAttributes) -> KResult<(ObjId, ObjId)> {
+    pub fn initialize(
+        &mut self,
+        m: &mut Machine,
+        app: AppletId,
+        attributes: AppletAttributes,
+    ) -> KResult<(ObjId, ObjId)> {
         todo!("svc-a-apt-manager")
     }
     pub fn enable(&mut self, m: &mut Machine, attributes: AppletAttributes) -> KResult {

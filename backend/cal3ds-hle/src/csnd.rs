@@ -4,18 +4,17 @@
 //! `csnd:SND`: the old sound chip. Commands arrive here; the mixing is `cal3ds_audio::csnd`.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct CsndSnd {
     _private: (),
 }
 impl Module for CsndSnd {
     const NAME: &'static str = "CSND";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "csnd:SND", kind: PortKind::Service, max_sessions: 4, commands: CSND_SND },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "csnd:SND", kind: PortKind::Service, max_sessions: 4, commands: CSND_SND }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-a-csnd")

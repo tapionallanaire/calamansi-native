@@ -4,18 +4,17 @@
 //! `ndm:u`: which wireless daemons run.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Ndm {
     _private: (),
 }
 impl Module for Ndm {
     const NAME: &'static str = "NDM";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "ndm:u", kind: PortKind::Service, max_sessions: 6, commands: NDM_U },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "ndm:u", kind: PortKind::Service, max_sessions: 6, commands: NDM_U }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-c-system-stubs")

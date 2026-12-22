@@ -5,9 +5,9 @@
 //! sessions that wait for a service, and what run-ahead has to carry over a rollback.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 /// Run-ahead rolls the guest back by loading a checkpoint. Modules with `keeps_host_state` then take their devices
 /// back from the instance that was running: call `before_restore`, load, and call `after_restore`. A failed load
@@ -52,9 +52,8 @@ pub struct Sm {
 }
 impl Module for Sm {
     const NAME: &'static str = "SM";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "srv:", kind: PortKind::Named, max_sessions: 64, commands: SRV },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "srv:", kind: PortKind::Named, max_sessions: 64, commands: SRV }];
     const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: true, keeps_host_state: false };
 
     fn create(m: &mut Machine) -> Self {

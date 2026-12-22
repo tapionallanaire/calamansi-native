@@ -13,6 +13,11 @@ pub fn launch(m: &mut Machine, media: MediaType, title_id: u64) -> LoadResult<KR
     todo!("svc-a-apt-manager")
 }
 /// Asks for a reset into another title, by putting a [`crate::loader_api::Chainload`] into `Machine::ext`.
-pub fn reboot(m: &mut Machine, media: MediaType, title_id: u64, memory_mode: Option<cal3ds_kernel::process::MemoryMode>) {
+pub fn reboot(
+    m: &mut Machine,
+    media: MediaType,
+    title_id: u64,
+    memory_mode: Option<cal3ds_kernel::process::MemoryMode>,
+) {
     todo!("svc-a-apt-manager")
 }

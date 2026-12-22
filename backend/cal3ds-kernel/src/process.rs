@@ -122,7 +122,14 @@ impl VmManager {
         self.areas.values()
     }
     /// First free range in `base..base + region_size`.
-    pub fn map_to_free(&mut self, base: VAddr, region_size: u32, backing: PAddr, size: u32, state: VmaState) -> KResult<VAddr> {
+    pub fn map_to_free(
+        &mut self,
+        base: VAddr,
+        region_size: u32,
+        backing: PAddr,
+        size: u32,
+        state: VmaState,
+    ) -> KResult<VAddr> {
         todo!("kernel-memory-process")
     }
     pub fn map(&mut self, target: VAddr, backing: PAddr, size: u32, permissions: u32, state: VmaState) -> KResult {
@@ -329,10 +336,26 @@ impl Kernel {
         todo!("kernel-memory-process")
     }
     /// `svcMapProcessMemory`-style aliases inside one process.
-    pub fn map_alias(&mut self, process: ObjId, target: VAddr, source: VAddr, size: u32, permissions: u32, privileged: bool) -> KResult {
+    pub fn map_alias(
+        &mut self,
+        process: ObjId,
+        target: VAddr,
+        source: VAddr,
+        size: u32,
+        permissions: u32,
+        privileged: bool,
+    ) -> KResult {
         todo!("kernel-memory-process")
     }
-    pub fn unmap_alias(&mut self, process: ObjId, target: VAddr, source: VAddr, size: u32, permissions: u32, privileged: bool) -> KResult {
+    pub fn unmap_alias(
+        &mut self,
+        process: ObjId,
+        target: VAddr,
+        source: VAddr,
+        size: u32,
+        permissions: u32,
+        privileged: bool,
+    ) -> KResult {
         todo!("kernel-memory-process")
     }
 
@@ -349,10 +372,24 @@ impl Kernel {
         todo!("kernel-memory-process")
     }
     /// Part of the memory that applets share with the application.
-    pub fn create_applet_shared_memory(&mut self, offset: u32, size: u32, permissions: u32, other_permissions: u32, name: &str) -> KRef {
+    pub fn create_applet_shared_memory(
+        &mut self,
+        offset: u32,
+        size: u32,
+        permissions: u32,
+        other_permissions: u32,
+        name: &str,
+    ) -> KRef {
         todo!("kernel-memory-process")
     }
-    pub fn map_shared_memory(&mut self, block: ObjId, process: ObjId, address: VAddr, permissions: u32, other: u32) -> KResult {
+    pub fn map_shared_memory(
+        &mut self,
+        block: ObjId,
+        process: ObjId,
+        address: VAddr,
+        permissions: u32,
+        other: u32,
+    ) -> KResult {
         todo!("kernel-memory-process")
     }
     pub fn unmap_shared_memory(&mut self, block: ObjId, process: ObjId, address: VAddr) -> KResult {

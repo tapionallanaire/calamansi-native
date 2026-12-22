@@ -4,18 +4,17 @@
 //! `ldr:ro`: loads and links CRO modules. The format and the linker go in the folder `ldr/`.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Ldr {
     _private: (),
 }
 impl Module for Ldr {
     const NAME: &'static str = "LDR";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "ldr:ro", kind: PortKind::Service, max_sessions: 2, commands: LDR_RO },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "ldr:ro", kind: PortKind::Service, max_sessions: 2, commands: LDR_RO }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-c-ldr-ro")

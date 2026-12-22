@@ -4,9 +4,9 @@
 //! `y2r:u`: the picture format converter. The conversion itself is `y2r_convert`.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -75,9 +75,8 @@ pub struct Y2r {
 }
 impl Module for Y2r {
     const NAME: &'static str = "Y2R";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "y2r:u", kind: PortKind::Service, max_sessions: 1, commands: Y2R_U },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "y2r:u", kind: PortKind::Service, max_sessions: 1, commands: Y2R_U }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-a-cam-y2r")

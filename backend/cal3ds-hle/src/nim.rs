@@ -4,9 +4,9 @@
 //! `nim:aoc`, `nim:s` and `nim:u`: the eShop.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Nim {
     _private: (),
@@ -68,11 +68,23 @@ static NIM_U: &[Command<Nim>] = &[
     Command { id: 0x000E, name: "FindTaskInfo", run: Some(Nim::find_task_info) },
     Command { id: 0x000F, name: "GetTaskInfos", run: Some(Nim::get_task_infos) },
     Command { id: 0x0010, name: "DeleteUnmanagedContexts", run: Some(Nim::delete_unmanaged_contexts) },
-    Command { id: 0x0011, name: "UpdateAutoTitleDownloadTasksAsync", run: Some(Nim::update_auto_title_download_tasks_async) },
-    Command { id: 0x0012, name: "StartPendingAutoTitleDownloadTasksAsync", run: Some(Nim::start_pending_auto_title_download_tasks_async) },
+    Command {
+        id: 0x0011,
+        name: "UpdateAutoTitleDownloadTasksAsync",
+        run: Some(Nim::update_auto_title_download_tasks_async),
+    },
+    Command {
+        id: 0x0012,
+        name: "StartPendingAutoTitleDownloadTasksAsync",
+        run: Some(Nim::start_pending_auto_title_download_tasks_async),
+    },
     Command { id: 0x0013, name: "GetAsyncResult", run: Some(Nim::get_async_result) },
     Command { id: 0x0014, name: "CancelAsyncCall", run: Some(Nim::cancel_async_call) },
-    Command { id: 0x0015, name: "IsPendingAutoTitleDownloadTasks", run: Some(Nim::is_pending_auto_title_download_tasks) },
+    Command {
+        id: 0x0015,
+        name: "IsPendingAutoTitleDownloadTasks",
+        run: Some(Nim::is_pending_auto_title_download_tasks),
+    },
     Command { id: 0x0016, name: "GetNumAutoTitleDownloadTasks", run: Some(Nim::get_num_auto_title_download_tasks) },
     Command { id: 0x0017, name: "GetAutoTitleDownloadTaskInfos", run: Some(Nim::get_auto_title_download_task_infos) },
     Command { id: 0x0018, name: "CancelAutoTitleDownloadTask", run: Some(Nim::cancel_auto_title_download_task) },

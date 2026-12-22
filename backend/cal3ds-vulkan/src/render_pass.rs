@@ -94,7 +94,13 @@ impl RenderPasses {
 
 /// On `Gfx`, because the end of a pass records the held draws first.
 impl Gfx {
-    pub fn begin_pass(&mut self, target: &Framebuffer, area: Rect<u32>, overwrites_colour: bool, overwrites_depth: bool) {
+    pub fn begin_pass(
+        &mut self,
+        target: &Framebuffer,
+        area: Rect<u32>,
+        overwrites_colour: bool,
+        overwrites_depth: bool,
+    ) {
         todo!("vulkan-render-pass")
     }
     pub fn begin_raw_pass(&mut self, begin: &PassBegin) {

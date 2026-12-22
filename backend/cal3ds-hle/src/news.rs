@@ -4,9 +4,9 @@
 //! `news:s` and `news:u`: notifications.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct News {
     _private: (),
@@ -52,9 +52,7 @@ static NEWS_S: &[Command<News>] = &[
     Command { id: 0x0014, name: "GetTotalArrivedNotifications", run: Some(News::get_total_arrived_notifications) },
 ];
 
-static NEWS_U: &[Command<News>] = &[
-    Command { id: 0x0001, name: "AddNotification", run: Some(News::add_notification) },
-];
+static NEWS_U: &[Command<News>] = &[Command { id: 0x0001, name: "AddNotification", run: Some(News::add_notification) }];
 
 // Handlers of the tables above.
 impl News {

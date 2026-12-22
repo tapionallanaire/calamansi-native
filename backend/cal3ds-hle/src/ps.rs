@@ -4,18 +4,17 @@
 //! `ps:ps`: signatures, AES and random numbers with the console's keys.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Ps {
     _private: (),
 }
 impl Module for Ps {
     const NAME: &'static str = "PS";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "ps:ps", kind: PortKind::Service, max_sessions: 10, commands: PS_PS },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "ps:ps", kind: PortKind::Service, max_sessions: 10, commands: PS_PS }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-d-system")

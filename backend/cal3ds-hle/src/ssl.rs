@@ -4,9 +4,9 @@
 //! `ssl:C`: TLS on guest sockets, with `rustls` over `Soc`.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 /// Random bytes, also for `ps:ps`.
 pub fn random_bytes(out: &mut [u8]) {
@@ -18,9 +18,8 @@ pub struct Ssl {
 }
 impl Module for Ssl {
     const NAME: &'static str = "SSL";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "ssl:C", kind: PortKind::Service, max_sessions: 10, commands: SSL_C },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "ssl:C", kind: PortKind::Service, max_sessions: 10, commands: SSL_C }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-d-system")

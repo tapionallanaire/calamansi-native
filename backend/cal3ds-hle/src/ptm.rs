@@ -4,10 +4,10 @@
 //! `ptm:*`: battery, steps, play coins, power.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_common::files::UserDirs;
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
-use cal3ds_common::files::UserDirs;
 
 pub fn play_coins(dirs: &UserDirs) -> u16 {
     todo!("svc-d-system")
@@ -133,9 +133,7 @@ static PTM_SYSM: &[Command<Ptm>] = &[
     Command { id: 0x0818, name: "ConfigureNew3DSCPU", run: None },
 ];
 
-static PTM_SETS: &[Command<Ptm>] = &[
-    Command { id: 0x0001, name: "SetSystemTime", run: None },
-];
+static PTM_SETS: &[Command<Ptm>] = &[Command { id: 0x0001, name: "SetSystemTime", run: None }];
 
 static PTM_U: &[Command<Ptm>] = &[
     Command { id: 0x0001, name: "RegisterAlarmClient", run: None },

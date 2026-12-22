@@ -4,18 +4,17 @@
 //! `mic:u`: the microphone.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Mic {
     _private: (),
 }
 impl Module for Mic {
     const NAME: &'static str = "MIC";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "mic:u", kind: PortKind::Service, max_sessions: 1, commands: MIC_U },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "mic:u", kind: PortKind::Service, max_sessions: 1, commands: MIC_U }];
     const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: false, keeps_host_state: true };
 
     fn create(m: &mut Machine) -> Self {

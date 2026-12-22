@@ -4,14 +4,14 @@
 //! `am:app`, `am:net`, `am:sys` and `am:u`: the commands of the title manager (`am.cpp` lines 2119 to 5895).
 //! What they install and read is in `am_install`.
 
+use crate::am_install::BundledCias;
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 use cal3ds_net::artic::Client;
 use std::path::Path;
 use std::sync::Arc;
-use crate::am_install::BundledCias;
 
 pub struct Am {
     _private: (),
@@ -109,8 +109,16 @@ static AM_NET: &[Command<Am>] = &[
     Command { id: 0x0020, name: "GetTwlArchiveResourceInfo", run: None },
     Command { id: 0x0021, name: "GetPersonalizedTicketInfoList", run: Some(Am::get_personalized_ticket_info_list) },
     Command { id: 0x0022, name: "DeleteAllImportContextsFiltered", run: None },
-    Command { id: 0x0023, name: "GetNumImportTitleContextsFiltered", run: Some(Am::get_num_import_title_contexts_filtered) },
-    Command { id: 0x0024, name: "GetImportTitleContextListFiltered", run: Some(Am::get_import_title_context_list_filtered) },
+    Command {
+        id: 0x0023,
+        name: "GetNumImportTitleContextsFiltered",
+        run: Some(Am::get_num_import_title_contexts_filtered),
+    },
+    Command {
+        id: 0x0024,
+        name: "GetImportTitleContextListFiltered",
+        run: Some(Am::get_import_title_context_list_filtered),
+    },
     Command { id: 0x0025, name: "CheckContentRights", run: Some(Am::check_content_rights) },
     Command { id: 0x0026, name: "GetTicketLimitInfos", run: None },
     Command { id: 0x0027, name: "GetDemoLaunchInfos", run: None },
@@ -119,7 +127,11 @@ static AM_NET: &[Command<Am>] = &[
     Command { id: 0x002A, name: "GetNumExistingContentInfosSystem", run: None },
     Command { id: 0x002B, name: "ListExistingContentInfosSystem", run: None },
     Command { id: 0x002C, name: "GetProgramInfosIgnorePlatform", run: Some(Am::get_program_infos_ignore_platform) },
-    Command { id: 0x002D, name: "CheckContentRightsIgnorePlatform", run: Some(Am::check_content_rights_ignore_platform) },
+    Command {
+        id: 0x002D,
+        name: "CheckContentRightsIgnorePlatform",
+        run: Some(Am::check_content_rights_ignore_platform),
+    },
     Command { id: 0x0401, name: "UpdateFirmwareTo", run: None },
     Command { id: 0x0402, name: "BeginImportProgram", run: Some(Am::begin_import_program) },
     Command { id: 0x0403, name: "BeginImportProgramTemporarily", run: Some(Am::begin_import_program_temporarily) },
@@ -133,7 +145,11 @@ static AM_NET: &[Command<Am>] = &[
     Command { id: 0x040B, name: "GetTransferSizeFromCia", run: Some(Am::get_transfer_size_from_cia) },
     Command { id: 0x040C, name: "GetCoreVersionFromCia", run: Some(Am::get_core_version_from_cia) },
     Command { id: 0x040D, name: "GetRequiredSizeFromCia", run: Some(Am::get_required_size_from_cia) },
-    Command { id: 0x040E, name: "CommitImportProgramsAndUpdateFirmwareAuto", run: Some(Am::commit_import_programs_and_update_firmware_auto) },
+    Command {
+        id: 0x040E,
+        name: "CommitImportProgramsAndUpdateFirmwareAuto",
+        run: Some(Am::commit_import_programs_and_update_firmware_auto),
+    },
     Command { id: 0x040F, name: "UpdateFirmwareAuto", run: None },
     Command { id: 0x0410, name: "DeleteProgram", run: Some(Am::delete_program) },
     Command { id: 0x0411, name: "GetTwlProgramListForReboot", run: None },
@@ -163,15 +179,27 @@ static AM_NET: &[Command<Am>] = &[
     Command { id: 0x0810, name: "ResumeImportContent", run: Some(Am::resume_import_content) },
     Command { id: 0x0811, name: "CancelImportContent", run: Some(Am::cancel_import_content) },
     Command { id: 0x0812, name: "EndImportContent", run: Some(Am::end_import_content) },
-    Command { id: 0x0813, name: "GetNumCurrentImportContentContexts", run: Some(Am::get_num_current_import_content_contexts) },
-    Command { id: 0x0814, name: "GetCurrentImportContentContextList", run: Some(Am::get_current_import_content_context_list) },
+    Command {
+        id: 0x0813,
+        name: "GetNumCurrentImportContentContexts",
+        run: Some(Am::get_num_current_import_content_contexts),
+    },
+    Command {
+        id: 0x0814,
+        name: "GetCurrentImportContentContextList",
+        run: Some(Am::get_current_import_content_context_list),
+    },
     Command { id: 0x0815, name: "GetCurrentImportContentContexts", run: Some(Am::get_current_import_content_contexts) },
     Command { id: 0x0816, name: "Sign", run: Some(Am::sign) },
     Command { id: 0x0817, name: "Verify", run: None },
     Command { id: 0x0818, name: "GetDeviceCert", run: Some(Am::get_device_cert) },
     Command { id: 0x0819, name: "ImportCertificates", run: Some(Am::import_certificates) },
     Command { id: 0x081A, name: "ImportCertificate", run: Some(Am::import_certificate) },
-    Command { id: 0x081B, name: "CommitImportTitlesAndUpdateFirmwareAuto", run: Some(Am::commit_import_titles_and_update_firmware_auto) },
+    Command {
+        id: 0x081B,
+        name: "CommitImportTitlesAndUpdateFirmwareAuto",
+        run: Some(Am::commit_import_titles_and_update_firmware_auto),
+    },
     Command { id: 0x081C, name: "DeleteTicketId", run: Some(Am::delete_ticket_id) },
     Command { id: 0x081D, name: "GetNumTicketIds", run: Some(Am::get_num_ticket_ids) },
     Command { id: 0x081E, name: "GetTicketIdList", run: Some(Am::get_ticket_id_list) },
@@ -223,8 +251,16 @@ static AM_SYS: &[Command<Am>] = &[
     Command { id: 0x0020, name: "GetTwlArchiveResourceInfo", run: None },
     Command { id: 0x0021, name: "GetPersonalizedTicketInfoList", run: Some(Am::get_personalized_ticket_info_list) },
     Command { id: 0x0022, name: "DeleteAllImportContextsFiltered", run: None },
-    Command { id: 0x0023, name: "GetNumImportTitleContextsFiltered", run: Some(Am::get_num_import_title_contexts_filtered) },
-    Command { id: 0x0024, name: "GetImportTitleContextListFiltered", run: Some(Am::get_import_title_context_list_filtered) },
+    Command {
+        id: 0x0023,
+        name: "GetNumImportTitleContextsFiltered",
+        run: Some(Am::get_num_import_title_contexts_filtered),
+    },
+    Command {
+        id: 0x0024,
+        name: "GetImportTitleContextListFiltered",
+        run: Some(Am::get_import_title_context_list_filtered),
+    },
     Command { id: 0x0025, name: "CheckContentRights", run: Some(Am::check_content_rights) },
     Command { id: 0x0026, name: "GetTicketLimitInfos", run: None },
     Command { id: 0x0027, name: "GetDemoLaunchInfos", run: None },
@@ -233,7 +269,11 @@ static AM_SYS: &[Command<Am>] = &[
     Command { id: 0x002A, name: "GetNumExistingContentInfosSystem", run: None },
     Command { id: 0x002B, name: "ListExistingContentInfosSystem", run: None },
     Command { id: 0x002C, name: "GetProgramInfosIgnorePlatform", run: Some(Am::get_program_infos_ignore_platform) },
-    Command { id: 0x002D, name: "CheckContentRightsIgnorePlatform", run: Some(Am::check_content_rights_ignore_platform) },
+    Command {
+        id: 0x002D,
+        name: "CheckContentRightsIgnorePlatform",
+        run: Some(Am::check_content_rights_ignore_platform),
+    },
     Command { id: 0x1001, name: "GetDLCContentInfoCount", run: Some(Am::get_dlc_content_info_count) },
     Command { id: 0x1002, name: "FindDLCContentInfos", run: Some(Am::find_dlc_content_infos) },
     Command { id: 0x1003, name: "ListDLCContentInfos", run: Some(Am::list_dlc_content_infos) },
@@ -284,8 +324,16 @@ static AM_U: &[Command<Am>] = &[
     Command { id: 0x0020, name: "GetTwlArchiveResourceInfo", run: None },
     Command { id: 0x0021, name: "GetPersonalizedTicketInfoList", run: Some(Am::get_personalized_ticket_info_list) },
     Command { id: 0x0022, name: "DeleteAllImportContextsFiltered", run: None },
-    Command { id: 0x0023, name: "GetNumImportTitleContextsFiltered", run: Some(Am::get_num_import_title_contexts_filtered) },
-    Command { id: 0x0024, name: "GetImportTitleContextListFiltered", run: Some(Am::get_import_title_context_list_filtered) },
+    Command {
+        id: 0x0023,
+        name: "GetNumImportTitleContextsFiltered",
+        run: Some(Am::get_num_import_title_contexts_filtered),
+    },
+    Command {
+        id: 0x0024,
+        name: "GetImportTitleContextListFiltered",
+        run: Some(Am::get_import_title_context_list_filtered),
+    },
     Command { id: 0x0025, name: "CheckContentRights", run: Some(Am::check_content_rights) },
     Command { id: 0x0026, name: "GetTicketLimitInfos", run: None },
     Command { id: 0x0027, name: "GetDemoLaunchInfos", run: None },
@@ -294,7 +342,11 @@ static AM_U: &[Command<Am>] = &[
     Command { id: 0x002A, name: "GetNumExistingContentInfosSystem", run: None },
     Command { id: 0x002B, name: "ListExistingContentInfosSystem", run: None },
     Command { id: 0x002C, name: "GetProgramInfosIgnorePlatform", run: Some(Am::get_program_infos_ignore_platform) },
-    Command { id: 0x002D, name: "CheckContentRightsIgnorePlatform", run: Some(Am::check_content_rights_ignore_platform) },
+    Command {
+        id: 0x002D,
+        name: "CheckContentRightsIgnorePlatform",
+        run: Some(Am::check_content_rights_ignore_platform),
+    },
     Command { id: 0x0401, name: "UpdateFirmwareTo", run: None },
     Command { id: 0x0402, name: "BeginImportProgram", run: Some(Am::begin_import_program) },
     Command { id: 0x0403, name: "BeginImportProgramTemporarily", run: Some(Am::begin_import_program_temporarily) },
@@ -308,7 +360,11 @@ static AM_U: &[Command<Am>] = &[
     Command { id: 0x040B, name: "GetTransferSizeFromCia", run: Some(Am::get_transfer_size_from_cia) },
     Command { id: 0x040C, name: "GetCoreVersionFromCia", run: Some(Am::get_core_version_from_cia) },
     Command { id: 0x040D, name: "GetRequiredSizeFromCia", run: Some(Am::get_required_size_from_cia) },
-    Command { id: 0x040E, name: "CommitImportProgramsAndUpdateFirmwareAuto", run: Some(Am::commit_import_programs_and_update_firmware_auto) },
+    Command {
+        id: 0x040E,
+        name: "CommitImportProgramsAndUpdateFirmwareAuto",
+        run: Some(Am::commit_import_programs_and_update_firmware_auto),
+    },
     Command { id: 0x040F, name: "UpdateFirmwareAuto", run: None },
     Command { id: 0x0410, name: "DeleteProgram", run: Some(Am::delete_program) },
     Command { id: 0x0411, name: "GetTwlProgramListForReboot", run: None },

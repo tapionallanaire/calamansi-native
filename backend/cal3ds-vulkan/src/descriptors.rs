@@ -31,7 +31,14 @@ impl DescriptorUpdates {
     pub fn new(device: &Arc<Device>) -> Self {
         todo!("vulkan-scheduler")
     }
-    pub fn image(&mut self, set: vk::DescriptorSet, binding: u32, index: u32, view: vk::ImageView, sampler: vk::Sampler) {
+    pub fn image(
+        &mut self,
+        set: vk::DescriptorSet,
+        binding: u32,
+        index: u32,
+        view: vk::ImageView,
+        sampler: vk::Sampler,
+    ) {
         todo!("vulkan-scheduler")
     }
     pub fn storage_image(&mut self, set: vk::DescriptorSet, binding: u32, view: vk::ImageView) {

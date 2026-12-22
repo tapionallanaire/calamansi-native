@@ -3,9 +3,9 @@
 //! Nothing here knows the kernel; `cal3ds-hle` turns it into sessions.
 #![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
 
+pub mod aes_keys;
 pub mod archive;
 pub mod artic;
-pub mod aes_keys;
 pub mod disk;
 pub mod ecc;
 pub mod errors;

@@ -25,6 +25,11 @@ pub fn file_info(path: &Path) -> LoadResult<FileInfo> {
     todo!("fs-app-loaders")
 }
 /// Progress gets done and total bytes, and returns `false` to stop.
-pub fn create_bundle(out: &Path, main: &Path, others: &[PathBuf], progress: &mut dyn FnMut(u64, u64) -> bool) -> LoadResult<()> {
+pub fn create_bundle(
+    out: &Path,
+    main: &Path,
+    others: &[PathBuf],
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> LoadResult<()> {
     todo!("fs-app-loaders")
 }

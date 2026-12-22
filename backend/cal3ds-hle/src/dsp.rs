@@ -4,18 +4,17 @@
 //! `dsp::DSP`: loads the DSP program and passes its pipes on. `Dsp::create` sets `Hooks::dsp_event`.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 pub struct Dsp {
     _private: (),
 }
 impl Module for Dsp {
     const NAME: &'static str = "DSP";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "dsp::DSP", kind: PortKind::Service, max_sessions: 10, commands: DSP_DSP },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "dsp::DSP", kind: PortKind::Service, max_sessions: 10, commands: DSP_DSP }];
     const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: true, keeps_host_state: false };
 
     fn create(m: &mut Machine) -> Self {
@@ -43,7 +42,11 @@ static DSP_DSP: &[Command<Dsp>] = &[
     Command { id: 0x0009, name: "ClearSemaphore", run: None },
     Command { id: 0x000A, name: "MaskSemaphore", run: None },
     Command { id: 0x000B, name: "CheckSemaphoreRequest", run: None },
-    Command { id: 0x000C, name: "ConvertProcessAddressFromDspDram", run: Some(Dsp::convert_process_address_from_dsp_dram) },
+    Command {
+        id: 0x000C,
+        name: "ConvertProcessAddressFromDspDram",
+        run: Some(Dsp::convert_process_address_from_dsp_dram),
+    },
     Command { id: 0x000D, name: "WriteProcessPipe", run: Some(Dsp::write_process_pipe) },
     Command { id: 0x000E, name: "ReadPipe", run: Some(Dsp::read_pipe) },
     Command { id: 0x000F, name: "GetPipeReadableSize", run: Some(Dsp::get_pipe_readable_size) },

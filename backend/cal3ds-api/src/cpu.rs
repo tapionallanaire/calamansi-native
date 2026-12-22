@@ -44,7 +44,9 @@ pub enum Halt {
     Reschedule,
     Breakpoint,
     /// The guest made an access or ran an instruction that a process cannot survive.
-    Fault { pc: VAddr },
+    Fault {
+        pc: VAddr,
+    },
 }
 
 /// What the core does after an SVC.

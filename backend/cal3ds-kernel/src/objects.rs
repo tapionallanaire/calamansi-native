@@ -10,7 +10,9 @@ use crate::framework::Target;
 use crate::ipc::Request;
 use crate::kernel::{KObject, Kernel, Kind};
 use crate::timing::Timing;
-use cal3ds_api::{CpuState, Handle, KRef, KResult, ObjId, State, StateError, StateReader, StateWriter, ThreadContext, VAddr};
+use cal3ds_api::{
+    CpuState, Handle, KRef, KResult, ObjId, State, StateError, StateReader, StateWriter, ThreadContext, VAddr,
+};
 
 /// Slab of objects. A slot's generation goes up when it is freed.
 #[derive(Default)]
@@ -179,7 +181,9 @@ pub enum WakeAction {
     /// `svcWaitSynchronization1`: only the result.
     WaitOne,
     /// `svcWaitSynchronizationN` and `ReplyAndReceive`: result and index.
-    WaitMany { all: bool },
+    WaitMany {
+        all: bool,
+    },
     ReplyAndReceive,
     /// The arbiter's timeout result.
     Arbiter,

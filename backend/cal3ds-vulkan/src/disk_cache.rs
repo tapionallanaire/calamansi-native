@@ -48,7 +48,13 @@ impl DiskCache {
     pub fn load(&mut self, gfx: &mut Gfx, stop: &AtomicBool, progress: LoadProgress<'_>) {
         todo!("vulkan-shader-disk-cache")
     }
-    pub fn vertex_shader(&mut self, pica: &mut PicaState, layout: &VertexLayout, wide: bool, in_background: bool) -> VertexShader {
+    pub fn vertex_shader(
+        &mut self,
+        pica: &mut PicaState,
+        layout: &VertexLayout,
+        wide: bool,
+        in_background: bool,
+    ) -> VertexShader {
         todo!("vulkan-shader-disk-cache")
     }
     pub fn fragment_shader(&mut self, regs: &RegsInternal, options: &FragmentOptions) -> Arc<Shader> {

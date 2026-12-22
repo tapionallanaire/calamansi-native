@@ -31,7 +31,13 @@ impl BlitHelper {
     pub fn filter(&mut self, gfx: &mut Gfx, surface: &mut Surface, filter: TextureFilter, blit: &TextureBlit) -> bool {
         todo!("vulkan-blit-helper")
     }
-    pub fn blit_depth_stencil(&mut self, gfx: &mut Gfx, from: &mut Surface, to: &mut Surface, blit: &TextureBlit) -> bool {
+    pub fn blit_depth_stencil(
+        &mut self,
+        gfx: &mut Gfx,
+        from: &mut Surface,
+        to: &mut Surface,
+        blit: &TextureBlit,
+    ) -> bool {
         todo!("vulkan-blit-helper")
     }
     pub fn convert(
@@ -44,10 +50,22 @@ impl BlitHelper {
     ) -> bool {
         todo!("vulkan-blit-helper")
     }
-    pub fn relayout(&mut self, gfx: &mut Gfx, from: &mut Surface, to: &mut Surface, relayout: &TextureRelayout) -> bool {
+    pub fn relayout(
+        &mut self,
+        gfx: &mut Gfx,
+        from: &mut Surface,
+        to: &mut Surface,
+        relayout: &TextureRelayout,
+    ) -> bool {
         todo!("vulkan-blit-helper")
     }
-    pub fn depth_to_buffer(&mut self, gfx: &mut Gfx, from: &mut Surface, to: vk::Buffer, copy: &BufferTextureCopy) -> bool {
+    pub fn depth_to_buffer(
+        &mut self,
+        gfx: &mut Gfx,
+        from: &mut Surface,
+        to: vk::Buffer,
+        copy: &BufferTextureCopy,
+    ) -> bool {
         todo!("vulkan-blit-helper")
     }
     /// Multisampled to scaled image.

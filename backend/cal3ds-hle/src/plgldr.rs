@@ -4,11 +4,11 @@
 //! `plg:ldr`: the 3GX plugin loader. `Plgldr::create` adds the process and memory hooks; the file format is
 //! `plugin_3gx`.
 
+use cal3ds_api::{Handle, ObjId};
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
-use cal3ds_api::{Handle, ObjId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(u8)]
@@ -53,9 +53,8 @@ pub struct Plgldr {
 }
 impl Module for Plgldr {
     const NAME: &'static str = "PLGLDR";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "plg:ldr", kind: PortKind::Named, max_sessions: 1, commands: PLGLDR },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "plg:ldr", kind: PortKind::Named, max_sessions: 1, commands: PLGLDR }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-d-plgldr")

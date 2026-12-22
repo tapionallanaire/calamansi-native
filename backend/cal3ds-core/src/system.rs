@@ -42,7 +42,11 @@ pub struct Backend {
 
 impl Backend {
     /// Second window: the bottom screen on a device with two.
-    pub fn open(request: OpenRequest, host: Arc<dyn Host>, windows: [Option<NativeWindow>; 2]) -> Result<Self, OpenError> {
+    pub fn open(
+        request: OpenRequest,
+        host: Arc<dyn Host>,
+        windows: [Option<NativeWindow>; 2],
+    ) -> Result<Self, OpenError> {
         todo!("core-root-system")
     }
     pub fn handle(&self) -> BackendHandle {

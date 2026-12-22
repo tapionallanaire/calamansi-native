@@ -3,11 +3,11 @@
 //!
 //! `APT:A`, `APT:S` and `APT:U`. The state machine behind them is `applet_manager`.
 
+use crate::applet_manager::AppletManager;
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
-use crate::applet_manager::AppletManager;
 
 pub struct Apt {
     _private: (),

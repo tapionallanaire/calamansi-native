@@ -17,6 +17,12 @@ pub fn draw_as_clear(gfx: &mut Gfx, target: &Framebuffer, area: Rect<u32>, colou
     todo!("vulkan-rasterizer-policies")
 }
 /// `false` if the draw does more than set depth and stencil.
-pub fn draw_as_depth_clear(gfx: &mut Gfx, target: &Framebuffer, area: Rect<u32>, regs: &RegsInternal, hints: &DrawHints) -> bool {
+pub fn draw_as_depth_clear(
+    gfx: &mut Gfx,
+    target: &Framebuffer,
+    area: Rect<u32>,
+    regs: &RegsInternal,
+    hints: &DrawHints,
+) -> bool {
     todo!("vulkan-rasterizer-policies")
 }

@@ -5,12 +5,12 @@
 //! file instead of from this crate.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
-use cal3ds_kernel::framework::{ModuleEntry, install};
 use cal3ds_kernel::Machine;
+use cal3ds_kernel::framework::{ModuleEntry, install};
 
 use crate::{
-    ac, act, am, apt, boss, cam, cecd, cfg, csnd, dlp, dsp, err, frd, fs, gsp, hid, http, ir, ldr, mcu, mic, mvd, ndm, news, nfc,
-    nim, ns, nwm, plgldr, pm, ps, ptm, pxi, qtm, sm, soc, ssl, y2r,
+    ac, act, am, apt, boss, cam, cecd, cfg, csnd, dlp, dsp, err, frd, fs, gsp, hid, http, ir, ldr, mcu, mic, mvd, ndm,
+    news, nfc, nim, ns, nwm, plgldr, pm, ps, ptm, pxi, qtm, sm, soc, ssl, y2r,
 };
 
 const fn title(id: u64) -> u64 {
@@ -116,10 +116,44 @@ mod tests {
         let mut names = BTreeSet::new();
         macro_rules! all { ($($module:ty),*) => { $(ports::<$module>(&mut names);)* }; }
         all!(
-            ac::Ac, act::Act, am::Am, apt::Apt, boss::Boss, cam::Cam, cecd::Cecd, cfg::Cfg, csnd::CsndSnd, dlp::Dlp, dsp::Dsp,
-            err::Err, frd::Frd, fs::Fs, gsp::Gsp, hid::Hid, http::Http, ir::Ir, ldr::Ldr, mcu::Mcu, mic::Mic, mvd::Mvd, ndm::Ndm,
-            news::News, nfc::Nfc, nim::Nim, ns::Ns, nwm::Nwm, plgldr::Plgldr, pm::Pm, ps::Ps, ptm::Ptm, pxi::Pxi, qtm::Qtm,
-            sm::Sm, soc::Soc, ssl::Ssl, y2r::Y2r
+            ac::Ac,
+            act::Act,
+            am::Am,
+            apt::Apt,
+            boss::Boss,
+            cam::Cam,
+            cecd::Cecd,
+            cfg::Cfg,
+            csnd::CsndSnd,
+            dlp::Dlp,
+            dsp::Dsp,
+            err::Err,
+            frd::Frd,
+            fs::Fs,
+            gsp::Gsp,
+            hid::Hid,
+            http::Http,
+            ir::Ir,
+            ldr::Ldr,
+            mcu::Mcu,
+            mic::Mic,
+            mvd::Mvd,
+            ndm::Ndm,
+            news::News,
+            nfc::Nfc,
+            nim::Nim,
+            ns::Ns,
+            nwm::Nwm,
+            plgldr::Plgldr,
+            pm::Pm,
+            ps::Ps,
+            ptm::Ptm,
+            pxi::Pxi,
+            qtm::Qtm,
+            sm::Sm,
+            soc::Soc,
+            ssl::Ssl,
+            y2r::Y2r
         );
         assert_eq!(names.len(), 82);
     }

@@ -4,12 +4,12 @@
 //! `gsp::Gpu` and `gsp::Lcd`: the command queue to the GPU, its interrupts and the framebuffers.
 //! `Gsp::create` sets `Hooks::gpu_interrupt`.
 
-use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
-use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 use bytemuck::{Pod, Zeroable};
 use cal3ds_api::gpu::RaisedInterrupt;
+use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
+use cal3ds_kernel::ipc::Request;
 
 /// One buffer of a screen, as the guest writes it to shared memory.
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]

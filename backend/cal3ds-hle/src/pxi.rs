@@ -4,17 +4,16 @@
 //! `pxi:dev`.
 
 use cal3ds_api::{State, StateError, StateReader, StateWriter};
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::Machine;
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 
 pub struct Pxi {
     _private: (),
 }
 impl Module for Pxi {
     const NAME: &'static str = "PXI";
-    const PORTS: &'static [Port<Self>] = &[
-        Port { name: "pxi:dev", kind: PortKind::Service, max_sessions: 1, commands: DEV },
-    ];
+    const PORTS: &'static [Port<Self>] =
+        &[Port { name: "pxi:dev", kind: PortKind::Service, max_sessions: 1, commands: DEV }];
 
     fn create(m: &mut Machine) -> Self {
         todo!("svc-d-system")

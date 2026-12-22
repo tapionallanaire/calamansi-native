@@ -3,10 +3,10 @@
 //!
 //! Shaders and graphics pipelines, built on worker threads.
 
+use crate::Gfx;
 use crate::device::Device;
 use crate::disk_cache::DiskCache;
 use crate::render_pass::PassKey;
-use crate::Gfx;
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use cal3ds_api::Settings;
@@ -126,7 +126,13 @@ impl PipelineCache {
         todo!("vulkan-pipelines")
     }
     /// `None` while it is being built.
-    pub fn find(&mut self, gfx: &mut Gfx, state: &StaticPipelineState, pass: &PassKey, build: BuildFor) -> Option<Arc<Pipeline>> {
+    pub fn find(
+        &mut self,
+        gfx: &mut Gfx,
+        state: &StaticPipelineState,
+        pass: &PassKey,
+        build: BuildFor,
+    ) -> Option<Arc<Pipeline>> {
         todo!("vulkan-pipelines")
     }
     pub fn bind(&mut self, gfx: &mut Gfx, pipeline: &Arc<Pipeline>, dynamic: &DynamicState, bindings: &Bindings) {

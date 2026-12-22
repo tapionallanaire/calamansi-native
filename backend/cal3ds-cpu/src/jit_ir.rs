@@ -25,34 +25,81 @@ pub enum Operand {
 pub enum IrOp {
     GetReg,
     SetReg,
-    GetFp { double: bool },
-    SetFp { double: bool },
+    GetFp {
+        double: bool,
+    },
+    SetFp {
+        double: bool,
+    },
     GetCpsr,
     SetNzcv,
     SetQ,
     SetGe,
-    Add { carry: bool, flags: bool },
-    Sub { carry: bool, flags: bool },
-    Mul { long: bool, signed: bool },
+    Add {
+        carry: bool,
+        flags: bool,
+    },
+    Sub {
+        carry: bool,
+        flags: bool,
+    },
+    Mul {
+        long: bool,
+        signed: bool,
+    },
     And,
     Or,
     Xor,
     AndNot,
-    Shift { kind: ShiftKind, carry_out: bool },
-    ExtendByte { signed: bool },
-    ExtendHalf { signed: bool },
+    Shift {
+        kind: ShiftKind,
+        carry_out: bool,
+    },
+    ExtendByte {
+        signed: bool,
+    },
+    ExtendHalf {
+        signed: bool,
+    },
     ByteReverse,
     HalfReverse,
     CountLeadingZeros,
-    Saturate { signed: bool },
-    PackedAdd { half: bool, signed: bool, saturate: bool, halving: bool, subtract: bool },
-    Load { log2: u8, exclusive: bool },
-    Store { log2: u8, exclusive: bool },
+    Saturate {
+        signed: bool,
+    },
+    PackedAdd {
+        half: bool,
+        signed: bool,
+        saturate: bool,
+        halving: bool,
+        subtract: bool,
+    },
+    Load {
+        log2: u8,
+        exclusive: bool,
+    },
+    Store {
+        log2: u8,
+        exclusive: bool,
+    },
     ClearExclusive,
-    FpBinary { op: FpBinary, double: bool },
-    FpUnary { op: FpUnary, double: bool },
-    FpCompare { double: bool, signal: bool },
-    FpConvert { from: FpType, to: FpType, toward_zero: bool },
+    FpBinary {
+        op: FpBinary,
+        double: bool,
+    },
+    FpUnary {
+        op: FpUnary,
+        double: bool,
+    },
+    FpCompare {
+        double: bool,
+        signal: bool,
+    },
+    FpConvert {
+        from: FpType,
+        to: FpType,
+        toward_zero: bool,
+    },
     GetFpscr,
     SetFpscr,
     CoprocessorRead,
@@ -103,7 +150,11 @@ pub struct Inst {
 pub enum Terminal {
     Next(Location),
     /// Guest condition code, then taken and not taken.
-    Branch { condition: u8, taken: Location, other: Location },
+    Branch {
+        condition: u8,
+        taken: Location,
+        other: Location,
+    },
     /// To the PC register, by lookup.
     Dynamic,
     /// The same with a return-address prediction.

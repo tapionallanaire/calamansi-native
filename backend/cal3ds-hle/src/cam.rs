@@ -4,9 +4,9 @@
 //! `cam:u`, `cam:s`, `cam:c` and `cam:q`: the three cameras.
 
 use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::Machine;
 
 /// `cam_params.h`, as the guest numbers them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -145,10 +145,22 @@ static CAM_U: &[Command<Cam>] = &[
     Command { id: 0x0030, name: "ReadMcuVariableI2cExclusive", run: None },
     Command { id: 0x0031, name: "SetImageQualityCalibrationData", run: None },
     Command { id: 0x0032, name: "GetImageQualityCalibrationData", run: None },
-    Command { id: 0x0033, name: "SetPackageParameterWithoutContext", run: Some(Cam::set_package_parameter_without_context) },
+    Command {
+        id: 0x0033,
+        name: "SetPackageParameterWithoutContext",
+        run: Some(Cam::set_package_parameter_without_context),
+    },
     Command { id: 0x0034, name: "SetPackageParameterWithContext", run: Some(Cam::set_package_parameter_with_context) },
-    Command { id: 0x0035, name: "SetPackageParameterWithContextDetail", run: Some(Cam::set_package_parameter_with_context_detail) },
-    Command { id: 0x0036, name: "GetSuitableY2rStandardCoefficient", run: Some(Cam::get_suitable_y2r_standard_coefficient) },
+    Command {
+        id: 0x0035,
+        name: "SetPackageParameterWithContextDetail",
+        run: Some(Cam::set_package_parameter_with_context_detail),
+    },
+    Command {
+        id: 0x0036,
+        name: "GetSuitableY2rStandardCoefficient",
+        run: Some(Cam::get_suitable_y2r_standard_coefficient),
+    },
     Command { id: 0x0037, name: "PlayShutterSoundWithWave", run: None },
     Command { id: 0x0038, name: "PlayShutterSound", run: Some(Cam::play_shutter_sound) },
     Command { id: 0x0039, name: "DriverInitialize", run: Some(Cam::driver_initialize) },
@@ -210,10 +222,22 @@ static CAM_S: &[Command<Cam>] = &[
     Command { id: 0x0030, name: "ReadMcuVariableI2cExclusive", run: None },
     Command { id: 0x0031, name: "SetImageQualityCalibrationData", run: None },
     Command { id: 0x0032, name: "GetImageQualityCalibrationData", run: None },
-    Command { id: 0x0033, name: "SetPackageParameterWithoutContext", run: Some(Cam::set_package_parameter_without_context) },
+    Command {
+        id: 0x0033,
+        name: "SetPackageParameterWithoutContext",
+        run: Some(Cam::set_package_parameter_without_context),
+    },
     Command { id: 0x0034, name: "SetPackageParameterWithContext", run: Some(Cam::set_package_parameter_with_context) },
-    Command { id: 0x0035, name: "SetPackageParameterWithContextDetail", run: Some(Cam::set_package_parameter_with_context_detail) },
-    Command { id: 0x0036, name: "GetSuitableY2rStandardCoefficient", run: Some(Cam::get_suitable_y2r_standard_coefficient) },
+    Command {
+        id: 0x0035,
+        name: "SetPackageParameterWithContextDetail",
+        run: Some(Cam::set_package_parameter_with_context_detail),
+    },
+    Command {
+        id: 0x0036,
+        name: "GetSuitableY2rStandardCoefficient",
+        run: Some(Cam::get_suitable_y2r_standard_coefficient),
+    },
     Command { id: 0x0037, name: "PlayShutterSoundWithWave", run: None },
     Command { id: 0x0038, name: "PlayShutterSound", run: Some(Cam::play_shutter_sound) },
     Command { id: 0x0039, name: "DriverInitialize", run: Some(Cam::driver_initialize) },
@@ -275,10 +299,22 @@ static CAM_C: &[Command<Cam>] = &[
     Command { id: 0x0030, name: "ReadMcuVariableI2cExclusive", run: None },
     Command { id: 0x0031, name: "SetImageQualityCalibrationData", run: None },
     Command { id: 0x0032, name: "GetImageQualityCalibrationData", run: None },
-    Command { id: 0x0033, name: "SetPackageParameterWithoutContext", run: Some(Cam::set_package_parameter_without_context) },
+    Command {
+        id: 0x0033,
+        name: "SetPackageParameterWithoutContext",
+        run: Some(Cam::set_package_parameter_without_context),
+    },
     Command { id: 0x0034, name: "SetPackageParameterWithContext", run: Some(Cam::set_package_parameter_with_context) },
-    Command { id: 0x0035, name: "SetPackageParameterWithContextDetail", run: Some(Cam::set_package_parameter_with_context_detail) },
-    Command { id: 0x0036, name: "GetSuitableY2rStandardCoefficient", run: Some(Cam::get_suitable_y2r_standard_coefficient) },
+    Command {
+        id: 0x0035,
+        name: "SetPackageParameterWithContextDetail",
+        run: Some(Cam::set_package_parameter_with_context_detail),
+    },
+    Command {
+        id: 0x0036,
+        name: "GetSuitableY2rStandardCoefficient",
+        run: Some(Cam::get_suitable_y2r_standard_coefficient),
+    },
     Command { id: 0x0037, name: "PlayShutterSoundWithWave", run: None },
     Command { id: 0x0038, name: "PlayShutterSound", run: Some(Cam::play_shutter_sound) },
     Command { id: 0x0039, name: "DriverInitialize", run: Some(Cam::driver_initialize) },

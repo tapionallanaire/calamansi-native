@@ -229,8 +229,14 @@ mod tests {
     #[test]
     fn layout_matches_known_codes() {
         // ResultOutOfHandles and ResultTimeout of the C++ kernel.
-        assert_eq!(ResultCode::new(19, ErrorModule::Kernel, ErrorSummary::OutOfResource, ErrorLevel::Permanent).0, 0xD860_0413);
+        assert_eq!(
+            ResultCode::new(19, ErrorModule::Kernel, ErrorSummary::OutOfResource, ErrorLevel::Permanent).0,
+            0xD860_0413
+        );
         let not_found = ErrorDescription::NotFound as u32;
-        assert_eq!(ResultCode::new(not_found, ErrorModule::Kernel, ErrorSummary::NotFound, ErrorLevel::Permanent).0, 0xD880_07FA);
+        assert_eq!(
+            ResultCode::new(not_found, ErrorModule::Kernel, ErrorSummary::NotFound, ErrorLevel::Permanent).0,
+            0xD880_07FA
+        );
     }
 }
