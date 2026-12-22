@@ -1,0 +1,20 @@
+The game mods in `mods/`
+
+Author: rfandango
+From:   https://github.com/rfandango/azahar-rf, commit c6b535df8e9e157a91fa0f82ff7ab5872749cd73,
+        `src/android/app/src/main/assets/bundled_mods`, unchanged
+Licence: that of the repository they come from, the GNU General Public License
+        ("GPLv2 or any later version" in its file headers, version 3 in its LICENSE.txt). The mods have no
+        licence notice of their own. Here they are used under version 3 or later, see LICENSE.
+
+The free camera of Ocarina of Time 3D names, in its `mod.ini`, the work whose findings it builds on: Nessy's OoT3D
+Standalone Free Cam and the OoT3D Randomizer.
+
+A `code.ips` has new routines, changed constants and branches to the routines. Where a branch takes the place of an
+instruction of the game, the routine ends with that instruction. None has a routine, text or picture of a game, as far
+as reading their disassembly can tell. They were not compared with the games themselves.
+
+Not here: 60 FPS and 120 FPS of Super Mario 3D Land (0004000000053F00, 0004000000054000, 0004000000054100,
+0004000000089D00, 0004000000089E00). A comment in the tests of azahar-rf says that they are laid over another patch,
+`eur-port.ips`, and nothing says who made that one or under which licence. To add them, copy their folders to `mods/`
+and their files to `files.rs`; the code needs no change.
