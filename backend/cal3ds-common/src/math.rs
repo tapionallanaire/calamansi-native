@@ -47,12 +47,13 @@ impl<T: Copy + Div<Output = T>> Div<T> for Rect<T> {
 macro_rules! rect_of {
     ($($int:ty)*) => {$(
         /// Moving wraps, because layouts move unsigned rectangles left and up by adding a "negative" number.
+        /// So sizes are the wrapped difference too: `abs_diff` is wrong with one edge below zero and the other above.
         impl Rect<$int> {
             pub fn width(&self) -> u32 {
-                self.right.abs_diff(self.left)
+                (self.right.wrapping_sub(self.left) as i32).unsigned_abs()
             }
             pub fn height(&self) -> u32 {
-                self.top.abs_diff(self.bottom)
+                (self.bottom.wrapping_sub(self.top) as i32).unsigned_abs()
             }
             pub fn area(&self) -> u32 {
                 self.width().wrapping_mul(self.height())
@@ -233,6 +234,10 @@ mod tests {
         let rect = Rect { left: 10u32, top: 40, right: 30, bottom: 10 };
         assert_eq!((rect.width(), rect.height(), rect.area()), (20, 30, 600));
         assert_eq!(rect.translate_x(5u32.wrapping_neg()), Rect { left: 5, right: 25, ..rect });
+        // Across zero the size stays.
+        let across = rect.translate_x(20u32.wrapping_neg()).translate_y(25u32.wrapping_neg());
+        assert_eq!((across.left, across.right), (10u32.wrapping_neg(), 10));
+        assert_eq!((across.width(), across.height(), across.area()), (20, 30, 600));
         assert_eq!(rect.translate_y(2), Rect { top: 42, bottom: 12, ..rect });
         assert_eq!(rect.scale(1.5), Rect { left: 10, top: 40, right: 40, bottom: 85 });
         assert_eq!(rect.vertical_mirror(240), Rect { left: 10, top: 230, right: 30, bottom: 200 });

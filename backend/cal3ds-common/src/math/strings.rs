@@ -10,7 +10,7 @@
 //! | `TabsToSpaces(n, s)`, `ReplaceAll` | `replace` |
 //! | `EndsWith`, `ComparePartialString` | `ends_with`, `==` |
 //! | `TruncateString` | `trim_end_matches('\0')` |
-//! | `BuildCompleteFilename` | `Path::join` |
+//! | `BuildCompleteFilename` | `Path::join`, but there an absolute name replaces the folder |
 //! | `UTF8ToUTF16` | `encode_utf16` |
 //! | `StringFromBool` | `if value { "True" } else { "False" }` |
 //!
