@@ -199,10 +199,6 @@ impl Evaluator {
         let id = self.variables.keys().find(|id| is_it(id)).unwrap();
         self.poison(self.variables[id].0).leaves().len()
     }
-    /// How often an instruction is in the module.
-    pub fn count(&self, op: Op) -> usize {
-        self.module.all_inst_iter().filter(|instruction| instruction.class.opcode == op).count()
-    }
 
     fn parts_of(&self, ty: u32) -> Option<Vec<u32>> {
         let ty = &self.types[&ty];

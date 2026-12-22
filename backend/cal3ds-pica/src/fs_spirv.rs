@@ -70,8 +70,6 @@ pub fn fragment(config: &FsConfig, profile: &Profile, half_combiners: bool, ligh
     if !config.framebuffer.depth_from_viewport() {
         m.execution_mode(main, ExecutionMode::DepthReplacing);
     }
-    drop(generator);
-    drop(io);
     module.finish(main)
 }
 
