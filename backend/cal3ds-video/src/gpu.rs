@@ -827,6 +827,13 @@ impl Gpu {
     /// Another renderer for the same game (`RecreateRenderer`). The old one is gone when this returns. `make` runs in
     /// between, for a surface that only one of them can have.
     pub fn replace_renderer(&self, make: impl FnOnce(&Arc<FrameLiveness>) -> Box<dyn Renderer>) {
+        {
+            // Works out the time between two images anew at the next VBlank, which the new one has not been told.
+            let mut emulation = self.front.emulation.lock();
+            if emulation.multiplier != 1 {
+                emulation.present_every = 0;
+            }
+        }
         self.with_core(|core| {
             core.renderer = software_renderer(core.memory.clone(), &core.settings);
             core.renderer = make(&self.front.liveness);

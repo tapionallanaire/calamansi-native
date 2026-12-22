@@ -484,6 +484,37 @@ fn what_the_game_writes_after_a_command_stays() {
     }
 }
 
+/// The command alone says that a transfer reads there: only a list has before, and a page is held for the kind of work
+/// that is known to read it.
+#[test]
+fn what_a_transfer_reads_is_held_from_its_hand_over_on() {
+    let mut bench = Bench::new(Decoder::Early);
+    let (list_at, vertices, to) = (ram(0x1_0000), ram(0x2_0000), vram(0x8000));
+    bench.submit(copy(vram(0), to, 0x10)).unwrap();
+    assert_eq!(bench.raised(), [GspInterrupt::Ppf]);
+    let physical = |addr: VAddr| ranges::translate(&bench.memory, addr, 0).unwrap();
+    let list = with_end(drawing(physical(vram(0x1_0000)), physical(vertices)));
+    put(&bench, list_at, &list);
+    bench.space.write_block(vertices, bytemuck::cast_slice(&triangle([1.0; 4])));
+    bench.submit(list_command(list_at, list.len())).unwrap();
+    assert_eq!(bench.raised(), [GspInterrupt::P3d]);
+
+    put(&bench, vertices, &[1; 4]);
+    let gpu = bench.gpu.clone();
+    let (busy, is_busy) = mpsc::channel();
+    let other = std::thread::spawn(move || {
+        let _core = gpu.front.core.lock();
+        busy.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+    });
+    is_busy.recv().unwrap();
+    bench.submit(copy(vertices, to, 0x10)).unwrap();
+    assert_eq!(bench.told(), [GspInterrupt::Ppf]);
+    put(&bench, vertices, &[8; 4]);
+    other.join().unwrap();
+    assert_eq!([vertices, to].map(|at| bench.bytes(at, 1)[0]), [8, 1]);
+}
+
 #[test]
 fn what_the_game_ran_through_is_gone_from_a_delay() {
     let bench = Bench::new(Decoder::Off);
@@ -660,6 +691,11 @@ fn images_are_presented_as_often_as_the_host_shows_them() {
         assert_eq!((bench.gpu.vblank_period(), seen.lock().presented.len()), (FRAME / 2, 5), "{way:?}");
         assert!((seen.lock().period.as_secs_f64() * 59.83 - 1.0).abs() < 1e-3);
         assert_eq!(bench.gpu.front.next_vblank.load(Relaxed), bench.now + FRAME / 2);
+        // A renderer that comes later has to hear of it too.
+        let later = Arc::<Mutex<Seen>>::default();
+        bench.gpu.replace_renderer(|_| Box::new(Watched(later.clone())));
+        bench.vblank();
+        assert_eq!(later.lock().period, seen.lock().period, "{way:?}");
     }
 }
 
@@ -776,4 +812,19 @@ fn a_copy_that_a_rule_put_off_is_made_in_rows() {
     copy.row_bytes = 0x20;
     let expected: Vec<u8> = data.iter().map(|&n| if n & 0x20 == 0 && n < 0xC0 { n } else { 0 }).collect();
     assert_eq!(make(&copy), expected);
+}
+
+#[test]
+fn a_transfer_of_no_format_does_not_stop_the_emulator() {
+    for way in WAYS {
+        let mut bench = Bench::new(way);
+        for flags in [5 << 8, 7 << 12, 6 << 8 | 6 << 12] {
+            let size = 16 << 16 | 16;
+            let (src, dst) = (ram(0), vram(0));
+            bench.submit(GxCommand::DisplayTransfer { src, dst, src_dim: size, dst_dim: size, flags }).unwrap();
+            assert_eq!(bench.raised(), [GspInterrupt::Ppf], "{way:?} {flags:#X}");
+        }
+        bench.submit(list_command(ram(0), 0)).unwrap();
+        assert_eq!(bench.raised(), [], "{way:?}: an empty list asks for nothing");
+    }
 }
