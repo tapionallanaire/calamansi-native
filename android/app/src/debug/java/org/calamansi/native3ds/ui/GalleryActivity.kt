@@ -43,8 +43,8 @@ class GalleryActivity : Activity() {
             startActivity(Intent(this, ThemePage::class.java).putExtra("mode", page))
             return finish()
         }
-        if (page == "start") {
-            frame.addView(StartView(this).apply { bind("Citrus Grove", cover(0)); status("Building shaders, 64 of 120"); setAnimating(true) }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (page.startsWith("start")) {   // "start-mark": a game whose cover is not there yet
+            frame.addView(StartView(this).apply { bind("Citrus Grove", if (page == "start") cover(0) else null); status("Building shaders, 64 of 120"); setAnimating(true) }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             return
         }
         val content = Ui.page(this, frame, if (page == "settings") 1000 else 900)
@@ -95,10 +95,10 @@ class GalleryActivity : Activity() {
         Ui.add(content, Ui.tabs(this, arrayOf("All games", "Native", "Emulated", "Recent"), 1) {}, 8)
         val shelf = Ui.row(this)
         for ((i, n) in listOf("Citrus Grove", "Tidepool", "Night Kart", "Old Harbor").withIndex()) {
-            val game = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true }
+            val game = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true; Ui.dp(this@GalleryActivity, 7f).let { setPadding(it, it, it, it) } }   // room for the focus frame round the name
             game.addView(Ui.tile(this, n, 84).also { if (i != 2) Ui.tileIcon(it, cover(i)) })
             Ui.add(game, Ui.small(this, n), 6)
-            shelf.addView(game, Ui.wrap().apply { marginEnd = Ui.dp(this@GalleryActivity, 14f) })
+            shelf.addView(game, Ui.wrap().apply { marginEnd = Ui.dp(this@GalleryActivity, 2f) })
             if (i == 0) game.isFocusedByDefault = true   // where a pad starts
         }
         Ui.add(content, shelf, 14)

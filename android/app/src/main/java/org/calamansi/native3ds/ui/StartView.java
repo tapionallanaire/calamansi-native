@@ -87,7 +87,9 @@ public final class StartView extends FrameLayout implements Choreographer.FrameC
         String n = gameName == null ? "" : gameName.trim();
         tile.setText(n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT));
         PUi.tileIcon(tile, null);
-        if (icon != null) PUi.tileIcon(tile, icon);
+        if (icon != null) { PUi.tileIcon(tile, icon); return; }
+        tile.setBackground(Themes.mark(getContext(), Themes.current(getContext())));   // no cover yet: the app's own mark in the ring, not a letter
+        tile.setTextColor(Color.TRANSPARENT);
     }
 
     public void icon(Bitmap b) { if (b != null) Motion.cover(tile, b); }
