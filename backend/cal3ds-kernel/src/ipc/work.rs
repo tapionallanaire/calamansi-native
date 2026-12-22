@@ -4,7 +4,7 @@
 
 use super::{MappedBuffer, Request};
 use crate::Machine;
-use crate::objects::Thread;
+use crate::objects::{Thread, ThreadStatus};
 use crate::process::{Process, perm};
 use cal3ds_api::{KResult, ObjId, ResultCode};
 use cal3ds_common::host::ThreadWorker;
@@ -132,6 +132,10 @@ impl Machine {
                 let target = request.target;
                 self.with_dyn(target.module, |module, m| module.woken(m, &mut request, wake, why));
             }
+            // That may have ended the thread or its process, and then its memory may have a new owner.
+            if !self.is_alive(id) {
+                continue;
+            }
             // Also if it wrote its reply before it slept.
             if let Err(code) = request.write_back(self)
                 && let Some(thread) = self.kernel.get_mut::<Thread>(id)
@@ -157,11 +161,17 @@ impl Machine {
             if let Some(finish) = request.finish.take() {
                 finish(self, &mut request);
             }
-            if let Some(thread) = self.kernel.get_mut::<Thread>(id) {
+            // What finished may have ended it.
+            if self.is_alive(id)
+                && let Some(thread) = self.kernel.get_mut::<Thread>(id)
+            {
                 thread.request = Some(request);
             }
         }
         self.count_async();
+    }
+    fn is_alive(&self, thread: ObjId) -> bool {
+        self.kernel.get::<Thread>(thread).is_some_and(|thread| thread.status != ThreadStatus::Dead)
     }
     /// Counts anew: a thread that ended took its work with it.
     fn count_async(&mut self) {

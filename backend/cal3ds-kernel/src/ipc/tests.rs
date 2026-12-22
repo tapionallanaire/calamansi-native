@@ -99,6 +99,8 @@ type Handler = Box<dyn FnMut(&mut Machine, &mut Request) + Send>;
 struct Service {
     run: Handler,
 }
+/// `Wake::tag` with which `woken` ends the process that sent the request.
+const EXITS: u16 = 99;
 /// Calls that a module got besides requests.
 #[derive(Default)]
 struct Seen(Vec<String>);
@@ -119,6 +121,9 @@ impl DynModule for Service {
         note(m, format!("woken {} {:?} {why:?}", wake.tag, wake.data));
         if wake.tag != 0 {
             request.reply(ResultCode(u32::from(wake.tag)), 1, 0);
+        }
+        if wake.tag == EXITS {
+            m.exit_process(request.process);
         }
     }
     fn save(&self, _: &mut StateWriter<'_>) {}
@@ -572,6 +577,19 @@ fn sleep_until_an_event_or_a_timeout() {
     assert!(rig.seen().is_empty());
     rig.pass(2_000);
     assert_eq!(rig.seen(), ["woken 77 [1, 2] Timeout"]);
+}
+
+/// Its thread-local storage may belong to another process by then.
+#[test]
+fn nothing_is_written_to_a_process_that_ended_when_it_woke() {
+    let (mut rig, thread, _client) = asleep_in(|m, r| {
+        r.sleep(m, "test", Some(Duration::from_micros(300)), Wake { tag: EXITS, data: vec![] });
+    });
+    rig.switch();
+    rig.pass(301_000);
+    assert_eq!(rig.seen(), ["woken 99 [] Timeout"]);
+    assert_eq!(rig.status(thread), ThreadStatus::Dead);
+    assert_eq!(rig.command(thread)[0], header(3, 1, 2));
 }
 
 /// `fs` does this for the time that a file takes. 0 is no timeout.
