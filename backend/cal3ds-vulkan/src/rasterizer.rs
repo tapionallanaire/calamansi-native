@@ -655,3 +655,6 @@ impl Rasterizer for VulkanRasterizer {
         self.hardware_lod = settings.resolution_factor != 1.0;
     }
 }
+
+#[cfg(test)]
+mod tests;
