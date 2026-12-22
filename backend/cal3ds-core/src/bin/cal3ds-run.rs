@@ -3,7 +3,276 @@
 //!
 //! Runs a title on the PC without a window, for tests: a number of frames, scripted input, and a picture or a hash of
 //! the screens at the end. `cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE]`.
+//!
+//! It starts with the interpreter, the software renderer, no sound and no speed limit; `--set KEY=VALUE` changes a
+//! setting. A line of the input file is `<frame> <buttons> [circle=X,Y] [touch=X,Y]`, such as `120 A+UP touch=160,120`
+//! or `130 -`, and counts until the next one. `--round-trip N` checks save states: it saves, runs N frames, loads, runs
+//! them again and compares.
 
-fn main() {
-    todo!("core-root-system")
+use cal3ds_api::host::{Host, HostCommand, HostEvent, InputState, button as buttons};
+use cal3ds_api::settings::{GraphicsApi, SinkType};
+use cal3ds_api::{Settings, StateMode};
+use cal3ds_common::logging::{self, LogConfig};
+use cal3ds_common::settings::fields::{Field, Value};
+use cal3ds_core::{Backend, OpenRequest, RunOutcome};
+use cal3ds_hle::applets::{HostReply, default_reply};
+use parking_lot::Mutex;
+use sha2::{Digest, Sha256};
+use std::error::Error;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+const USAGE: &str = "cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE] [--user DIR] [--set KEY=VALUE]... \
+                     [--round-trip N]";
+
+type Fallible<T> = Result<T, Box<dyn Error>>;
+
+#[derive(Default)]
+struct Script {
+    /// By frame, ascending.
+    steps: Vec<(u64, InputState)>,
+    frame: AtomicU64,
+    username: String,
+    replies: Mutex<Vec<HostReply>>,
+}
+
+impl Host for Script {
+    fn input(&self) -> InputState {
+        let frame = self.frame.load(Relaxed);
+        self.steps.iter().rev().find(|(from, _)| *from <= frame).map(|(_, input)| *input).unwrap_or_default()
+    }
+    fn event(&self, event: HostEvent) {
+        self.replies.lock().extend(default_reply(&event, &self.username));
+        match event {
+            HostEvent::Message(text) => eprintln!("message: {text}"),
+            HostEvent::GuestError { code, text } => eprintln!("error of the title {code:08X?}: {text}"),
+            _ => {}
+        }
+    }
+}
+
+fn button(name: &str) -> Option<u32> {
+    Some(match name.to_ascii_uppercase().as_str() {
+        "A" => buttons::A,
+        "B" => buttons::B,
+        "X" => buttons::X,
+        "Y" => buttons::Y,
+        "UP" => buttons::UP,
+        "DOWN" => buttons::DOWN,
+        "LEFT" => buttons::LEFT,
+        "RIGHT" => buttons::RIGHT,
+        "L" => buttons::L,
+        "R" => buttons::R,
+        "ZL" => buttons::ZL,
+        "ZR" => buttons::ZR,
+        "START" => buttons::START,
+        "SELECT" => buttons::SELECT,
+        "HOME" => buttons::HOME,
+        "POWER" => buttons::POWER,
+        "-" => 0,
+        _ => return None,
+    })
+}
+
+fn parse_step(line: &str) -> Option<(u64, InputState)> {
+    fn pair<T: std::str::FromStr>(text: &str) -> Option<[T; 2]> {
+        let (x, y) = text.split_once(',')?;
+        Some([x.parse().ok()?, y.parse().ok()?])
+    }
+    let mut words = line.split_whitespace();
+    let frame = words.next()?.parse().ok()?;
+    let mut input = InputState::default();
+    for word in words {
+        match word.split_once('=') {
+            Some(("circle", at)) => input.circle = pair(at)?,
+            Some(("touch", at)) => input.touch = Some(pair(at)?),
+            Some(_) => return None,
+            // `-` alone is no button.
+            None => {
+                for name in word.split('+') {
+                    input.buttons |= button(name)?;
+                }
+            }
+        }
+    }
+    Some((frame, input))
+}
+
+fn parse_script(text: &str) -> Result<Vec<(u64, InputState)>, String> {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let mut steps: Vec<_> = lines
+        .map(|line| parse_step(line).ok_or_else(|| format!("cannot read \"{line}\"")))
+        .collect::<Result<_, _>>()?;
+    steps.sort_by_key(|(frame, _)| *frame);
+    Ok(steps)
+}
+
+fn set(settings: &mut Settings, assignment: &str) -> Result<(), String> {
+    let wrong = || format!("cannot set {assignment}");
+    let (key, text) = assignment.split_once('=').ok_or_else(wrong)?;
+    let field = Field::by_key(key).ok_or_else(wrong)?;
+    let value = match field.get(settings) {
+        Value::Bool(_) => text.parse().ok().map(Value::Bool),
+        Value::Int(_) => text.parse().ok().map(Value::Int),
+        Value::Float(_) => text.parse().ok().map(Value::Float),
+        Value::Text(_) => Some(Value::Text(text.into())),
+    };
+    if field.set(settings, value.ok_or_else(wrong)?) { Ok(()) } else { Err(wrong()) }
+}
+
+fn hash(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Fallible<()> {
+    let mut encoder = png::Encoder::new(BufWriter::new(File::create(path)?), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header()?.write_image_data(rgba)?;
+    Ok(())
+}
+
+/// `false` if the title ended or failed before that.
+fn run_frames(backend: &mut Backend, host: &Script, frames: u64) -> bool {
+    let handle = backend.handle();
+    let end = host.frame.load(Relaxed) + frames;
+    while host.frame.load(Relaxed) < end {
+        match backend.run_frame() {
+            RunOutcome::Frame => _ = host.frame.fetch_add(1, Relaxed),
+            RunOutcome::Paused => {}
+            RunOutcome::Exited | RunOutcome::Fault => return false,
+        }
+        for reply in host.replies.lock().drain(..) {
+            handle.send(match reply {
+                HostReply::Keyboard { text, button } => HostCommand::Keyboard { text, button },
+                HostReply::Mii(which) => HostCommand::Mii(which),
+            });
+        }
+    }
+    true
+}
+
+fn state_of(backend: &mut Backend) -> String {
+    let mut state = Vec::new();
+    backend.write_state(StateMode::SaveState, &mut state);
+    hash(&state)
+}
+
+fn run() -> Fallible<bool> {
+    let mut args = std::env::args_os().skip(1);
+    let (mut dump, mut picture, mut input) = (None, None, None);
+    let (mut frames, mut round_trip) = (60, 0);
+    let mut user_dir = PathBuf::from("cal3ds-user");
+    let mut settings = Settings {
+        use_cpu_jit: false,
+        graphics_api: GraphicsApi::Software,
+        output_type: SinkType::Null,
+        frame_limit: 0.0,
+        ..Settings::default()
+    };
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(USAGE);
+        match arg.to_str() {
+            Some("--frames") => frames = value()?.to_string_lossy().parse()?,
+            Some("--input") => input = Some(PathBuf::from(value()?)),
+            Some("--screenshot") => picture = Some(PathBuf::from(value()?)),
+            Some("--user") => user_dir = value()?.into(),
+            Some("--set") => set(&mut settings, &value()?.to_string_lossy())?,
+            Some("--round-trip") => round_trip = value()?.to_string_lossy().parse()?,
+            Some(option) if option.starts_with("--") => return Err(USAGE.into()),
+            _ if dump.is_none() => dump = Some(PathBuf::from(arg)),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let dump = dump.ok_or(USAGE)?;
+    logging::init(LogConfig { file: None, filter: settings.log_filter.clone(), regex: String::new(), instant: false });
+    let steps = input.map(std::fs::read_to_string).transpose()?.map_or(Ok(Vec::new()), |text| parse_script(&text))?;
+    let host = Arc::new(Script { steps, username: "Calamansi".into(), ..Script::default() });
+    let request = OpenRequest {
+        dump,
+        update: None,
+        dlc: Vec::new(),
+        cache_dir: user_dir.join("cache"),
+        user_dir,
+        bundled_mods: None,
+        settings: Arc::new(settings),
+        driver: None,
+        start_state: None,
+    };
+    let mut backend = Backend::open(request, host.clone(), [None, None])?;
+    let mut good = run_frames(&mut backend, &host, frames);
+
+    if good && round_trip > 0 {
+        let mut state = Vec::new();
+        let at = host.frame.load(Relaxed);
+        backend.write_state(StateMode::SaveState, &mut state);
+        // Twice the same way: after a load, because that starts the clock of the DSP anew.
+        let mut after = || {
+            backend.read_state(StateMode::SaveState, &state)?;
+            host.frame.store(at, Relaxed);
+            Ok::<_, Box<dyn Error>>((run_frames(&mut backend, &host, round_trip), state_of(&mut backend)))
+        };
+        let (first, second) = (after()?, after()?);
+        good = first == second && first.0;
+        println!("round trip: {}", if good { "the same" } else { "NOT the same" });
+    }
+
+    println!("frames: {}", host.frame.load(Relaxed));
+    match backend.handle().gpu().screenshot() {
+        Some(shot) => {
+            println!("screens: {}x{} sha256 {}", shot.width, shot.height, hash(&shot.rgba));
+            if let Some(path) = picture {
+                write_png(&path, shot.width, shot.height, &shot.rgba)?;
+            }
+        }
+        None => println!("screens: the renderer gives no picture"),
+    }
+    Ok(good)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(2),
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_scripts() {
+        let steps = parse_script("# comment\n130 -\n\n120 a+UP circle=-1,0.5 touch=160,120\n").unwrap();
+        let input = InputState {
+            buttons: buttons::A | buttons::UP,
+            circle: [-1.0, 0.5],
+            touch: Some([160, 120]),
+            ..InputState::default()
+        };
+        assert_eq!(steps, [(120, input), (130, InputState::default())]);
+        let host = Script { steps, ..Script::default() };
+        for (frame, want) in [(119, InputState::default()), (125, input), (131, InputState::default())] {
+            host.frame.store(frame, Relaxed);
+            assert_eq!(host.input(), want);
+        }
+        for wrong in ["A", "1 Q", "1 touch=1", "1 stick=1,2"] {
+            assert!(parse_script(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn settings_by_name() {
+        let mut settings = Settings::default();
+        set(&mut settings, "is_new_3ds=false").unwrap();
+        assert!(!settings.is_new_3ds);
+        assert!(set(&mut settings, "is_new_3ds=perhaps").is_err() && set(&mut settings, "nothing=1").is_err());
+    }
 }

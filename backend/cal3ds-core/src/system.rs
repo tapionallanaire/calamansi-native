@@ -1,27 +1,153 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/core.cpp and core.h. Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `core-root-system`: System object: boot, run loop, reset, shutdown and save states.
 //!
 //! Boot, run loop, reset and shutdown (`core.cpp`). Owns everything; there are no globals.
+//!
+//! - `schedule` gives the cores their slices.
+//! - `events` is what the console does at a VBlank and at a tick of the DSP.
+//!
+//! A reset makes a new [`Machine`], but keeps the memory and the GPU, which are put back to how they were before the
+//! first boot: a [`BackendHandle`] has the GPU, and the GPU has the windows of the app. So a session stays the model of
+//! the console it began as, Old or New 3DS, until the app opens the title again.
 
-use cal3ds_api::host::{Host, HostCommand, NativeWindow};
-use cal3ds_api::{CpuState, Settings};
+pub(crate) mod events;
+mod schedule;
+#[cfg(test)]
+mod tests;
+
+use cal3ds_api::gpu::{GpuPort, Screenshot};
+use cal3ds_api::host::{Display, Host, HostCommand, HostEvent, NativeWindow};
+use cal3ds_api::pacing::Pacing;
+use cal3ds_api::settings::AudioEmulation;
+use cal3ds_api::{CpuState, KRef, KResult, PAddr, Settings, StateMode, StateReader, StateWriter};
+use cal3ds_common::files::{self, UserDirs, UserPath};
+use cal3ds_common::hitch_tracker;
+use cal3ds_common::settings;
+use cal3ds_cpu::fast_exec_arm::FastInterpreter;
+use cal3ds_cpu::interface::exception::ExceptionHandler;
 use cal3ds_cpu::interface::{CpuCore, ExclusiveMonitor};
-use cal3ds_kernel::Machine;
-use cal3ds_kernel::perf::{FrameLimiter, PerfResults};
+use cal3ds_cpu::jit_glue::JitCore;
+use cal3ds_cpu::ref_exec::RefInterpreter;
+use cal3ds_fs::LoadError;
+use cal3ds_fs::unique::UniqueData;
+use cal3ds_hle::am::Am;
+use cal3ds_hle::applet_manager::DeliverArg;
+use cal3ds_hle::applets::HostReply;
+use cal3ds_hle::apt::Apt;
+use cal3ds_hle::bundled_mods::BundledMods;
+use cal3ds_hle::cam::Cam;
+use cal3ds_hle::cfg::PreferredRegions;
+use cal3ds_hle::gsp::ShaderCacheCrash;
+use cal3ds_hle::hid::Hid;
+use cal3ds_hle::loader_api::{AppLoader, Chainload, Loaders};
+use cal3ds_hle::mic::Mic;
+use cal3ds_hle::movie::{Movie, PlayMode};
+use cal3ds_hle::nfc::Nfc;
+use cal3ds_hle::plgldr::{MemoryStrategy, Plgldr, PluginContext};
+use cal3ds_hle::services::{self, LleModules};
+use cal3ds_hle::sm::HostStateTransfer;
+use cal3ds_kernel::ipc::IpcRecord;
+use cal3ds_kernel::machine::{MachineParts, ShutdownRequest};
+use cal3ds_kernel::perf::{FrameLimiter, PerfResults, PerfStats};
+use cal3ds_kernel::process::{CodeSet, MemoryMode, New3dsCapabilities, New3dsMemoryMode, Process, initial_time};
+use cal3ds_kernel::timing::{Timing, initial_ticks};
+use cal3ds_kernel::{Kernel, Machine};
+use cal3ds_mem::GuestMemory;
+use cal3ds_video::frame_liveness::FrameLiveness;
+use cal3ds_video::frame_output::create_renderer;
+use cal3ds_video::gpu::{Decoder, Gpu};
+use cal3ds_vulkan::renderer::{VulkanParts, VulkanRenderer};
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant};
 
 use crate::cheats::Cheats;
 use crate::dumping::Dumper;
 use crate::gdbstub::GdbStub;
+use crate::loader::LOADERS;
 use crate::rpc::RpcServer;
 use crate::run_ahead::RunAhead;
 use crate::session::{BackendHandle, OpenError, OpenRequest, RunOutcome};
+use schedule::tally::SliceTally;
+use schedule::{DebugNotes, Watch};
+
+/// How long a paused or stopped console waits for a command in one call of `run_frame`.
+const PAUSED_WAIT: Duration = Duration::from_millis(10);
+/// How long a save state waits for work in flight.
+const STATE_PATIENCE: Duration = Duration::from_secs(5);
+/// A press of HOME lasts this many VBlanks. `apt` asks for the button at about the same rate.
+const HOME_VBLANKS: u8 = 6;
 
 /// One ARM11 core. Beside the machine, not in it, so that a core can run while it borrows the machine.
 pub struct CoreSlot {
     pub cpu: Box<dyn CpuCore>,
     pub state: CpuState,
+}
+
+/// What `Backend` takes from units above the kernel, so that a test can boot with a part of it.
+#[derive(Clone, Copy)]
+pub(crate) struct Parts {
+    pub loaders: Loaders,
+    /// `services::init`
+    pub services: fn(&mut Machine, u64, bool, bool) -> KResult,
+    pub cheats: fn(&mut Machine),
+}
+
+const PARTS: Parts = Parts { loaders: LOADERS, services: services::init, cheats: Cheats::install };
+
+/// What makes the console and stays the same over a reset.
+struct Setup {
+    parts: Parts,
+    path: PathBuf,
+    /// Update and DLC of the title in files of their own.
+    extra: Vec<PathBuf>,
+    dirs: UserDirs,
+    cache_dir: PathBuf,
+    bundled_mods: PathBuf,
+    driver: Option<Arc<libloading::Library>>,
+    host: Arc<dyn Host>,
+}
+
+/// The console a title asks for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plan {
+    pub program_id: u64,
+    pub mode: MemoryMode,
+    /// What the title was made for. A New 3DS shows it that much memory.
+    app_mode: MemoryMode,
+    caps: New3dsCapabilities,
+}
+
+/// What a title leaves for the next one.
+#[derive(Default)]
+struct Carried {
+    deliver_arg: Option<DeliverArg>,
+    sys_menu_arg: Option<[u8; 0x40]>,
+    wireless_reboot: Vec<u8>,
+    plugin: Option<PluginContext>,
+    records: Option<(bool, Vec<IpcRecord>)>,
+    /// Globals of the C++, so they are the same before and after.
+    mods: Option<Box<BundledMods>>,
+    movie: Option<Box<Movie>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StateOp {
+    Save,
+    Load,
+}
+
+/// In [`Machine::ext`]: a program ended with an error (`Hooks::guest_error`), and what it said.
+struct GuestFailure(String);
+
+/// Pictures and sound that wait for the video file.
+#[derive(Default)]
+struct Recorded {
+    frames: Vec<Screenshot>,
+    samples: Vec<[i16; 2]>,
 }
 
 pub struct Backend {
@@ -38,6 +164,34 @@ pub struct Backend {
     pub(crate) rpc: Option<RpcServer>,
     pub(crate) dumper: Option<Dumper>,
     pub(crate) paused: bool,
+
+    /// After the machine: the modules are gone before the GPU is.
+    pub(crate) video: Arc<Gpu>,
+    /// Its state before the first boot.
+    video_at_start: Vec<u8>,
+    pub(crate) loader: Box<dyn AppLoader>,
+    setup: Setup,
+    /// As the machine was made; the setting only counts for the next one.
+    pub(crate) has_lle_dsp: bool,
+    /// Number of the title's process, which the cheats go to.
+    pub(crate) title_process: u32,
+    /// For checkpoints of Run-Ahead.
+    pub(crate) transfer: HostStateTransfer,
+    pub(crate) checkpoints: u8,
+    /// Of the host. Those of the machine may have another speed limit.
+    base_settings: Arc<Settings>,
+    pub(crate) exceptions: ExceptionHandler,
+    pub(crate) watch: Watch,
+    tally: SliceTally,
+    recorded: Arc<Mutex<Recorded>>,
+    /// Run-Ahead had a turn since it was last taken back. Until then nobody asks it anything.
+    pub(crate) run_ahead_engaged: bool,
+    pending_state: Option<(StateOp, u32, Instant)>,
+    home_vblanks: u8,
+    /// The error of a program was reported in this slice.
+    failed: bool,
+    /// The session is over.
+    over: bool,
 }
 
 impl Backend {
@@ -47,23 +201,86 @@ impl Backend {
         host: Arc<dyn Host>,
         windows: [Option<NativeWindow>; 2],
     ) -> Result<Self, OpenError> {
-        todo!("core-root-system")
+        Self::open_with(request, host, windows, PARTS)
     }
+
+    pub(crate) fn open_with(
+        request: OpenRequest,
+        host: Arc<dyn Host>,
+        [window, second_window]: [Option<NativeWindow>; 2],
+        parts: Parts,
+    ) -> Result<Self, OpenError> {
+        let settings = request.settings;
+        let dirs = UserDirs::new(request.user_dir);
+        cal3ds_fs::aes_keys::init_keys(&dirs);
+        // Sets the console that the files on the SD card belong to.
+        UniqueData::load(&dirs);
+        settings::log_settings(&settings);
+        settings::log_storage(&settings, &dirs);
+        cal3ds_audio::output::on_report(hitch_tracker::note_audio_output);
+
+        let setup = Setup {
+            parts,
+            path: request.dump,
+            extra: request.update.into_iter().chain(request.dlc).collect(),
+            dirs,
+            cache_dir: request.cache_dir,
+            bundled_mods: request.bundled_mods.unwrap_or_default(),
+            driver: request.driver,
+            host,
+        };
+        let mut loader = setup.open_loader(&setup.path)?;
+        let plan = Plan::of(&mut *loader, &settings, None, None)?;
+
+        let pacing = Arc::<Pacing>::default();
+        let (mem, video) = setup.make_hardware(&plan, &settings, &pacing, window)?;
+        if second_window.is_some() {
+            video.set_window(Display::Secondary, second_window);
+        }
+        let mut video_at_start = Vec::new();
+        video.save(&mut StateWriter::new(&mut video_at_start, StateMode::SaveState));
+
+        let mut limiter = FrameLimiter::new(pacing.clone());
+        limiter.configure(&settings);
+        let (sender, commands) = channel();
+        let mut backend = Self {
+            cores: setup.make_cores(&plan, &settings),
+            machine: setup.bare_machine(&plan, &settings, mem, video.clone(), pacing, None),
+            monitor: Arc::new(ExclusiveMonitor::new(core_count(plan.mode))),
+            commands,
+            sender,
+            limiter,
+            run_ahead: RunAhead::default(),
+            gdb: None,
+            rpc: None,
+            dumper: None,
+            paused: false,
+            video,
+            video_at_start,
+            loader,
+            setup,
+            has_lle_dsp: false,
+            title_process: 0,
+            transfer: HostStateTransfer::new(),
+            checkpoints: 0,
+            base_settings: settings,
+            exceptions: ExceptionHandler::default(),
+            watch: Watch::default(),
+            tally: SliceTally::default(),
+            recorded: Arc::default(),
+            run_ahead_engaged: false,
+            pending_state: request.start_state.map(|slot| (StateOp::Load, slot, Instant::now())),
+            home_vblanks: 0,
+            failed: false,
+            over: false,
+        };
+        backend.toggle_debugger();
+        backend.start(&plan, Carried::default(), None)?;
+        Ok(backend)
+    }
+
     pub fn handle(&self) -> BackendHandle {
         BackendHandle::new(self.sender.clone(), self.machine.gpu.clone())
-    }
-    /// Handles commands, runs to the next VBlank and waits for its time. With Run-Ahead it also runs the frames
-    /// ahead and takes them back.
-    pub fn run_frame(&mut self) -> RunOutcome {
-        todo!("core-root-system")
-    }
-    /// One slice of every core, for `run_frame`, Run-Ahead replays and the debugger. `false` if a VBlank passed.
-    pub(crate) fn run_slice(&mut self, single_step: bool) -> bool {
-        todo!("core-root-system")
-    }
-    /// Starts the title again, or the one of a `Chainload` in the machine, and keeps what outlives a reset.
-    pub fn reset(&mut self) -> Result<(), OpenError> {
-        todo!("core-root-system")
     }
     pub fn machine(&mut self) -> &mut Machine {
         &mut self.machine
@@ -71,14 +288,526 @@ impl Backend {
     pub fn cheats(&mut self) -> Option<&mut Cheats> {
         self.machine.ext.get_mut()
     }
+
+    /// Builds the console in the bare machine and starts the title in it (`System::Init` and the rest of `Load`). With
+    /// `state` the modules are made for a state that is about to be read. The title is loaded for that as well: the state
+    /// replaces its process, but not what the loader leaves with `fs` (the title's own RomFS) and in [`Machine::ext`]
+    /// (`BootCode`).
+    fn start(&mut self, plan: &Plan, carried: Carried, state: Option<LleModules>) -> Result<(), OpenError> {
+        let m = &mut self.machine;
+        let loading = state.is_some();
+        self.has_lle_dsp = m.settings.audio_emulation != AudioEmulation::Hle;
+        m.register_kernel_events();
+        m.kernel.scheduler.on_thread_waits = Some(hitch_tracker::note_guest_thread_waits);
+        let movie_time = carried.movie.as_ref().and_then(|movie| movie.start_time()).map(|(time, _)| time);
+        m.kernel.init_memory(plan.mode, Some(initial_time(&m.settings, movie_time)));
+        m.kernel.init_resource_limits();
+        m.start_shared_page();
+        events::register(m);
+        m.hooks.guest_error.push(|m, text| m.ext.insert(GuestFailure(text.into())));
+        schedule::hook_debugger(m);
+        if self.gdb.is_some() {
+            m.ext.insert(DebugNotes::default());
+        }
+
+        m.ext.insert(self.setup.parts.loaders);
+        m.ext.insert(PreferredRegions(self.loader.preferred_regions()));
+        m.ext.insert(self.video.clone());
+        let mods = carried.mods.map_or_else(|| BundledMods::new(self.setup.bundled_mods.clone()), |mods| *mods);
+        m.ext.insert(mods);
+        let plays_movie = carried.movie.as_ref().is_some_and(|movie| movie.mode() != PlayMode::None);
+        m.dsp.allow_mix_ahead(!plays_movie);
+        if let Some(movie) = carried.movie {
+            m.ext.insert(*movie);
+        }
+        if let Some(lle) = state {
+            m.ext.insert(lle);
+        }
+        let allows_lle = !self.loader.is_initial_setup();
+        (self.setup.parts.services)(m, plan.program_id, allows_lle, loading)
+            .map_err(|_| OpenError::Load(LoadError::Error))?;
+
+        m.kernel.apply_memory_layout(plan.program_id, plan.app_mode, plan.caps);
+        if plan.mode.is_new_3ds() {
+            m.kernel.set_running_804mhz(&mut m.timing, plan.caps.clock_804mhz);
+        }
+
+        self.apply_plugin_settings();
+        let m = &mut self.machine;
+        // What is carried through a reset. The plugin loader as the title left it, which may have changed its settings.
+        m.with::<Apt, _>(|apt, _| {
+            let manager = apt.manager();
+            if carried.deliver_arg.is_some() {
+                manager.set_deliver_arg(carried.deliver_arg);
+            }
+            if carried.sys_menu_arg.is_some() {
+                manager.set_sys_menu_arg(carried.sys_menu_arg);
+            }
+            apt.set_wireless_reboot_info(carried.wireless_reboot);
+        });
+        if let Some(plugin) = carried.plugin {
+            m.with::<Plgldr, _>(|plgldr, _| *plgldr.context() = plugin);
+        }
+        if let Some((recording, records)) = carried.records {
+            (m.kernel.ipc.recording, m.kernel.ipc.records) = (recording, records);
+        }
+        self.find_titles();
+
+        let m = &mut self.machine;
+        let process = self.loader.load(m).map_err(|error| {
+            log::error!("Failed to load the title: {error:?}");
+            open_error(error)
+        })?;
+        self.title_process = m.kernel.get::<Process>(process.id()).map_or(0, |process| process.id);
+        m.kernel.set_process_on(0, process.clone());
+        self.translate_ahead(&process);
+        let m = &mut self.machine;
+        m.title_id = self.loader.program_id().unwrap_or_else(|error| {
+            log::error!("Failed to find the title id: {error:?}");
+            0
+        });
+        (self.setup.parts.cheats)(m);
+        self.connect_cheats();
+
+        self.tell_notice();
+        let m = &mut self.machine;
+        m.perf = PerfStats::new(m.title_id, m.pacing.clone());
+        m.perf.record_to(m.settings.record_frame_times.then(|| m.dirs.get(UserPath::Log)));
+        m.perf.begin_system_frame();
+        self.limiter.sync(m.timing.global_time_us());
+
+        // Last: its requests use all of the rest.
+        if !self.base_settings.enable_rpc_server {
+            self.rpc = None;
+        } else if self.rpc.is_none() {
+            self.rpc = RpcServer::listen().inspect_err(|error| log::error!("RPC server: {error}")).ok();
+        }
+        Ok(())
+    }
+
+    /// What the bundled mods have to say to the user.
+    pub(crate) fn tell_notice(&mut self) {
+        let m = &mut self.machine;
+        if let Some(notice) = m.ext.get_mut::<BundledMods>().and_then(BundledMods::take_notice) {
+            m.host.event(HostEvent::Message(notice));
+        }
+    }
+
+    pub(crate) fn connect_cheats(&mut self) {
+        if let Some(cheats) = self.machine.ext.get_mut::<Cheats>() {
+            cheats.connect(self.title_process);
+        }
+    }
+
+    fn translate_ahead(&mut self, process: &KRef) {
+        let Some(process) = self.machine.kernel.get::<Process>(process.id()) else { return };
+        let Some(code) = self.machine.kernel.get::<CodeSet>(process.code_set.id()) else { return };
+        let text = code.segments[0];
+        self.cores[0].cpu.code_loaded(&process.vm.space, text.addr, text.size);
+    }
+
+    /// `LoadAMTitles`: what comes with the title counts as installed.
+    pub(crate) fn find_titles(&mut self) {
+        let is_bundle = |path: &Path| {
+            let archive = files::open_random(path).and_then(cal3ds_common::container::TarArchive::open);
+            archive.is_ok_and(|archive| archive.is_some())
+        };
+        let setup = &self.setup;
+        self.machine.with::<Am, _>(|am, m| {
+            if is_bundle(&setup.path) {
+                am.register_bundle(&setup.path);
+            }
+            for path in &setup.extra {
+                if !am.register_bundle(path) {
+                    log::warn!("{} is in no bundle, and has to be installed", path.display());
+                }
+            }
+            am.scan_for_all_titles(m);
+        });
+    }
+
+    /// Handles commands, runs to the next VBlank and waits for its time. With Run-Ahead it also runs the frames
+    /// ahead and takes them back.
+    ///
+    /// After [`RunOutcome::Fault`] it can be called again, if the user wants to go on. An instruction that the
+    /// processor does not have fails again then.
+    pub fn run_frame(&mut self) -> RunOutcome {
+        while let Ok(command) = self.commands.try_recv() {
+            self.handle_command(command);
+        }
+        if self.rpc.is_some() && !self.over {
+            self.poll_rpc();
+        }
+        if self.over {
+            return RunOutcome::Exited;
+        }
+        if self.paused {
+            self.handle_pending_state();
+            return self.wait_for_command();
+        }
+        self.follow_speed_limit();
+        loop {
+            if self.gdb.is_some() && !self.poll_gdb() {
+                return self.wait_for_command();
+            }
+            self.handle_pending_state();
+            let goes_on = self.run_slice(false);
+            // What the slice left, before more events.
+            if std::mem::take(&mut self.failed) {
+                return RunOutcome::Fault;
+            }
+            if let Some(crash) = self.machine.ext.take::<ShaderCacheCrash>() {
+                let text = format!("The shader cache of {:016X} could not be loaded the last time", crash.title_id);
+                self.tell(text);
+            }
+            if self.machine.ext.take::<ShutdownRequest>().is_some() {
+                self.finish();
+                return RunOutcome::Exited;
+            }
+            if self.machine.ext.get::<Chainload>().is_some() {
+                self.reset_or_fail();
+                return if self.over { RunOutcome::Fault } else { RunOutcome::Frame };
+            }
+            if !goes_on {
+                if self.uses_run_ahead() {
+                    self.run_ahead_engaged = true;
+                    self.run_ahead_boundary();
+                }
+                return RunOutcome::Frame;
+            }
+        }
+    }
+
+    fn wait_for_command(&mut self) -> RunOutcome {
+        match self.commands.recv_timeout(PAUSED_WAIT) {
+            Ok(command) => self.handle_command(command),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => unreachable!("the backend has a sender"),
+        }
+        if self.over { RunOutcome::Exited } else { RunOutcome::Paused }
+    }
+
+    fn handle_command(&mut self, command: HostCommand) {
+        if self.over {
+            return;
+        }
+        match command {
+            HostCommand::Keyboard { text, button } => self.reply(HostReply::Keyboard { text, button }),
+            HostCommand::Mii(which) => self.reply(HostReply::Mii(which)),
+            HostCommand::Settings(settings) => self.apply_settings(settings),
+            HostCommand::SaveState(slot) => self.ask_for_state(StateOp::Save, slot),
+            HostCommand::LoadState(slot) => self.ask_for_state(StateOp::Load, slot),
+            HostCommand::Amiibo(Some(dump)) => {
+                if self.machine.with::<Nfc, _>(|nfc, m| nfc.put_tag(m, dump)) != Some(true) {
+                    self.tell("The amiibo cannot be used now".into());
+                }
+            }
+            HostCommand::Amiibo(None) => {
+                self.machine.with::<Nfc, _>(|nfc, m| nfc.take_tag(m));
+            }
+            HostCommand::ReloadCheats => self.reload_cheats(),
+            HostCommand::Pause(on) => self.pause(on),
+            HostCommand::Home => {
+                self.home_vblanks = HOME_VBLANKS;
+                self.hold_home(true);
+            }
+            HostCommand::Reset => {
+                // The setup of an Artic console cannot be done twice.
+                if self.loader.is_initial_setup() {
+                    self.finish();
+                } else {
+                    self.reset_or_fail();
+                }
+            }
+            HostCommand::Stop => self.finish(),
+        }
+    }
+
+    fn reply(&mut self, reply: HostReply) {
+        self.machine.with::<Apt, _>(|apt, _| apt.manager().host_reply(reply));
+    }
+    fn tell(&self, text: String) {
+        log::warn!("{text}");
+        self.machine.host.event(HostEvent::Message(text));
+    }
+    fn hold_home(&mut self, on: bool) {
+        self.machine.with::<Hid, _>(|hid, _| {
+            let mut input = hid.input_override();
+            input.home = on;
+            hid.set_input_override(input);
+        });
+    }
+    fn reload_cheats(&mut self) {
+        let m = &mut self.machine;
+        let Some(cheats) = m.ext.get_mut::<Cheats>() else { return };
+        match Cheats::load(&m.dirs, m.title_id) {
+            Ok(list) => cheats.list = list,
+            Err(error) => log::error!("Cannot read the cheats: {error}"),
+        }
+    }
+    fn pause(&mut self, on: bool) {
+        if std::mem::replace(&mut self.paused, on) == on {
+            return;
+        }
+        hitch_tracker::note_paused(on);
+        // What is left in the output must not go on sounding.
+        let mut settings = Settings::clone(&self.machine.settings);
+        if on {
+            settings.volume = 0.0;
+        }
+        self.machine.dsp.apply_settings(&settings);
+        if !on {
+            self.machine.perf.begin_system_frame();
+            // Nothing came to an end meanwhile, so what it waits for has all of its time.
+            if let Some((_, _, since)) = &mut self.pending_state {
+                *since = Instant::now();
+            }
+        }
+    }
+    /// The end of the session. The next calls do nothing.
+    fn finish(&mut self) {
+        self.over = true;
+        self.machine.host.event(HostEvent::Exited);
+    }
+
+    fn ask_for_state(&mut self, what: StateOp, slot: u32) {
+        if self.pending_state.is_some() {
+            self.tell("A pending save state operation has not finished yet".into());
+        } else {
+            self.pending_state = Some((what, slot, Instant::now()));
+        }
+    }
+    /// Saves or loads once nothing of the host is in flight. The game goes on meanwhile, or that would never end.
+    fn handle_pending_state(&mut self) {
+        let Some((what, slot, since)) = self.pending_state else { return };
+        if self.machine.kernel.async_pending != 0 {
+            if !self.paused && since.elapsed() > STATE_PATIENCE {
+                self.pending_state = None;
+                self.tell("Cannot perform save state operation due to pending async operations".into());
+            }
+            return;
+        }
+        self.pending_state = None;
+        self.take_back_run_ahead();
+        log::info!("Begin to {what:?} slot {slot}");
+        let result = match what {
+            StateOp::Save => self.save_slot(slot).map_err(|error| error.to_string()),
+            StateOp::Load => self.load_slot(slot).map_err(|error| error.to_string()),
+        };
+        match result {
+            Ok(()) => log::info!("{what:?} of slot {slot} completed"),
+            Err(error) => self.tell(format!("{what:?} of slot {slot} failed: {error}")),
+        }
+        self.limiter.wait_once();
+        self.machine.perf.begin_system_frame();
+    }
+
+    /// Whether the end of a frame belongs to Run-Ahead.
+    pub(crate) fn uses_run_ahead(&self) -> bool {
+        self.run_ahead_engaged || self.machine.settings.run_ahead_frames > 0
+    }
+    fn take_back_run_ahead(&mut self) {
+        if std::mem::take(&mut self.run_ahead_engaged) {
+            self.run_ahead_disengage();
+        }
+    }
+
+    /// After a state that broke the console.
+    pub(crate) fn start_over(&mut self) {
+        let result = self.rebuild(None);
+        self.end_unless(result);
+    }
+    fn reset_or_fail(&mut self) {
+        let result = self.reset();
+        self.end_unless(result);
+    }
+    fn end_unless(&mut self, started: Result<(), OpenError>) {
+        if let Err(error) = started {
+            log::error!("The title did not start again: {error}");
+            self.machine.host.event(HostEvent::GuestError { code: None, text: error.to_string() });
+            self.over = true;
+        }
+    }
+    /// Starts the title again, or the one of a `Chainload` in the machine, and keeps what outlives a reset.
+    pub fn reset(&mut self) -> Result<(), OpenError> {
+        self.take_back_run_ahead();
+        let chainload = self.machine.ext.take::<Chainload>().map(|chainload| *chainload).unwrap_or_default();
+        if !chainload.path.as_os_str().is_empty() {
+            self.setup.path = chainload.path;
+        }
+        let carried = self.carry();
+        self.restart(chainload.memory_mode, carried, None)
+    }
+    /// (The C++ keeps these because it cannot jump between titles in another way.)
+    fn carry(&mut self) -> Carried {
+        let m = &mut self.machine;
+        let mut carried = Carried::default();
+        m.with::<Apt, _>(|apt, _| {
+            carried.deliver_arg = apt.manager().take_deliver_arg();
+            carried.sys_menu_arg = apt.manager().sys_menu_arg();
+            carried.wireless_reboot = apt.wireless_reboot_info().to_vec();
+        });
+        carried.plugin = m.with::<Plgldr, _>(|plgldr, _| plgldr.context().clone());
+        self.carry_globals(carried)
+    }
+    fn carry_globals(&mut self, carried: Carried) -> Carried {
+        let m = &mut self.machine;
+        Carried {
+            records: Some((m.kernel.ipc.recording, std::mem::take(&mut m.kernel.ipc.records))),
+            mods: m.ext.take(),
+            movie: m.ext.take(),
+            ..carried
+        }
+    }
+
+    /// For a state: `mode` and `lle` are of the console it was saved on. `None` starts the title anew, without what the
+    /// last one left.
+    pub(crate) fn rebuild(&mut self, state: Option<(MemoryMode, LleModules)>) -> Result<(), OpenError> {
+        let carried = self.carry_globals(Carried::default());
+        let (mode, lle) = state.unzip();
+        self.restart(mode, carried, lle)
+    }
+
+    fn restart(
+        &mut self,
+        mode: Option<MemoryMode>,
+        carried: Carried,
+        state: Option<LleModules>,
+    ) -> Result<(), OpenError> {
+        self.stop_dumping();
+        // The console takes back a speed that a program chose.
+        self.machine.settings = self.base_settings.clone();
+        let settings = self.base_settings.clone();
+        self.loader = self.setup.open_loader(&self.setup.path)?;
+        let plan = Plan::of(&mut *self.loader, &settings, mode, carried.plugin.as_ref())?;
+        let (mem, pacing, video) = (self.machine.mem.clone(), self.machine.pacing.clone(), self.video.clone());
+        let ticks = carried.movie.as_ref().and_then(|movie| movie.start_time()).map(|(_, ticks)| ticks);
+        let machine = self.setup.bare_machine(&plan, &settings, mem.clone(), video.clone(), pacing, ticks);
+        // The old one closes its files before the title opens them again.
+        drop(std::mem::replace(&mut self.machine, machine));
+        video.clear_all(false);
+        let mut start = StateReader::new(&self.video_at_start, StateMode::SaveState);
+        video.load(&mut start).expect("the GPU reads what it wrote");
+        mem.reset_for_state_load();
+        clear_memory(&mem);
+        // The recompiler is there once in the process, so the old cores go first.
+        self.cores.clear();
+        self.cores = self.setup.make_cores(&plan, &settings);
+        self.monitor = Arc::new(ExclusiveMonitor::new(self.cores.len()));
+        self.watch.forget_processes();
+        self.home_vblanks = 0;
+        self.start(&plan, carried, state)
+    }
+
     /// Between frames only.
     pub fn apply_settings(&mut self, settings: Arc<Settings>) {
-        todo!("core-root-system")
+        self.take_back_run_ahead();
+        let is_new_3ds = self.base_settings.is_new_3ds;
+        let settings = if settings.is_new_3ds == is_new_3ds {
+            settings
+        } else {
+            log::warn!("The model of the console changes when the title is opened again");
+            Arc::new(Settings { is_new_3ds, ..Settings::clone(&settings) })
+        };
+        let before = std::mem::replace(&mut self.base_settings, settings.clone());
+        let m = &mut self.machine;
+        if before.frame_limit != settings.frame_limit {
+            m.frame_limit_override = None;
+        }
+        m.settings = settings;
+        self.follow_speed_limit();
+
+        self.toggle_debugger();
+        // The handlers for bad accesses follow `enable_exception_handler`.
+        self.watch.forget_processes();
+        let m = &mut self.machine;
+        let settings = m.settings.clone();
+        self.limiter.configure(&settings);
+        m.gpu.apply_settings(&settings, m.title_id);
+        m.timing.set_clock_percent(settings.cpu_clock_percentage as u32);
+        if !self.paused {
+            m.dsp.apply_settings(&settings);
+        }
+        if before.factor_3d != settings.factor_3d {
+            m.kernel.set_3d_slider_value(settings.factor_3d as f32 / 100.0);
+        }
+        // `hid`, `ir` and `apt` ask the host each time, so only these two have devices of their own.
+        m.with::<Cam, _>(|cam, m| cam.reload(m));
+        m.with::<Mic, _>(|mic, m| mic.reload(m));
+        self.apply_plugin_settings();
     }
+    pub(crate) fn apply_plugin_settings(&mut self) {
+        self.machine.with::<Plgldr, _>(|plgldr, m| {
+            let context = plgldr.context();
+            context.enabled = m.settings.plugin_loader_enabled;
+            context.allow_game_change = m.settings.allow_plugin_loader;
+        });
+    }
+    /// The speed a program chose counts instead of that of the user until it takes it back.
+    fn follow_speed_limit(&mut self) {
+        let m = &mut self.machine;
+        let limit = m.frame_limit_override.unwrap_or(self.base_settings.frame_limit);
+        if m.settings.frame_limit != limit {
+            m.settings = Arc::new(Settings { frame_limit: limit, ..Settings::clone(&self.base_settings) });
+        }
+    }
+    fn toggle_debugger(&mut self) {
+        let settings = &self.base_settings;
+        if !settings.use_gdbstub {
+            self.gdb = None;
+            self.machine.ext.take::<DebugNotes>();
+        } else if self.gdb.is_none() {
+            self.gdb =
+                GdbStub::listen(settings.gdbstub_port).inspect_err(|error| log::error!("GDB stub: {error}")).ok();
+            if self.gdb.is_some() {
+                self.machine.ext.insert(DebugNotes::default());
+            }
+        }
+    }
+
     /// Since the last call.
     pub fn perf(&mut self) -> PerfResults {
-        todo!("core-root-system")
+        let m = &mut self.machine;
+        // Emulated time goes back with Run-Ahead; that of what was shown does not.
+        let now = m.perf.last_presented_us().unwrap_or_else(|| m.timing.global_time_us());
+        let depth = if self.run_ahead_engaged { self.run_ahead.depth() } else { 0 };
+        PerfResults { run_ahead_depth: depth, ..m.perf.take(now) }
     }
+
+    /// Records picture and sound to a file until [`Self::stop_dumping`] or the end of the session.
+    pub fn start_dumping(&mut self, path: &Path) -> Result<(), String> {
+        self.stop_dumping();
+        let m = &mut self.machine;
+        let size = m.gpu.screenshot().ok_or("the renderer gives no pictures")?;
+        self.dumper = Some(Dumper::start(path, &m.settings.video_encoder, size.width, size.height)?);
+        let recorded = self.recorded.clone();
+        m.dsp.set_recording(Some(Box::new(move |samples| recorded.lock().samples.extend_from_slice(samples))));
+        let recorded = self.recorded.clone();
+        self.video.with_core(|core| {
+            core.renderer.set_frame_sink(Some(Box::new(move |frame| recorded.lock().frames.push(frame))));
+        });
+        Ok(())
+    }
+    pub fn stop_dumping(&mut self) {
+        if self.dumper.is_none() {
+            return;
+        }
+        self.machine.dsp.set_recording(None);
+        self.video.with_core(|core| core.renderer.set_frame_sink(None));
+        self.pass_on_recorded();
+        if let Some(dumper) = self.dumper.take() {
+            dumper.finish();
+        }
+    }
+    fn pass_on_recorded(&mut self) {
+        let Some(dumper) = &mut self.dumper else { return };
+        let Recorded { frames, samples } = std::mem::take(&mut *self.recorded.lock());
+        frames.into_iter().for_each(|frame| dumper.video(frame));
+        if !samples.is_empty() {
+            dumper.audio(&samples);
+        }
+    }
+
     /// Every translated block of every core is out of date: a state was loaded.
     pub(crate) fn clear_code(&mut self) {
         for core in &mut self.cores {
@@ -88,8 +817,185 @@ impl Backend {
 }
 
 impl Drop for Backend {
-    /// Modules go first, while the GPU and the memory they use still exist.
+    /// Modules go first, while the GPU and the memory they use still exist. The fields do that by their order; here is
+    /// what still needs all of them.
     fn drop(&mut self) {
-        todo!("core-root-system")
+        self.take_back_run_ahead();
+        self.rpc = None;
+        self.gdb = None;
+        self.stop_dumping();
+        // Whoever waits for the next frame by hand waits no more.
+        self.limiter.set_frame_advancing(false);
+        if self.paused {
+            hitch_tracker::note_paused(false);
+        }
+    }
+}
+
+impl Setup {
+    fn open_loader(&self, path: &Path) -> Result<Box<dyn AppLoader>, OpenError> {
+        if !is_address(path) && !files::exists(path) {
+            return Err(OpenError::NoDump);
+        }
+        (self.parts.loaders.open)(path, &self.dirs).map_err(open_error)
+    }
+
+    fn make_hardware(
+        &self,
+        plan: &Plan,
+        settings: &Arc<Settings>,
+        pacing: &Arc<Pacing>,
+        window: Option<NativeWindow>,
+    ) -> Result<(Arc<GuestMemory>, Arc<Gpu>), OpenError> {
+        let memory = GuestMemory::new(plan.mode.is_new_3ds())?;
+        // The driver of an Adreno takes no memory whose file is open.
+        memory.close_backing_descriptor();
+        let liveness = Arc::<FrameLiveness>::default();
+        let vulkan = || {
+            let renderer = VulkanRenderer::new(VulkanParts {
+                memory: memory.clone(),
+                settings: settings.clone(),
+                pacing: pacing.clone(),
+                liveness: liveness.clone(),
+                dirs: Arc::new(self.dirs.clone()),
+                title_id: plan.program_id,
+                window,
+                driver: self.driver.clone(),
+            })?;
+            Ok(Box::new(renderer) as _)
+        };
+        let renderer = create_renderer(&memory, settings, vulkan).map_err(OpenError::Vulkan)?;
+        let gpu = Gpu::with_decoder(
+            memory.clone(),
+            renderer,
+            settings.clone(),
+            pacing.clone(),
+            plan.program_id,
+            Decoder::of(settings),
+            liveness.clone(),
+        );
+        memory.bind_rasterizer(gpu.hooks());
+        gpu.set_load_dir(self.dirs.path(UserPath::LoadDir));
+        Ok((memory, gpu))
+    }
+
+    fn make_cores(&self, plan: &Plan, settings: &Settings) -> Vec<CoreSlot> {
+        // One folder per title, as the code of one is of no use for another.
+        let cache =
+            (plan.program_id != 0).then(|| self.cache_dir.join("jit").join(format!("{:016X}", plan.program_id)));
+        if settings.use_native_execution {
+            log::warn!("Native execution was asked for, but nobody said where its runner is");
+        }
+        let make = || -> Box<dyn CpuCore> {
+            if settings.use_cpu_jit {
+                if cfg!(target_arch = "aarch64")
+                    && let Some(jit) = JitCore::new(cache.clone())
+                {
+                    return Box::new(jit);
+                }
+                log::warn!("The recompiler was asked for, but does not run here");
+            }
+            if settings.use_fastinterp { Box::new(FastInterpreter::new()) } else { Box::new(RefInterpreter::new()) }
+        };
+        (0..core_count(plan.mode)).map(|_| CoreSlot { cpu: make(), state: CpuState::default() }).collect()
+    }
+
+    /// With nothing in it yet, not even memory layout or events: the one before it may still exist.
+    fn bare_machine(
+        &self,
+        plan: &Plan,
+        settings: &Arc<Settings>,
+        mem: Arc<GuestMemory>,
+        gpu: Arc<Gpu>,
+        pacing: Arc<Pacing>,
+        movie_ticks: Option<i64>,
+    ) -> Machine {
+        let cores = core_count(plan.mode);
+        let ticks = movie_ticks.unwrap_or_else(|| initial_ticks(settings));
+        let timing = Timing::new(cores, settings.cpu_clock_percentage as u32, ticks);
+        let perf = PerfStats::new(plan.program_id, pacing.clone());
+        let parts = MachineParts {
+            kernel: Kernel::new(mem.clone(), cores),
+            dsp: cal3ds_audio::open(mem.clone(), settings, pacing.clone()),
+            mem,
+            gpu,
+            host: self.host.clone(),
+            settings: settings.clone(),
+            pacing,
+            dirs: self.dirs.clone(),
+        };
+        Machine::new(parts, timing, perf)
+    }
+}
+
+impl Plan {
+    /// `firm_mode` is the memory layout that a program chose for the next one (a launch through FIRM). `plugin` is what it
+    /// left for the plugin loader.
+    fn of(
+        loader: &mut dyn AppLoader,
+        settings: &Settings,
+        firm_mode: Option<MemoryMode>,
+        plugin: Option<&PluginContext>,
+    ) -> Result<Self, OpenError> {
+        let program_id = loader.program_id().unwrap_or(0);
+        let wants_more_for_plugin = plugin.is_some_and(|plugin| {
+            let user = plugin.user.as_ref();
+            plugin.enabled
+                && user.is_some_and(|user| {
+                    user.low_title_id == program_id as u32 && user.strategy == MemoryStrategy::Mode3
+                })
+        });
+        let app_mode = match loader.memory_mode() {
+            Ok(_) if wants_more_for_plugin => MemoryMode::Dev2,
+            Ok(mode) => mode.unwrap_or(MemoryMode::Prod),
+            Err(error) => {
+                log::error!("Failed to determine the memory mode: {error:?}");
+                return Err(open_error(error));
+            }
+        };
+        let caps = loader.new_3ds_capabilities().map_err(open_error)?;
+        if !settings.is_new_3ds && loader.is_new_3ds_exclusive() {
+            return Err(OpenError::Load(LoadError::N3dsApplication));
+        }
+        // On the console the HOME menu goes through FIRM to start a title that needs another layout. Nobody does that
+        // here, so it is made as if that had happened. The layout of a New 3DS serves all titles of the Old one.
+        let same_model = |mode: &MemoryMode| mode.is_new_3ds() == settings.is_new_3ds;
+        let mode = firm_mode.filter(same_model).unwrap_or(match (settings.is_new_3ds, caps.memory_mode) {
+            (false, _) => app_mode,
+            // Only the console's own ageing test is known to need it.
+            (true, New3dsMemoryMode::Dev1) => MemoryMode::NewDev1,
+            (true, _) => MemoryMode::NewProd,
+        });
+        Ok(Self { program_id, mode, app_mode, caps })
+    }
+}
+
+fn core_count(mode: MemoryMode) -> usize {
+    if mode.is_new_3ds() { 4 } else { 2 }
+}
+
+/// A console that serves the title, and no file.
+fn is_address(path: &Path) -> bool {
+    path.to_str().is_some_and(|path| path.starts_with("artic") && path.contains(":/"))
+}
+
+fn open_error(error: LoadError) -> OpenError {
+    match error {
+        LoadError::Encrypted => OpenError::Encrypted,
+        LoadError::InvalidFormat => OpenError::BadFormat,
+        LoadError::GbaTitle => OpenError::GbaTitle,
+        LoadError::ArticDisconnected => OpenError::ArticDisconnected,
+        error => OpenError::Load(error),
+    }
+}
+
+/// As after switching the console on.
+fn clear_memory(mem: &GuestMemory) {
+    static ZEROES: [u8; 1 << 20] = [0; 1 << 20];
+    let regions: Vec<(PAddr, usize)> = mem.regions().into_iter().map(|(at, region)| (at, region.len())).collect();
+    for (at, len) in regions {
+        for offset in (0..len).step_by(ZEROES.len()) {
+            mem.write_phys(at.offset(offset as u32), &ZEROES[..ZEROES.len().min(len - offset)]);
+        }
     }
 }
