@@ -146,6 +146,10 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
 
     /// One vertex is complete.
     fn draw_immediate(&mut self) {
+        if self.repeat.note_immediate() {
+            self.stop = true;
+            return;
+        }
         trace_count(Counter::SwVertices, 1);
         // Vertices given one at a time are left as they are for a top screen of another shape.
         self.set_wide(WideScales::default());
@@ -200,12 +204,12 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
         if Experiment::MeasureCommandLists.on() {
             self.processor.measures.draw(self.processor.at.site(), self.state.regs.internal.words());
         }
-        if let Some(repeat) = &mut self.repeat {
-            repeat.note_draw(self.memory, self.state, indexed, self.cx);
-        }
         // Before anyone shades its vertices to learn about it. The host cannot run it either.
         if self.state.regs.internal.vs.main_offset() as usize >= PROGRAM_WORDS {
             log::error!(target: "HW.GPU", "A draw is left out: the vertex shader begins behind the end of its memory");
+            return;
+        }
+        if self.leaves_draw_to_repeat(indexed) {
             return;
         }
         let scales = self.wide_scales(indexed);
