@@ -1,15 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/hle/service/nfc. Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `svc-c-nfc`: nfc:u and nfc:m with amiibo device, file formats and crypto.
 //!
-//! `nfc:u` and `nfc:m`: amiibo. The device, its formats and its crypto go in the folder `nfc/`.
+//! `nfc:u` and `nfc:m`: amiibo. `nfc/device.rs` is the reader with the tag on it, `nfc/tag.rs` what is on a tag.
 
-use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+mod device;
+mod tag;
+#[cfg(test)]
+mod tests;
+
+pub use device::WrittenTag;
+
+use bytemuck::Zeroable;
+use cal3ds_api::code_of;
+use cal3ds_api::{KResult, ResultCode, State, StateError, StateReader, StateWriter};
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
+use device::{Device, DeviceState, INVALID_ARGUMENT_VALUE, INVALID_OPERATION, Source};
+use std::path::{Path, PathBuf};
+use tag::{AdminInfo, CommonInfo, ModelInfo, RegisterInfo, TagInfo, TagInfo2};
+
+/// What the game opened the service for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+enum Mode {
+    #[default]
+    NotInitialized = 0,
+    Ntag = 1,
+    Amiibo = 2,
+    /// Not implemented: the commands do nothing.
+    TrainTag = 3,
+}
+impl Mode {
+    fn of(raw: u8) -> Option<Self> {
+        [Self::NotInitialized, Self::Ntag, Self::Amiibo, Self::TrainTag].into_iter().find(|mode| *mode as u8 == raw)
+    }
+}
 
 pub struct Nfc {
-    _private: (),
+    mode: Mode,
+    device: Device,
 }
 impl Module for Nfc {
     const NAME: &'static str = "NFC";
@@ -19,30 +50,49 @@ impl Module for Nfc {
     ];
 
     fn create(m: &mut Machine) -> Self {
-        todo!("svc-c-nfc")
+        Self { mode: Mode::NotInitialized, device: Device::new(m) }
     }
 }
 impl State for Nfc {
     fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("svc-c-nfc")
+        w.section(*b"NFC ", 1, |w| {
+            w.pod(&(self.mode as u8));
+            self.device.save(w);
+        });
     }
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("svc-c-nfc")
+        r.section(*b"NFC ", |r, version| {
+            if version != 1 {
+                return Err(StateError::Version { found: version, want: 1 });
+            }
+            self.mode = Mode::of(r.pod()?).ok_or(StateError::Invalid("unknown mode of nfc"))?;
+            self.device.load(r)
+        })
     }
 }
+
+/// For the host, on the emulation thread.
 impl Nfc {
     /// The host has an amiibo dump on the reader. `false` if the game is not looking for one.
+    ///
+    /// What the game writes on it is left in [`Machine::ext`] as [`WrittenTag`]. A dump that is a file is better given
+    /// to [`put_tag_file`](Self::put_tag_file).
     pub fn put_tag(&mut self, m: &mut Machine, dump: Vec<u8>) -> bool {
-        todo!("svc-c-nfc")
+        self.device.put(m, Source::Memory(dump))
+    }
+    /// The same with a dump in a file, of the host or `content://`, which is written when the game writes on the tag.
+    /// `false` also if there are no 540 bytes in it.
+    pub fn put_tag_file(&mut self, m: &mut Machine, path: &Path) -> bool {
+        self.device.put(m, Source::File(PathBuf::from(path)))
     }
     pub fn take_tag(&mut self, m: &mut Machine) {
-        todo!("svc-c-nfc")
+        self.device.take(m);
     }
     pub fn is_searching(&self) -> bool {
-        todo!("svc-c-nfc")
+        self.device.state() == DeviceState::SearchingForTag
     }
     pub fn is_tag_active(&self) -> bool {
-        todo!("svc-c-nfc")
+        self.device.has_tag()
     }
 }
 
@@ -120,102 +170,286 @@ static NFC_M: &[Command<Nfc>] = &[
     Command { id: 0x0407, name: "ExistsApplicationArea", run: Some(Nfc::exists_application_area) },
 ];
 
-// Handlers of the tables above.
+// Handlers of the tables above. Most commands about the tag also start the time anew after which it is taken away.
 impl Nfc {
-    fn initialize(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn is_train(&self) -> bool {
+        let train = self.mode == Mode::TrainTag;
+        if train {
+            log::error!(target: "Service.NFC", "CommunicationMode TrainTag not implemented");
+        }
+        train
     }
+    fn require_amiibo(&self) -> KResult {
+        if self.mode == Mode::Amiibo { Ok(()) } else { Err(INVALID_OPERATION) }
+    }
+
+    /// Mode.
+    fn initialize(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        let raw: u8 = r.args().raw()?;
+        log::info!(target: "Service.NFC", "Initialize called, communication_mode={raw}");
+        if self.mode != Mode::NotInitialized {
+            return Err(INVALID_OPERATION);
+        }
+        let mode = Mode::of(raw).filter(|mode| *mode != Mode::NotInitialized).ok_or(INVALID_ARGUMENT_VALUE)?;
+        self.mode = mode;
+        if !self.is_train() {
+            self.device.initialize();
+        }
+        r.reply_ok();
+        Ok(())
+    }
+    /// Mode, which has to be the one it was opened for.
     fn finalize(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        let raw: u8 = r.args().raw()?;
+        log::info!(target: "Service.NFC", "Finalize called, communication_mode={raw}");
+        if self.mode as u8 != raw {
+            return Err(INVALID_OPERATION);
+        }
+        if self.mode == Mode::NotInitialized {
+            return Err(INVALID_ARGUMENT_VALUE);
+        }
+        if !self.is_train() {
+            self.device.finalize(m);
+        }
+        self.mode = Mode::NotInitialized;
+        r.reply_ok();
+        Ok(())
     }
-    fn connect(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn connect(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        if !self.is_train() {
+            self.device.start_communication()?;
+        }
+        r.reply_ok();
+        Ok(())
     }
-    fn disconnect(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn disconnect(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        if !self.is_train() {
+            self.device.stop_communication()?;
+        }
+        r.reply_ok();
+        Ok(())
     }
+    /// 16 bits that probably say which protocols to look for.
     fn start_detection(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        let protocols: u16 = r.args().raw()?;
+        log::info!(target: "Service.NFC", "StartDetection called, in_val={protocols:04x}");
+        match self.mode {
+            Mode::Ntag | Mode::Amiibo => self.device.start_detection(m)?,
+            // Another error than that of the other commands.
+            Mode::NotInitialized | Mode::TrainTag => return Err(INVALID_ARGUMENT_VALUE),
+        }
+        r.reply_ok();
+        Ok(())
     }
     fn stop_detection(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        match self.mode {
+            Mode::NotInitialized => return Err(INVALID_OPERATION),
+            _ if self.is_train() => {}
+            _ => self.device.stop_detection(m)?,
+        }
+        r.reply_ok();
+        Ok(())
     }
     fn mount(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.device.restart_removal(m);
+        self.mount_as(DeviceState::TagMounted, r)
     }
-    fn unmount(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    /// Only for what cannot be written: `GetIdentificationBlock`.
+    fn mount_rom(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        self.mount_as(DeviceState::TagPartiallyMounted, r)
+    }
+    fn mount_as(&mut self, state: DeviceState, r: &mut Request) -> KResult {
+        match self.mode {
+            Mode::Ntag | Mode::Amiibo => self.device.mount(state)?,
+            Mode::NotInitialized | Mode::TrainTag => return Err(INVALID_OPERATION),
+        }
+        r.reply_ok();
+        Ok(())
+    }
+    fn unmount(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        match self.mode {
+            Mode::Ntag | Mode::Amiibo => self.device.unmount()?,
+            Mode::NotInitialized | Mode::TrainTag => return Err(INVALID_OPERATION),
+        }
+        r.reply_ok();
+        Ok(())
     }
     fn flush(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        match self.mode {
+            Mode::Ntag => log::error!(target: "Service.NFC", "CommunicationMode Ntag not implemented"),
+            Mode::Amiibo => self.device.flush(m)?,
+            Mode::NotInitialized | Mode::TrainTag => return Err(INVALID_OPERATION),
+        }
+        r.reply_ok();
+        Ok(())
     }
-    fn get_activate_event(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    /// A tag was put on the reader.
+    fn get_activate_event(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        if self.is_train() {
+            return Err(INVALID_OPERATION);
+        }
+        r.reply(ResultCode::SUCCESS, 1, 2).copy_object(&self.device.in_range);
+        Ok(())
     }
-    fn get_deactivate_event(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    /// It was taken away.
+    fn get_deactivate_event(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        if self.is_train() {
+            return Err(INVALID_OPERATION);
+        }
+        r.reply(ResultCode::SUCCESS, 1, 2).copy_object(&self.device.out_of_range);
+        Ok(())
     }
-    fn get_status(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn get_status(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        let state = if self.is_train() { DeviceState::NotInitialized } else { self.device.state() };
+        r.reply(ResultCode::SUCCESS, 2, 0).raw(state as u32);
+        Ok(())
     }
-    fn get_target_connection_status(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn get_target_connection_status(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        const IDLE: u32 = 0;
+        const INITIALIZED: u32 = 2;
+        let connected = !self.is_train() && self.device.is_communicating();
+        r.reply(ResultCode::SUCCESS, 2, 0).raw(if connected { INITIALIZED } else { IDLE });
+        Ok(())
     }
     fn get_tag_info2(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.device.restart_removal(m);
+        let info = if self.is_train() { TagInfo2::zeroed() } else { self.device.tag_info2() };
+        r.reply(ResultCode::SUCCESS, 25, 0).raw(info);
+        Ok(())
     }
+    /// An error comes with the information as well, all zero. So it does in the commands below.
     fn get_tag_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.device.restart_removal(m);
+        let info = if self.is_train() { Ok(TagInfo::zeroed()) } else { self.device.tag_info() };
+        r.reply(code_of(&info), 12, 0).raw(info.unwrap_or_else(|_| TagInfo::zeroed()));
+        Ok(())
     }
-    fn get_connect_result(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn get_connect_result(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        log::warn!(target: "Service.NFC", "(STUBBED) GetConnectResult called");
+        r.reply(ResultCode::SUCCESS, 2, 0).raw(0u32);
+        Ok(())
     }
+    /// Id of the application area.
     fn open_application_area(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        let id: u32 = r.args().raw()?;
+        self.device.restart_removal(m);
+        self.require_amiibo()?;
+        self.device.open_application_area(id)?;
+        r.reply_ok();
+        Ok(())
     }
+    /// Id, size and data. Of a buffer that is longer than the size, only so much counts.
     fn create_application_area(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        let mut args = r.args();
+        let [id, size]: [u32; 2] = args.raw()?;
+        let mut data = args.static_buffer()?;
+        data.truncate(size as usize);
+        self.require_amiibo()?;
+        self.device.create_application_area(m, id, &data)?;
+        r.reply_ok();
+        Ok(())
     }
+    /// Size. The buffer of the reply is no larger than the area.
     fn read_application_area(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        /// A descriptor has 18 bits for the size.
+        const MOST: u32 = (1 << 18) - 1;
+        let size: u32 = r.args().raw()?;
+        self.device.restart_removal(m);
+        self.require_amiibo()?;
+        let area = self.device.application_area();
+        let code = code_of(&area);
+        let data = match area {
+            Ok(area) => area[..area.len().min(size as usize)].to_vec(),
+            Err(_) => vec![0; size.min(MOST) as usize],
+        };
+        r.reply(code, 1, 2).static_buffer(0, data);
+        Ok(())
     }
-    fn write_application_area(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    /// Size, what `GetTagInfo` said, and data.
+    fn write_application_area(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        let mut args = r.args();
+        let size: u32 = args.raw()?;
+        let _tag_info = args.static_buffer()?;
+        let mut data = args.static_buffer()?;
+        data.truncate(size as usize);
+        self.require_amiibo()?;
+        self.device.set_application_area(&data)?;
+        r.reply_ok();
+        Ok(())
     }
     fn get_nfp_register_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.device.restart_removal(m);
+        self.require_amiibo()?;
+        let info = self.device.register_info();
+        let code = code_of(&info);
+        r.reply(code, 43, 0).raw(info.unwrap_or_else(|_| RegisterInfo::zeroed())).raw([0u32; 11]);
+        Ok(())
     }
     fn get_nfp_common_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.device.restart_removal(m);
+        self.require_amiibo()?;
+        let info = self.device.common_info();
+        r.reply(code_of(&info), 17, 0).raw(info.unwrap_or_else(|_| CommonInfo::zeroed()));
+        Ok(())
     }
-    fn initialize_create_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
-    }
-    fn mount_rom(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    /// An empty structure for `CreateApplicationArea`.
+    fn initialize_create_info(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        self.require_amiibo()?;
+        r.reply(ResultCode::SUCCESS, 16, 0).raw([0u32; 15]);
+        Ok(())
     }
     fn get_identification_block(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.device.restart_removal(m);
+        self.require_amiibo()?;
+        let info = self.device.model_info();
+        r.reply(code_of(&info), 14, 0).raw(info.unwrap_or_else(|_| ModelInfo::zeroed()));
+        Ok(())
     }
+    /// Three words and a buffer that are not known. As in the C++ this is the one command that does not ask for the mode.
     fn format(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        let mut args = r.args();
+        args.skip(3);
+        args.static_buffer()?;
+        log::warn!(target: "Service.NFC", "(STUBBED) Format called");
+        self.device.format(m)?;
+        r.reply_ok();
+        Ok(())
     }
     fn get_admin_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.device.restart_removal(m);
+        self.require_amiibo()?;
+        let info = self.device.admin_info();
+        r.reply(code_of(&info), 17, 0).raw(info.unwrap_or_else(|_| AdminInfo::zeroed()));
+        Ok(())
     }
-    fn get_empty_register_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn get_empty_register_info(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        self.require_amiibo()?;
+        r.reply(ResultCode::SUCCESS, 43, 0).raw([0u32; 42]);
+        Ok(())
     }
     fn set_register_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        let info = r.args().raw()?;
+        self.require_amiibo()?;
+        self.device.set_register_info(m, &info)?;
+        r.reply_ok();
+        Ok(())
     }
     fn delete_register_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.require_amiibo()?;
+        self.device.delete_register_info(m)?;
+        r.reply_ok();
+        Ok(())
     }
     fn delete_application_area(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+        self.require_amiibo()?;
+        self.device.delete_application_area(m)?;
+        r.reply_ok();
+        Ok(())
     }
-    fn exists_application_area(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-c-nfc")
+    fn exists_application_area(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
+        self.require_amiibo()?;
+        let exists = self.device.has_application_area();
+        r.reply(code_of(&exists), 2, 0).flag(exists.unwrap_or(false));
+        Ok(())
     }
 }
