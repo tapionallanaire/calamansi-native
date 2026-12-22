@@ -8,11 +8,34 @@
 
 mod column_use;
 mod memory_ranges;
+mod solver;
 
 pub use column_use::{ColumnUseTracker, DepthUseTracker, DrawKey};
 pub use memory_ranges::{
     LayoutKind, LinePattern, MemoryLayout, MemoryRange, MemoryRanges, cut_out_range, layout_pixels, make_layout,
 };
+pub use solver::{Edge, Link, Look, Outcome, ShownPlace, Solver, StaleRows, Step, StepKind, mix_hash};
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Hasher for step keys, which are hashes already.
+#[derive(Default)]
+struct KeyHasher(u64);
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(byte.into());
+        }
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0 ^ value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+type KeyMap<T> = HashMap<u64, T, BuildHasherDefault<KeyHasher>>;
 
 #[cfg(test)]
 mod test_random {
