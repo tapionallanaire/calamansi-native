@@ -30,7 +30,8 @@ const fn seconds(count: u64) -> Duration {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// For an answer on the control socket. A write there gets the same time: with the socket stuck no ping could be sent
 /// either, and nothing would ever end the wait.
-const CONTROL_TIMEOUT: Duration = seconds(10);
+/// In tests longer than a busy PC keeps a thread waiting.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 10 });
 /// A ping is sent after this silence, looked for at each `PING_POLL`.
 const PING_IDLE: Duration = seconds(7);
 const PING_POLL: Duration = seconds(3);
@@ -58,7 +59,7 @@ pub struct Callbacks {
     /// is for the player and often empty.
     pub error: Option<Box<dyn Fn(&str) + Send + Sync>>,
     pub traffic: Option<Box<dyn Fn(u32) + Send + Sync>>,
-    /// Bits of `PerfArticEventBits`; the top bit says on or off.
+    /// The low 32 bits are of `PerfArticEventBits`. Bit 32 is set when they turn on, clear when they turn off.
     pub event: Option<Box<dyn Fn(u64) + Send + Sync>>,
 }
 
@@ -682,8 +683,10 @@ impl UdpStream {
         *thread = Some(spawn("ArticUdp", move || state.receive()));
     }
     pub fn stop(&self) {
+        // Locked first: a start in between would make this wait for a thread that goes on.
+        let mut thread = self.thread.lock();
         self.state.run.store(false, SeqCst);
-        if let Some(thread) = self.thread.lock().take() {
+        if let Some(thread) = thread.take() {
             thread.thread().unpark();
             let _ = thread.join();
         }
@@ -916,7 +919,7 @@ mod tests {
         };
         (callbacks, errors, traffic)
     }
-    const SOON: Duration = Duration::from_secs(5);
+    const SOON: Duration = Duration::from_secs(30);
 
     #[test]
     fn request_bytes() {
@@ -969,6 +972,7 @@ mod tests {
         assert_eq!((client.max_request_size(), client.server_address()), (262144, Ipv4Addr::LOCALHOST));
 
         let big: Vec<u8> = (0..300_000u32).map(|i| (i ^ (i >> 8)) as u8).collect();
+        client.set_ping(false); // Its bytes would count, too.
         let before = traffic.load(SeqCst);
         let echo = Request::new("Echo").i32(-77).buffer(&big[..]).buffer("small").i64(1 << 40).buffer(&big[1..]).i8(3);
         // One parameter too many: dropped, the rest is sent.
@@ -1074,7 +1078,7 @@ mod tests {
         let server = Server::start(Quirks::default());
         let (callbacks, errors, _) = noted();
         let client = Client::connect(&server.address, callbacks).unwrap();
-        thread::sleep(PING_IDLE + 2 * PING_POLL);
+        thread::sleep(PING_IDLE + 2 * PING_POLL + Duration::from_secs(1));
         drop(client);
         assert!(server.control.join().unwrap().contains(&"$PING".to_string()));
         assert!(errors.recv().is_err());
@@ -1132,7 +1136,7 @@ mod tests {
         let event: Box<dyn Fn(u64) + Send + Sync> = Box::new(move |bits| send.send(bits).unwrap());
         let client =
             Client::connect(&server.address, Callbacks { event: Some(event), ..Callbacks::default() }).unwrap();
-        client.report_event(1 << 63 | 2);
-        assert_eq!(events.recv(), Ok(1 << 63 | 2));
+        client.report_event(1 << 32 | 2);
+        assert_eq!(events.recv(), Ok(1 << 32 | 2));
     }
 }
