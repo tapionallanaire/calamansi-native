@@ -1,0 +1,20 @@
+[package]
+name = "cal3ds-net"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-common.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rusty_enet = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+socket2 = "0.6"
+# HTTPS for the room list and login; `http:C` and the system title download use it too.
+# Without a provider: its "rustls" feature would add aws-lc beside `ring`, and rustls refuses to choose.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

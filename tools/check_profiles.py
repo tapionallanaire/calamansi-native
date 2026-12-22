@@ -200,7 +200,7 @@ def check_settings_tsv(switches: dict[str, dict], errors: list[str]) -> None:
 def check_code_env_vars(switches: dict[str, dict], errors: list[str]) -> None:
     # switch(..) is raster/gles/pn.rs's, which reads the variable it is given
     pat = re.compile(r'(?:env::var(?:_os)?|\bswitch)\("([A-Z0-9_]+)"')
-    for root_dir in (ROOT / "crates", ROOT / "engine"):
+    for root_dir in (ROOT / "crates", ROOT / "engine", ROOT / "backend"):
         if not root_dir.is_dir():
             continue
         for rs in root_dir.rglob("*.rs"):

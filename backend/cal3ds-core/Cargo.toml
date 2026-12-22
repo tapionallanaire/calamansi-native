@@ -1,0 +1,29 @@
+[package]
+name = "cal3ds-core"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+default-run = "cal3ds-run"
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-audio.workspace = true
+cal3ds-common.workspace = true
+cal3ds-cpu.workspace = true
+cal3ds-fs.workspace = true
+cal3ds-hle.workspace = true
+cal3ds-kernel.workspace = true
+cal3ds-mem.workspace = true
+cal3ds-net.workspace = true
+cal3ds-pica.workspace = true
+cal3ds-video.workspace = true
+cal3ds-vulkan.workspace = true
+crc32fast = "1"
+# FFmpeg, if the user has it.
+libloading.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+# Screenshots of the RPC server.
+png = "0.18.1"
+sha2 = "0.10"

@@ -1,0 +1,34 @@
+[package]
+name = "cal3ds-hle"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+aes = "0.8"
+base64 = "0.23"
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-audio.workspace = true
+cal3ds-common.workspace = true
+cal3ds-fs.workspace = true
+cal3ds-kernel.workspace = true
+cal3ds-mem.workspace = true
+cal3ds-net.workspace = true
+cbc = "0.1"
+ccm = "0.5"
+cmac = "0.7"
+crc32fast = "1"
+ctr = "0.9"
+getrandom = "0.4"
+hmac = "0.12"
+log.workspace = true
+md-5 = "0.10"
+num-bigint = "0.4"
+parking_lot.workspace = true
+# TLS on guest sockets. Only `ring`: with a second provider rustls refuses to choose.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha1 = "0.10"
+sha2 = "0.10"
+socket2 = "0.6"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

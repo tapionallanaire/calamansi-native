@@ -1,0 +1,22 @@
+[package]
+name = "cal3ds-pica"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-common.workspace = true
+cal3ds-mem.workspace = true
+log.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+rspirv = "0.13"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# Validates what the shader generators write.
+naga = { version = "30.0.1", features = ["glsl-in", "spv-in"] }

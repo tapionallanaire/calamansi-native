@@ -1,0 +1,12 @@
+[package]
+name = "cal3ds-nce-runner"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "32-bit child process that runs guest code natively (armv7-linux-androideabi only)"
+
+[dependencies]
+cal3ds-api.workspace = true
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+libc = "0.2"
