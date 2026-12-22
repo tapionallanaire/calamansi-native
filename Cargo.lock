@@ -406,6 +406,7 @@ dependencies = [
  "cal3ds-api",
  "cal3ds-audio",
  "cal3ds-common",
+ "cal3ds-cpu",
  "cal3ds-fs",
  "cal3ds-kernel",
  "cal3ds-mem",

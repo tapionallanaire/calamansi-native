@@ -160,6 +160,8 @@ pub fn after_state_load(m: &mut Machine) {
 }
 
 #[cfg(test)]
+mod guest_program;
+#[cfg(test)]
 pub(crate) mod testing;
 
 #[cfg(test)]
