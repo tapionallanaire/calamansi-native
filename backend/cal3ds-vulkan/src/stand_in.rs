@@ -105,6 +105,13 @@ mod variant {
     pub const BLEND_FULL: u32 = 23;
 }
 
+/// What a pipeline has in `StaticPipelineState::shaders` for a variant that shades as coarsely as is asked for, if it can.
+/// The others shade each pixel, whatever is asked for: no pipeline may have a coarser rate with them.
+pub fn shader_number(variant: u32, rate_log2: u32) -> u64 {
+    let rate = if variant < variant::COARSE { rate_log2 } else { 0 };
+    STAND_IN_SHADER + u64::from(variant) + u64::from(rate) * STAND_IN_STRIDE
+}
+
 /// The SPIR-V of all variants for one kind of device. `barycentric`: the shader gets the quaternions of the three vertices.
 /// `tangents`: normal and tangent instead. `fast`: for a GPU that cannot shade coarsely.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -264,8 +271,8 @@ impl StandIn {
         for rate in 0..=coarsest {
             let count = if rate == 0 { VARIANTS } else { variant::COARSE };
             for (number, code) in (0..count).zip(&code) {
-                let hash = STAND_IN_SHADER + u64::from(number) + u64::from(rate) * STAND_IN_STRIDE;
-                shaders.push(builds.shader(hash, vk::ShaderStageFlags::FRAGMENT, code.clone()));
+                let shader = builds.shader(shader_number(number, rate), vk::ShaderStageFlags::FRAGMENT, code.clone());
+                shaders.push(shader);
             }
         }
         Self {

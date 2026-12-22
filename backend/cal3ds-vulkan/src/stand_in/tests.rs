@@ -26,6 +26,13 @@ fn the_packs_are_of_this_shader() {
     }
     assert_eq!(all.len(), 6 * VARIANTS as usize, "every one is different");
 }
+#[test]
+fn only_some_variants_shade_coarsely() {
+    // As `StandInShaderId` of the C++ has it.
+    let numbers = [(0, 0), (0, 2), (16, 1), (17, 1), (20, 2), (25, 2)];
+    let numbers = numbers.map(|(variant, rate)| shader_number(variant, rate) - 0x5354_414E_4449_4E00);
+    assert_eq!(numbers, [0, 64, 48, 17, 20, 25]);
+}
 /// Of the members of all blocks: where `blend` is, the last field of the uniforms.
 fn last_offset(shader: &[u32]) -> u32 {
     const OP_MEMBER_DECORATE: u32 = 72;

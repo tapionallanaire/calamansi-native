@@ -569,10 +569,10 @@ fn random_draw(seed: u64, profile: &cal3ds_pica::shader_gen::Profile) -> Draw {
     Draw { config, options, unit0, vertices, uniforms }
 }
 
-/// The pixels that differ by more than what rounding explains, which stages that multiply by four one after the other make
-/// larger.
+/// The pixels that differ by more than what rounding explains: one step of a colour, in a stage that multiplies by four.
+/// Several such stages one after the other, and edges like that of the alpha test, make more of it at single pixels.
 fn pixels_that_differ(a: &Picture, b: &Picture) -> Vec<usize> {
-    let colour = |n: usize| (0..4).any(|c| a.colour[n][c].abs_diff(b.colour[n][c]) > 16);
+    let colour = |n: usize| (0..4).any(|c| a.colour[n][c].abs_diff(b.colour[n][c]) > 4);
     let depth = |n: usize| (a.depth[n] - b.depth[n]).abs() > 1e-5;
     // Depth in the upper 24 bits, intensity in the lower 8.
     let shadow = |n: usize| {
