@@ -503,6 +503,39 @@ fn a_buffer_changes_its_length_while_it_plays() {
 }
 
 #[test]
+fn a_new_length_is_read_at_once_even_while_off() {
+    let mut bench = Bench::new();
+    bench.write(BASE, &[1; 1000]);
+    bench.embed(1, BASE, 170, MONO_PCM16, false);
+    bench.tick();
+    bench.tick();
+    bench.config.length = Dsp32::new(1000);
+    bench.config.enable = 0;
+    bench.mark(PARTIAL_EMBEDDED_BUFFER | ENABLE);
+    bench.tick();
+    bench.write(BASE, &[2; 1000]);
+    bench.config.enable = 1;
+    bench.mark(ENABLE);
+    bench.tick();
+    assert_eq!(bench.left(), [1; 160]);
+}
+
+#[test]
+fn a_new_length_past_the_end_of_memory_ends_the_sound() {
+    let mut bench = Bench::new();
+    let start = FCRAM_N3DS_PADDR_END - 8;
+    bench.write(start, &[4; 4]);
+    bench.embed(1, start, 4, MONO_PCM16, false);
+    bench.tick();
+    bench.tick();
+    // All four samples are used up. As stereo the fifth one is well past the end.
+    bench.config.length = Dsp32::new(100_000);
+    bench.config.flags1 = STEREO_PCM16;
+    bench.mark(PARTIAL_EMBEDDED_BUFFER | MONO_OR_STEREO);
+    assert_eq!(bench.tick().is_enabled, 0);
+}
+
+#[test]
 fn what_hangs_or_ends_the_cpp_does_not_here() {
     // A loop without samples, after a sound that ends within a frame.
     let mut bench = Bench::new();

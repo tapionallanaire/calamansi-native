@@ -218,6 +218,10 @@ impl Source {
     /// Reads `config`, clears its dirty bits, and makes a frame.
     pub fn tick(&mut self, memory: &GuestMemory, config: &mut SourceConfig, coefficients: &[i16; 16]) -> SourceStatus {
         self.take_config(config, coefficients);
+        if self.playing.voice.reread {
+            // At once, as in the C++: the source may be off or wait, and the game may write to the buffer meanwhile.
+            self.playing.refresh(memory);
+        }
         if self.playing.voice.enabled {
             let would_run_out = (self.frames_to_wait != 0 || self.waiting) && self.would_run_out();
             if self.frames_to_wait != 0 && would_run_out {
@@ -555,7 +559,11 @@ impl Playing {
         let size = current.pcm16_bytes();
         let address = PAddr(current.start().wrapping_add(voice.sample_number.wrapping_mul(size)));
         let bytes = (count as u32 * size).min(memory.phys_len_from(address));
-        let Some(source) = memory.phys(address, bytes) else { return };
+        let Some(source) = memory.phys(address, bytes) else {
+            // All that is left lies past the end of memory. Kept, it would be silence for as long as the length says.
+            samples.clear();
+            return;
+        };
         for (n, sample) in samples.iter_mut().take(count).enumerate() {
             let read = if current.stereo {
                 source.read::<[i16; 2]>(n * 4)
