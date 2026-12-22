@@ -5,6 +5,9 @@ import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
 import android.view.KeyEvent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.calamansi.native3ds.Controls
 import org.calamansi.native3ds.DeviceStatus
 import org.calamansi.native3ds.KeyPresses
@@ -87,6 +90,14 @@ object InGame : InGameMenus {
     private fun editTouchButtons(act: Activity) {
         val dialog = Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dialog.setContentView(TouchEditor(act, dialog::dismiss))
+        dialog.window?.let {
+            // without the bars, as in a game, or the lowest buttons stand under them
+            WindowCompat.setDecorFitsSystemWindows(it, false)
+            WindowCompat.getInsetsController(it, it.decorView).run {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
         dialog.setOnKeyListener { _, code, _ -> KeyEvent.isGamepadButton(code) && code != KeyEvent.KEYCODE_BUTTON_A && code != KeyEvent.KEYCODE_BUTTON_B }
         dialog.show()
     }
