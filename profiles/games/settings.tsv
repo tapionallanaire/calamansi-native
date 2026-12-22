@@ -4,7 +4,7 @@
 #   variable  the environment variable / logical switch name (must exist in docs/env_switches.tsv with class=player)
 #   kind      choice: values value=label,...; toggle: values 1/0
 #   default   value or PROFILE_<KEY> (resolved from the game's profiles/games/<id>/game.tsv tested defaults)
-#   shown     always
+#   shown     always, or titles:<title id>,... for the games that have it
 #   section   Game, Display or Performance
 #   label     player-facing title
 #   note      short cost/behavior description (may be empty)
@@ -14,3 +14,4 @@ CALAMANSI_AA	choice	0=Off,1=FXAA,2=FXAA High,3=Sharp	PROFILE_ANTI_ALIASING	alway
 CALAMANSI_SWAP_SCREENS	toggle	1/0	PROFILE_SWAP_SCREENS	always	Display	Swap Top & Bottom Screens	Swaps primary and secondary 3DS displays.	live=1
 CALAMANSI_TEXTURE_PACKS	toggle	1/0	PROFILE_TEXTURE_PACKS	always	Game	Custom HD Texture Packs	Loads installed packs from mods/<title_id>/textures/.	level=basic
 CALAMANSI_HUD_MODE	choice	0=Full,1=Compact,2=Hidden	0	always	Performance	Performance HUD	Live FPS, frame time, AOT ratio, and audio sync readout.	live=1
+GEN7_START_SKIP	toggle	1/0	0	titles:0004000000164800,0004000000175E00,00040000001B5000,00040000001B5100	Game	Skip Cutscenes with Start	Save first: a skipped story scene may leave things undone.	live=1

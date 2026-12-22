@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod builder;
 pub mod gates;
+pub mod pokemon60;
 pub mod profiles;
 pub mod saves;
 
@@ -119,13 +120,19 @@ impl NativeTitleSession {
         let active_profile =
             profile_for_title(manifest.info.title_id).or_else(|| manifest.profile.clone());
         let cache_path = build_dir.join("vk_pipeline_cache.bin");
-        let resolved_env = apply_profile_env(
+        let mut resolved_env = apply_profile_env(
             &manifest.info.title_id_hex,
             active_profile.as_ref(),
             data_dir,
             &cache_path,
             custom_driver,
         );
+        // The switch does nothing in a library built without native 60, so it isn't shown either
+        if !pokemon60::built_in(manifest.info.title_id, manifest.override_count) {
+            if let Some((key, _)) = pokemon60::native60_switch(manifest.info.title_id) {
+                resolved_env.active_switches.retain(|switch| switch.key != key);
+            }
+        }
 
         std::fs::create_dir_all(data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;

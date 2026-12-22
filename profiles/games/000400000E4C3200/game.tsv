@@ -1,0 +1,21 @@
+# Pokemon Y Legacy (ROM hack of CTR-P-EK2A, USA)
+
+# ---- Identity ----
+title_id	000400000E4C3200
+product_code	CTR-P-EK2A
+name	Pokemon Y Legacy
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	pokemon y legacy
+notes	ROM hack on Y 1.5's code under a title ID of its own; native 60 fps off until verified on hardware

@@ -18,4 +18,4 @@ texture_packs	1
 
 # ---- Build & Discovery ----
 search_tokens	pokemon x
-notes	AOT + CRO + GARC/BCH vertex shader pre-warm
+notes	AOT + CRO + GARC/BCH vertex shader pre-warm; native 60 fps (rev0 and 1.5) off until verified on hardware

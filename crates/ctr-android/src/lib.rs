@@ -534,6 +534,19 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetAntiAl
     }
 }
 
+/// native60: 1 on, 0 off, -1 as the game's profile has it
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetPokemonOptions(
+    _env: JNIEnv,
+    _cls: JClass,
+    native60: jint,
+    start_skip: jboolean,
+) {
+    // under the lock the game runs with: its code reads these from the environment
+    let _holder = state().lock();
+    ctr_runtime::pokemon60::choose((native60 >= 0).then_some(native60 != 0), start_skip != 0);
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeGetStatsJson(
     env: JNIEnv,

@@ -29,7 +29,7 @@ Every runtime switch registered in [docs/env_switches.tsv](../../docs/env_switch
 | `swap_screens` | no | no | Tested default top/bottom swap (`0` or `1`) |
 | `texture_packs` | no | no | Tested default custom HD texture pack toggle (`0` or `1`) |
 | `env` | no | yes | Per-game `KEY=VALUE` switch override (must be registered in `docs/env_switches.tsv`) |
-| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/` |
+| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/`. The Pokemon games' `native60.c` and `start_skip.c` are in a folder per build there (`cartridge-<remaster version>`, `update-<remaster version>`), written by `tools/pokemon_native60.py` |
 | `search_tokens` | no | no | Space-separated tokens used to match ROM filenames on storage |
 | `notes` | no | no | Short summary of profile characteristics and verification notes |
 
@@ -71,3 +71,5 @@ Run `python tools/check_profiles.py --gates` after editing `docs/env_switches.ts
 | [Pokemon Y](0004000000055E00/game.tsv) | `0004000000055E00` | `CTR-P-EK2A` | USA | 0 | Supported |
 | [Pokemon Sun](0004000000164800/game.tsv) | `0004000000164800` | `CTR-P-BNDA` | USA | 0 | Supported |
 | [Pokemon Moon](0004000000175E00/game.tsv) | `0004000000175E00` | `CTR-P-BNEA` | USA | 0 | Supported |
+| [Pokemon X Legacy](000400000E4C3100/game.tsv) | `000400000E4C3100` | `CTR-P-EKJA` | USA | 0 | Supported |
+| [Pokemon Y Legacy](000400000E4C3200/game.tsv) | `000400000E4C3200` | `CTR-P-EK2A` | USA | 0 | Supported |

@@ -41,6 +41,25 @@ include!(concat!(env!("OUT_DIR"), "/env_gates_gen.rs"));
 static SESSION_OWNED_ENV: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
+/// Switches the player chose in the app, which win over the profile and the gates.
+static PLAYER_CHOICES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Sets a switch as the player chose it, now and for the games that start after; none takes the choice back.
+pub fn choose(key: &str, value: Option<&str>) {
+    let mut choices = PLAYER_CHOICES.lock();
+    match value {
+        Some(value) => {
+            unsafe { std::env::set_var(key, value) };
+            choices.insert(key.to_owned(), value.to_owned());
+        }
+        None => {
+            if choices.remove(key).is_some() {
+                unsafe { std::env::remove_var(key) };
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedSwitch {
     pub key: String,
@@ -185,6 +204,13 @@ pub fn apply_profile_env(
             explicit.insert(key.to_owned(), val);
         }
     }
+    // The player's choices, which the clearing above may have taken out with an earlier game's switches
+    for (k, v) in PLAYER_CHOICES.lock().iter() {
+        explicit.insert(k.clone(), v.clone());
+        unsafe {
+            std::env::set_var(k, v);
+        }
+    }
     let env_dir = data_dir.join("env");
     let mut file_overrides = BTreeMap::new();
     load_env_file(&env_dir.join("global.txt"), &mut file_overrides);
@@ -273,6 +299,15 @@ pub fn apply_profile_env(
         let switch = resolve_switch(key, new_default, profile, &explicit);
         set_managed(&switch.key, &switch.value);
         resolved_list.push(switch);
+    }
+
+    // Native 60 fps of the Gen 6 and Gen 7 Pokemon games, compiled into their libraries
+    if let Some((key, on)) =
+        u64::from_str_radix(title_id_hex, 16).ok().and_then(crate::pokemon60::native60_switch)
+    {
+        let native60 = resolve_switch(key, on, profile, &explicit);
+        set_managed(&native60.key, &native60.value);
+        resolved_list.push(native60);
     }
 
     // Apply any additional per-game `env KEY=VALUE` rows from profiles/games/<id>/game.tsv
@@ -450,5 +485,35 @@ mod tests {
         assert!(reg.switches.len() >= 70);
         assert!(reg.switches.iter().any(|s| s.name == "ZAKURO_PRESENT_MODE"));
         assert!(reg.switches.iter().any(|s| s.name == "CALAMANSI_FRAME_PACE"));
+    }
+
+    /// Native 60 stays off for a game not verified with it, the player's choice wins over that and outlives a
+    /// launch, and taking the choice back leaves nothing to the next game.
+    #[test]
+    fn the_players_native60_choice_wins_over_the_gate() {
+        let data = std::env::temp_dir().join(format!("ctr-gates-native60-{}", std::process::id()));
+        let start = |title_id: u64| {
+            let profile = profile_for_title(title_id);
+            let resolved = apply_profile_env(&format!("{title_id:016X}"), profile.as_ref(), &data, &data.join("vk.bin"), None);
+            let native60 = |s: &&ResolvedSwitch| s.key.ends_with("_NATIVE60");
+            resolved.active_switches.iter().find(native60).map(|s| (s.key.clone(), s.value.clone(), s.source.clone()))
+        };
+        let is = |key: &str, value: &str, source: &str| Some((key.to_owned(), value.to_owned(), source.to_owned()));
+        let (ruby, moon, kart) = (0x0004_0000_0011_C400, 0x0004_0000_0017_5E00, 0x0004_0000_0003_0800);
+        crate::pokemon60::choose(None, false);
+        assert_eq!(start(ruby), is("ORAS_NATIVE60", "0", "gate"));
+        assert_eq!(std::env::var("ORAS_NATIVE60").unwrap(), "0");
+        crate::pokemon60::choose(Some(true), true);
+        for _ in 0..2 {
+            assert_eq!(start(ruby), is("ORAS_NATIVE60", "0x3D87", "explicit"));
+            assert_eq!(start(moon), is("GEN7_NATIVE60", "0x3", "explicit"));
+            assert_eq!(std::env::var("ORAS_NATIVE60").unwrap(), "0x3D87");
+            assert_eq!(std::env::var("GEN7_START_SKIP").unwrap(), "1");
+        }
+        crate::pokemon60::choose(None, false);
+        assert_eq!(start(moon), is("GEN7_NATIVE60", "0", "gate"));
+        assert_eq!(std::env::var("GEN7_START_SKIP").unwrap(), "0");
+        assert_eq!(start(kart), None);
+        assert!(std::env::var("GEN7_NATIVE60").is_err());
     }
 }
