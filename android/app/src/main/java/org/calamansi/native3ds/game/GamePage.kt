@@ -18,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Space
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -459,7 +460,8 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
             val row = LinearLayout(act)
             for (i in 0 until across) {
                 val area = line.getOrNull(i)
-                row.addView(if (area == null) View(act) else tile(area, probe), LinearLayout.LayoutParams(0, if (area == null) 1 else FILL, 1f).apply { if (i > 0) marginStart = dp(8) })
+                // the empty place is as high as the row: with a height of its own the row took that and the last tile was gone
+                row.addView(if (area == null) Space(act) else tile(area, probe), LinearLayout.LayoutParams(0, FILL, 1f).apply { if (i > 0) marginStart = dp(8) })
             }
             Ui.add(column, row, if (at == 0) 0 else 8)
         }

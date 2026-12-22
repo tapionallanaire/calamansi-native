@@ -224,6 +224,8 @@ public class Sheet extends AlertDialog.Builder {
             if (b == null) continue;
             b.setMinHeight(dp(c, 48));
             b.setMinimumHeight(dp(c, 48));
+            b.setMinWidth(dp(c, 48));   // as wide as its word: one under the other, a short word in Android's wider button stood off the edge
+            b.setMinimumWidth(dp(c, 48));
             b.setTextColor(attr(c, android.R.attr.colorAccent));   // Android's own colour for them is the light theme's
             b.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, android.graphics.Color.TRANSPARENT, dp(c, 12), 0, 0));   // round, as every other button: Android's own lights a square
             b.setPadding(dp(c, 8), 0, dp(c, 8), 0);

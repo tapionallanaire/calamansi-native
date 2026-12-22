@@ -21,6 +21,7 @@ import org.calamansi.native3ds.settings.Place
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.Scope
 import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.SettingsTable
 import org.calamansi.native3ds.settings.Way
 import java.time.LocalDateTime
 import java.time.Month
@@ -138,7 +139,7 @@ class Rows(
 
     private fun tag(row: Row): String? = when {
         way == null && !store.emulation(row) && row.emulation != null && row.emulation.isNotEmpty() && Seams.emulation.features().isNotEmpty() -> "Native only"
-        way == null && !store.native(row, tid) -> "Emulation only"
+        way == null && !store.native(row, tid) -> "Emulation only".takeIf { row.section != SettingsTable.EMULATION } // that section says it once, at its top
         row.control is Control.Opens || row.scope != Scope.BOTH || tid == null || !store.isSet(row, tid, docked) -> null
         else -> "Only this game"
     }
