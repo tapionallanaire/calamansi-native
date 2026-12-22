@@ -350,6 +350,41 @@ fn closing_an_archive_can_empty_all_caches() {
     }
 }
 
+/// Only a negative result is an error. The game gets the code either way.
+#[test]
+fn results_above_0_are_no_errors() {
+    let (server, client) = always(|_| Reply::Done(1, Vec::new()));
+    let archive = save_archive(&client, &Arc::default());
+    let file = archive.open_file(&"/f".into(), writable(), 0).unwrap();
+    assert!(file.set_size(1));
+    assert_eq!(archive.create_directory(&"/d".into(), 0), Err(ResultCode(1)));
+    server.take_requests();
+    file.close();
+    drop(file);
+    archive.close();
+    drop(archive);
+    assert_eq!(server.take_methods(), ["FSFILE_Close", "FSUSER_CloseArchive"]);
+}
+
+/// What the console refused to close is closed once more at the end, and does not count as open after that.
+#[test]
+fn a_refused_close_is_tried_again() {
+    let server = FakeServer::start(MAX_SIZE, |request| match &request.method[..] {
+        "FSUSER_OpenArchive" => Reply::value(7i64),
+        "FSUSER_OpenFile" => Reply::Done(0, vec![vec![5, 0, 0, 0]]),
+        _ => Reply::Done(-1, Vec::new()),
+    });
+    let (client, events, _) = connect(&server);
+    let archive = save_archive(&client, &Arc::default());
+    let file = archive.open_file(&"/f".into(), writable(), 0).unwrap();
+    server.take_requests();
+    file.close();
+    assert_eq!(events.try_iter().count(), 1);
+    drop(file);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [u64::from(EVENT)]);
+    assert_eq!(server.take_methods(), ["FSFILE_Close", "FSFILE_Close"]);
+}
+
 #[test]
 fn directories() {
     let mut entry = DirEntry::zeroed();

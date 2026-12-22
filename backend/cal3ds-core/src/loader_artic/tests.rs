@@ -446,7 +446,8 @@ fn a_whole_setup_with_keys() {
     };
     // The second time the console is linked, so its id goes first.
     for linked in [false, true] {
-        let mut m = console(&folder, Settings { region_value: 2, ..old_3ds() });
+        // The country fits the region of the console's files, not the one of the settings.
+        let mut m = console(&folder, Settings { region_value: 1, ..old_3ds() });
         m.with::<Cfg, _>(|cfg, _| {
             cfg.config().set_country(64);
             cfg.config().set_setup_needed(true);

@@ -45,6 +45,11 @@ fn answer(response: Option<Response>) -> KResult<Response> {
     if code.is_error() { Err(code) } else { Ok(response) }
 }
 
+/// `IsSuccess`. Unlike for [`artic_done`], whose code goes to the game, a result above 0 is a success here.
+fn succeeded(response: Option<Response>) -> bool {
+    answer(response).is_ok()
+}
+
 /// Bytes of a file in one request. The rest of what the server can take is for the overhead.
 fn chunk_size(client: &Client) -> KResult<usize> {
     const OVERHEAD: usize = 0x100;
@@ -394,7 +399,7 @@ impl Archive for ArticArchive {
         if self.clear_on_close {
             self.caches.clear();
         }
-        if artic_done(self.client.send(self.request("FSUSER_CloseArchive"))).is_ok() {
+        if succeeded(self.client.send(self.request("FSUSER_CloseArchive"))) {
             self.handle.store(i64::from(CLOSED), SeqCst);
             self.reporter.report(false);
         }
@@ -479,9 +484,9 @@ impl ArchiveFile for ArticFile {
     }
     fn set_size(&self, size: u64) -> bool {
         let request = Request::new("FSFILE_SetSize").i32(self.handle()).i64(size as i64);
-        let result = artic_done(self.client.send(request));
+        let is_set = succeeded(self.client.send(request));
         self.caches.forget(&self.key);
-        result.is_ok()
+        is_set
     }
     fn flush(&self) {
         self.client.send(Request::new("FSFILE_Flush").i32(self.handle()));
@@ -510,7 +515,7 @@ impl Drop for ArticFile {
     }
 }
 fn close_file(client: &Client, handle: i32) -> bool {
-    artic_done(client.send(Request::new("FSFILE_Close").i32(handle))).is_ok()
+    succeeded(client.send(Request::new("FSFILE_Close").i32(handle)))
 }
 
 struct ArticDirectory {
