@@ -248,6 +248,10 @@ pub struct VulkanPresenter {
     stale: bool,
     /// optional second display swapchain (e.g. AYN Thor bottom screen)
     second: Option<SecondOutput>,
+    /// why the second display's surface can no longer be presented to, till taken
+    second_error: Option<String>,
+    /// the last present left the second display out, it had no image free or is being made again
+    second_missed: bool,
     /// swap top and bottom screens across the two displays, swap_screens swaps their places on one
     swap_displays: bool,
     /// frame generation wanted for now, and the graph once the first picture gave its size.
@@ -293,6 +297,7 @@ impl VulkanPresenter {
         if window.is_null() || size.0 == 0 || size.1 == 0 {
             return Ok(());
         }
+        self.second_error = None;
         let handle = AndroidWindowRef(window);
         let display = handle.display_handle().map_err(|e| fail(format!("no display handle: {e}")))?;
         let win_h = handle.window_handle().map_err(|e| fail(format!("no window handle: {e}")))?;
@@ -318,7 +323,9 @@ impl VulkanPresenter {
             unsafe { self.surface_instance.destroy_surface(surface, None) };
             return Err(fail("secondary display surface not supported on graphics queue"));
         }
-        let surface_format = choose_format(&self.surface_instance, self.physical_device, surface)?;
+        // a window takes one surface, so one that is no use goes, or the next try finds the window taken
+        let surface_format = choose_format(&self.surface_instance, self.physical_device, surface)
+            .inspect_err(|_| unsafe { self.surface_instance.destroy_surface(surface, None) })?;
         let render_pass = create_render_pass(&self.device, surface_format.format)?;
         let (pipeline_layout, pipeline) = create_pipeline(
             &self.device,
@@ -356,7 +363,10 @@ impl VulkanPresenter {
             window: size,
             stale: false,
         };
-        self.build_second_swapchain(&mut sec)?;
+        if let Err(error) = self.build_second_swapchain(&mut sec) {
+            self.destroy_second_output(sec);
+            return Err(error);
+        }
         self.second = Some(sec);
         log::info!("attached secondary Vulkan display ({}x{})", size.0, size.1);
         Ok(())
@@ -369,6 +379,29 @@ impl VulkanPresenter {
 
     pub fn has_second_display(&self) -> bool {
         self.second.is_some()
+    }
+
+    /// why the second display's surface failed since the last call (surface lost, say), none while it
+    /// is fine. the main window's present goes on either way, and only a new surface brings it back.
+    pub fn take_second_error(&mut self) -> Option<String> {
+        self.second_error.take()
+    }
+
+    /// did the last present leave the second display out, so its picture is still to be shown
+    pub fn missed_second(&self) -> bool {
+        self.second_missed
+    }
+
+    /// does the next present draw the top and the bottom screen anywhere
+    pub fn shows(&self) -> [bool; 2] {
+        if self.second.is_some() {
+            return [true, true];
+        }
+        let places = place_configured(self.extent.width, self.extent.height, self.arrangement, self.orientation, self.top_width, self.integer, self.stereo, false, self.stretch, self.swap_screens);
+        [
+            places.iter().any(|(_, shown)| matches!(shown, Shown::Top | Shown::Both)),
+            !self.panels.is_empty() || places.iter().any(|(_, shown)| *shown == Shown::Bottom),
+        ]
     }
 
     fn build_second_swapchain(&self, sec: &mut SecondOutput) -> Result<(), PresentError> {
@@ -850,6 +883,8 @@ impl VulkanPresenter {
             panels: Vec::new(),
             stale: false,
             second: None,
+            second_error: None,
+            second_missed: false,
             swap_displays: false,
             frame_generation: None,
             framegen: None,
@@ -893,11 +928,6 @@ impl VulkanPresenter {
             return Ok(());
         }
 
-        let mut image_count = capabilities.min_image_count + u32::from(!(self.vsync && self.short_queue)) + self.extra_images;
-        if capabilities.max_image_count > 0 && image_count > capabilities.max_image_count {
-            image_count = capabilities.max_image_count;
-        }
-
         let present_modes = unsafe {
             self.surface_instance
                 .get_physical_device_surface_present_modes(self.physical_device, self.surface)
@@ -916,6 +946,10 @@ impl VulkanPresenter {
         };
         let present_mode = wanted.into_iter().find(|mode| present_modes.contains(mode)).unwrap_or(vk::PresentModeKHR::FIFO);
         self.waits = present_mode == vk::PresentModeKHR::FIFO;
+        let mut image_count = capabilities.min_image_count + u32::from(!(self.waits && self.short_queue)) + self.extra_images;
+        if capabilities.max_image_count > 0 && image_count > capabilities.max_image_count {
+            image_count = capabilities.max_image_count;
+        }
         {
             let name = |mode: vk::PresentModeKHR| match mode {
                 vk::PresentModeKHR::FIFO => "fifo".to_owned(),
@@ -1589,7 +1623,7 @@ impl VulkanPresenter {
             if sec.stale {
                 let _ = unsafe { self.device.device_wait_idle() };
                 if let Err(e) = self.build_second_swapchain(&mut sec) {
-                    log::warn!("secondary swapchain rebuild failed: {e}");
+                    self.second_error = Some(e.to_string());
                 }
             }
             self.second = Some(sec);
@@ -1609,10 +1643,13 @@ impl VulkanPresenter {
                 } {
                     Ok((idx, sub)) => second_acquired = Some((idx, sub)),
                     Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => sec.stale = true,
-                    Err(_) => {}
+                    // no image is free yet, as acquiring doesn't wait
+                    Err(vk::Result::NOT_READY | vk::Result::TIMEOUT) => {}
+                    Err(error) => self.second_error = Some(format!("acquiring an image: {error}")),
                 }
             }
         }
+        self.second_missed = self.second.is_some() && second_acquired.is_none();
 
         // the painter gets taken out while it records, since it and the presenter are both borrowed
         let mut painter = self.overlay.take().expect("the overlay painter lives as long as the presenter");
@@ -1682,8 +1719,9 @@ impl VulkanPresenter {
                 // on every frame; rebuilding the swapchain on SUBOPTIMAL causes vkDeviceWaitIdle every frame.
                 Ok(false) if !sec_sub => {}
                 Ok(_) if cfg!(target_os = "android") => {}
-                Ok(_) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => sec.stale = true,
-                Err(_) => {}
+                Ok(_) => sec.stale = true,
+                Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => (sec.stale, self.second_missed) = (true, true),
+                Err(error) => self.second_error = Some(format!("presenting: {error}")),
             }
         }
 
