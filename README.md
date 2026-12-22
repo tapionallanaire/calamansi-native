@@ -22,4 +22,6 @@ Pick your own decrypted `.cci` / `.3ds` game dump, tap **Build**, and **Play** d
 
 ## Credits & Licenses
 
+The one-screen layout for the Pokémon games (`crates/pokemon-screen`), taken from [3comp](https://github.com/teton-dev/3comp): Based on PokeDaisy by Lidor Itzhari - https://pokedaisy.com (GPL-3.0-only with an attribution term, see `crates/pokemon-screen/NOTICE`). A build that includes it is conveyed under the GPL version 3.
+
 Built on MIT-licensed components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), and [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64), plus LLVM 18.1.8 (Apache-2.0 WITH LLVM-exception) and Syncthing / Syncthing-Fork v2.1.7.0 (MPL-2.0). See `THIRD_PARTY_LICENSES.txt`. No copyrighted game data, keys, or proprietary logos are included.

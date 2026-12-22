@@ -3,12 +3,14 @@
 pub mod audio;
 pub mod builder;
 pub mod gates;
+pub mod one_screen;
 pub mod profiles;
 pub mod saves;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
+use crate::one_screen::OneScreen;
 use crate::profiles::profile_for_title;
 use crate::saves::maybe_import_existing_save;
 use anyhow::{anyhow, Context, Result};
@@ -81,6 +83,7 @@ pub struct NativeTitleSession {
     pub audio: AudioEngine,
     pub res_scale: u32,
     pub swap_screens: bool,
+    pub one_screen: OneScreen,
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
     frame_count: u64,
@@ -224,6 +227,7 @@ impl NativeTitleSession {
             audio,
             res_scale: scale,
             swap_screens,
+            one_screen: OneScreen::default(),
             custom_driver: custom_driver.map(Path::to_path_buf),
             resolved_env,
             frame_count: 0,
@@ -401,6 +405,11 @@ impl NativeTitleSession {
         // Present zero-copy from Vulkan GPU images (fallback to CPU pixels for 2D/CPU LCD buffers)
         let t_pres = Instant::now();
         if self.presenter.is_some() {
+            let touch = input.touch_pressed.then_some((input.touch_x, input.touch_y));
+            let overlay = match self.presenter.as_mut() {
+                Some(p) => self.one_screen.frame(&mut self.system, p, touch, ScreenLayout::LargeTop),
+                None => Overlay::default(),
+            };
             let direct = self.system.gpu.shows_directly();
             let top_gpu = if direct {
                 self.system.gpu_screen(Screen::Top)
@@ -465,7 +474,7 @@ impl NativeTitleSession {
             };
 
             if let Some(p) = self.presenter.as_mut() {
-                let _ = p.present(top_img, bot_img, empty(), &Overlay::default());
+                let _ = p.present(top_img, bot_img, empty(), &overlay);
             }
         }
 

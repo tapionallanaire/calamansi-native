@@ -37,3 +37,11 @@ Third-Party Licenses
    https://github.com/syncthing/syncthing
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
+
+5. PokeDaisy (GNU General Public License, version 3 only, with a section 7(b) attribution term)
+   Based on PokeDaisy by Lidor Itzhari - https://pokedaisy.com
+   Copyright (C) 2026 Lidor Itzhari
+   https://gitlab.com/pokedaisy/pokedaisy
+   `crates/pokemon-screen` (scene reading, move text and battle buttons of the one-screen
+   layout, ported to Rust in 3comp, https://github.com/teton-dev/3comp). See its NOTICE and
+   LICENSE-GPL-3.0.txt.

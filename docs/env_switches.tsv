@@ -3,6 +3,9 @@ CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` F
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden
+CALAMANSI_ONE_SCREEN	player			`1` fills a single display with the top screen and opens the touch screen over it, by hand or by itself in the Pokemon games `pokemon_screen` follows; `0` default; set from SidePanel Display (`ctr_runtime::one_screen`)
+CALAMANSI_POPUP_PLACE	player			Where the one-screen layout opens the touch screen: `0` Bottom (default), `1` Bottom left, `2` Bottom right, `3` Top left, `4` Top right; set from SidePanel Display
+CALAMANSI_POPUP_SIZE	player			Height of the one-screen layout's touch screen in percent of the top screen's (`50` to `100`, default `75`); set from SidePanel Display
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading

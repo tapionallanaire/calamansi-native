@@ -367,6 +367,11 @@ impl VulkanPresenter {
         self.swap_displays = swap;
     }
 
+    /// the size of the pictures shown in the window, which the overlay's pixels count from.
+    pub fn window_size(&self) -> (u32, u32) {
+        (self.extent.width, self.extent.height)
+    }
+
     pub fn has_second_display(&self) -> bool {
         self.second.is_some()
     }
