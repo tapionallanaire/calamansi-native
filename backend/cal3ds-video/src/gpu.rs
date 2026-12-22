@@ -91,6 +91,9 @@ impl Decoder {
             Self::Off
         } else if settings.graphics_api == GraphicsApi::Vulkan && !Experiment::LateGpuCompletion.on() {
             Self::Early
+        } else if settings.deterministic_async_operations {
+            // When the thread is done depends on the host.
+            Self::Off
         } else {
             Self::On
         }
