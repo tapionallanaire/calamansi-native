@@ -50,6 +50,11 @@ pub struct PlayerOptions {
     pub new_3ds: Option<bool>,
     /// By name; none follows the game's profile.
     pub enhancements: Option<Vec<String>>,
+    /// Whether an installed texture pack is used; none follows the game's profile.
+    pub texture_packs: Option<bool>,
+    /// The number of this console once the player asked for a new one, its bits as a signed number. Without it the
+    /// console stays the one it always was, whose number a save may be tied to.
+    pub console_id: Option<i64>,
 }
 
 impl Default for PlayerOptions {
@@ -65,6 +70,8 @@ impl Default for PlayerOptions {
             region: None,
             new_3ds: None,
             enhancements: None,
+            texture_packs: None,
+            console_id: None,
         }
     }
 }
@@ -105,6 +112,8 @@ impl PlayerOptions {
         config.country = Some(self.country).filter(|&country| country != 0);
         config.language = self.language;
         config.sound_output = self.sound_output;
+        config.texture_packs = self.texture_packs.unwrap_or(config.texture_packs);
+        config.console_id = self.console_id.map_or(config.console_id, |id| id as u64);
         let console = console_dir(data_dir, laid);
         config.miis = ImportedMiis::load(&crate::console_files::mii_folder(&console), &self.mii);
         if laid.hack.is_some() {
@@ -280,6 +289,20 @@ mod tests {
         for bad in [r#"{"birth_month": 0}"#, r#"{"birth_month": 13}"#, r#"{"birth_month": 4, "birth_day": 31}"#, r#"{"language": 12}"#, r#"{"sound_output": 3}"#, r#"{"region": 7}"#, r#"{"other": 1}"#, "{"] {
             assert!(PlayerOptions::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn textures_and_the_console_number_stay_as_they_were_without_a_choice() {
+        let resolved = ResolvedProfileEnv {
+            title_id_hex: String::new(), profile_baseline: 0, max_epoch: 0, holds: vec![], frame_pace: String::new(), bg_pause: true, active_switches: vec![], driver_warning: None,
+        };
+        let applied = |json: &str| {
+            let mut config = Config { texture_packs: false, ..Config::default() };
+            PlayerOptions::parse(json).unwrap().apply(&mut config, AWAKENING, Path::new("none"), &Laid::default(), None, &resolved);
+            (config.texture_packs, config.console_id)
+        };
+        assert_eq!(applied("{}"), (false, Config::default().console_id));
+        assert_eq!(applied(r#"{"texture_packs": true, "console_id": -2}"#), (true, u64::MAX - 1));
     }
 
     #[test]
