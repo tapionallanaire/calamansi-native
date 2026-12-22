@@ -1,0 +1,12 @@
+[package]
+name = "pokemon-screen"
+description = "One-screen layout that follows the scene of the Gen 6 and Gen 7 Pokemon games"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+
+[dependencies]
+ab_glyph = "0.2"
+log.workspace = true
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
+zakuro-gpu.workspace = true
