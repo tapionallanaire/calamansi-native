@@ -37,7 +37,7 @@ pub struct DecodedOp {
     pub condition: u8,
     /// Instruction length in bytes.
     pub size: u8,
-    /// What it costs on the console, from the table that all cores share.
+    /// What it costs on the console, from the table that all cores share. 0 for the first half of a Thumb `bl`.
     pub ticks: u8,
     /// The ARM instruction. For Thumb the ARM instruction that does the same; for a Thumb branch and an undefined
     /// instruction the halfword.
@@ -98,6 +98,8 @@ pub fn decode_thumb(instruction: u16, _second: u16) -> DecodedOp {
     match thumb::translate(instruction) {
         Thumb::Arm(arm) => DecodedOp { size, ticks, ..decode_arm(arm) },
         Thumb::Branch(Handler::ThumbBCond) => branch(Handler::ThumbBCond, (halfword >> 8 & 15) as u8),
+        // The table counts a `bl` once. The suffix has the tick, so that a loop through one on its own costs something.
+        Thumb::Branch(Handler::ThumbBlPrefix) => DecodedOp { ticks: 0, ..branch(Handler::ThumbBlPrefix, ALWAYS) },
         Thumb::Branch(handler) => branch(handler, ALWAYS),
         Thumb::Undefined => branch(Handler::Undefined, ALWAYS),
     }
@@ -340,6 +342,11 @@ mod tests {
         // The ticks are those of the halfword: `pop {r4, pc}` and a branch.
         assert_eq!((decode_thumb(0xBD10, 0).ticks, decode_thumb(0xBD10, 0).size), (2, 2));
         assert_eq!(decode_arm(0xE1A0_F000).ticks, 7);
+        // The two halves of `bl` and `blx` cost together what the other cores count for the pair.
+        for (prefix, suffix) in [(0xF000, 0xF801), (0xF7FF, 0xEFFE)] {
+            let pair = ticks_of_thumb(u32::from(prefix) << 16 | u32::from(suffix));
+            assert_eq!(u32::from(decode_thumb(prefix, 0).ticks + decode_thumb(suffix, 0).ticks), pair);
+        }
     }
 
     fn space() -> AddressSpace {
