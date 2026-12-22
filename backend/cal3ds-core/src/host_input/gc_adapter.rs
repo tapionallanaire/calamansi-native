@@ -468,6 +468,10 @@ mod tests {
         near(stick("engine:gcpad,port:2,deadzone:0.2", 110, 100), [0.0, 0.0]);
         near(stick("engine:gcpad,port:2,deadzone:0.2", 130, 100), [0.5, 0.0]);
         near(stick("engine:gcpad,port:0", 130, 100), [0.0, 0.0]);
+        // All of the stick is dead, also where its length is rounded up.
+        for (x, y) in (0..=255).flat_map(|x| (0..=255).map(move |y| (x, y))) {
+            assert_eq!(stick("engine:gcpad,port:2,deadzone:1", x, y), [0.0, 0.0], "{x} {y}");
+        }
     }
 
     #[test]

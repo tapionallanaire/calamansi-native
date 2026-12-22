@@ -191,7 +191,8 @@ impl StickBinding {
                 if length > 1.0 {
                     (x, y) = (x / length.sqrt(), y / length.sqrt());
                 }
-                let length = (x * x + y * y).sqrt();
+                // Rounding can make it more than 1.0, which a dead zone of 1.0 would divide by zero.
+                let length = (x * x + y * y).sqrt().min(1.0);
                 if length > *deadzone {
                     [x, y].map(|v| v / length * (length - deadzone) / (1.0 - deadzone))
                 } else {
