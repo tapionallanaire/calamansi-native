@@ -3,6 +3,9 @@
 //!
 //! Shaders and graphics pipelines, built on worker threads.
 
+mod glsl;
+mod spirv;
+
 use crate::Gfx;
 use crate::device::Device;
 use crate::disk_cache::DiskCache;
@@ -158,7 +161,7 @@ impl PipelineCache {
 /// naga has no combined image samplers, so `sampler2D` uniforms are rewritten to a texture and a sampler
 /// at the same binding. Vulkan lets both read one combined descriptor.
 pub fn compile_glsl(source: &str, stage: vk::ShaderStageFlags, defines: &[(&str, &str)]) -> Result<Vec<u32>, String> {
-    todo!("vulkan-pipelines")
+    glsl::compile(source, stage, defines)
 }
 pub fn shader_module(device: &Device, spirv: &[u32]) -> Result<vk::ShaderModule, vk::Result> {
     todo!("vulkan-pipelines")
