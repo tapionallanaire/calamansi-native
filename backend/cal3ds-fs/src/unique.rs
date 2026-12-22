@@ -453,11 +453,14 @@ mod tests {
 
     /// The key of the tests signs for SecureInfo and the seed.
     fn keys() -> Keys {
+        Keys::parse(&key_file())
+    }
+    fn key_file() -> String {
         let modulus = hex(&test_key().modulus);
-        Keys::parse(&format!(
+        format!(
             ":RSA\nsecureInfoExp=11\nsecureInfoMod={modulus}\nlfcsExp=11\nlfcsMod={modulus}\n:AES\notpKey={0}\notpIV={0}",
             "11".repeat(16)
-        ))
+        )
     }
     /// The real signatures have 0x100 bytes; that of the test key is padded.
     fn signed(body: &[u8]) -> Vec<u8> {
@@ -679,8 +682,12 @@ mod tests {
         assert_eq!(without_root.statuses[UniqueFile::Otp as usize], UniqueStatus::IoError);
         assert!(!without_root.is_linked());
 
+        // From here on as the emulator does it, with the keys in a file. That works although `keys` was used before.
+        assert!(aes_keys::keys().rsa(RsaSlot::SecureInfo).is_none());
         keys.set_root_public_key(root.public());
-        let data = load(&keys);
+        let text = format!("{}\n:ECC\nrootPublicXY={}\n", key_file(), hex(&root.public().to_bytes()));
+        fs::write(dirs.get(UserPath::SysData).join(aes_keys::KEYS_FILE), text).unwrap();
+        let data = UniqueData::load(&dirs);
         assert_eq!(
             data.statuses,
             [UniqueStatus::Loaded, UniqueStatus::Loaded, UniqueStatus::Loaded, UniqueStatus::NotFound]
@@ -688,7 +695,6 @@ mod tests {
         assert!(data.is_linked());
         assert_eq!(data.console_certificate.as_ref().unwrap().public_key, public.to_bytes());
 
-        *CONSOLE.write() = data.crypto();
         let title = folder.0.join("title");
         create_unique_crypto(&title).unwrap().write_all(b"NCCH").unwrap();
         let file = Arc::new(Memory(fs::read(&title).unwrap()));

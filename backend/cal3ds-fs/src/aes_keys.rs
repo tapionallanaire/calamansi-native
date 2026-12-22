@@ -14,7 +14,7 @@ use aes::cipher::{BlockEncrypt, KeyInit, KeyIvInit, StreamCipher, StreamCipherSe
 use cal3ds_common::files::{UserDirs, UserPath};
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 pub type Key = [u8; 16];
 pub type Iv = [u8; 16];
@@ -120,7 +120,9 @@ impl Keys {
                 log::error!("Key file: a line of :{section} has no value");
                 continue;
             };
-            let Some(value) = from_hex(value) else {
+            // As in the C++, what follows the 32 digits of an AES key does not count. The other values take all of it.
+            let digits = if section == "AES" && !name.starts_with("nfcSecret") { value.get(..32) } else { None };
+            let Some(value) = from_hex(digits.unwrap_or(value.trim_ascii_end())) else {
                 log::error!("Key file: the value of {name} is not hexadecimal");
                 continue;
             };
@@ -263,11 +265,12 @@ pub(crate) fn from_hex(text: &str) -> Option<Vec<u8>> {
     pairs.iter().map(|[high, low]| Some((digit(*high)? << 4 | digit(*low)?) as u8)).collect()
 }
 
-/// The user's keys, for code that gets no [`Keys`] handed in. Empty for good if this comes before [`init_keys`].
+/// The user's keys, for code that gets no [`Keys`] handed in. Empty until [`init_keys`] has run.
 pub fn keys() -> &'static Keys {
-    KEYS.get_or_init(Keys::default)
+    static NONE: LazyLock<Keys> = LazyLock::new(Keys::default);
+    KEYS.get().unwrap_or_else(|| &NONE)
 }
-/// Before the first use of [`keys`].
+/// Reads the file the first time only.
 pub fn init_keys(dirs: &UserDirs) {
     KEYS.get_or_init(|| Keys::load(dirs));
 }
@@ -372,7 +375,7 @@ pub(crate) mod tests {
              nfcSecret0Phrase=0102\nnfcSecret0Seed=03\nnfcSecret0HmacKey=04\n\
              nfcSecret1Phrase=05\nnfcSecret1Seed=0607\nnfcSecret1HmacKey=08\n\
              generatorConstant={constant}\n\
-             :RSA\nticketWrapExp=03\nticketWrapMod=0b0c\nesRootMod=05\nslot0x00X=11\nslot0x00M=22\nslot0x00P=33\n\
+             :RSA\nticketWrapExp=03\nticketWrapMod=0b0c  \nesRootMod=05\nslot0x00X=11\nslot0x00M=22\nslot0x00P=33\n\
              :ECC\nrootPublicXY={}\n",
             "ab".repeat(60)
         )
@@ -432,13 +435,14 @@ pub(crate) mod tests {
         let x = hex(&pattern(17, 3));
         let text = format!(
             ":AES\r\nslot0x01KeyN={x}\r\nslot0x02KeyN={}\nslot0x03KeyN\nslot0x04KeyN=zz{x}\nslot0x05KeyN={x}ff\n\
+             slot0x08KeyN={x} # of a console\n\
              slot0x06KeyQ={x}\nslot0x40KeyN={x}\nslot0xKeyN={x}\nnfcSecret\nnfcSecret2Seed=00\nnfcSecret0=00\nfoo={x}\n\
              :OTHER\nslot0x07KeyN={x}\n:RSA\nslot0x04X=00\nslot0x00\nslot0x\u{e9}=00\n:ECC\nrootPublicXY=00",
             &x[2..]
         );
         let keys = Keys::parse(&text);
         let found: Vec<usize> = (0..0x40).filter(|slot| keys.normal(*slot).is_some()).collect();
-        assert_eq!(found, [1, 5]);
+        assert_eq!(found, [1, 5, 8]);
         assert!(keys.rsa.is_empty() && keys.root_public_key().is_none() && keys.nfc_secret(false).is_none());
         assert!(Keys::default().normal(0).is_none());
         // Without the constant there is no derived key.
