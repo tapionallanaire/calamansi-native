@@ -282,6 +282,9 @@ fn a_function_of_the_loader_goes_first() {
     let words: [u32; 103] = loaded.rig.space().read(VAddr(BOOTLOADER_ADDRESS));
     assert_eq!(words[61..65], [1, 2, 3, 0xDEAD_0004]);
     assert_eq!(words[71..], [BX_LR; 32]);
+    let large = vec![0; MAX_SECTION as usize + 1];
+    assert_eq!(section(&large, 1, MAX_SECTION).map(<[u8]>::len), Some(MAX_SECTION as usize));
+    assert_eq!(section(&large, 0, MAX_SECTION + 1), None);
     // Text and lists that are not there, and a function that the end of the file ends.
     assert_eq!(text(b"name\0rest", 0, 4), "");
     assert_eq!(text(b"_name\0rest", 1, 9), "name");

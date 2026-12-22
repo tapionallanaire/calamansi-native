@@ -35,6 +35,8 @@ const PLUGIN_HEADER_SIZE: u32 = 0x100;
 const NOP: u32 = 0xE320_F000;
 /// Most instructions of the checksum function. As many as the bootloader has room for.
 const MAX_FUNCTION: usize = 32;
+/// The most that is read as one section. Three of them stay far below what 32 bits hold.
+const MAX_SECTION: u32 = 0x500_0000;
 
 /// What the file has.
 struct Plugin {
@@ -218,7 +220,11 @@ impl Plugin {
 
 /// An empty one may be anywhere.
 fn section(file: &[u8], offset: u32, size: u32) -> Option<&[u8]> {
-    if size == 0 { Some(&[]) } else { file.get(offset as usize..)?.get(..size as usize) }
+    match size {
+        0 => Some(&[]),
+        1..=MAX_SECTION => file.get(offset as usize..)?.get(..size as usize),
+        _ => None,
+    }
 }
 /// Without what comes after a NUL. The last byte is meant to be one.
 fn text(file: &[u8], offset: u32, size: u32) -> String {
