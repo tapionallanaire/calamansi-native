@@ -288,6 +288,36 @@ fn accesses_have_a_slow_way() {
     assert_eq!(refused.calls[0].1, Callout::Read { log2: 2 });
 }
 
+/// Behind the guard around the view there is memory of someone else's.
+#[test]
+fn far_from_a_host_address_the_runtime_makes_the_access() {
+    let guard = 1 << 20;
+    for (distance, direct) in [
+        (0, true),
+        (0x2000, true),
+        (-0x2000, true),
+        (guard - 8, true),
+        (8 - guard, true),
+        (guard, false),
+        (-guard, false),
+        (i32::MAX, false),
+        (i32::MIN, false),
+    ] {
+        let mut steps = Steps::default();
+        let host = steps.op(Op::HostAddress, &[Operand::Reg(1)]);
+        let distance_arg = imm(distance as u32 as u64);
+        steps.op(Op::LoadAt { log2: 3 }, &[host, distance_arg]);
+        steps.op(Op::StoreAt { log2: 0 }, &[host, distance_arg, Operand::Reg(2)]);
+        let config = Config { guard_size: guard as u64, ..Config::default() };
+        let block = with_context(&[], |cx| {
+            let cx = TranslateContext { config: &config, ..*cx };
+            emit_program(&cx, &program(steps, Exit::Dynamic), &[Place::X(0); 3])
+        });
+        assert_eq!(block.fastmem.len(), if direct { 2 } else { 0 }, "{distance:#x}");
+        assert!(block.storable && block.calls.iter().any(|call| call.1 == Callout::Read { log2: 3 }));
+    }
+}
+
 /// Tests of a bit reach 32 KiB.
 #[test]
 fn a_long_block_reaches_its_cold_code() {

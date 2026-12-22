@@ -165,12 +165,14 @@ impl<'a> Emitter<'a> {
             IrOp::Interpret => {
                 self.before_kernel();
                 let at = location(args[0]);
-                self.set_location(at);
                 if args[1].is_some() {
+                    // Behind the instruction, for those that nothing comes of. The others put the PC back.
+                    self.set_location(at.advance_pc(if at.thumb() { 2 } else { 4 }));
                     self.number_to(TMP0, args[1]);
                     self.code.mov_imm(TMP1, at.pc().0);
                     self.call(Callout::Exception);
                 } else {
+                    self.set_location(at);
                     super::note_interpreted(self.cx, at);
                     self.call(Callout::Interpret);
                 }

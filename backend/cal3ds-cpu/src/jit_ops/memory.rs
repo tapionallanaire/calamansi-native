@@ -108,7 +108,12 @@ impl<'a> Emitter<'a> {
 
     fn access(&mut self, log2: u8, load: bool, at: At, data: Data) {
         let (direct, number) = self.next_access();
-        if !direct {
+        // Only so far around the view there is nothing that an access could hit
+        let beyond_guard = match at {
+            At::Guest(_) => false,
+            At::Host(_, distance) => distance.unsigned_abs() as u64 + 8 > self.cx.config.guard_size,
+        };
+        if !direct || beyond_guard {
             self.slow_access(log2, load, at, data);
             return;
         }

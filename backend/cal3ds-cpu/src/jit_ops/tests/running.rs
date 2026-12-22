@@ -1311,6 +1311,11 @@ fn other_floating_point() {
         (-1.0, false, true, 4, 0),
         (0.5, false, false, 32, 0x8000_0000),
         (-3.75, true, false, 2, -15i32 as u32),
+        // Towards zero, also what is not a whole number of steps
+        (-0.5, true, true, 0, 0),
+        (-1.75, true, true, 0, -1i32 as u32),
+        (1.75, true, true, 0, 1),
+        (-1.3, true, true, 4, -20i32 as u32),
     ] {
         let fixed = Fixed { signed, half, fraction };
         for double in [false, true] {
@@ -1456,6 +1461,27 @@ fn kernel_calls() {
     m.block(&s, &anywhere(&s.0, &mut Random(1)));
     want.ctx.r[15] += 4;
     assert_eq!(m.state, want);
+
+    // The same in place of the interpreter: the program goes on behind a hint, and stays at what it cannot do
+    for (thumb, exception, bytes, halt) in [
+        (false, Exception::Yield, 4, Halt::SliceEnd),
+        (true, Exception::WaitForEvent, 2, Halt::SliceEnd),
+        (true, Exception::Undefined, 0, Halt::Fault { pc: VAddr(0) }),
+    ] {
+        let pc = m.place();
+        let mut want = m.any_state(Content::Any);
+        want.ctx.r[15] = pc;
+        want.ctx.cpsr |= (thumb as u32) << 5;
+        m.state = want;
+        let got = m.run(1, |location| {
+            let mut s = Steps::default();
+            s.op(IrOp::Interpret, &[imm(location.0), imm(exception as u64)]);
+            (Program { exit: Exit::Dynamic, ..block_of(location, &s) }, vec![Place::X(0)])
+        });
+        want.ctx.r[15] += bytes;
+        let halt = if let Halt::Fault { .. } = halt { Halt::Fault { pc: VAddr(pc) } } else { halt };
+        assert_eq!((got, m.state), (halt, want), "{exception:?}");
+    }
 }
 
 /// Where a block goes on, by the PC it leaves and Thumb.

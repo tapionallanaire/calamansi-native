@@ -3,7 +3,7 @@
 
 use super::{Args, Emitter, Fixed, Op, Rounding, STATE, TMP0};
 use crate::jit_asm::Location;
-use crate::jit_asm::assembler::HostShift;
+use crate::jit_asm::assembler::{AddSub, HostShift};
 use crate::jit_ir::{FpBinary, FpType, FpUnary, IrOp, Operand};
 use crate::jit_runtime::state::State;
 use std::mem::offset_of;
@@ -169,6 +169,11 @@ impl<'a> Emitter<'a> {
             self.code.word(0x1E20_0000 | mode | kind);
         }
         if fixed.half {
+            if fixed.signed {
+                // The shift rounds down: a negative number gets just less than one more, so that it is towards zero
+                self.code.shift_imm(super::TMP1, d, HostShift::Asr, 31);
+                self.code.add_sub_reg(AddSub::ADD, d, d, super::TMP1, HostShift::Lsr, 16);
+            }
             self.code.shift_imm(d, d, if fixed.signed { HostShift::Asr } else { HostShift::Lsr }, 16);
         }
         self.done_x(false, d);

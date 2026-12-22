@@ -32,7 +32,7 @@
 //! | `FpConvert` | value | to an integer without `toward_zero`: as FPSCR of the block's location rounds |
 //! | `CoprocessorRead`, `CoprocessorWrite` | opcode 2 of `p15, 0, c13, c0`; the same, value | |
 //! | `Svc` | number, location to go on at | |
-//! | `Interpret` | location, and an [`Exception`] to raise that in place of it | the reference interpreter moves the PC |
+//! | `Interpret` | location, and an [`Exception`] to raise that in place of it | the reference interpreter moves the PC. After an exception that is a hint it is behind the instruction (4 bytes, or 2 in Thumb) |
 //!
 //! `Svc`, `Interpret` and [`Op::Raise`] may change every register, so no value lives across them, and the block goes to
 //! the dispatcher next. No value lives across [`Op::CondBegin`] and [`Op::CondEnd`] either: there are two ways there.
@@ -127,7 +127,8 @@ pub enum Op {
         cond: u8,
     },
     CondEnd,
-    /// Address of the instruction.
+    /// Address of the instruction. After a hint the program goes on where the PC in the state says: that is to be set
+    /// before.
     Raise(Exception),
     /// Bit, for [`Exit::CheckBit`].
     SetCheckBit,
