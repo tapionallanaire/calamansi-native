@@ -13,6 +13,9 @@
 //! - A depth blit goes by coordinates from 0 to 1, which its sampler wants, and writes the stencil. The C++ gives texels,
 //!   so that nearly every pixel gets the last one of the source, and leaves the stencil test off, so that none is written.
 //! - Filters and depth blits into images with several samples are refused: the render pass has one.
+//!
+//! Anime4K is its last step alone, as in the C++: only the OpenGL renderer, which is not ported, runs `x_gradient.frag` and
+//! `y_gradient.frag` before it.
 
 mod pipelines;
 #[cfg(test)]

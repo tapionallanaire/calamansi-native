@@ -8,6 +8,7 @@ use super::*;
 use crate::Device;
 use crate::device::{Buffer, Image};
 use crate::scheduler::tests::{assert_no_misuse, device};
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
@@ -32,16 +33,20 @@ struct Lab {
     textures: Vec<(Image, Vec<vk::ImageView>, Option<vk::Framebuffer>)>,
     buffers: Vec<Buffer>,
     device: Arc<Device>,
+    _alone: MutexGuard<'static, ()>,
 }
 impl Lab {
     fn new() -> Option<Self> {
         // See the tests of the render passes.
         static KEEPS_THE_DRIVER: LazyLock<Option<Arc<Device>>> = LazyLock::new(device);
+        /// One at a time: a PC may have only 256 MiB of the memory that the stencil buffers are in.
+        static ONE: Mutex<()> = Mutex::new(());
         KEEPS_THE_DRIVER.as_ref()?;
+        let alone = ONE.lock();
         let device = device()?;
         let mut gfx = Gfx::new(&device);
         let blits = BlitHelper::new(&mut gfx);
-        Some(Self { gfx, blits, textures: Vec::new(), buffers: Vec::new(), device })
+        Some(Self { gfx, blits, textures: Vec::new(), buffers: Vec::new(), device, _alone: alone })
     }
     fn texture(&mut self, format: PixelFormat, size: (u32, u32), samples: u32) -> Texture {
         use vk::ImageUsageFlags as Usage;
@@ -224,11 +229,12 @@ fn depths(count: u32, seed: u32) -> Vec<u32> {
 fn as_colour(value: u32) -> u32 {
     value.rotate_right(8).swap_bytes()
 }
-/// Depth through a float is right to the last bit or next to it.
+/// The shaders of the C++ take 24 bits of depth through a float without rounding, which gives one too many for the farther
+/// half. Drivers that are not exact when they read such an image (lavapipe) add another.
 fn assert_depths_near(found: &[u32], wanted: &[u32], what: &str) {
     assert_eq!(found.len(), wanted.len());
     for (at, (found, wanted)) in found.iter().zip(wanted).enumerate() {
-        let near = (found >> 8).abs_diff(wanted >> 8) <= 1 && found & 0xFF == wanted & 0xFF;
+        let near = (found >> 8).abs_diff(wanted >> 8) <= 2 && found & 0xFF == wanted & 0xFF;
         assert!(near, "{what}: {found:08X} instead of {wanted:08X} at {at}");
     }
 }
