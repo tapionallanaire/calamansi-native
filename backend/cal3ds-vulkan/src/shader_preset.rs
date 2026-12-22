@@ -328,3 +328,6 @@ fn create_pass(device: &Device, format: vk::Format) -> Result<vk::RenderPass, vk
     // SAFETY: a valid description.
     unsafe { device.raw.create_render_pass(&info, None) }
 }
+
+#[cfg(test)]
+mod tests;
