@@ -94,6 +94,16 @@ class GameFilesTest {
         assertFalse(File(filesDir, "storage-moves/$tid").exists())
     }
 
+    @Test fun `a move that can't be finished does not hold up another`() {
+        for (id in listOf("0004000000000001", "0004000000000003")) put(File(filesDir, "storage-moves/$id"), "damaged")
+        val other = "0004000000000002"
+        put(File(filesDir, "data/mods/$other.part/textures/b.png"), "png")
+        put(File(filesDir, "storage-moves/$other"), "home\n${card.path}/mods/$other\n${filesDir.path}/data/mods/$other")
+        assertThrows(IOException::class.java) { files.recover() }
+        assertEquals("png", File(filesDir, "data/mods/$other/textures/b.png").readText())
+        assertFalse(File(filesDir, "storage-moves/$other").exists())
+    }
+
     /** Windows lets only some accounts make links. */
     private fun assumeLinks() = assumeTrue(
         runCatching { Files.createSymbolicLink(File(tmp.root, "link").toPath(), card.toPath()) }.isSuccess,

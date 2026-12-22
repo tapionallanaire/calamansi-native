@@ -68,7 +68,7 @@ class SidePanel(
     private var open = false
     private var activeTab = TAB_PERF
     private var stickHeldDir = 0
-    private val prefs = act.getSharedPreferences("calamansi_native_prefs", android.content.Context.MODE_PRIVATE)
+    private val prefs get() = appPrefs(act)
 
     /** Waiting for a key: [DETECT_THOR] for the one-press auto-map, else the 3DS bit to rebind. */
     private var capture: Int? = null

@@ -110,6 +110,9 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     @Volatile private var nativeStarted = false
     private val closed = CountDownLatch(1)
     private var buildAlive: ServiceConnection? = null
+
+    /** Android brought this window back after its process was gone: there is no game in it to go on with. */
+    private var stale = false
     private var keyMap: Map<Int, Int> = emptyMap()
 
     private val hudUpdater = object : Runnable {
@@ -176,6 +179,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            // starting its old game again would skip the save sync, and ask to switch when another one is being started
+            stale = true
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         BottomDisplayHelper.preferSixtyHz(window, display)
         hideSystemBars()
@@ -364,6 +372,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        if (stale) {
+            finish() // to the launcher, unless onNewIntent, which comes first, has sent the player on
+            return
+        }
         backgroundPaused.set(false)
         hideSystemBars()
     }
@@ -836,7 +848,14 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             )
     }
 
+    /** From here on the launcher waits for this game instead of handing it the next one (GameSession.open). */
+    override fun finish() {
+        GameSession.reached(this, GameSession.State.CLOSING)
+        super.finish()
+    }
+
     override fun onDestroy() {
+        if (stale) return super.onDestroy()
         sensorManager?.unregisterListener(this)
         uiHandler.removeCallbacks(hudUpdater)
         running.set(false)
@@ -875,7 +894,9 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private fun watchClose() {
         val app = applicationContext
         Thread({
-            if (closed.await(if (nativeStarted) CLOSE_SECONDS else 3L, TimeUnit.SECONDS)) return@Thread
+            if (closed.await(3L, TimeUnit.SECONDS)) return@Thread
+            // asked only now: a start that was under way may have opened the saves meanwhile, and then closes like any game
+            if (nativeStarted && closed.await(CLOSE_SECONDS - 3L, TimeUnit.SECONDS)) return@Thread
             if (nativeStarted) FlightLog.note("the game did not close in $CLOSE_SECONDS s") else GameSession.end(app)
             android.os.Process.killProcess(android.os.Process.myPid())
         }, "close watchdog").apply { isDaemon = true }.start()
@@ -900,6 +921,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             .setPositiveButton(yes) { _, _ -> leave() }
             .setNegativeButton("Keep playing", null)
             .setOnDismissListener {
+                if (isFinishing) return@setOnDismissListener // it stays paused: no frame after the player said to leave
                 paused.set(wasPaused)
                 hideSystemBars()
             }
@@ -913,16 +935,21 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         if (isFinishing) return
         if (intent.getBooleanExtra("exit", false)) return finish()
         val next = intent.getStringExtra("title_id") ?: return
+        if (stale) return leaveFor(intent)
         if (next.equals(titleId, ignoreCase = true)) return
-        val switch = {
-            // the launcher starts it, once this game has written its saves and its process is gone
-            startActivity(
-                Intent(this, MainActivity::class.java).putExtras(intent).putExtra("action", "play")
-                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
-            finish()
-        }
+        val switch = { leaveFor(intent) }
         if (intent.getBooleanExtra("no_prompt", false)) switch()
         else askToLeave("Close $titleName and start ${intent.getStringExtra("title_name") ?: next}?", "Switch", switch)
+    }
+
+    /** The launcher starts the game of [next], once this one has written its saves and its process is gone. */
+    private fun leaveFor(next: Intent) {
+        // closing before the launcher is asked: it would take this game for one still open and send the request back here
+        GameSession.reached(this, GameSession.State.CLOSING)
+        startActivity(
+            Intent(this, MainActivity::class.java).putExtras(next).putExtra("action", "play")
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        finish()
     }
 }

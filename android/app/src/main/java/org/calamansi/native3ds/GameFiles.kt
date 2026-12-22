@@ -109,9 +109,12 @@ class GameFiles(private val filesDir: File, private val cacheDir: File) {
 
     /** Finishes every move that was past its copy. At the start of the app, before anything opens the textures. */
     fun recover() {
+        var failed: Throwable? = null
         for (note in moves.listFiles().orEmpty()) {
-            if (LaunchLink.isTitleId(note.name)) finish(note.name) else note.delete()
+            // one that can't be finished now keeps its note, and does not hold up the others
+            if (LaunchLink.isTitleId(note.name)) runCatching { finish(note.name) }.onFailure { failed = failed ?: it } else note.delete()
         }
+        failed?.let { throw it }
     }
 
     /** Each step can be done again, so this may run any number of times until the note is gone. */
@@ -201,6 +204,7 @@ class GameFiles(private val filesDir: File, private val cacheDir: File) {
 
                 // a build or an import may be deleting its files meanwhile
                 override fun visitFileFailed(file: Path, e: IOException): FileVisitResult = FileVisitResult.CONTINUE
+                override fun postVisitDirectory(dir: Path, e: IOException?): FileVisitResult = FileVisitResult.CONTINUE
             })
             return sum
         }

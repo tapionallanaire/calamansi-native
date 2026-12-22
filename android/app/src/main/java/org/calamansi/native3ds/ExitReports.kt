@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.RequiresApi
@@ -29,6 +30,9 @@ object ExitReports {
     private const val RECORD_TRIES = 10
     private const val RECORD_WAIT_MS = 300L
 
+    /** Longer than GameActivity gives a game to close. */
+    private const val CLOSING_WAIT_MS = 20_000L
+
     private val reader = Executors.newSingleThreadExecutor()
 
     /** The game that failed while it was starting, and where its report is (null: it could not be saved). */
@@ -50,13 +54,23 @@ object ExitReports {
         val app = activity.applicationContext
         reader.execute {
             try {
-                val ended = GameSession.takeEnded(app)
+                val ended = takeEnded(app)
                 val failed = if (Build.VERSION.SDK_INT >= 30) withRecords(app, ended) else withoutRecords(app, ended)
                 if (failed != null) activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) onFailedStart(failed) }
             } catch (e: Exception) {
                 Log.e(TAG, "Looking at how the last run ended", e)
             }
         }
+    }
+
+    /**
+     * The launcher is often in front before the game's process is gone: a Java crash is still being handled, or the game
+     * hangs while it closes and is ended only later. So a game that still runs is waited for a while.
+     */
+    private fun takeEnded(app: Context): GameSession.Note? {
+        val until = SystemClock.elapsedRealtime() + CLOSING_WAIT_MS
+        while (GameSession.playing(app) && SystemClock.elapsedRealtime() < until) Thread.sleep(RECORD_WAIT_MS)
+        return GameSession.takeEnded(app)
     }
 
     private fun withoutRecords(app: Context, ended: GameSession.Note?): FailedStart? {
