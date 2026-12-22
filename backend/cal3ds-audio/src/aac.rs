@@ -195,8 +195,10 @@ struct Stream {
     adts: bool,
     /// Index in [`STREAM_RATES`].
     rate: u8,
-    /// Made for the first block, which says whether it is mono or stereo.
+    /// Made for the first block, which says how many channels there are.
     decoder: Option<Symphonia>,
+    /// Channels of `decoder`.
+    layout: u16,
     /// A frame was decoded. faad2 gives no samples for the first one, since it has nothing to overlap with.
     begun: bool,
 }
@@ -216,7 +218,7 @@ impl Stream {
         if data.is_empty() || profile != LOW_COMPLEXITY || usize::from(rate) >= STREAM_RATES.len() {
             return None;
         }
-        Some((Self { adts, rate, decoder: None, begun: false }, start))
+        Some((Self { adts, rate, decoder: None, layout: 0, begun: false }, start))
     }
 
     fn new_decoder(&self, layout: u16) -> Result<Symphonia, String> {
@@ -227,14 +229,27 @@ impl Stream {
         Symphonia::try_new(&params, &AudioDecoderOptions::default()).map_err(|error| error.to_string())
     }
 
+    /// The number of channels that `block` decodes with: 1 or 2. `first` is that of its first element, and a single
+    /// channel may be followed by another.
+    fn find_layout(&self, block: &[u8], first: u16) -> Result<u16, String> {
+        let mut result = Err(String::new());
+        for layout in first..=2 {
+            let mut decoder = self.new_decoder(layout)?;
+            result = decoder.decode_ref(&packet(block)).map(|_| layout).map_err(|error| error.to_string());
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
+    }
+
     /// Bytes of the raw data block that `data` begins with.
     ///
     /// symphonia does not tell how much it read. So this looks for the shortest piece that it can decode, with a decoder
     /// of its own because decoding changes the overlap. Most requests are one block, which is seen at once.
-    fn block_len(&self, data: &[u8], layout: u16) -> Result<usize, String> {
-        let mut decoder = self.new_decoder(layout)?;
-        let mut decodes =
-            |data: &[u8]| decoder.decode_ref(&PacketRef::new(0, Timestamp::ZERO, Duration::new(1024), data)).is_ok();
+    fn block_len(&self, data: &[u8]) -> Result<usize, String> {
+        let mut decoder = self.new_decoder(self.layout)?;
+        let mut decodes = |data: &[u8]| decoder.decode_ref(&packet(data)).is_ok();
         // symphonia also takes a piece that stops between two elements. With zeros after it, which are one channel after
         // another, such a piece has too many channels.
         let mut has_end = |len: usize| decodes(&data[..len]) && decodes(&[&data[..len], &[0; 16]].concat());
@@ -270,20 +285,20 @@ impl Stream {
         let (block, mut end) = if self.adts { split_frame(data).ok_or("no ADTS header")? } else { (data, data.len()) };
         let block = skip_program_config(block).ok_or("the program configuration has no end")?;
         // Not what the header says: faad2 goes by the elements.
-        let layout = layout(block).ok_or("a block without channels")?;
+        let first = layout(block).ok_or("a block without channels")?;
+        if self.decoder.is_none() {
+            self.layout = self.find_layout(block, first)?;
+            self.decoder = Some(self.new_decoder(self.layout)?);
+        }
         let mut block = block;
         if !self.adts {
             let start = data.len() - block.len();
-            block = &block[..self.block_len(block, layout)?];
+            block = &block[..self.block_len(block)?];
             end = start + block.len();
         }
-        if self.decoder.is_none() {
-            self.decoder = Some(self.new_decoder(layout)?);
-        }
         let decoder = self.decoder.as_mut().expect("it was made above");
-        let packet = PacketRef::new(0, Timestamp::ZERO, Duration::new(1024), block);
         // This refuses more than two channels. The C++ writes past its two buffers then.
-        let decoded = decoder.decode_ref(&packet).map_err(|error| error.to_string())?;
+        let decoded = decoder.decode_ref(&packet(block)).map_err(|error| error.to_string())?;
         let mut planes = Vec::<Vec<f32>>::new();
         decoded.copy_to_vecs_planar(&mut planes);
         if self.begun {
@@ -294,6 +309,10 @@ impl Stream {
         self.begun = true;
         Ok((end, planes.len()))
     }
+}
+
+fn packet(block: &[u8]) -> PacketRef<'_> {
+    PacketRef::new(0, Timestamp::ZERO, Duration::new(1024), block)
 }
 
 fn is_header(data: &[u8]) -> bool {

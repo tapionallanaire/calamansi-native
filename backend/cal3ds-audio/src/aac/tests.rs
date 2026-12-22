@@ -130,6 +130,35 @@ fn frames_without_headers_are_44100_hz() {
 }
 
 #[test]
+fn two_single_channels_are_stereo() {
+    let mut bench = Bench::new();
+    let mut channels = [Vec::new(), Vec::new()];
+    for (n, frame) in frames(MONO).into_iter().enumerate() {
+        let bits: String = frame[7..].iter().map(|byte| format!("{byte:08b}")).collect();
+        // The end of a block is 111, and zeros up to a whole byte.
+        let once = bits.trim_end_matches('0').strip_suffix("111").unwrap();
+        let mut twice = format!("{once}{once}111");
+        while twice.len() % 8 != 0 {
+            twice.push('0');
+        }
+        let block = twice.as_bytes().chunks(8).map(|b| u8::from_str_radix(str::from_utf8(b).unwrap(), 2).unwrap());
+        // The length in the header is wrong now. A length of 0 is not looked at.
+        let mut data = frame[..7].to_vec();
+        data[3] &= !3;
+        data[4] = 0;
+        data[5] &= 0x1F;
+        data.extend(block);
+        let samples = if n == 0 { 0 } else { 1024 };
+        assert_eq!(bench.decode(&data), [5, 2, samples]);
+        channels[0].extend(bench.samples(LEFT, samples));
+        channels[1].extend(bench.samples(RIGHT, samples));
+    }
+    for channel in channels {
+        assert_as_faad2(&[channel], include_bytes!("fixtures/mono.s16"));
+    }
+}
+
+#[test]
 fn damaged_streams_do_not_end_the_program() {
     let mut random = 1u32;
     let mut next = |below: usize| {
@@ -248,9 +277,10 @@ fn a_failure_writes_nothing_and_says_1024_samples() {
         assert_eq!(bench.decode(data), [rate, 2, 1024], "{:x?}", &data[..data.len().min(8)]);
         assert_eq!(bench.samples(LEFT, 2), [0x5555; 2]);
     }
-    // Once a stream is open, no data is no failure.
+    // Once a stream is open, no data is no failure. A frame without channels is one.
     let mut bench = Bench::new();
     bench.decode(good[0]);
+    assert_eq!(bench.decode(&[&good[0][..7], &[0xE0]].concat()), [0, 2, 1024]);
     assert_eq!(bench.decode(&[]), [0, 2, 0]);
 }
 
