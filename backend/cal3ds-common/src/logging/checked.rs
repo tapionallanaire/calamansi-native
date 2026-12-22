@@ -144,6 +144,9 @@ pub fn failed(kind: Kind, file: &'static str, line: u32, module: &str, condition
 ///
 /// ```
 /// use cal3ds_common::{checked, checked_gpu_side, checked_guess, checked_role};
+/// # if cal3ds_common::logging::checked::ENABLED {
+/// #     return;
+/// # }
 /// checked!(unreachable!(), "{} is not evaluated in a build without checks", unreachable!());
 /// checked_guess!(false, "wrong");
 /// checked_gpu_side!("A clear");

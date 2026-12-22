@@ -1066,8 +1066,22 @@ fn the_decoder_reads_what_was_there_at_the_hand_over() {
     assert_eq!(space.read::<u64>(at), 3);
     memory.guard.apply_late_writes(&memory);
     assert_eq!(space.read::<u64>(at), 0x0404_0404_0404_0404);
+
+    // Quiet for long enough, the page is armed again. A state that is loaded then finds neither marks nor references.
+    for _ in 0..40 {
+        memory.guard.apply_late_writes(&memory);
+        hand_over(3);
+    }
+    assert_ne!(memory.describe_page(at), 0);
     memory.guard.disarm_all();
+    assert_eq!(memory.describe_page(at), 0);
+    hand_over(4);
+    assert_ne!(memory.describe_page(at), 0);
     memory.reset_for_state_load();
+    assert_eq!(memory.describe_page(at), 0);
+    assert!(hand_over(5).snapshot.is_none());
+    assert_eq!(memory.describe_page(at), 0);
+    assert_eq!(decoder_reads(), Some(0x0404_0404_0404_0404));
 }
 
 /// With the real guard: every access that its table lets the native runner make by itself is one the rasterizer
