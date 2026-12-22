@@ -816,7 +816,7 @@ mod thread_calls {
         struct Heard(Vec<String>);
         let (mut rig, ..) = Rig::running();
         rig.m.ext.insert(Heard::default());
-        rig.m.hooks.guest_error.push(|m, text| m.ext.get_mut::<Heard>().unwrap().0.push(text.into()));
+        rig.m.hooks.guest_error.push(|m, _, text| m.ext.get_mut::<Heard>().unwrap().0.push(text.into()));
         rig.m.hooks.debug_io = Some(|m, at| m.ext.get_mut::<Heard>().unwrap().0.push(format!("{:X}", at.0)));
         rig.call(0x3D, &[HEAP + 4, 0]);
         rig.call(0x3D, &[0, 0]);

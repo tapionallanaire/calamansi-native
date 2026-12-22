@@ -8,7 +8,7 @@ use cal3ds_api::gpu::{FramebufferInfo, GpuWait, GxCommand, RaisedInterrupt, Rast
 use cal3ds_api::host::InputState;
 use cal3ds_api::regions::{HEAP_VADDR, PAGE_SIZE};
 use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, SinkType};
-use cal3ds_api::{Halt, State, StateError, VAddr};
+use cal3ds_api::{Halt, KRef, State, StateError, VAddr};
 use cal3ds_cpu::interface::RunContext;
 use cal3ds_fs::LoadResult;
 use cal3ds_hle::ac::Ac;
@@ -17,7 +17,7 @@ use cal3ds_hle::sm::Sm;
 use cal3ds_kernel::framework::install;
 use cal3ds_kernel::ipc::header;
 use cal3ds_kernel::objects::{LimitCategory, NewThread};
-use cal3ds_kernel::process::{Segment, VmaState, perm};
+use cal3ds_kernel::process::{CodeSet, Segment, VmaState, perm};
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -99,7 +99,7 @@ impl Host for Listener {
 }
 
 const TEST_PARTS: Parts = Parts {
-    loaders: Loaders { open: |path, _| Ok(Box::new(Program { path: path.into() })) },
+    loaders: Loaders { open: |path, _, _| Ok(Box::new(Program { path: path.into() })) },
     services: |m, _, _, _| {
         _ = install::<Sm>(m);
         _ = install::<Ac>(m);
@@ -138,6 +138,9 @@ impl Console {
         Self::with(name, program, settings())
     }
     fn with(name: &str, program: &[u32], settings: Settings) -> Self {
+        Self::with_movie(name, program, settings, None)
+    }
+    fn with_movie(name: &str, program: &[u32], settings: Settings, movie: Option<MovieRequest>) -> Self {
         let folder = std::env::temp_dir().join(format!("cal3ds-core-{}-{name}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let dump = folder.join("program");
@@ -145,14 +148,16 @@ impl Console {
         let host = Arc::new(Listener::default());
         let request = OpenRequest {
             dump,
-            update: None,
-            dlc: Vec::new(),
+            game_card: None,
             user_dir: folder.join("user"),
             cache_dir: folder.join("cache"),
             bundled_mods: None,
             settings: Arc::new(settings),
             driver: None,
             start_state: None,
+            nce_runner: None,
+            room: None,
+            movie,
         };
         let backend = Backend::open_with(request, host.clone(), [None, None], TEST_PARTS).unwrap();
         Self { backend, host, folder }
@@ -184,6 +189,42 @@ impl Console {
     fn slot_file(&self, slot: u32) -> PathBuf {
         path(&self.backend.machine.dirs, TITLE, None, slot)
     }
+}
+
+#[test]
+fn a_movie_starts_with_the_title() {
+    let folder = std::env::temp_dir().join(format!("cal3ds-core-{}-movies", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("a.ctm");
+    let request = |record_as| Some(MovieRequest { path: path.clone(), record_as, read_only: true });
+    let clock = |settings: Settings, movie| Console::with_movie("movie", &SLEEPER, settings, movie);
+
+    let mut console = clock(Settings { init_time: 86_400, ..settings() }, request(Some("me".into())));
+    console.frames(2);
+    let ticks = console.backend.machine.timing.global_ticks();
+    let (mut pad, mut circle) = (1, (2, 3));
+    console.backend.machine.ext.get_mut::<Movie>().unwrap().handle_pad(&mut pad, &mut circle);
+    // Slots of a movie have its number in their names.
+    console.send(HostCommand::SaveState(1));
+    console.frames(1);
+    assert!(!console.slot_file(1).exists());
+    let id = console.backend.machine.ext.get::<Movie>().unwrap().id();
+    assert!(self::path(&console.backend.machine.dirs, TITLE, id, 1).exists());
+    // The end of the session writes it.
+    assert!(!path.exists());
+    drop(console);
+    let movie = Movie::metadata(&path).unwrap();
+    assert_eq!((movie.program_id, &*movie.author, movie.inputs), (TITLE, "me", 1));
+
+    // Its clock counts, not that of the settings.
+    let mut console = clock(Settings { init_ticks_override: 5_000_000, ..settings() }, request(None));
+    console.frames(2);
+    assert_eq!(console.backend.machine.timing.global_ticks(), ticks);
+    (pad, circle) = (0, (0, 0));
+    console.backend.machine.ext.get_mut::<Movie>().unwrap().handle_pad(&mut pad, &mut circle);
+    assert_eq!((pad, circle, console.heard()), (1, (2, 3), vec!["message: The movie is over".into()]));
+    drop(console);
+    fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

@@ -31,7 +31,7 @@ const HOME_TITLE: u64 = 0x0004_0030_0000_8F02;
 /// of 4 is another title.
 struct Title(u64);
 impl Title {
-    fn open(path: &Path, _: &UserDirs) -> LoadResult<Box<dyn AppLoader>> {
+    fn open(path: &Path, _: &UserDirs, _: &Settings) -> LoadResult<Box<dyn AppLoader>> {
         let names: Vec<_> = path.iter().filter_map(|name| name.to_str()).collect();
         let id = match names[..] {
             [.., high, low, "content", _] => format!("{high}{low}"),
@@ -93,7 +93,7 @@ impl Console {
         rig.m.host = pad.clone();
         rig.m.settings = Settings { region_value: 1, ..Settings::default() }.into();
         rig.m.ext.insert(Started(Vec::new()));
-        let open = if installed { Title::open } else { |_: &Path, _: &UserDirs| Err(LoadError::Error) };
+        let open = if installed { Title::open } else { |_: &Path, _: &UserDirs, _: &Settings| Err(LoadError::Error) };
         rig.m.ext.insert(Loaders { open });
         let apt = AppletManager::new(&mut rig.m);
         Self { rig, apt, pad }

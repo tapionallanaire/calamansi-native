@@ -44,6 +44,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct ProgramInfo {
     pub program_id: u64,
+    /// Of its extra save data, or 0. `boss` finds the files of SpotPass by it.
+    pub ext_data_id: u64,
     /// [`Fs::media_of`] its path.
     pub media: MediaType,
     pub path: PathBuf,
@@ -130,7 +132,7 @@ impl State for Fs {
         w.pod(&(self.programs.len() as u32));
         for (process, info) in &self.programs {
             w.pod(&[*process, info.media as u32]);
-            w.pod(&info.program_id);
+            w.pod(&[info.program_id, info.ext_data_id]);
             w.text(&info.path.to_string_lossy());
         }
         w.pod(&(self.products.len() as u32));
@@ -156,7 +158,8 @@ impl State for Fs {
         let programs = (0..r.pod::<u32>()?).map(|_| {
             let [process, media] = r.pod()?;
             let media = archives::media_type(media).ok_or(StateError::Invalid("unknown media type"))?;
-            Ok((process, ProgramInfo { program_id: r.pod()?, media, path: r.text()?.into() }))
+            let [program_id, ext_data_id] = r.pod()?;
+            Ok((process, ProgramInfo { program_id, ext_data_id, media, path: r.text()?.into() }))
         });
         self.programs = programs.collect::<Result<_, StateError>>()?;
         let products = (0..r.pod::<u32>()?).map(|_| {

@@ -20,7 +20,7 @@ use cal3ds_api::gpu::{GpuPort, Screenshot};
 use cal3ds_api::host::{Display, Host, HostCommand, HostEvent, NativeWindow};
 use cal3ds_api::pacing::Pacing;
 use cal3ds_api::settings::AudioEmulation;
-use cal3ds_api::{CpuState, KRef, KResult, PAddr, Settings, StateMode, StateReader, StateWriter};
+use cal3ds_api::{CpuState, KResult, PAddr, Settings, StateMode, StateReader, StateWriter};
 use cal3ds_common::files::{self, UserDirs, UserPath};
 use cal3ds_common::hitch_tracker;
 use cal3ds_common::settings;
@@ -28,16 +28,18 @@ use cal3ds_cpu::fast_exec_arm::FastInterpreter;
 use cal3ds_cpu::interface::exception::ExceptionHandler;
 use cal3ds_cpu::interface::{CpuCore, ExclusiveMonitor};
 use cal3ds_cpu::jit_glue::JitCore;
+use cal3ds_cpu::nce_host::NceCore;
 use cal3ds_cpu::ref_exec::RefInterpreter;
 use cal3ds_fs::LoadError;
 use cal3ds_fs::unique::UniqueData;
 use cal3ds_hle::am::Am;
-use cal3ds_hle::applet_manager::DeliverArg;
+use cal3ds_hle::applet_manager::{DeliverArg, InitialSetup};
 use cal3ds_hle::applets::HostReply;
 use cal3ds_hle::apt::Apt;
 use cal3ds_hle::bundled_mods::BundledMods;
 use cal3ds_hle::cam::Cam;
 use cal3ds_hle::cfg::PreferredRegions;
+use cal3ds_hle::fs::Fs;
 use cal3ds_hle::gsp::ShaderCacheCrash;
 use cal3ds_hle::hid::Hid;
 use cal3ds_hle::loader_api::{AppLoader, Chainload, Loaders};
@@ -50,15 +52,18 @@ use cal3ds_hle::sm::HostStateTransfer;
 use cal3ds_kernel::ipc::IpcRecord;
 use cal3ds_kernel::machine::{MachineParts, ShutdownRequest};
 use cal3ds_kernel::perf::{FrameLimiter, PerfResults, PerfStats};
-use cal3ds_kernel::process::{CodeSet, MemoryMode, New3dsCapabilities, New3dsMemoryMode, Process, initial_time};
+use cal3ds_kernel::process::{MemoryMode, New3dsCapabilities, New3dsMemoryMode, Process, initial_time};
 use cal3ds_kernel::timing::{Timing, initial_ticks};
 use cal3ds_kernel::{Kernel, Machine};
 use cal3ds_mem::GuestMemory;
+use cal3ds_net::room::GameInfo;
+use cal3ds_net::room_member::RoomMember;
 use cal3ds_video::frame_liveness::FrameLiveness;
 use cal3ds_video::frame_output::create_renderer;
 use cal3ds_video::gpu::{Decoder, Gpu};
 use cal3ds_vulkan::renderer::{VulkanParts, VulkanRenderer};
 use parking_lot::Mutex;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -70,7 +75,7 @@ use crate::gdbstub::GdbStub;
 use crate::loader::LOADERS;
 use crate::rpc::RpcServer;
 use crate::run_ahead::RunAhead;
-use crate::session::{BackendHandle, OpenError, OpenRequest, RunOutcome};
+use crate::session::{BackendHandle, MovieRequest, OpenError, OpenRequest, RunOutcome};
 use schedule::tally::SliceTally;
 use schedule::{DebugNotes, Watch};
 
@@ -102,8 +107,9 @@ const PARTS: Parts = Parts { loaders: LOADERS, services: services::init, cheats:
 struct Setup {
     parts: Parts,
     path: PathBuf,
-    /// Update and DLC of the title in files of their own.
-    extra: Vec<PathBuf>,
+    game_card: Option<PathBuf>,
+    room: Option<Arc<RoomMember>>,
+    nce_runner: Option<PathBuf>,
     dirs: UserDirs,
     cache_dir: PathBuf,
     bundled_mods: PathBuf,
@@ -132,6 +138,7 @@ struct Carried {
     /// Globals of the C++, so they are the same before and after.
     mods: Option<Box<BundledMods>>,
     movie: Option<Box<Movie>>,
+    cheats: Option<Box<Cheats>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,8 +147,8 @@ enum StateOp {
     Load,
 }
 
-/// In [`Machine::ext`]: a program ended with an error (`Hooks::guest_error`), and what it said.
-struct GuestFailure(String);
+/// In [`Machine::ext`]: a program ended with an error (`Hooks::guest_error`), its code and what it said.
+struct GuestFailure(Option<u32>, String);
 
 /// Pictures and sound that wait for the video file.
 #[derive(Default)]
@@ -222,14 +229,16 @@ impl Backend {
         let setup = Setup {
             parts,
             path: request.dump,
-            extra: request.update.into_iter().chain(request.dlc).collect(),
+            game_card: request.game_card,
+            room: request.room,
+            nce_runner: request.nce_runner,
             dirs,
             cache_dir: request.cache_dir,
             bundled_mods: request.bundled_mods.unwrap_or_default(),
             driver: request.driver,
             host,
         };
-        let mut loader = setup.open_loader(&setup.path)?;
+        let mut loader = setup.open_loader(&setup.path, &settings)?;
         let plan = Plan::of(&mut *loader, &settings, None, None)?;
 
         let pacing = Arc::<Pacing>::default();
@@ -240,12 +249,22 @@ impl Backend {
         let mut video_at_start = Vec::new();
         video.save(&mut StateWriter::new(&mut video_at_start, StateMode::SaveState));
 
+        let mut movie = Movie::new();
+        if let Some(MovieRequest { path, record_as, read_only }) = &request.movie {
+            movie.set_read_only(*read_only);
+            match record_as {
+                Some(_) => movie.prepare_recording(&settings),
+                None => movie.prepare_playback(path),
+            }
+        }
+        let ticks = movie.start_time().map(|(_, ticks)| ticks);
+
         let mut limiter = FrameLimiter::new(pacing.clone());
         limiter.configure(&settings);
         let (sender, commands) = channel();
         let mut backend = Self {
             cores: setup.make_cores(&plan, &settings),
-            machine: setup.bare_machine(&plan, &settings, mem, video.clone(), pacing, None),
+            machine: setup.bare_machine(&plan, &settings, mem, video.clone(), pacing, ticks),
             monitor: Arc::new(ExclusiveMonitor::new(core_count(plan.mode))),
             commands,
             sender,
@@ -275,8 +294,29 @@ impl Backend {
             over: false,
         };
         backend.toggle_debugger();
-        backend.start(&plan, Carried::default(), None)?;
+        let carried = Carried { movie: Some(Box::new(movie)), ..Carried::default() };
+        backend.start(&plan, carried, None)?;
+        if let Some(movie) = request.movie {
+            backend.start_movie(movie)?;
+        }
         Ok(backend)
+    }
+
+    /// The title is loaded, and nothing of it has run.
+    fn start_movie(&mut self, request: MovieRequest) -> io::Result<()> {
+        let m = &mut self.machine;
+        let (host, title_id) = (m.host.clone(), m.title_id);
+        m.dsp.allow_mix_ahead(false);
+        let movie = m.ext.get_mut::<Movie>().expect("put there by `start`");
+        movie.on_finished(move || host.event(HostEvent::Message("The movie is over".into())));
+        match request.record_as {
+            Some(author) => {
+                movie.record(&request.path, &author);
+                movie.set_program(title_id);
+            }
+            None => movie.play(&request.path)?,
+        }
+        Ok(())
     }
 
     pub fn handle(&self) -> BackendHandle {
@@ -304,7 +344,7 @@ impl Backend {
         m.kernel.init_resource_limits();
         m.start_shared_page();
         events::register(m);
-        m.hooks.guest_error.push(|m, text| m.ext.insert(GuestFailure(text.into())));
+        m.hooks.guest_error.push(|m, code, text| m.ext.insert(GuestFailure(code, text.into())));
         schedule::hook_debugger(m);
         if self.gdb.is_some() {
             m.ext.insert(DebugNotes::default());
@@ -315,6 +355,15 @@ impl Backend {
         m.ext.insert(self.video.clone());
         let mods = carried.mods.map_or_else(|| BundledMods::new(self.setup.bundled_mods.clone()), |mods| *mods);
         m.ext.insert(mods);
+        if let Some(cheats) = carried.cheats {
+            m.ext.insert(*cheats);
+        }
+        if let Some(room) = &self.setup.room {
+            m.ext.insert(room.clone());
+        }
+        if self.loader.is_initial_setup() {
+            m.ext.insert(InitialSetup);
+        }
         let plays_movie = carried.movie.as_ref().is_some_and(|movie| movie.mode() != PlayMode::None);
         m.dsp.allow_mix_ahead(!plays_movie);
         if let Some(movie) = carried.movie {
@@ -326,6 +375,7 @@ impl Backend {
         let allows_lle = !self.loader.is_initial_setup();
         (self.setup.parts.services)(m, plan.program_id, allows_lle, loading)
             .map_err(|_| OpenError::Load(LoadError::Error))?;
+        m.with::<Fs, _>(|fs, _| fs.set_gamecard(self.setup.game_card.clone()));
 
         m.kernel.apply_memory_layout(plan.program_id, plan.app_mode, plan.caps);
         if plan.mode.is_new_3ds() {
@@ -359,9 +409,7 @@ impl Backend {
             open_error(error)
         })?;
         self.title_process = m.kernel.get::<Process>(process.id()).map_or(0, |process| process.id);
-        m.kernel.set_process_on(0, process.clone());
-        self.translate_ahead(&process);
-        let m = &mut self.machine;
+        m.kernel.set_process_on(0, process);
         m.title_id = self.loader.program_id().unwrap_or_else(|error| {
             log::error!("Failed to find the title id: {error:?}");
             0
@@ -399,28 +447,16 @@ impl Backend {
         }
     }
 
-    fn translate_ahead(&mut self, process: &KRef) {
-        let Some(process) = self.machine.kernel.get::<Process>(process.id()) else { return };
-        let Some(code) = self.machine.kernel.get::<CodeSet>(process.code_set.id()) else { return };
-        let text = code.segments[0];
-        self.cores[0].cpu.code_loaded(&process.vm.space, text.addr, text.size);
-    }
-
     /// `LoadAMTitles`: what comes with the title counts as installed.
     pub(crate) fn find_titles(&mut self) {
-        let is_bundle = |path: &Path| {
+        let is_bundle = |path: &PathBuf| {
             let archive = files::open_random(path).and_then(cal3ds_common::container::TarArchive::open);
             archive.is_ok_and(|archive| archive.is_some())
         };
-        let setup = &self.setup;
+        let bundle = self.setup.game_card.iter().chain([&self.setup.path]).find(|path| is_bundle(path));
         self.machine.with::<Am, _>(|am, m| {
-            if is_bundle(&setup.path) {
-                am.register_bundle(&setup.path);
-            }
-            for path in &setup.extra {
-                if !am.register_bundle(path) {
-                    log::warn!("{} is in no bundle, and has to be installed", path.display());
-                }
+            if let Some(bundle) = bundle {
+                am.register_bundle(bundle);
             }
             am.scan_for_all_titles(m);
         });
@@ -457,8 +493,8 @@ impl Backend {
                 return RunOutcome::Fault;
             }
             if let Some(crash) = self.machine.ext.take::<ShaderCacheCrash>() {
-                let text = format!("The shader cache of {:016X} could not be loaded the last time", crash.title_id);
-                self.tell(text);
+                self.machine.host.event(HostEvent::ShaderCacheCrash { title_id: crash.title_id });
+                return RunOutcome::Fault;
             }
             if self.machine.ext.take::<ShutdownRequest>().is_some() {
                 self.finish();
@@ -498,7 +534,7 @@ impl Backend {
             HostCommand::SaveState(slot) => self.ask_for_state(StateOp::Save, slot),
             HostCommand::LoadState(slot) => self.ask_for_state(StateOp::Load, slot),
             HostCommand::Amiibo(Some(dump)) => {
-                if self.machine.with::<Nfc, _>(|nfc, m| nfc.put_tag(m, dump)) != Some(true) {
+                if self.machine.with::<Nfc, _>(|nfc, m| nfc.put_tag_file(m, &dump)) != Some(true) {
                     self.tell("The amiibo cannot be used now".into());
                 }
             }
@@ -507,6 +543,13 @@ impl Backend {
             }
             HostCommand::ReloadCheats => self.reload_cheats(),
             HostCommand::Pause(on) => self.pause(on),
+            HostCommand::IgnoreErrors(on) => self.exceptions.ignore = on,
+            HostCommand::Record(Some(path)) => {
+                if let Err(error) = self.start_dumping(&path) {
+                    self.tell(format!("Cannot record: {error}"));
+                }
+            }
+            HostCommand::Record(None) => self.stop_dumping(),
             HostCommand::Home => {
                 self.home_vblanks = HOME_VBLANKS;
                 self.hold_home(true);
@@ -539,10 +582,8 @@ impl Backend {
     }
     fn reload_cheats(&mut self) {
         let m = &mut self.machine;
-        let Some(cheats) = m.ext.get_mut::<Cheats>() else { return };
-        match Cheats::load(&m.dirs, m.title_id) {
-            Ok(list) => cheats.list = list,
-            Err(error) => log::error!("Cannot read the cheats: {error}"),
+        if let Some(cheats) = m.ext.get_mut::<Cheats>() {
+            cheats.reload(&m.dirs, m.title_id);
         }
     }
     fn pause(&mut self, on: bool) {
@@ -656,6 +697,7 @@ impl Backend {
             records: Some((m.kernel.ipc.recording, std::mem::take(&mut m.kernel.ipc.records))),
             mods: m.ext.take(),
             movie: m.ext.take(),
+            cheats: m.ext.take(),
             ..carried
         }
     }
@@ -678,7 +720,7 @@ impl Backend {
         // The console takes back a speed that a program chose.
         self.machine.settings = self.base_settings.clone();
         let settings = self.base_settings.clone();
-        self.loader = self.setup.open_loader(&self.setup.path)?;
+        self.loader = self.setup.open_loader(&self.setup.path, &settings)?;
         let plan = Plan::of(&mut *self.loader, &settings, mode, carried.plugin.as_ref())?;
         let (mem, pacing, video) = (self.machine.mem.clone(), self.machine.pacing.clone(), self.video.clone());
         let ticks = carried.movie.as_ref().and_then(|movie| movie.start_time()).map(|(_, ticks)| ticks);
@@ -824,6 +866,13 @@ impl Drop for Backend {
         self.rpc = None;
         self.gdb = None;
         self.stop_dumping();
+        // A recording is saved.
+        if let Some(movie) = self.machine.ext.get_mut::<Movie>() {
+            movie.stop();
+        }
+        if let Some(room) = &self.setup.room {
+            room.send_game(&GameInfo::default());
+        }
         // Whoever waits for the next frame by hand waits no more.
         self.limiter.set_frame_advancing(false);
         if self.paused {
@@ -833,11 +882,11 @@ impl Drop for Backend {
 }
 
 impl Setup {
-    fn open_loader(&self, path: &Path) -> Result<Box<dyn AppLoader>, OpenError> {
+    fn open_loader(&self, path: &Path, settings: &Settings) -> Result<Box<dyn AppLoader>, OpenError> {
         if !is_address(path) && !files::exists(path) {
             return Err(OpenError::NoDump);
         }
-        (self.parts.loaders.open)(path, &self.dirs).map_err(open_error)
+        (self.parts.loaders.open)(path, &self.dirs, settings).map_err(open_error)
     }
 
     fn make_hardware(
@@ -880,22 +929,28 @@ impl Setup {
     }
 
     fn make_cores(&self, plan: &Plan, settings: &Settings) -> Vec<CoreSlot> {
-        // One folder per title, as the code of one is of no use for another.
-        let cache =
-            (plan.program_id != 0).then(|| self.cache_dir.join("jit").join(format!("{:016X}", plan.program_id)));
-        if settings.use_native_execution {
+        // The cores run in turns and share one recompiler.
+        let jit = settings.use_cpu_jit.then(|| JitCore::new(Some(self.cache_dir.join("jit")))).flatten();
+        let jit = jit.map(|jit| jit.for_title(plan.program_id));
+        if settings.use_cpu_jit && jit.is_none() {
+            log::warn!("The recompiler was asked for, but does not run here");
+        }
+        let runner = self.nce_runner.as_deref().filter(|_| settings.use_native_execution);
+        if settings.use_native_execution && runner.is_none() {
             log::warn!("Native execution was asked for, but nobody said where its runner is");
         }
-        let make = || -> Box<dyn CpuCore> {
-            if settings.use_cpu_jit {
-                if cfg!(target_arch = "aarch64")
-                    && let Some(jit) = JitCore::new(cache.clone())
-                {
-                    return Box::new(jit);
-                }
-                log::warn!("The recompiler was asked for, but does not run here");
+        let make_emulated = || -> Box<dyn CpuCore> {
+            match &jit {
+                Some(jit) => Box::new(jit.clone()),
+                None if settings.use_fastinterp => Box::new(FastInterpreter::new()),
+                None => Box::new(RefInterpreter::new()),
             }
-            if settings.use_fastinterp { Box::new(FastInterpreter::new()) } else { Box::new(RefInterpreter::new()) }
+        };
+        let make = || -> Box<dyn CpuCore> {
+            match runner.and_then(|runner| NceCore::new(runner, make_emulated())) {
+                Some(core) => Box::new(core),
+                None => make_emulated(),
+            }
         };
         (0..core_count(plan.mode)).map(|_| CoreSlot { cpu: make(), state: CpuState::default() }).collect()
     }
@@ -938,15 +993,11 @@ impl Plan {
         plugin: Option<&PluginContext>,
     ) -> Result<Self, OpenError> {
         let program_id = loader.program_id().unwrap_or(0);
-        let wants_more_for_plugin = plugin.is_some_and(|plugin| {
-            let user = plugin.user.as_ref();
-            plugin.enabled
-                && user.is_some_and(|user| {
-                    user.low_title_id == program_id as u32 && user.strategy == MemoryStrategy::Mode3
-                })
-        });
+        let user = plugin.filter(|plugin| plugin.enabled).and_then(|plugin| plugin.user.as_ref());
+        if user.is_some_and(|user| user.low_title_id == program_id as u32 && user.strategy == MemoryStrategy::Mode3) {
+            loader.set_memory_mode(MemoryMode::Dev2);
+        }
         let app_mode = match loader.memory_mode() {
-            Ok(_) if wants_more_for_plugin => MemoryMode::Dev2,
             Ok(mode) => mode.unwrap_or(MemoryMode::Prod),
             Err(error) => {
                 log::error!("Failed to determine the memory mode: {error:?}");

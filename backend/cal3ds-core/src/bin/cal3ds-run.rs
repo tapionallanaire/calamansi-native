@@ -50,6 +50,7 @@ impl Host for Script {
         match event {
             HostEvent::Message(text) => eprintln!("message: {text}"),
             HostEvent::GuestError { code, text } => eprintln!("error of the title {code:08X?}: {text}"),
+            HostEvent::ShaderCacheCrash { .. } => eprintln!("the shader cache crashed the last run"),
             _ => {}
         }
     }
@@ -193,14 +194,16 @@ fn run() -> Fallible<bool> {
     let host = Arc::new(Script { steps, username: "Calamansi".into(), ..Script::default() });
     let request = OpenRequest {
         dump,
-        update: None,
-        dlc: Vec::new(),
+        game_card: None,
         cache_dir: user_dir.join("cache"),
         user_dir,
         bundled_mods: None,
         settings: Arc::new(settings),
         driver: None,
         start_state: None,
+        nce_runner: None,
+        room: None,
+        movie: None,
     };
     let mut backend = Backend::open(request, host.clone(), [None, None])?;
     let mut good = run_frames(&mut backend, &host, frames);

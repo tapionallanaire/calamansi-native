@@ -114,6 +114,9 @@ impl AppLoader for Threedsx {
     fn memory_mode(&mut self) -> LoadResult<Option<MemoryMode>> {
         Ok(self.memory_mode.or(Some(MemoryMode::Dev1)))
     }
+    fn set_memory_mode(&mut self, mode: MemoryMode) {
+        self.memory_mode = Some(mode);
+    }
     /// The SMDH. [`LoadError::NotUsed`] if there is none.
     fn icon(&mut self, _prefer_update: bool) -> LoadResult<Vec<u8>> {
         let header = Header::read_long(&*self.file)?;

@@ -316,7 +316,8 @@ fn news_u_says_the_title_and_the_time_itself() {
     install::<Fs>(&mut rig.m);
     install::<News>(&mut rig.m);
     let process = rig.m.kernel.get::<cal3ds_kernel::process::Process>(rig.process).unwrap().id;
-    let info = ProgramInfo { program_id: 0x0004_0000_1234_5678, media: MediaType::Sdmc, path: PathBuf::new() };
+    let info =
+        ProgramInfo { program_id: 0x0004_0000_1234_5678, ext_data_id: 0, media: MediaType::Sdmc, path: PathBuf::new() };
     rig.m.with::<Fs, _>(|fs, _| fs.register_program(process, info));
     assert_eq!(add_as_a_title(&mut rig), 0);
     let added = rig.m.with::<News, _>(|news, _| news.db.notifications[0]).unwrap();

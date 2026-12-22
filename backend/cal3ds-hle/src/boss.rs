@@ -10,7 +10,6 @@ mod online;
 mod tests;
 
 use crate::fs::Fs;
-use crate::loader_api::Loaders;
 use cal3ds_api::{KRef, KResult, ObjId, ResultCode, State, StateError, StateReader, StateWriter, code_of};
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, Target};
@@ -159,18 +158,12 @@ static BOSS_P: &[Command<Boss>] = commands! {
 static BOSS_U: &[Command<Boss>] = commands! { "SetStorageInfo" };
 
 /// Ids of program and extra data of the title that runs as `process`, 0 for what it does not have.
-///
-/// The C++ asks the loader that started the title. Here it is not in the machine, so a second one looks at the file.
 fn ids_of_title(m: &mut Machine, process: u32) -> (u64, u64) {
     let Some(program) = m.with::<Fs, _>(|fs, _| fs.program(process).cloned()).flatten() else {
         log::warn!(target: "Service.BOSS", "Process {process} is no title");
         return (0, 0);
     };
-    // For a title that a console serves this path is no file.
-    let is_file = !program.path.starts_with("articbase:");
-    let loaders = m.ext.get::<Loaders>().filter(|_| is_file).copied();
-    let ext_data_id = loaders.and_then(|loaders| (loaders.open)(&program.path, &m.dirs).ok()?.ext_data_id().ok());
-    (program.program_id, ext_data_id.unwrap_or(0))
+    (program.program_id, program.ext_data_id)
 }
 
 // Handlers of the tables above.

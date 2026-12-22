@@ -3,6 +3,7 @@
 
 use crate::Settings;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
@@ -144,6 +145,11 @@ pub enum HostEvent {
     InfoLed([u8; 4]),
     /// The frame pacer wants another display refresh rate.
     Refresh(f32),
+    /// The app was closed by the shaders of this title the last time it loaded them, which the driver may do again. As
+    /// after an error, the next call of `run_frame` goes on, and loads them.
+    ShaderCacheCrash {
+        title_id: u64,
+    },
     /// Text for the overlay.
     Message(String),
     /// Stage and progress of the shader load.
@@ -165,11 +171,16 @@ pub enum HostCommand {
     Settings(Arc<Settings>),
     SaveState(u32),
     LoadState(u32),
-    /// The content of an amiibo dump, or `None` to take it away.
-    Amiibo(Option<Vec<u8>>),
+    /// The dump of an amiibo, of the host or `content://`, or `None` to take it away. What a game writes on the amiibo
+    /// goes into the file.
+    Amiibo(Option<PathBuf>),
     /// Cheats were edited; read the list again.
     ReloadCheats,
     Pause(bool),
+    /// Errors of the program do not stop it any more, until the session ends.
+    IgnoreErrors(bool),
+    /// Records picture and sound to a file, or ends that.
+    Record(Option<PathBuf>),
     Home,
     Reset,
     Stop,

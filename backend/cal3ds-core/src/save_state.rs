@@ -343,9 +343,8 @@ impl Backend {
         self.machine.ext.get::<Movie>().filter(|movie| movie.mode() != PlayMode::None)
     }
     /// Movies have states of their own.
-    // ponytail: a movie does not tell its number (`Movie::GetCurrentMovieID`), so its start stands for it.
     fn movie_id(&self) -> Option<u64> {
-        self.movie()?.start_time().map(|(time, ticks)| time ^ ticks as u64)
+        self.movie()?.id()
     }
 
     pub fn save_slot(&mut self, slot: u32) -> io::Result<()> {

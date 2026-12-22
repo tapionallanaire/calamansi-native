@@ -1147,7 +1147,7 @@ impl AppletManager {
             log::error!("Could not find .app for title {title_id:016X}: {error:?}");
             ResultCode::UNKNOWN
         })?;
-        let Ok(Some(mode)) = title_launch::memory_mode(m, &mut *loader, title_id) else {
+        let Ok(Some(mode)) = loader.memory_mode() else {
             // It cannot come to this on the console.
             log::error!("Could not determine memory mode");
             return Err(ResultCode::UNKNOWN);

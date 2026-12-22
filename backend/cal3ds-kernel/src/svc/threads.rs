@@ -276,7 +276,7 @@ pub fn break_execution(c: &mut Call<'_>) {
     let text = format!("Emulated program broke execution! Reason: {reason}");
     log::error!(target: "Debug_Emulated", "{text}");
     for hook in c.m.hooks.guest_error.clone() {
-        hook(c.m, &text);
+        hook(c.m, None, &text);
     }
     c.m.kernel.reschedule = true;
 }

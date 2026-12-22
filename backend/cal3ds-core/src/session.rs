@@ -5,6 +5,7 @@ use cal3ds_api::Settings;
 use cal3ds_api::gpu::GpuPort;
 use cal3ds_api::host::{Display, HostCommand, NativeWindow};
 use cal3ds_fs::LoadError;
+use cal3ds_net::room_member::RoomMember;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -12,11 +13,11 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 pub struct OpenRequest {
-    /// A file any loader takes, or `articbase://address:port`.
+    /// A file any loader takes, or `articbase://address:port`. Updates and DLC are those that are installed
+    /// (`am_install`), or that are in the same bundle as the title.
     pub dump: PathBuf,
-    /// Update and DLC files to use with it, if they are not installed.
-    pub update: Option<PathBuf>,
-    pub dlc: Vec<PathBuf>,
+    /// The card in the slot, for the HOME menu.
+    pub game_card: Option<PathBuf>,
     pub user_dir: PathBuf,
     pub cache_dir: PathBuf,
     /// The mods that come with the app, unpacked.
@@ -27,6 +28,22 @@ pub struct OpenRequest {
     pub driver: Option<Arc<libloading::Library>>,
     /// Loaded once the title is up.
     pub start_state: Option<u32>,
+    /// The program that runs code of the guest on the processor itself (`cal3ds-nce-runner`), for
+    /// `Settings::use_native_execution`.
+    pub nce_runner: Option<PathBuf>,
+    /// The room of the user, joined or not. The console plays with those in it.
+    pub room: Option<Arc<RoomMember>>,
+    pub movie: Option<MovieRequest>,
+}
+
+/// A movie of the input, from the first frame on.
+#[derive(Clone, Debug)]
+pub struct MovieRequest {
+    pub path: PathBuf,
+    /// Records one with this author. `None` plays the one that is there; ask `Movie::validate` before.
+    pub record_as: Option<String>,
+    /// Whether save states leave the movie as it is, see `Movie`.
+    pub read_only: bool,
 }
 
 #[derive(Debug)]
@@ -75,7 +92,8 @@ pub enum RunOutcome {
     /// Paused: nothing ran, and the call waited a little.
     Paused,
     Exited,
-    /// The guest crashed. `HostEvent::GuestError` said how.
+    /// The guest crashed, or the emulator may. `HostEvent::GuestError` or `ShaderCacheCrash` said how. The user may want to
+    /// go on all the same.
     Fault,
 }
 

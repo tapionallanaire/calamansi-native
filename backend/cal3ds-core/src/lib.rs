@@ -22,5 +22,5 @@ pub mod save_state;
 pub mod session;
 pub mod system;
 
-pub use session::{BackendHandle, OpenError, OpenRequest, RunOutcome};
+pub use session::{BackendHandle, MovieRequest, OpenError, OpenRequest, RunOutcome};
 pub use system::Backend;

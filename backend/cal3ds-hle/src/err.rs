@@ -127,13 +127,14 @@ static ERR_F: &[Command<Err>] = &[
 impl Err {
     /// Replies as if nothing was, but the emulation ends after the slice.
     fn throw_fatal_error(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        let lines = report(&r.args().raw()?, local_unix_seconds());
+        let info: ErrInfo = r.args().raw()?;
+        let lines = report(&info, local_unix_seconds());
         for line in &lines {
             log::error!(target: "Service.ERR", "{line}");
         }
         let text = lines.join("\n");
         for hook in m.hooks.guest_error.clone() {
-            hook(m, &text);
+            hook(m, Some(info[1]), &text);
         }
         // So that the run loop sees it soon.
         m.kernel.reschedule = true;
@@ -154,7 +155,10 @@ mod tests {
         struct Heard(String);
         let mut rig = Rig::new();
         install::<Err>(&mut rig.m);
-        rig.m.hooks.guest_error.push(|m, text| m.ext.insert(Heard(text.into())));
+        rig.m.hooks.guest_error.push(|m, code, text| {
+            assert_eq!(code, Some(0xD8E0_07F7));
+            m.ext.insert(Heard(text.into()));
+        });
         let session = rig.connect("err:f").unwrap();
         let mut command = vec![header(1, 32, 0)];
         assert_eq!(command[0], 0x0001_0800);

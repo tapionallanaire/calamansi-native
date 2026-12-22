@@ -4,18 +4,16 @@
 use super::online::{NS_DATA_NOT_FOUND, TASK_NOT_FOUND, UNKNOWN_PROPERTY};
 use super::*;
 use crate::fs::ProgramInfo;
-use crate::loader_api::{AppLoader, FileType};
 use crate::services::testing::Rig;
 use cal3ds_api::StateMode;
 use cal3ds_common::files::UserDirs;
 use cal3ds_common::speculation;
 use cal3ds_fs::archive::MediaType;
-use cal3ds_fs::{LoadError, LoadResult};
 use cal3ds_kernel::errors::INVALID_BUFFER_DESCRIPTOR;
 use cal3ds_kernel::framework::install;
 use cal3ds_kernel::ipc::{CALLING_PID, copy_handles, header, mapped_buffer};
 use cal3ds_kernel::process::Process;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Header of each command and of its reply on success, made from the comments in `boss.h` and the code in `boss.cpp`.
 #[rustfmt::skip]
@@ -57,22 +55,6 @@ const EXT_DATA: u64 = 0x0000_0001_0000_0ABC;
 const UNKNOWN: u32 = ResultCode::UNKNOWN.0;
 const BAD_BUFFER: u32 = INVALID_BUFFER_DESCRIPTOR.0;
 
-struct Title;
-impl AppLoader for Title {
-    fn file_type(&self) -> FileType {
-        FileType::Cxi
-    }
-    fn path(&self) -> &Path {
-        Path::new("")
-    }
-    fn load(&mut self, _: &mut Machine) -> LoadResult<KRef> {
-        Err(LoadError::NotImplemented)
-    }
-    fn ext_data_id(&mut self) -> LoadResult<u64> {
-        Ok(EXT_DATA)
-    }
-}
-
 /// A file of SpotPass as the console writes it.
 fn spotpass_file(program: u64, datatype: u32, id: u32, payload: &[u8]) -> Vec<u8> {
     let mut file = vec![0; 0x34];
@@ -92,6 +74,9 @@ struct Console {
     rig: Rig,
     session: KRef,
 }
+fn title_info(ext_data_id: u64) -> ProgramInfo {
+    ProgramInfo { program_id: TITLE, ext_data_id, media: MediaType::Sdmc, path: "title.cxi".into() }
+}
 impl Console {
     fn new(name: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("cal3ds-boss-{}-{name}", std::process::id()));
@@ -101,11 +86,8 @@ impl Console {
         rig.m.dirs = UserDirs::new(folder.clone());
         install::<Fs>(&mut rig.m);
         install::<Boss>(&mut rig.m);
-        rig.m.ext.insert(Loaders {
-            open: |path, _| if path == Path::new("title.cxi") { Ok(Box::new(Title)) } else { Err(LoadError::Error) },
-        });
         let process = rig.m.kernel.get::<Process>(rig.process).unwrap().id;
-        let info = ProgramInfo { program_id: TITLE, media: MediaType::Sdmc, path: "title.cxi".into() };
+        let info = title_info(EXT_DATA);
         rig.m.with::<Fs, _>(|fs, _| fs.register_program(process, info));
         let session = rig.connect("boss:U").unwrap();
         Self { folder, rig, session }
@@ -590,17 +572,10 @@ fn more_than_32_files() {
 #[test]
 fn ids_of_the_title() {
     let mut console = Console::new("ids");
-    let mut ids = |path: &str| {
-        let info = ProgramInfo { program_id: TITLE, media: MediaType::Sdmc, path: path.into() };
-        console.rig.m.with::<Fs, _>(|fs, _| fs.register_program(99, info));
-        ids_of_title(&mut console.rig.m, 99)
-    };
-    assert_eq!((ids("title.cxi"), ids("other.3dsx")), ((TITLE, EXT_DATA), (TITLE, 0)));
-    assert_eq!(ids_of_title(&mut console.rig.m, 98), (0, 0));
-    console.rig.m.ext.insert(Loaders { open: |_, _| panic!("a loader was asked") });
-    let info = ProgramInfo { program_id: TITLE, media: MediaType::Sdmc, path: "articbase://".into() };
-    console.rig.m.with::<Fs, _>(|fs, _| fs.register_program(99, info));
-    assert_eq!(ids_of_title(&mut console.rig.m, 99), (TITLE, 0));
+    console.rig.m.with::<Fs, _>(|fs, _| fs.register_program(99, title_info(0)));
+    let process = console.rig.m.kernel.get::<Process>(console.rig.process).unwrap().id;
+    let mut ids = |process| ids_of_title(&mut console.rig.m, process);
+    assert_eq!([ids(process), ids(99), ids(98)], [(TITLE, EXT_DATA), (TITLE, 0), (0, 0)]);
 }
 
 #[test]

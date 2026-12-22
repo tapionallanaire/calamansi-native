@@ -58,6 +58,9 @@ impl AppLoader for Elf {
     fn memory_mode(&mut self) -> LoadResult<Option<MemoryMode>> {
         Ok(self.memory_mode.or(Some(MemoryMode::Dev1)))
     }
+    fn set_memory_mode(&mut self, mode: MemoryMode) {
+        self.memory_mode = Some(mode);
+    }
 }
 
 /// `address` is where a file without places of its own goes.

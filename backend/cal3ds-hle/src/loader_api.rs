@@ -2,7 +2,7 @@
 //! What the services need from a loader. The loaders themselves are in `cal3ds-core`, above this crate, which puts
 //! a [`Loaders`] into `Machine::ext`: `am`, `pm`, `fs`, `title_launch` and the service table open titles with it.
 
-use cal3ds_api::KRef;
+use cal3ds_api::{KRef, Settings};
 use cal3ds_common::files::UserDirs;
 use cal3ds_fs::romfs::RomFs;
 use cal3ds_fs::{LoadError, LoadResult};
@@ -58,6 +58,8 @@ pub trait AppLoader: Send {
     fn memory_mode(&mut self) -> LoadResult<Option<MemoryMode>> {
         Ok(None)
     }
+    /// In place of the one the title asks for (`SetKernelMemoryModeOverride`), for a plugin that wants more memory.
+    fn set_memory_mode(&mut self, _mode: MemoryMode) {}
     fn new_3ds_capabilities(&mut self) -> LoadResult<New3dsCapabilities> {
         Ok(New3dsCapabilities::default())
     }
@@ -104,18 +106,19 @@ pub trait AppLoader: Send {
     }
 }
 
-/// Installed by `cal3ds-core` as an extension of the machine. `None` means a file no loader takes.
+/// Installed by `cal3ds-core` as an extension of the machine.
 #[derive(Clone, Copy)]
 pub struct Loaders {
-    pub open: fn(&Path, &UserDirs) -> LoadResult<Box<dyn AppLoader>>,
+    /// `LoadError::InvalidFormat` for a file no loader takes. The settings say which mods of the user are on, and those can
+    /// ask for another memory mode.
+    pub open: fn(&Path, &UserDirs, &Settings) -> LoadResult<Box<dyn AppLoader>>,
 }
 
-/// A title another one asked for, on a reset. `Backend::run_frame` performs it after the running slice.
+/// A title another one asked for, on a reset. `Backend::run_frame` performs it after the running slice, and takes what
+/// outlives the reset (deliver argument, plugin context and so on) from `Apt` and `Plgldr` itself.
 #[derive(Clone, Debug, Default)]
 pub struct Chainload {
     pub path: PathBuf,
     /// Memory layout for the next title, if the launcher chose one.
     pub memory_mode: Option<MemoryMode>,
-    /// Plugin context, deliver argument and wireless reboot data that outlive the reset.
-    pub carried: Vec<(&'static str, Vec<u8>)>,
 }

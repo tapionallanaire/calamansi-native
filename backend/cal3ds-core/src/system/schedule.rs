@@ -14,7 +14,7 @@ use cal3ds_cpu::interface::{CpuEnv, RunContext};
 use cal3ds_hle::gsp::HiddenFrames;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::objects::{Thread, ThreadStatus};
-use cal3ds_kernel::process::{CodeSet, Process};
+use cal3ds_kernel::process::{CodeSet, Process, VmaState, perm};
 use cal3ds_kernel::timing::MAX_SLICE;
 use cal3ds_mem::{AccessKind, AddressSpace};
 use std::sync::Arc;
@@ -121,7 +121,7 @@ impl Backend {
         let behind = self.lag() > SYNC_SLACK_TICKS;
         let vblank = if behind { self.catch_up(single_step) } else { self.run_round(single_step) };
         if let Some(failure) = self.machine.ext.take::<GuestFailure>() {
-            self.fail(failure.0);
+            self.fail(failure.0, failure.1);
         }
         self.tell_debugger();
         !vblank
@@ -314,8 +314,13 @@ impl Backend {
     fn run_core(&mut self, core: usize, max: i64, single_step: bool) -> Option<i64> {
         self.machine.kernel.set_running_core(&mut self.machine.timing, core);
         self.machine.pass_on_memory_changes();
-        for (addr, len) in std::mem::take(&mut self.machine.kernel.code_changes) {
+        let changes = std::mem::take(&mut self.machine.kernel.code_changes);
+        for &(addr, len) in &changes {
             self.cores.iter_mut().for_each(|core| core.cpu.invalidate_code(addr, len));
+        }
+        if !changes.is_empty() {
+            // What was announced may be gone, for each process.
+            self.watch.forget_processes();
         }
         let kernel = &mut self.machine.kernel;
         let (thread, process) = (kernel.thread_on(core)?, kernel.process_on(core)?);
@@ -330,6 +335,7 @@ impl Backend {
             self.watch.processes[core] = Some(process);
             self.cores[core].cpu.switch_process(process_id, &space);
             self.watch_accesses(&space);
+            self.announce_code(core, process);
         }
         self.watch.bad_access.store(0, Relaxed);
         self.machine.timing.begin_slice(core, max);
@@ -364,6 +370,17 @@ impl Backend {
             self.reschedule(core);
         }
         Some(ran)
+    }
+
+    /// Tells the core which memory of the process has code or constants that nothing writes: the title's own, and that of
+    /// the modules it has loaded.
+    fn announce_code(&mut self, core: usize, process: ObjId) {
+        let Some(process) = self.machine.kernel.get::<Process>(process) else { return };
+        for area in process.vm.areas() {
+            if area.state == VmaState::Code && area.permissions & perm::WRITE == 0 {
+                self.cores[core].cpu.code_loaded(&process.vm.space, area.base, area.size);
+            }
+        }
     }
 
     /// Without the exception handler an access to an unmapped page is only logged, and reads zero.
@@ -428,16 +445,16 @@ impl Backend {
             }
             Raised::AlreadyStopped => false,
             Raised::Stop(report) => {
-                let said = said.map(|said| said.0 + "\n\n").unwrap_or_default();
-                self.fail(said + &report);
+                let said = said.map(|said| said.1 + "\n\n").unwrap_or_default();
+                self.fail(None, said + &report);
                 false
             }
         }
     }
 
-    fn fail(&mut self, text: String) {
+    fn fail(&mut self, code: Option<u32>, text: String) {
         self.failed = true;
-        self.machine.host.event(HostEvent::GuestError { code: None, text });
+        self.machine.host.event(HostEvent::GuestError { code, text });
     }
 
     fn tell_debugger(&mut self) {

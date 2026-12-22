@@ -35,7 +35,7 @@ pub fn launch(m: &mut Machine, media: MediaType, title_id: u64) -> LoadResult<KR
     }
 
     // On the console the process manager does this.
-    let mode = memory_mode(m, &mut *loader, title_id).ok().flatten().unwrap_or_default();
+    let mode = loader.memory_mode().ok().flatten().unwrap_or_default();
     let capabilities = loader.new_3ds_capabilities().unwrap_or_default();
     if m.settings.is_new_3ds {
         m.kernel.set_running_804mhz(&mut m.timing, capabilities.clock_804mhz);
@@ -61,7 +61,7 @@ pub fn reboot(m: &mut Machine, media: MediaType, title_id: u64, memory_mode: Opt
         log::error!("Failed to find title {title_id:016X} to jump to, resetting current title instead.");
         PathBuf::new()
     });
-    m.ext.insert(Chainload { path, memory_mode, carried: Vec::new() });
+    m.ext.insert(Chainload { path, memory_mode });
 }
 
 /// `None` without a card, or if the metadata of the title is damaged. An empty path means the top folder of the
@@ -74,24 +74,19 @@ fn title_path(m: &mut Machine, media: MediaType, title_id: u64) -> Option<PathBu
     (!path.as_os_str().is_empty()).then_some(path)
 }
 
-/// The file of the title, whatever its program id is.
+/// The file of the title, whatever its program id is. A plugin that was chosen for its next start may need another memory
+/// mode.
 pub(crate) fn open(m: &mut Machine, media: MediaType, title_id: u64) -> LoadResult<Box<dyn AppLoader>> {
     let path = title_path(m, media, title_id).ok_or(LoadError::Error)?;
     let loaders = *m.ext.get::<Loaders>().ok_or(LoadError::NotLoaded)?;
-    (loaders.open)(&path, &m.dirs)
-}
-
-/// The memory mode a title asks for. A plugin that was chosen for its next start may need another one
-/// (`SetKernelMemoryModeOverride`).
-pub(crate) fn memory_mode(
-    m: &mut Machine,
-    loader: &mut dyn AppLoader,
-    title_id: u64,
-) -> LoadResult<Option<MemoryMode>> {
+    let mut loader = (loaders.open)(&path, &m.dirs, &m.settings)?;
     let for_plugin = m.with::<Plgldr, _>(|plugins, _| {
         let context = plugins.context();
         let user = context.user.as_ref().filter(|_| context.enabled);
         user.is_some_and(|user| user.low_title_id == title_id as u32 && user.strategy == MemoryStrategy::Mode3)
     });
-    if for_plugin == Some(true) { Ok(Some(MemoryMode::Dev2)) } else { loader.memory_mode() }
+    if for_plugin == Some(true) {
+        loader.set_memory_mode(MemoryMode::Dev2);
+    }
+    Ok(loader)
 }

@@ -130,7 +130,8 @@ pub fn open_with(
     }
 }
 /// For `Machine::ext`.
-pub const LOADERS: Loaders = Loaders { open };
+pub const LOADERS: Loaders =
+    Loaders { open: |path, dirs, settings| open_with(path, dirs, &settings.external_mods, None) };
 
 /// An error if the file is nothing that the tools take.
 pub fn file_info(path: &Path) -> LoadResult<FileInfo> {
@@ -278,7 +279,7 @@ pub(crate) fn start_homebrew(m: &mut Machine, code: CodeSet, path: Option<&Path>
     set_limit(m, &process, LimitCategory::Application);
     m.kernel.apply_app_max_cpu(&mut m.timing, id, 1, 89);
     if let Some(path) = path {
-        register_program(m, &process, 0, path);
+        register_program(m, &process, 0, 0, path);
     }
     run(m, &process, PRIORITY, STACK_SIZE)?;
     Ok(process)
@@ -290,10 +291,10 @@ pub(crate) fn set_limit(m: &mut Machine, process: &KRef, category: LimitCategory
     }
 }
 /// The console does this with `fs:REG`. The C++ gives a 3DSX by the number of its object, which no program asks for.
-pub(crate) fn register_program(m: &mut Machine, process: &KRef, program_id: u64, path: &Path) {
+pub(crate) fn register_program(m: &mut Machine, process: &KRef, program_id: u64, ext_data_id: u64, path: &Path) {
     let Some(process_id) = m.kernel.get::<Process>(process.id()).map(|process| process.id) else { return };
     let registered = m.with::<Fs, _>(|fs, _| {
-        let info = ProgramInfo { program_id, media: fs.media_of(path), path: path.to_owned() };
+        let info = ProgramInfo { program_id, ext_data_id, media: fs.media_of(path), path: path.to_owned() };
         fs.register_program(process_id, info);
     });
     if registered.is_none() {

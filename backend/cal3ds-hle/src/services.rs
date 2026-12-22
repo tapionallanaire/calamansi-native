@@ -106,7 +106,7 @@ fn start_lle(m: &mut Machine, entry: &ModuleEntry, path: &Path) -> bool {
         log::error!(target: "Service", "There are no loaders for service module \"{name}\"; Defaulting to HLE implementation.");
         return false;
     };
-    match (loaders.open)(path, &m.dirs).and_then(|mut loader| loader.load(m)) {
+    match (loaders.open)(path, &m.dirs, &m.settings).and_then(|mut loader| loader.load(m)) {
         Ok(_) => {
             log::debug!(target: "Service", "Service module \"{name}\" has been successfully loaded.");
             true
@@ -368,10 +368,10 @@ mod tests {
     fn a_module_of_the_console_that_does_not_load_is_replaced() {
         let mut rig = Rig::new();
         assert!(!start_lle(&mut rig.m, &TWO[0], Path::new("x")));
-        rig.m.ext.insert(Loaders { open: |_, _| Err(LoadError::Encrypted) });
+        rig.m.ext.insert(Loaders { open: |_, _, _| Err(LoadError::Encrypted) });
         assert!(!start_lle(&mut rig.m, &TWO[0], Path::new("x")));
         rig.m.ext.insert(Loaders {
-            open: |path, _| if path == Path::new("x") { Ok(Box::new(Title)) } else { Err(LoadError::Error) },
+            open: |path, _, _| if path == Path::new("x") { Ok(Box::new(Title)) } else { Err(LoadError::Error) },
         });
         assert!(start_lle(&mut rig.m, &TWO[0], Path::new("x")));
     }
@@ -388,7 +388,7 @@ mod tests {
         let ask = |rig: &mut Rig| {
             let lle_modules = [("ECHO".into(), true), ("AC".into(), true)].into();
             rig.m.settings = Settings { lle_modules, ..Settings::default() }.into();
-            rig.m.ext.insert(Loaders { open: |_, _| panic!("a loader was asked") });
+            rig.m.ext.insert(Loaders { open: |_, _, _| panic!("a loader was asked") });
         };
         ask(&mut rig);
         install_all(&mut rig.m, TWO, 0, true, true);
@@ -415,7 +415,7 @@ mod tests {
             let mut settings = Settings { delay_start_for_lle_modules: delay, ..Settings::default() };
             settings.lle_modules.insert("ECHO".into(), true);
             rig.m.settings = settings.into();
-            rig.m.ext.insert(Loaders { open: |_, _| Ok(Box::new(Title)) });
+            rig.m.ext.insert(Loaders { open: |_, _, _| Ok(Box::new(Title)) });
             install_all(&mut rig.m, TWO, 0, true, false);
             assert!(rig.m.module_id::<Echo>().is_none() && rig.m.module_id::<ac::Ac>().is_some());
             assert_eq!(rig.m.ext.get::<LleModules>().unwrap().0, [title(1)]);

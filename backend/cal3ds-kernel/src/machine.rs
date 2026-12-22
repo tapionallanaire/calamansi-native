@@ -75,8 +75,8 @@ pub struct Hooks {
     pub memory_changed: Vec<fn(&mut Machine, ObjId)>,
     /// `svcOutputDebugString` with length 0: a file request to the debugger, at this address.
     pub debug_io: Option<fn(&mut Machine, VAddr)>,
-    /// `svcBreak`, a CPU fault or a failed launch.
-    pub guest_error: Vec<fn(&mut Machine, &str)>,
+    /// `svcBreak`, or `err:f` with the code of the error, and a report.
+    pub guest_error: Vec<fn(&mut Machine, Option<u32>, &str)>,
 }
 
 /// State that crates above the kernel keep in the machine, by type: the title loaders, the cheat engine,

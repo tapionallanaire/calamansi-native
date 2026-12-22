@@ -701,9 +701,15 @@ fn programs_and_products() {
     assert_eq!(game.user(0x082F, &[44], &[])[..2], [header(0x082F, 5, 0), 0xC880_4465]);
     assert_eq!(game.user(0x082E, &[44], &[])[..2], [header(0x082E, 6, 0), 0xC880_4465]);
     game.with(|fs, _| {
-        fs.register_program(44, ProgramInfo { program_id: TITLE, media: MediaType::Sdmc, path: installed });
+        fs.register_program(
+            44,
+            ProgramInfo { program_id: TITLE, ext_data_id: 0, media: MediaType::Sdmc, path: installed },
+        );
         assert_eq!(fs.registered_gamecard(), None);
-        fs.register_program(45, ProgramInfo { program_id: TITLE, media: MediaType::GameCard, path: "a.3ds".into() });
+        fs.register_program(
+            45,
+            ProgramInfo { program_id: TITLE, ext_data_id: 0, media: MediaType::GameCard, path: "a.3ds".into() },
+        );
         assert_eq!(fs.registered_gamecard(), Some(Path::new("a.3ds")));
         assert_eq!(fs.program(44).unwrap().program_id, TITLE);
         fs.register_product(44, ProductInfo { code: *b"CTR-P-ABCD\0\0\0\0\0\0", maker: 1, remaster: 2 });
@@ -770,7 +776,10 @@ fn states() {
         let directory = game.session_of(&reply);
         game.user(0x0862, &[6], &[]);
         game.with(|fs, _| {
-            fs.register_program(4, ProgramInfo { program_id: 5, media: MediaType::GameCard, path: "a.3ds".into() });
+            fs.register_program(
+                4,
+                ProgramInfo { program_id: 5, ext_data_id: 0, media: MediaType::GameCard, path: "a.3ds".into() },
+            );
             fs.register_product(4, ProductInfo { code: [1; 16], maker: 2, remaster: 3 });
         });
         let state = game.state(mode);

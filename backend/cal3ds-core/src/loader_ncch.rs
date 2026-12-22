@@ -332,7 +332,8 @@ impl NcchLoader {
         new.ideal_processor = exheader.ideal_processor;
 
         let process_id = new.id;
-        register_program(m, &process, program_id, &self.path);
+        let ext_data_id = self.ext_data_id().unwrap_or(0);
+        register_program(m, &process, program_id, ext_data_id, &self.path);
         let header = &self.shown()?.ncch.header;
         let product = ProductInfo {
             code: header.product_code,
@@ -413,6 +414,9 @@ impl AppLoader for NcchLoader {
     fn memory_mode(&mut self) -> LoadResult<Option<MemoryMode>> {
         let mode = self.shown()?.exheader().system_mode;
         Ok(Some(self.memory_mode.unwrap_or_else(|| old_3ds_mode(mode))))
+    }
+    fn set_memory_mode(&mut self, mode: MemoryMode) {
+        self.memory_mode = Some(mode);
     }
     fn new_3ds_capabilities(&mut self) -> LoadResult<New3dsCapabilities> {
         let exheader = self.shown()?.exheader();
