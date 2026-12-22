@@ -40,7 +40,7 @@ use crate::system::Backend;
 use features::TARGET_XML;
 use hio::{HioReply, HioRequest};
 use server::{Client, Event, MAX_PAYLOAD, Server, nibble};
-use watch::Watches;
+use watch::{Hit, Watches};
 
 const SIGINT: i32 = 2;
 const SIGTRAP: i32 = 5;
@@ -96,12 +96,14 @@ struct Target {
 
 #[derive(Debug)]
 struct Stop {
-    /// `None`: the one on the core.
+    /// The one that ran its one instruction. `None`: the one on the core.
     thread: Option<ObjId>,
     signal: i32,
     watch: Option<(&'static str, u32)>,
-    /// Only because the instruction is done that a thread was to run.
+    /// Only because the instruction is done that `thread` was to run.
     is_step: bool,
+    /// A fault in the same slice as the end of a step: of that instruction, or of another thread on another core.
+    fault: Option<i32>,
     /// The access was that of the process, whoever is on the core now.
     is_ours: bool,
 }
@@ -217,6 +219,10 @@ impl Target {
         process.is_some_and(|process| Arc::ptr_eq(&process.vm.space.table, &self.space.table))
     }
 
+    /// GDB waits for the reason of a stop, or will once it has answered.
+    fn expects_stop(&self) -> bool {
+        self.is_running || self.asked.is_some()
+    }
     /// Ids of the threads that have not ended, core by core.
     fn threads(&self, b: &Backend) -> Vec<u32> {
         let threads = b.machine.kernel.threads();
@@ -337,15 +343,18 @@ impl GdbStub {
     pub fn stop(&mut self, signal: i32) {
         let hit = self.watches.take_hit();
         let Some(target) = self.target_mut() else { return };
-        // The instruction that was to run alone failed.
-        let old = target.stop.take_if(|old| old.is_step && signal != SIGTRAP);
-        if target.stop.is_some() {
-            log::error!("GDB stub: more than one stop in a slice; signal {signal} may be lost");
+        if hit.is_some() && !target.expects_stop() {
+            // The console did it for the process, which is stopped already. GDB does not wait for anything.
             return;
         }
-        let thread = old.and_then(|old| old.thread);
-        let (signal, watch, is_ours) = hit.map_or((signal, None, false), |hit| (hit.signal, hit.watch, true));
-        target.stop = Some(Stop { thread, signal, watch, is_step: false, is_ours });
+        match &mut target.stop {
+            Some(step) if step.is_step && hit.is_none() && signal != SIGTRAP => step.fault = Some(signal),
+            Some(_) => log::error!("GDB stub: more than one stop in a slice; signal {signal} may be lost"),
+            None => {
+                let (signal, watch, is_ours) = hit.map_or((signal, None, false), |hit| (hit.signal, hit.watch, true));
+                target.stop = Some(Stop { thread: None, signal, watch, is_step: false, fault: None, is_ours });
+            }
+        }
     }
     pub fn process_exited(&mut self, process: u32) {
         let Some(session) = &mut self.session else { return };
@@ -367,7 +376,7 @@ impl GdbStub {
         let Some(target) = self.target_mut() else { return };
         let is_step = hit.is_none();
         let (signal, watch) = hit.map_or((SIGTRAP, None), |hit| (hit.signal, hit.watch));
-        let stop = Stop { thread: Some(thread), signal, watch, is_step, is_ours: true };
+        let stop = Stop { thread: Some(thread), signal, watch, is_step, fault: None, is_ours: true };
         // The stop at a breakpoint of another thread counts instead.
         target.stop.get_or_insert(stop);
     }
@@ -460,17 +469,23 @@ impl GdbStub {
         // One that the kernel made after the last instruction of the slice, for the thread.
         let hit = self.watches.take_hit();
         let Some(target) = self.target_mut() else { return };
-        if let Some(hit) = hit {
-            let hit = Stop { thread: None, signal: hit.signal, watch: hit.watch, is_step: false, is_ours: true };
+        if let Some(Hit { signal, watch }) = hit.filter(|_| target.expects_stop()) {
+            let hit = Stop { thread: None, signal, watch, is_step: false, fault: None, is_ours: true };
             target.stop.get_or_insert(hit);
         }
         if target.asked.is_some() {
             // GDB does not expect it before it has answered.
             return;
         }
-        let Some(stop) = target.stop.take() else { return };
+        let Some(mut stop) = target.stop.take() else { return };
         let kernel = &b.machine.kernel;
         let find = |thread| kernel.get::<Thread>(thread).filter(|thread| thread.owner == target.process);
+        // The core that failed was the last one to run. If it did for another process, the step still counts.
+        if let Some(signal) = stop.fault
+            && let Some(failed) = kernel.current_thread().filter(|thread| find(*thread).is_some())
+        {
+            (stop.thread, stop.signal) = (Some(failed), signal);
+        }
         let thread = stop.thread.or_else(|| kernel.current_thread()).and_then(find);
         match thread {
             Some(thread) if thread.status != ThreadStatus::Dead => target.thread = Some(thread.id),
@@ -950,6 +965,9 @@ impl Backend {
     pub(crate) fn close_gdb(&mut self) {
         if let Some(mut gdb) = self.gdb.take() {
             gdb.detach(self);
+            // Nobody takes the requests from now on.
+            self.machine.hooks.debug_io = None;
+            self.machine.ext.take::<HostIoRequests>();
         }
     }
 }

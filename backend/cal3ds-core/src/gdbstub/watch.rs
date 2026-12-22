@@ -4,7 +4,6 @@
 //! Unit `applets-misc-gdbstub`: watchpoints, and accesses to memory that is not there. The page table of the process
 //! tells of both while a core runs, and the core stops before its next instruction.
 
-use cal3ds_api::regions::PAGE_BITS;
 use cal3ds_mem::{AccessKind, AddressSpace};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
@@ -39,7 +38,13 @@ impl Watches {
     /// Hears of what `space` is asked for from now on.
     pub fn attach(self: &Arc<Self>, space: &AddressSpace) {
         let watches = self.clone();
-        space.set_watch_handler(Some(Arc::new(move |addr, len, kind| watches.on_access(addr.0, len, kind))));
+        // The table keeps the handler, so the handler must not keep the table.
+        let (mem, table) = (Arc::downgrade(&space.mem), Arc::downgrade(&space.table));
+        space.set_watch_handler(Some(Arc::new(move |addr, len, kind| {
+            let space = mem.upgrade().zip(table.upgrade()).map(|(mem, table)| AddressSpace { mem, table });
+            let is_mapped = space.is_some_and(|space| space.is_mapped(addr, 1));
+            watches.on_access(addr.0, len, kind, is_mapped);
+        })));
     }
     /// Takes all of it back.
     pub fn detach(&self, space: &AddressSpace) {
@@ -66,17 +71,20 @@ impl Watches {
         self.has_hit.load(Relaxed)
     }
     pub fn take_hit(&self) -> Option<Hit> {
+        let mut hit = self.hit.lock();
         self.has_hit.store(false, Relaxed);
-        self.hit.lock().take()
+        hit.take()
     }
 
     /// `addr` lies in a page that is watched or in one that is not mapped.
-    fn on_access(&self, addr: u32, len: u32, kind: AccessKind) {
+    fn on_access(&self, addr: u32, len: u32, kind: AccessKind, is_mapped: bool) {
         let overlaps =
             |start: u64, end: u64, at: u32, len: u32| start < u64::from(at) + u64::from(len) && u64::from(at) < end;
         let points = self.points.lock();
         let (start, end) = (u64::from(addr), u64::from(addr) + u64::from(len));
         let found = points[kind as usize].iter().find(|(at, point)| overlaps(start, end, **at, point.len));
+        // A watchpoint on memory that is not there does not hide that it is not.
+        let found = found.filter(|_| is_mapped);
         let hit = match found {
             Some((at, point)) => {
                 let name = match kind {
@@ -86,17 +94,12 @@ impl Watches {
                 };
                 Hit { signal: SIGTRAP, watch: Some((name, addr.max(*at))) }
             }
-            None => {
-                let page = u64::from(addr >> PAGE_BITS) << PAGE_BITS;
-                let mut all = points.iter().flatten();
-                if all.any(|(at, point)| overlaps(page, page + (1 << PAGE_BITS), *at, point.len)) {
-                    return; // Beside what is watched.
-                }
-                Hit { signal: SIGSEGV, watch: None }
-            }
+            None if is_mapped => return, // Beside what is watched.
+            None => Hit { signal: SIGSEGV, watch: None },
         };
         // The first one counts.
-        self.hit.lock().get_or_insert(hit);
+        let mut first = self.hit.lock();
+        first.get_or_insert(hit);
         self.has_hit.store(true, Relaxed);
     }
 }

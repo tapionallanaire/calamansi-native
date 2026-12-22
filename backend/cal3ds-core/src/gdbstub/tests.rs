@@ -496,6 +496,48 @@ fn faults_have_their_signals() {
 }
 
 #[test]
+fn a_watchpoint_does_not_hide_a_fault() {
+    let mut rig = Rig::new("fault-watch", &STRAY);
+    rig.ask("?");
+    // One where the program reads, and one beside it.
+    assert_eq!([rig.ask("Z4,0,4"), rig.ask("Z4,10,4")], ["OK", "OK"]);
+    let report = assert_stop!(rig.run("c"), SIGSEGV, ENTRY + 8);
+    assert!(!report.contains("watch"), "{report}");
+}
+
+#[test]
+fn a_stopped_process_does_not_stop_again() {
+    let mut rig = Rig::new("stopped", &SPINNER);
+    rig.ask("?");
+    rig.ask("Z2,8000100,4");
+    // As a service does that answers late.
+    rig.space().write(VAddr(HEAP + 0x100), 1u32);
+    rig.quiet();
+    rig.go();
+    rig.quiet();
+    rig.space().write(VAddr(HEAP + 0x100), 2u32);
+    let report = rig.wait();
+    assert!(report.starts_with("T05") && report.ends_with(";watch:8000100;"), "{report}");
+}
+
+#[test]
+fn a_fault_is_that_of_its_thread() {
+    on_each("fault-thread", &STRAY, |rig| {
+        let first = rig.thread();
+        let second = rig.add_thread(ENTRY + 12); // the udf
+        rig.ask("?");
+        // The first steps on its core, and the second fails on the other in the same slice.
+        let report = assert_stop!(rig.run(&format!("vCont;s:{first:x};c")), 4, ENTRY + 12);
+        assert!(report.ends_with(&format!("thread:{second:x};")), "{report}");
+        rig.ask(&format!("Hg{first:x}"));
+        assert_eq!(rig.register(15), ENTRY + 4);
+        // Alone, the step counts.
+        let report = assert_stop!(rig.run(&format!("vCont;s:{first:x}")), SIGSEGV, ENTRY + 8);
+        assert!(report.ends_with(&format!("thread:{first:x};")), "{report}");
+    });
+}
+
+#[test]
 fn threads_go_on_one_by_one() {
     on_each("threads", &SPINNER, |rig| {
         let first = rig.thread();
