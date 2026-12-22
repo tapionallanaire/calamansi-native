@@ -18,6 +18,8 @@ mod cache;
 mod flags;
 mod memory;
 mod misc;
+#[cfg(test)]
+mod tests;
 mod vfp;
 
 pub use flags::{CARRY, NZCV, OVERFLOW, add_with_carry, nz, passes, shift, subtract};
