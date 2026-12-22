@@ -29,6 +29,8 @@ object BuildJob {
     /** With less free than this after a build, its objects are not kept for the next one. */
     private const val KEEP_OBJECTS_ABOVE = 2L shl 30
 
+    private const val QUEUE_WAIT_MS = 60_000L
+
     class State(val tid: String, val name: String, private val startedMs: Long) {
         @Volatile var pct: Int = 2
         @Volatile var message: String = "Preparing on-device LLVM 18.1.8 toolchain..."
@@ -45,6 +47,9 @@ object BuildJob {
     interface Listener {
         fun onBuildProgress(state: State)
         fun onBuildEnded(succeeded: Boolean)
+
+        /** The queue started a build after a wait, or stopped. */
+        fun onQueueChanged() {}
     }
 
     /** The build that runs, or one that failed until it is dismissed. */
@@ -110,8 +115,36 @@ object BuildJob {
         }
         main.post {
             Toast.makeText(app, toast, Toast.LENGTH_LONG).show()
+            BuildQueue.get(app).ended(tid, problem == null)
+            startNextQueued(app)
             listener?.onBuildEnded(problem == null)
         }
+    }
+
+    private var queueWait: Runnable? = null
+
+    /** Starts the next game of [BuildQueue], or looks again in a minute when the device or a game is in its way. Main thread. */
+    fun startNextQueued(context: Context) {
+        val app = context.applicationContext
+        val queue = BuildQueue.get(app)
+        queueWait?.let(main::removeCallbacks)
+        queueWait = null
+        if (current?.failed == false) return
+        val next = queue.next() ?: return
+        val wait = if (GameSession.playing(app)) "a game is running" else BuildQueue.waitReason(app)
+        val noSpace = spaceProblem(app.filesDir.usableSpace)
+        when {
+            wait != null -> {
+                Log.i(TAG, "BUILD_QUEUE waiting: $wait")
+                queueWait = Runnable { startNextQueued(app) }.also { main.postDelayed(it, QUEUE_WAIT_MS) }
+            }
+            noSpace != null -> {
+                queue.stop()
+                Toast.makeText(app, "The queue stopped: $noSpace.", Toast.LENGTH_LONG).show()
+            }
+            else -> start(app, next.titleId, next.name, next.dump, File(app.filesDir, "builds/${next.titleId}"))
+        }
+        listener?.onQueueChanged()
     }
 
     private fun build(app: Context, state: State, dumpPath: String, buildDir: File): String {
@@ -126,7 +159,7 @@ object BuildJob {
         // a .cia still encrypted is decrypted with the player's keys, once
         val dump = ContentBridge.gameFile(app, state.tid, File(dumpPath)).absolutePath
         if (dump != dumpPath) {
-            app.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE).edit().putString("dump_${state.tid}", dump).apply()
+            appPrefs(app).edit().putString("dump_${state.tid}", dump).apply()
         }
         Log.i(TAG, "BUILD_START tid=${state.tid} dump=$dump jobs=$jobs")
         return NativeBridge.nativeBuildTitle(

@@ -3,6 +3,7 @@ package org.calamansi.native3ds.textures
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import java.util.Locale
 import java.util.concurrent.locks.ReentrantLock
 
@@ -20,9 +21,12 @@ object PackMerge {
     /** The runtime's own rule (`name_hash` in engine/gpu/src/pack.rs): it takes one picture for a hash, whatever follows. */
     private val hashed = Regex("tex1_\\d+x\\d+_(?:0[xX])?([0-9a-fA-F]+)_\\d.*")
 
-    fun staging(pack: File) = File(pack.parentFile, ".${pack.name}.staging")
-    private fun old(pack: File) = File(pack.parentFile, ".${pack.name}.old")
-    private fun journal(pack: File) = File(pack.parentFile, ".${pack.name}.adding")
+    /** The pack's own folder, also when it is on a memory card and a link stands for it (GameFiles): files are moved beside it. */
+    private fun real(pack: File): File = if (Files.isSymbolicLink(pack.toPath())) Files.readSymbolicLink(pack.toPath()).toFile() else pack
+
+    fun staging(folder: File) = real(folder).let { pack -> File(pack.parentFile, ".${pack.name}.staging") }
+    private fun old(folder: File) = real(folder).let { pack -> File(pack.parentFile, ".${pack.name}.old") }
+    private fun journal(folder: File) = real(folder).let { pack -> File(pack.parentFile, ".${pack.name}.adding") }
 
     /** What a file replaces: the game's texture its name gives the hash of, wherever it lies, or else its path. */
     fun key(path: String): String {
@@ -42,8 +46,9 @@ object PackMerge {
     fun forget(pack: File) = listOf(journal(pack), staging(pack), old(pack)).forEach { it.deleteRecursively() }
 
     /** Finishes or undoes what a kill cut short. */
-    fun recover(pack: File) {
+    fun recover(folder: File) {
         if (!lock.tryLock()) return
+        val pack = real(folder)
         try {
             if (journal(pack).isFile) finish(pack)
             if (!pack.exists() && old(pack).isDirectory) old(pack).renameTo(pack)
@@ -55,7 +60,8 @@ object PackMerge {
     }
 
     /** Puts the staged pack in the place of the old one. */
-    fun replace(pack: File) {
+    fun replace(folder: File) {
+        val pack = real(folder)
         old(pack).deleteRecursively()
         if (pack.exists() && !pack.renameTo(old(pack))) throw IOException("Cannot replace existing texture pack directory")
         if (!staging(pack).renameTo(pack)) {
@@ -92,7 +98,8 @@ object PackMerge {
     }
 
     /** Every step is skipped when it was done before. */
-    private fun finish(pack: File) {
+    private fun finish(folder: File) {
+        val pack = real(folder)
         val steps = journal(pack).readText().split('\n')
         if (steps.lastOrNull() != "end") throw IOException("The list of textures being added is damaged")
         for (step in steps.dropLast(1)) {

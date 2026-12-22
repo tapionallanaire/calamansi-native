@@ -417,6 +417,7 @@ class SaveSync(
     fun upload(consoleId: String): Boolean {
         val which = if (consoleId == EVERY) consoles else consoles.filter { it.id == consoleId }
         if (which.isEmpty() || hub == null || !available) return true
+        if (playing() == consoleId) return false // its saves are open again: nothing was uploaded, so the job must come back
         sync(which, 15_000) ?: return false
         return waitUploaded(120_000)
     }

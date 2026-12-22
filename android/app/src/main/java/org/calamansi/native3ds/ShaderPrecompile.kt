@@ -24,7 +24,6 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import org.calamansi.native3ds.content.GameKey
-import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -76,7 +75,7 @@ object ShaderPrecompile {
 
     /** What a precompile of the game needs, the same as its launch gets. */
     fun game(context: Context, tid: String, name: String): Game {
-        val prefs = context.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE)
+        val prefs = appPrefs(context)
         return Game(
             name = name,
             buildDir = File(context.filesDir, "builds/$tid").absolutePath,
@@ -103,7 +102,7 @@ object ShaderPrecompile {
         for (game in games) {
             queue.execute {
                 // the game on screen needs the GPU and the cores; the next run of this one makes its shaders anyway
-                if (stops.get() != asked || CalamansiNativeSaveSync.playing) return@execute
+                if (stops.get() != asked || GameSession.playing(app)) return@execute
                 try {
                     Log.i(TAG, "SHADERS ${game.name}: ${run(app, game, { stops.get() != asked }) { _, _ -> }}")
                 } catch (e: IOException) {

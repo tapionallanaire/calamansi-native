@@ -18,7 +18,7 @@ import android.widget.TextView
  */
 @SuppressLint("ViewConstructor")
 class TouchEditor(context: Context, actions: Set<AppAction>, private val close: () -> Unit) : FrameLayout(context) {
-    private val prefs = context.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE)
+    private val prefs get() = appPrefs(context)
     private val density = resources.displayMetrics.density
     private var upright = false
     private var layout: TouchLayout? = null

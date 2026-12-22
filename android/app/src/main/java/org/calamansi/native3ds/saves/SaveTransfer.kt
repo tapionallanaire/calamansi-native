@@ -4,6 +4,7 @@
 
 package org.calamansi.native3ds.saves
 
+import org.calamansi.native3ds.appPrefs
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -42,7 +43,7 @@ object SaveTransfer {
 
     private fun dumps(context: Context, title: String): List<File> = listOfNotNull(
         runCatching { JSONObject(File(context.filesDir, "builds/$title/manifest.json").readText()).getString("dump_path") }.getOrNull(),
-        context.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE).getString("dump_$title", null),
+        appPrefs(context).getString("dump_$title", null),
     ).map(::File).filter { it.isFile && DumpHeader.titleId(it) == GameKey.programId(title) }
 
     /** The extra data ID of each game it is known for, by title ID. */

@@ -58,10 +58,13 @@ permission notice below, as that license requires.
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
 
-5. 3comp (MIT License)
-   Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky
+5. 3comp, Zakuroishi and the Fire Emblem: Awakening recompilation project (MIT License, text under 2)
+   Copyright (c) 2026 fearkov
+   Copyright (c) 2026 Sekyleky
    https://github.com/teton-dev/3comp
-   The object cache of on-device builds (`crates/ctr-runtime/src/object_cache.rs`).
+   https://github.com/Sekyleky/Zakuroishi
+   Copyright (c) 2026 the authors of the Fire Emblem: Awakening recompilation project
+   https://github.com/Zelkin1/fe-awakening-recomp
 
 6. Android NDK sysroot: bionic and Linux kernel headers, libc/libm/libdl link stubs
    (BSD, Apache License v2.0, and the notices in its NOTICE file)

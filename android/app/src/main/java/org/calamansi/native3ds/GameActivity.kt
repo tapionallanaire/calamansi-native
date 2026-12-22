@@ -2,9 +2,11 @@ package org.calamansi.native3ds
 
 import android.app.AlertDialog
 import android.app.Presentation
+import android.content.ComponentName
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
@@ -16,8 +18,8 @@ import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -43,6 +45,8 @@ import org.calamansi.native3ds.textures.TexturePackManager
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -60,6 +64,9 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         private const val STOPPED_REBUILD = "stopped_rebuild"
         private const val SENSOR_PERIOD_US = 10_000
         private const val TOUCH_POPUP = -2 // nativeMapTouch: open or close the one-screen popup
+        /** Frames after which the game counts as started (about 5 s): a crash before them is one of its start. */
+        private const val STARTED_FRAMES = 300L
+        private const val CLOSE_SECONDS = 15L
     }
 
     private val running = AtomicBoolean(false)
@@ -127,9 +134,15 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var fastForwardView: TextView? = null
     private lateinit var pace: PaceControls
     private lateinit var deviceStatus: DeviceStatus
-    private val thermalListener = PowerManager.OnThermalStatusChangedListener { Log.i(TAG, "THERMAL status $it") }
 
-    private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
+    private val prefs get() = appPrefs(this)
+    private var saveSyncStatus = ""
+    @Volatile private var nativeStarted = false
+    private val closed = CountDownLatch(1)
+    private var buildAlive: ServiceConnection? = null
+
+    /** Android brought this window back after its process was gone: there is no game in it to go on with. */
+    private var stale = false
     private var inputSettings = InputSettings()
     private val gameInput = GameInput { action, down -> appActions[action]?.invoke(down) }
 
@@ -207,17 +220,15 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     )
 
                     hudTickCount++
-                    if (hudTickCount % 2 == 0) {
-                        Log.i(
-                            TAG,
-                            String.format(
-                                "PERF fps=%.1f frame_ms=%.2f emu_ms=%.2f pres_ms=%.2f scale=%dx dual=%b aot=%.2f%% vs=%d pipes=%d audio_behind=%.1fms audio_ratio=%.3f xruns=%d drop_ms=%d backend=%s speed=%.0f%% present_fps=%.1f",
-                                fps, frameMs, emuMs, presMs, scale, dual, aotPct, vs, pipes,
-                                audBehind, audRatio, audXruns, audDrop,
-                                obj.optString("backend_label", ""), speed, obj.optDouble("present_fps", 0.0),
-                            ),
-                        )
-                    }
+                    if (obj.optLong("frame_count") >= STARTED_FRAMES) GameSession.reached(this@GameActivity, GameSession.State.RUNNING)
+                    val perf = String.format(
+                        "PERF fps=%.1f frame_ms=%.2f emu_ms=%.2f pres_ms=%.2f scale=%dx dual=%b aot=%.2f%% vs=%d pipes=%d audio_behind=%.1fms audio_ratio=%.3f xruns=%d drop_ms=%d backend=%s speed=%.0f%% present_fps=%.1f",
+                        fps, frameMs, emuMs, presMs, scale, dual, aotPct, vs, pipes,
+                        audBehind, audRatio, audXruns, audDrop,
+                        obj.optString("backend_label", ""), speed, obj.optDouble("present_fps", 0.0),
+                    )
+                    FlightLog.note(perf)
+                    if (hudTickCount % 2 == 0) Log.i(TAG, perf)
                 } catch (_: Exception) {
                 }
             }
@@ -227,7 +238,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CalamansiNativeSaveSync.gameStarted()
+        if (savedInstanceState != null && !savedInstanceState.containsKey(STOPPED_MESSAGE)) {
+            // starting its old game again would skip the save sync, and ask to switch when another one is being started
+            stale = true
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         BottomDisplayHelper.preferSixtyHz(window, display)
         hideSystemBars()
@@ -240,6 +255,14 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         resScale = intent.getIntExtra("res_scale", 2).coerceIn(1, 4)
         antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 4)
         swapScreens = intent.getBooleanExtra("swap_screens", false)
+        saveSyncStatus = intent.getStringExtra("save_sync_status") ?: ""
+        GameSession.begin(this, titleId, titleName, customDriver.isNotBlank())
+        FlightLog.start(
+            this,
+            FlightLog.header(this, titleId, titleName, "${resScale}x aa=$antiAliasing swap=$swapScreens driver=${customDriver.substringAfterLast('/').ifBlank { "system" }}"),
+        )
+        FlightLog.watch(this)
+        keepBuildAlive()
         screens = ScreenSettings.load(prefs, titleId)
         requestedOrientation = screens.requestedOrientation()
         NativeBridge.nativeSetScreens(screens.toJson())
@@ -247,7 +270,6 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 3)
         pace = PaceControls(prefs, titleId)
         deviceStatus = DeviceStatus(applicationContext)
-        getSystemService(PowerManager::class.java)?.addThermalStatusListener(mainExecutor, thermalListener)
         applyControls()
 
         val root = FrameLayout(this).apply {
@@ -379,7 +401,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     else -> "OFF"
                 }
             }
-            override fun saveSyncStatus(): String = CalamansiNativeSaveSync.get(this@GameActivity).statusBadgeText()
+            override fun saveSyncStatus(): String = saveSyncStatus
             override fun stateRows(close: () -> Unit): List<View> = stateMenu?.rows(close).orEmpty()
             override fun isPaused(): Boolean = paused.get()
             override fun setPaused(p: Boolean) = this@GameActivity.setPaused(p)
@@ -435,7 +457,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
             override fun editTouchControls() = this@GameActivity.editTouchControls()
             override fun exitGame() {
-                finish()
+                askToLeave("Exit $titleName?", "Exit") { finish() }
             }
         })
         root.addView(
@@ -462,6 +484,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onStart() {
         super.onStart()
+        if (stale) return
         resetBottomRetry()
         if (bottomAway) {
             bottomAway = false
@@ -481,6 +504,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        if (stale) {
+            finish() // to the launcher, unless onNewIntent, which comes first, has sent the player on
+            return
+        }
         backgroundPaused.set(false)
         runState.set("resumed", true)
         hideSystemBars()
@@ -491,6 +518,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     /** Another window (a dialog, the system's) took the input: what was held is let go of there. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (stale) return
         runState.set("focused", hasFocus)
         if (hasFocus) {
             hideSystemBars()
@@ -501,6 +529,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onPause() {
+        if (stale) return super.onPause()
         backgroundPaused.set(true)
         runState.set("resumed", false)
         releaseGameInputs()
@@ -518,6 +547,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onStop() {
+        if (stale) return super.onStop()
         bottomAway = true
         resetBottomRetry()
         touchPressed = false
@@ -535,11 +565,6 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         hideSystemBars()
         applyMotion()
         sidePanel?.displaysChanged()
-    }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        Log.i(TAG, "MEMORY trim level $level")
     }
 
     private fun fastForwardKey(down: Boolean) {
@@ -575,20 +600,14 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         } catch (e: java.io.IOException) {
             Log.e(TAG, "Console settings not used: ${e.message}")
         }
-        // One step with endGame's stop: a game must never start after its hold on the saves is gone.
-        val startJson = synchronized(running) {
-            if (!running.get()) {
-                saveGuard?.close()
-                return false
-            }
-            NativeBridge.nativeStartSession(
-                buildDir,
-                saveRoot,
-                customDriver,
-                resScale,
-                swapScreens,
-            )
-        }
+        if (!running.get()) return false
+        val startJson = NativeBridge.nativeStartSession(
+            buildDir,
+            saveRoot,
+            customDriver,
+            resScale,
+            swapScreens,
+        )
         val startObj = try { JSONObject(startJson) } catch (_: Exception) { null }
         val err = if (startObj == null) "The game could not start." else startObj.optString("error", "")
         if (startObj == null || err.isNotBlank()) {
@@ -597,6 +616,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             runOnUiThread { showStopped(err, rebuild) }
             return false
         }
+        nativeStarted = true
         Log.i(TAG, "SESSION_STARTED $startJson")
         lastStatsObj = startObj
         pace.loadProfile(startObj)
@@ -648,6 +668,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             onRestart = { acknowledged(); restart(START) },
             onRebuild = {
                 acknowledged()
+                GameSession.reached(this, GameSession.State.CLOSING) // the build waits for this process, see leaveFor
                 startActivity(
                     Intent(this, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -745,6 +766,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 hints?.report(workNs)
             }
             hints?.close()
+            closeSession()
         }, "CalamansiNativeLoop", 8L * 1024L * 1024L).apply { start() }
     }
 
@@ -1273,29 +1295,32 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             )
     }
 
+    /** From here on the launcher waits for this game instead of handing it the next one (GameSession.open). */
+    override fun finish() {
+        GameSession.reached(this, GameSession.State.CLOSING)
+        super.finish()
+    }
+
     /**
-     * Closes the game, once. Done as soon as this activity is paused for good: Android may destroy it only after the
-     * next game's activity has started, and would then close that game and let save sync at its open saves.
+     * Has the game thread close the game, once. Asked for as soon as this activity is paused for good: Android may
+     * destroy it much later, and the launcher waits for this process before it starts the next game.
      */
     private fun endGame() {
         if (gameEnded) return
         gameEnded = true
         running.set(false)
-        try { gameThread?.join(2000) } catch (_: InterruptedException) {}
+        GameSession.reached(this, GameSession.State.CLOSING)
+        if (gameThread == null) Thread(::closeSession).start()
         try { bottomPresentation?.dismiss() } catch (_: RuntimeException) {}
         bottomPresentation = null
-        synchronized(running) {
-            NativeBridge.nativeStopSession()
-            saveGuard?.close()
-        }
-        CalamansiNativeSaveSync.gameEnded(applicationContext)
+        watchClose()
     }
 
     override fun onDestroy() {
+        if (stale) return super.onDestroy()
         followMotionSensors(false)
         keyboard.dismiss()
         uiHandler.removeCallbacksAndMessages(null)
-        getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener)
         deviceStatus.close()
         stoppedDialog?.dismiss()
         endGame()
@@ -1303,6 +1328,91 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             try { displayManager?.unregisterDisplayListener(l) } catch (_: RuntimeException) {}
         }
         displayListener = null
+        buildAlive?.let { unbindService(it) }
+        buildAlive = null
         super.onDestroy()
+        uiHandler.post(::endProcess)
+    }
+
+    /** On the game's own thread, after its last frame: the runtime writes its saves and caches here, however long it takes. */
+    private fun closeSession() {
+        NativeBridge.nativeStopSession()
+        saveGuard?.close()
+        FlightLog.note("session closed")
+        FlightLog.stop()
+        GameSession.end(applicationContext)
+        CalamansiNativeSaveSync.gameEnded(applicationContext)
+        closed.countDown()
+        uiHandler.post(::endProcess)
+    }
+
+    /** Each game gets a fresh process: the runtime's switches and a custom GPU driver are read once per process. */
+    private fun endProcess() {
+        if (isDestroyed && closed.count == 0L) android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    /** Ends a process whose game doesn't close. One that had started keeps its note, so the launcher reports the hang. */
+    private fun watchClose() {
+        val app = applicationContext
+        Thread({
+            if (closed.await(3L, TimeUnit.SECONDS)) return@Thread
+            // asked only now: a start that was under way may have opened the saves meanwhile, and then closes like any game
+            if (nativeStarted && closed.await(CLOSE_SECONDS - 3L, TimeUnit.SECONDS)) return@Thread
+            if (nativeStarted) FlightLog.note("the game did not close in $CLOSE_SECONDS s") else GameSession.end(app)
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, "close watchdog").apply { isDaemon = true }.start()
+    }
+
+    private fun keepBuildAlive() {
+        if (!intent.getBooleanExtra("building", false)) return
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
+            override fun onServiceDisconnected(name: ComponentName?) {}
+        }
+        bindService(Intent(this, BuildKeepAlive::class.java), connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
+        buildAlive = connection
+    }
+
+    /** Pauses the game while it asks; anything but [yes] goes back to it as it was. */
+    private fun askToLeave(question: String, yes: String, leave: () -> Unit) {
+        val wasPaused = paused.get()
+        setPaused(true)
+        AlertDialog.Builder(this)
+            .setTitle(question)
+            .setMessage("Progress since your last save in the game is lost.")
+            .setPositiveButton(yes) { _, _ -> leave() }
+            .setNegativeButton("Keep playing", null)
+            .setOnDismissListener {
+                if (isFinishing) return@setOnDismissListener // it stays paused: no frame after the player said to leave
+                setPaused(wasPaused)
+                hideSystemBars()
+            }
+            .show()
+            .getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
+    }
+
+    /** The launcher sends the running game here: to go on, to exit, or to make way for another title. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isFinishing) return
+        if (intent.getBooleanExtra("exit", false)) return finish()
+        val next = intent.getStringExtra("title_id") ?: return
+        if (stale) return leaveFor(intent)
+        if (next.equals(titleId, ignoreCase = true)) return
+        val switch = { leaveFor(intent) }
+        // nothing is lost while no game runs: it stopped by itself, or is still loading
+        if (!gameLive || intent.getBooleanExtra("no_prompt", false)) switch()
+        else askToLeave("Close $titleName and start ${intent.getStringExtra("title_name") ?: next}?", "Switch", switch)
+    }
+
+    /** The launcher starts the game of [next], once this one has written its saves and its process is gone. */
+    private fun leaveFor(next: Intent) {
+        // closing before the launcher is asked: it would take this game for one still open and send the request back here
+        GameSession.reached(this, GameSession.State.CLOSING)
+        startActivity(
+            Intent(this, MainActivity::class.java).putExtras(next).putExtra("action", "play")
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        finish()
     }
 }

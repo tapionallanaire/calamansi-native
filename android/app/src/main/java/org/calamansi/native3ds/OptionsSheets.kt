@@ -40,7 +40,7 @@ class OptionsSheets(
         val PICK_ANY = arrayOf("*/*")
     }
 
-    private val prefs by lazy { act.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
+    private val prefs get() = appPrefs(act)
     /** The console's own files are every game's, ROM hacks included (options.rs console_dir). */
     private fun consoleDir() = File(act.filesDir, "data")
     private val io = Executors.newSingleThreadExecutor()
@@ -177,6 +177,7 @@ class OptionsSheets(
             box.header("Storage")
             val caches = buildDir.listFiles { file -> file.name.startsWith("vk_pipeline_cache.") }.orEmpty()
             box.row("Clear Shader Cache", "Pipelines compile again at the next start, with some stutter", "${caches.sumOf { it.length() } / 1024} KB") {
+                if (GameSession.playing(act)) return@row toast("Close the game first. Its side panel can clear the cache too.")
                 // a precompile still running would write it again
                 ShaderPrecompile.stopThen {
                     val cleared = NativeBridge.nativeClearShaderCache(buildDir.absolutePath) >= 0

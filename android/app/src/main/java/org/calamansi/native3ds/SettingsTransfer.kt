@@ -35,7 +35,7 @@ object SettingsTransfer {
     /** Each followed by a title ID. */
     private val PER_GAME: Map<String, (Any?) -> Boolean> = mapOf(
         "scale_" to ints(1..4),
-        "aa_" to ints(0..3),
+        "aa_" to ints(0..4),
         "swap_" to flag,
         PlayerOptions.new3dsKey("") to flag,
         PlayerOptions.languageKey("") to ints(PlayerOptions.LANGUAGES.indices),

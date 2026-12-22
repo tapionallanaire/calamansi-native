@@ -84,7 +84,7 @@ class SidePanel(
     private var open = false
     private var activeTab = TAB_PERF
     private var stickHeldDir = 0
-    private val prefs = act.getSharedPreferences("calamansi_native_prefs", android.content.Context.MODE_PRIVATE)
+    private val prefs get() = appPrefs(act)
 
     /** Waiting for a key: [DETECT_THOR] for the one-press auto-map, else the 3DS bit or [AppAction.target] to rebind. */
     private var capture: Int? = null
@@ -837,6 +837,13 @@ class SidePanel(
             ) {
                 host.restartGame(clearShaders = true)
             }
+        )
+
+        bodyBox.addView(sectionHeader("Report"))
+        bodyBox.addView(
+            CalamansiTheme.settingRow(act, "Save log", "Device, settings and the last minutes of this game to Download/CalamansiNative • no paths or names") {
+                LogExport.saveInBackground(act, stats)
+            },
         )
 
         bodyBox.addView(sectionHeader("Exit"))

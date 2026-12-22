@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
@@ -37,19 +38,44 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- LaunchLink.kt: starts one of the launcher's own games, by title ID -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="calamansi3ds" android:host="game" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\.c3ds" />
+                <data android:pathPattern=".*\\.3ds" />
+                <data android:pathPattern=".*\\.cci" />
+                <data android:pathPattern=".*\\.cxi" />
+            </intent-filter>
         </activity>
 
         <activity
             android:name=".GameActivity"
             android:exported="false"
+            android:process=":game"
             android:screenOrientation="sensorLandscape"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|grammaticalGender|touchscreen|colorMode" />
 
         <service
             android:name=".ShaderPrecompileService"
             android:exported="false"
             android:process=":shaders" />
+        <service android:name=".GameWarmup" android:process=":game" android:exported="false" />
+        <service android:name=".BuildKeepAlive" android:exported="false" />
+
+        <!-- tools/device_test.py: only a caller with DUMP (adb's shell) may read or change settings -->
+        <receiver
+            android:name=".DebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
 
         <service
             android:name=".sync.CalamansiNativeSaveSyncJob"

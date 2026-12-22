@@ -46,7 +46,7 @@ class StateMenu(
         fun stateLoaded()
     }
 
-    private val prefs = act.getSharedPreferences("calamansi_native_prefs", android.content.Context.MODE_PRIVATE)
+    private val prefs get() = appPrefs(act)
     private var holds = 0
     private val dates = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
 

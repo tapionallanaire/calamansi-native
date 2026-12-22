@@ -25,9 +25,20 @@ Pick your own `.cci` / `.3ds` / `.cia` game dump, tap **Build**, and **Play** di
 - **Action / Platformers / Racing:** Mario Kart 7 (`0004000000030800`), Super Mario 3D Land (`0004000000054000`), The Legend of Zelda: A Link Between Worlds (`00040000000EC300`), New Super Mario Bros. 2 (`000400000007AE00`), Kirby: Triple Deluxe (`000400000010BF00`), Metroid: Samus Returns (`00040000001BB200`), Castlevania: Lords of Shadow - Mirror of Fate (`0004000000096600`), One Piece: Unlimited World Red (`0004000000123D00`), Shinobi (`0004000000055B00`), Tekken 3D: Prime Edition (`0004000000080300`)
 - **RPG & Strategy:** Fire Emblem: Awakening (`00040000000A0500`), Fire Emblem Fates: Birthright (`0004000000179400`), Fire Emblem Fates: Conquest (`0004000000179600`), Fire Emblem Echoes: Shadows of Valentia (`00040000001B4000`), Dragon Quest VII (`000400000018EF00`), Dragon Quest VIII (`000400000018F100`), Fantasy Life (`0004000000113200`), Mario & Luigi: Dream Team (`00040000000D5A00`), Mario & Luigi: Paper Jam (`0004000000132700`), Mario & Luigi: Superstar Saga + Bowser's Minions (`00040000001B8F00`), Paper Mario: Sticker Star (`00040000000A5E00`), Radiant Historia: Perfect Chronology (`00040000001CD900`)
 
+## Starting Games, Reports, Storage & Updates
+
+- **Links:** `calamansi3ds://game/<title ID>` starts a built game. `VIEW` with a `content://` document also works, for a `.c3ds` launch file or your own `.3ds`/`.cci`/`.cxi` (only its title ID is read). `file://` links and unknown titles are refused. *Tools > Launch files for a frontend* writes a `.c3ds` per game and a Cocoon player; a game's page can add a home screen icon.
+- **adb:** `am start -n org.calamansi.native3ds/.MainActivity --es action play --es title_id <ID> [--ez no_prompt true]` and `--es action exit`. Without `no_prompt`, another running game is asked first.
+- **Process:** the game runs in its own process (`:game`), a fresh one per launch. The launcher and the game share settings through `appPrefs()` and files, not statics.
+- **Reports:** a flight log (`crates/ctr-android/src/flight.rs`) keeps the last minutes of a game. After a crash, hang or kill the launcher saves it with Android's exit record to `Download/CalamansiNative`; *Save log* does it by hand. Paths, addresses and device names are removed; nothing is sent.
+- **Storage:** *Tools > Storage* lists builds, textures, installed content and leftovers, never saves or dumps, and moves texture packs to a memory card and back.
+- **Queue:** *Build all* builds one game after another, waits while the device is hot, low on battery or playing, and can be resumed after a restart.
+- **Updates:** from this project's GitHub releases, installed only after a yes and only when SHA-256, package, version code and signer match.
+- **Tools:** `tools/device_test.py` changes settings over adb and runs on/off comparisons; `tools/release_apk.py` builds, signs with the owner's key and checks a release.
+
 ## Credits
 
-Built on components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64) and 3comp (fearkov, Sekyleky), a Rust port of the [Azahar](https://github.com/rfandango/azahar-rf) 3DS emulator, LLVM 18.1.8 and Syncthing / Syncthing-Fork v2.1.7.0. No copyrighted game data, keys, or proprietary logos are included.
+Built on components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64) and 3comp (fearkov, Sekyleky), [Zakuroishi](https://github.com/Sekyleky/Zakuroishi) (Sekyleky), the [Fire Emblem: Awakening recompilation](https://github.com/Zelkin1/fe-awakening-recomp), a Rust port of the [Azahar](https://github.com/rfandango/azahar-rf) 3DS emulator, LLVM 18.1.8 and Syncthing / Syncthing-Fork v2.1.7.0. No copyrighted game data, keys, or proprietary logos are included.
 
 ## License
 

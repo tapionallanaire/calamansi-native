@@ -31,6 +31,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
+mod flight;
+
 #[cfg(target_os = "android")]
 mod android_log {
     use libloading::Library;
@@ -66,6 +68,7 @@ mod android_log {
             }
             .max(self.floor);
             let msg = format!("[{}] {}", record.target(), record.args());
+            crate::flight::record(&msg);
             if let Ok(cmsg) = CString::new(msg.replace('\0', " ")) {
                 unsafe {
                     (self.write)(prio, c"CalamansiNative".as_ptr(), cmsg.as_ptr());

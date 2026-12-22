@@ -28,7 +28,7 @@ class TouchControls(
     private val actions: Set<AppAction>,
     private val onVisible: (Boolean) -> Unit,
 ) : ViewGroup(context), InputManager.InputDeviceListener {
-    private val prefs = context.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE)
+    private val prefs get() = appPrefs(context)
     private val inputManager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
     private val parts = shownParts(actions).map { TouchPartView(context, it, input) }
     private var layout = TouchLayout.load(prefs, upright = false)

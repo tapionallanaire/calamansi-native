@@ -6,12 +6,12 @@ package org.calamansi.native3ds.sync
 
 import android.app.Activity
 import android.content.Context
+import org.calamansi.native3ds.GameSession
 import org.calamansi.native3ds.NativeBridge
 import org.calamansi.native3ds.saves.SaveTransfer
 import org.json.JSONArray
 import java.io.File
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
 
 object CalamansiNativeSaveSync {
     private const val CONSOLE_ID = "3ds"
@@ -30,11 +30,6 @@ object CalamansiNativeSaveSync {
     @Volatile
     private var titleNamesCache: Map<String, String>? = null
 
-    private val playingNow = AtomicBoolean(false)
-
-    /** Whether a 3DS game is open in this process. */
-    val playing: Boolean get() = playingNow.get()
-
     fun get(context: Context): SaveSync = instance ?: synchronized(this) {
         val app = context.applicationContext
         instance ?: SaveSync(
@@ -43,7 +38,7 @@ object CalamansiNativeSaveSync {
             guiPort = GUI_PORT,
             listenPort = LISTEN_PORT,
             consoles = listOf(threeDsConsole(app)),
-            playing = { if (playingNow.get()) CONSOLE_ID else null },
+            playing = { if (GameSession.playing(app)) CONSOLE_ID else null },
             exitJob = CalamansiNativeSaveSyncJob::class.java,
         ).also { instance = it }
     }
@@ -58,14 +53,8 @@ object CalamansiNativeSaveSync {
         get(activity).beforeLaunch(activity, CONSOLE_ID, launch)
     }
 
-    /** Marks a 3DS game session active so background syncs never touch saves while Zakuro has them open. */
-    fun gameStarted() {
-        playingNow.set(true)
-    }
-
-    /** Called when GameActivity finishes: releases the playing guard and schedules the upload job. */
+    /** Called when the game has closed its saves: schedules the upload job (GameSession keeps syncs away until then). */
     fun gameEnded(context: Context) {
-        playingNow.set(false)
         get(context).afterExit(CONSOLE_ID)
     }
 
