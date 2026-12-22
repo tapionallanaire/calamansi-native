@@ -1,7 +1,6 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,6 +14,10 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.ui.Sheet
+import org.calamansi.native3ds.ui.Toasts
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -53,7 +56,12 @@ object AppUpdater {
 
     // ---- the rules (UpdaterRulesTest) ----
 
-    /** Whether [tag] ("v0.3.0") is a higher version than [current]; a tag without a version never is. */
+    private val TEST_STAGE = Regex("-(alpha|beta|pre|rc)[.-]?(\\d{0,6})", RegexOption.IGNORE_CASE)
+
+    /**
+     * Whether [tag] ("v0.3.0") is a higher version than [current]; a tag without a version never is. A finished version
+     * comes after its own test versions (v0.3.0-rc2). Any other word behind the numbers says nothing.
+     */
     fun newer(tag: String, current: String): Boolean {
         fun numbers(v: String) = Regex("\\d+(?:\\.\\d+)*").find(v)?.value?.split(".")?.map { it.toIntOrNull() ?: return null }
         val a = numbers(tag) ?: return false
@@ -63,8 +71,15 @@ object AppUpdater {
             val y = b.getOrElse(i) { 0 }
             if (x != y) return x > y
         }
-        return false
+        // "s": after every name of a test stage
+        fun stage(v: String) = TEST_STAGE.find(v)?.let { it.groupValues[1].lowercase(Locale.ROOT) to (it.groupValues[2].toIntOrNull() ?: 0) } ?: ("s" to 0)
+        return compareValuesBy(stage(tag), stage(current), { it.first }, { it.second }) > 0
     }
+
+    /** The highest version of a list of releases, test versions too. Drafts and releases without a version are none. */
+    fun highest(releases: List<JSONObject>): JSONObject? = releases
+        .filter { !it.optBoolean("draft") && newer(it.optString("tag_name"), "0") }
+        .reduceOrNull { best, one -> if (newer(one.getString("tag_name"), best.getString("tag_name"))) one else best }
 
     /** The one SHA-256 the notes give; null for none. Two different ones are an error. */
     @Throws(IOException::class)
@@ -122,7 +137,7 @@ object AppUpdater {
                 when {
                     release != null -> offer(activity, release)
                     quiet -> {}
-                    result.isSuccess -> say(activity, "Calamansi Native ${installed(app).versionName} is up to date.")
+                    result.isSuccess -> say(activity, "${BuildConfig.APP_NAME} ${installed(app).versionName} is up to date.")
                     else -> say(activity, "No update: ${result.exceptionOrNull()?.message}")
                 }
             }
@@ -132,9 +147,12 @@ object AppUpdater {
     /** The newest release when it is newer than this app. */
     private fun latest(app: Context): Release? {
         val (tag, notes, assets) = try {
-            val json = JSONObject(open("https://api.github.com/repos/$REPO/releases/latest").run {
+            val tests = SettingsStore.of(app).number("update_channel") == 1
+            // "latest" is the newest finished version: GitHub leaves drafts and test versions out
+            val body = open("https://api.github.com/repos/$REPO/releases" + if (tests) "?per_page=20" else "/latest").run {
                 try { inputStream.use { it.readBytes().decodeToString() } } finally { disconnect() }
-            })
+            }
+            val json = if (tests) highest(JSONArray(body).objects()) ?: return null else JSONObject(body)
             val list = json.getJSONArray("assets")
             Triple(json.getString("tag_name"), json.optString("body"), (0 until list.length()).map { list.getJSONObject(it) }.map {
                 Asset(it.getString("name"), it.getString("browser_download_url"), it.optLong("size"))
@@ -149,8 +167,8 @@ object AppUpdater {
     }
 
     private fun offer(activity: Activity, release: Release) {
-        AlertDialog.Builder(activity)
-            .setTitle("Calamansi Native ${release.tag}")
+        Sheet(activity)
+            .setTitle("${BuildConfig.APP_NAME} ${release.tag}")
             .setMessage("${release.notes.replace(SHA256, "").trim().take(4000)}\n\nDownload: ${Sizes.text(release.apk.size)}")
             .setPositiveButton("Update") { _, _ -> download(activity, release) }
             .setNegativeButton("Not now", null)
@@ -166,10 +184,10 @@ object AppUpdater {
             return
         }
         val app = activity.applicationContext
-        val dialog = AlertDialog.Builder(activity).setTitle("Updating").setMessage("Downloading ${release.tag}…").setCancelable(false).show()
+        val dialog = Sheet(activity).setTitle("Updating").setMessage("Downloading ${release.tag}…").setCancelable(false).show()
         worker.execute {
             val error = runCatching {
-                val apk = fetch(app, release) { percent -> onUi(activity) { dialog.setMessage("Downloading ${release.tag}… $percent%") } }
+                val apk = fetch(app, release) { percent -> onUi(activity) { Sheet.message(dialog, "Downloading ${release.tag}… $percent%") } }
                 install(app, apk) { failure -> if (failure != null) app.mainExecutor.execute { say(app, "Not updated: $failure") } }
             }.exceptionOrNull()
             if (error != null) Log.w(TAG, "Updating to ${release.tag}", error)
@@ -294,5 +312,5 @@ object AppUpdater {
     private fun onUi(activity: Activity, block: () -> Unit) =
         activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) block() }
 
-    private fun say(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    private fun say(context: Context, text: String) = Toasts.makeText(context, text, Toast.LENGTH_LONG).show()
 }

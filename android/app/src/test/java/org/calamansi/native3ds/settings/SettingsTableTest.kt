@@ -78,7 +78,7 @@ class SettingsTableTest {
     @Test
     fun everyButtonDoesSomethingOrIsHidden() {
         val waiting = SettingsTable.rows.filter { it.control is Control.Opens && it.native == Use.Now && Seams.action(it.id) == null }.map { it.id }.toSet()
-        assertEquals(setOf("save_folder", "console_keys", "switches"), waiting)
+        assertEquals(emptySet<String>(), waiting)
         assertEquals("only the rows of the backend may show with it", emptySet<String>(), Seams.emulation.features())
     }
 

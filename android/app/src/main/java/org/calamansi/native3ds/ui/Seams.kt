@@ -12,6 +12,7 @@ import org.calamansi.native3ds.PlayerOptions
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.settings.Row
+import org.calamansi.native3ds.settings.SettingsPart
 import org.calamansi.native3ds.settings.SettingsStore
 import org.calamansi.native3ds.settings.SettingsTable
 import org.calamansi.native3ds.settings.Way
@@ -155,7 +156,7 @@ interface EmulationPart : Part, RouteChooser {
 
 object Seams {
     // Part 2
-    val settings: SettingsPages = Today.Settings
+    val settings: SettingsPages = SettingsPart
 
     // Part 3
     val home: HomePages = Today.Home

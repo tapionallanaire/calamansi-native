@@ -4,6 +4,7 @@ import org.calamansi.native3ds.Controls
 import org.calamansi.native3ds.InputSettings
 import org.calamansi.native3ds.PlayerOptions
 import org.calamansi.native3ds.ScreenSettings
+import org.calamansi.native3ds.ui.Seams
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -192,7 +193,7 @@ class SettingsStoreTest {
     fun aRowShowsOnlyWhereItDoesSomething() {
         fun shows(id: String, tid: String? = game, way: Way? = Way.NATIVE) = store.shows(SettingsTable[id], tid, false, way)
         assertFalse("no emulation row before the backend reads it", SettingsTable.rows.any { it.native == Use.No && store.shows(it, game, false, null) })
-        assertFalse("no row before its part is there", SettingsTable.rows.any { it.native is Use.Needs && store.shows(it, game, false, null) })
+        assertFalse("no row before its part is there", SettingsTable.rows.any { it.native is Use.Needs && !Seams.ready(it.id) && store.shows(it, game, false, null) })
         assertFalse(shows("fg_flow"))
         store.set(SettingsTable["fg"], game, false, 2)
         assertTrue(shows("fg_flow"))
