@@ -218,6 +218,10 @@ pub fn join_offer(index: usize) {
 pub fn leave_offer() {
     let mut room = ROOM.lock();
     room.own = None;
+    // one that began with no one there to launch it must not start at a later look
+    if room.start.take().is_some() {
+        room.reboot = None;
+    }
     if let Some(guest) = &mut room.guest {
         guest.leave();
     }
@@ -266,6 +270,10 @@ impl Room {
 /// Keeps a child the host sent, for it to run from.
 fn keep_child(files: &Path, child: &[u8]) -> Result<PathBuf> {
     let cia = zakuro_fs::Cia::read(child).map_err(|_| anyhow!("the host sent something that isn't a game"))?;
+    // it is another player's word: a full game's id would open that game's save
+    if cia.kind() != zakuro_fs::TitleKind::DlpChild {
+        return Err(anyhow!("the host sent something that isn't a Download Play program"));
+    }
     let folder = files.join("dlp");
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{:016X}.cia", cia.title_id));
@@ -279,8 +287,10 @@ fn keep_child(files: &Path, child: &[u8]) -> Result<PathBuf> {
 /// Where a child runs from: the build the player prepared of this very file, or else a folder that says
 /// only which file to run, without a library. The engine interprets that one.
 fn ready_child(files: &Path, path: &Path) -> Result<(u64, Start)> {
-    let info = inspect_ctr_dump(path)?;
-    let (title_id, title_id_hex, name) = (info.title_id, info.title_id_hex.clone(), child_name(path).unwrap_or(info.app_title.clone()));
+    let mut info = inspect_ctr_dump(path)?;
+    // its file is called by its number, the room should show its name
+    info.app_title = child_name(path).unwrap_or(info.app_title);
+    let (title_id, title_id_hex, name) = (info.title_id, info.title_id_hex.clone(), info.app_title.clone());
     let build_dir = match prepared(files, &title_id_hex, path) {
         Some(built) => built,
         None => interpreted(files, path, &info)?,
@@ -560,5 +570,15 @@ mod tests {
         ROOM.lock().reboot = Some((5, [9; 16]));
         assert_eq!(launch(6), None);
         assert_eq!(launch(5), None);
+        // leaving takes back a start nobody saw, and not one the app is launching
+        let start = Start { title_id_hex: String::new(), name: String::new(), build_dir: PathBuf::new() };
+        ROOM.lock().start = Some(start);
+        ROOM.lock().reboot = Some((5, [9; 16]));
+        leave_offer();
+        assert!(status().start.is_none());
+        assert_eq!(launch(5), None);
+        ROOM.lock().reboot = Some((5, [9; 16]));
+        leave_offer();
+        assert_eq!(launch(5), Some([9; 16]));
     }
 }

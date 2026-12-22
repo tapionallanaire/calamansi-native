@@ -1,6 +1,7 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -128,7 +129,12 @@ object FrameGeneration {
             launcher?.unregister()
             if (uri != null) import(act, uri, done)
         }
-        launcher.launch(arrayOf("*/*"))
+        try {
+            launcher.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            launcher.unregister()
+            Toast.makeText(act, "This device has no file picker", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun import(act: Activity, uri: Uri, done: () -> Unit) {

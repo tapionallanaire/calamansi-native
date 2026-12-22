@@ -30,6 +30,9 @@ const FAILED: &str = "Frame generation could not start on this device or driver.
 /// Frames between looks at the pace.
 const WINDOW: u32 = 120;
 
+/// A longer break between two pictures is a pause, which says nothing about the pace.
+const PAUSE: Duration = Duration::from_millis(500);
+
 /// Whether 4x's two presents a frame run into a panel held at 60 Hz: the game then runs at half speed
 /// with nothing else wrong. A GPU that can't keep up lands elsewhere.
 fn held_at_60(frames: u32, elapsed: Duration) -> bool {
@@ -51,6 +54,7 @@ pub struct FrameGenStats {
 /// One session's frame generation.
 pub struct FrameGeneration {
     since: Instant,
+    last: Instant,
     frames: u32,
     held: bool,
     on: bool,
@@ -59,7 +63,7 @@ pub struct FrameGeneration {
 
 impl Default for FrameGeneration {
     fn default() -> Self {
-        Self { since: Instant::now(), frames: 0, held: false, on: false, stats: FrameGenStats::default() }
+        Self { since: Instant::now(), last: Instant::now(), frames: 0, held: false, on: false, stats: FrameGenStats::default() }
     }
 }
 
@@ -113,6 +117,11 @@ impl FrameGeneration {
     }
 
     fn watch(&mut self) {
+        let paused = self.last.elapsed() > PAUSE;
+        self.last = Instant::now();
+        if paused {
+            (self.frames, self.since) = (0, self.last);
+        }
         self.frames += 1;
         if self.frames < WINDOW {
             return;
@@ -153,5 +162,17 @@ mod tests {
         assert!(!generation.held);
         second(&mut generation, 4);
         assert!(generation.held);
+    }
+
+    #[test]
+    fn a_pause_does_not_pass_for_a_panel_held_at_60() {
+        let mut generation = FrameGeneration::default();
+        generation.stats.multiplier = 4;
+        (0..WINDOW / 2).for_each(|_| generation.watch());
+        // two seconds at 60 and two paused average 30
+        let before = Instant::now() - Duration::from_secs(4);
+        (generation.since, generation.last) = (before, before);
+        (0..WINDOW).for_each(|_| generation.watch());
+        assert!(!generation.held);
     }
 }

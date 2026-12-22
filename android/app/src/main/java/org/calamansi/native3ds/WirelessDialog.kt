@@ -64,6 +64,8 @@ class WirelessDialog(
 
     private val poll = object : Runnable {
         override fun run() {
+            // gone with its screen without being dismissed: it would take what the next one should show
+            if (act.isFinishing || act.isDestroyed) return
             refresh()
             ui.postDelayed(this, 500L)
         }

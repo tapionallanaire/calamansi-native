@@ -148,7 +148,7 @@ impl PhoneMicrophone {
     /// Opens or closes the microphone, as the game and the player want it now.
     fn follow(&mut self) {
         let on = self.sampling && ALLOWED.load(Relaxed) & MICROPHONE != 0;
-        // the thread closed it itself when the player went elsewhere
+        // the thread closed it itself when the player went elsewhere or the microphone went away
         self.listening.take_if(|running| !running.load(Relaxed));
         match (on, &self.listening) {
             (true, None) => {
@@ -242,7 +242,9 @@ fn listen(heard: &Mutex<Heard>, running: &AtomicBool) {
             break;
         }
         let Some(read) = stream.read(&mut buffer) else {
+            // unplugged or taken by another app: the game's next read opens the one there is now
             log::warn!("the microphone stopped");
+            running.store(false, Relaxed);
             break;
         };
         let mut heard = heard.lock();
