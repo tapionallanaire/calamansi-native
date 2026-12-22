@@ -2,7 +2,10 @@
 
 pub mod audio;
 pub mod builder;
+pub mod cheat_list;
+pub mod console_files;
 pub mod gates;
+pub mod options;
 pub mod profiles;
 pub mod saves;
 
@@ -16,7 +19,7 @@ use serde::Serialize;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use zakuro_common::{ConsoleModel, Screen};
+use zakuro_common::Screen;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
@@ -151,20 +154,8 @@ impl NativeTitleSession {
             resolved_env.active_switches.iter().any(|s| s.key == key && s.value == value)
         };
         let use_hw = !switched("ZAKURO_RASTERIZER", "software");
-        let mut enhancements = std::collections::BTreeMap::new();
-        if let Ok(val) = std::env::var("ZAKURO_ENHANCE") {
-            let names: Vec<String> = val
-                .split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !names.is_empty() {
-                enhancements.insert(manifest.info.title_id, names);
-            }
-        }
-        let config = Config {
-            model: ConsoleModel::New3ds,
-            new3ds: true,
+        let options = options::take_next_launch();
+        let mut config = Config {
             // a library this engine can't run stops the launch with why (loader::load),
             // rather than the whole game crawling in the interpreter
             require_recompiled: recompiled.is_some(),
@@ -175,14 +166,15 @@ impl NativeTitleSession {
             texture_packs: active_profile.as_ref().map_or(true, |p| p.default_texture_packs),
             resolution: scale,
             device: if use_hw { shared_device } else { None },
-            enhancements,
             request_wait_idle: !switched("ZAKURO_REQUEST_WAIT", "0"),
-            username: "Cal".to_owned(),
             ..Config::default()
         };
+        options.apply(&mut config, manifest.info.title_id, data_dir, active_profile.as_ref(), &resolved_env);
 
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| anyhow!("load title {}: {e}", manifest.dump_path))?;
+
+        options.apply_loaded(&mut system);
 
         // No screen of ours shows the right eye
         system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
@@ -213,6 +205,7 @@ impl NativeTitleSession {
         let audio = AudioEngine::start();
         if let Some(p) = presenter.as_mut() {
             p.set_swap_screens(swap_screens);
+            p.set_top_width(options::top_width(&system.cheats));
         }
 
         Ok(Self {
@@ -255,6 +248,7 @@ impl NativeTitleSession {
                     .map_err(|e| anyhow!("init primary surface: {e}"))?;
                 p.set_layout(ScreenLayout::LargeTop);
                 p.set_swap_screens(self.swap_screens);
+                p.set_top_width(options::top_width(&self.system.cheats));
                 if let Some(dev) = p.shared_device() {
                     self.system.config.device = Some(dev.clone());
                     if self.system.gpu.draws_on_gpu() {
@@ -293,6 +287,7 @@ impl NativeTitleSession {
         let clamped = scale.clamp(1, 4);
         if clamped != self.system.gpu.scale() {
             self.restart_renderer(clamped);
+            self.follow_resolution();
         }
     }
 

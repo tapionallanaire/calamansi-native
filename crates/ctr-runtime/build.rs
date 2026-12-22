@@ -113,6 +113,7 @@ struct ParsedProfile {
     default_anti_aliasing: u32,
     default_swap_screen: bool,
     default_texture_packs: bool,
+    new_3ds: Option<bool>,
     env_overrides: Vec<(String, String)>,
     overrides: Vec<String>,
     search_tokens: Vec<String>,
@@ -137,6 +138,7 @@ fn parse_game_tsv(
     let mut default_anti_aliasing = 0u32;
     let mut default_swap_screen = false;
     let mut default_texture_packs = true;
+    let mut new_3ds = None;
     let mut env_overrides = Vec::new();
     let mut overrides = Vec::new();
     let mut search_tokens = Vec::new();
@@ -199,6 +201,10 @@ fn parse_game_tsv(
             }
             "swap_screens" => default_swap_screen = val == "1",
             "texture_packs" => default_texture_packs = val != "0",
+            "new_3ds" => {
+                assert!(val == "0" || val == "1", "{}:{}: new_3ds must be 0 or 1, got {:?}", path.display(), lineno, val);
+                new_3ds = Some(val == "1");
+            }
             "env" => {
                 let (ek, ev) = val
                     .split_once('=')
@@ -244,6 +250,7 @@ fn parse_game_tsv(
         default_anti_aliasing,
         default_swap_screen,
         default_texture_packs,
+        new_3ds,
         env_overrides,
         overrides,
         search_tokens,
@@ -359,6 +366,7 @@ fn main() {
              \x20           default_anti_aliasing: {},\n\
              \x20           default_swap_screen: {},\n\
              \x20           default_texture_packs: {},\n\
+             \x20           new_3ds: {:?},\n\
              \x20           env_overrides: vec![{}],\n\
              \x20           overrides: vec![{}],\n\
              \x20           notes: {}.to_owned(),\n\
@@ -377,6 +385,7 @@ fn main() {
             p.default_anti_aliasing,
             p.default_swap_screen,
             p.default_texture_packs,
+            p.new_3ds,
             envs.join(", "),
             ovrs.join(", "),
             rust_str(&p.notes),

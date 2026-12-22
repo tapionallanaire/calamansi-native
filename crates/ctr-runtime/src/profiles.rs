@@ -22,6 +22,8 @@ pub struct TitleProfile {
     pub default_anti_aliasing: u32,
     pub default_swap_screen: bool,
     pub default_texture_packs: bool,
+    /// Whether the title runs as a New 3DS; none for the runtime's own default, which is one.
+    pub new_3ds: Option<bool>,
     pub env_overrides: Vec<(String, String)>,
     pub overrides: Vec<String>,
     pub notes: String,
