@@ -193,7 +193,8 @@ class LauncherBottomPresentation(
         return true
     }
 
-    fun update(snapshot: Snapshot) {
+    /** The game to show, or the app's mark when null. */
+    fun update(snapshot: Snapshot?) {
         latest = snapshot
         if (::stage.isInitialized) render()
     }

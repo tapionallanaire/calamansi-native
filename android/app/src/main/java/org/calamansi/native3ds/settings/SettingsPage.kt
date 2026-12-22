@@ -254,7 +254,7 @@ class SettingsPage(
             card.addView(top)
         }
         val says = if (tile) emptyList() else glance(section, probe)
-        for (line in says.ifEmpty { listOf(section.line) }) Ui.add(card, Ui.small(act, line).apply { maxLines = if (says.isEmpty()) 4 else 1; ellipsize = TextUtils.TruncateAt.END }, 4)
+        for (line in says.ifEmpty { listOf(section.line) }) Ui.add(card, Ui.small(act, line).apply { maxLines = if (says.isEmpty()) 4 else 2; ellipsize = TextUtils.TruncateAt.END }, 4)
         card.contentDescription = (listOf(section.name) + says.ifEmpty { listOf(section.line) }).joinToString(". ")
         Ui.focusCard(act, card) { enter(section.name) }
         return card

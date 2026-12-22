@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
     private fun showHome() {
         setup = null
         home.show()
+        pushBottomSnapshot()
         if (greeted) return
         greeted = true
         warnWithoutVulkan13()
@@ -173,6 +174,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openSetupAt(step: Step) {
         setup = SetupPage(this, frame, step, ::showHome).also { it.show() }
+        pushBottomSnapshot()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -466,7 +468,7 @@ class MainActivity : ComponentActivity() {
 
     private fun pushBottomSnapshot() {
         val bottom = launcherBottom ?: return
-        if (setup != null) return // no game to start beside a question
+        if (setup != null) return bottom.update(null) // no game to start beside a question
         val game = home.game ?: return
         val build = BuildJob.current
         bottom.update(
