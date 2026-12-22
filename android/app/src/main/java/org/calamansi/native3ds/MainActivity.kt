@@ -32,6 +32,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import org.calamansi.native3ds.saves.SaveSheet
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.textures.KnownTexturePacks
 import org.calamansi.native3ds.textures.TexturePackManager
@@ -142,6 +143,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    private val saveSheet = SaveSheet(this)
 
     private val openTextureArchiveLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
@@ -1398,6 +1401,13 @@ class MainActivity : AppCompatActivity() {
             CalamansiTheme.settingRow(this, "HD Texture Packs", texSub, texBadge) {
                 dialog.dismiss()
                 openTexturePackSheet(item.tid, item.name)
+            },
+        )
+
+        container.addView(
+            CalamansiTheme.settingRow(this, "Saves", "Export, restore, or import from Azahar, Citra or a save file", "MANAGE") {
+                dialog.dismiss()
+                saveSheet.show(item.tid, item.name)
             },
         )
 

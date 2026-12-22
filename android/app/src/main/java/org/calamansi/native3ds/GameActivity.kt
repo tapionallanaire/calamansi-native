@@ -33,6 +33,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import org.calamansi.native3ds.saves.SaveTransfer
+import org.calamansi.native3ds.saves.SaveVault
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.json.JSONObject
@@ -75,6 +77,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var titleName = "Calamansi Native"
     private var buildDir = ""
     private var saveRoot = ""
+    @Volatile private var saveGuard: SaveVault.Guard? = null
     private var customDriver = ""
     private var resScale = 2
     private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
@@ -370,6 +373,23 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         // Explicit 8 MiB native stack so recomp_abi::stack_limit() (1 MiB below SP) never underflows ART's 1 MiB default stack
         gameThread = Thread(null, {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            // Before the engine opens any save: hold them for this game until onDestroy.
+            try {
+                val (guard, note) = SaveTransfer.openForGame(applicationContext, titleId)
+                saveGuard = guard
+                if (note != null) runOnUiThread { Toast.makeText(this, note, Toast.LENGTH_LONG).show() }
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot open saves", e)
+                runOnUiThread {
+                    Toast.makeText(this, "Cannot open saves. ${e.message}", Toast.LENGTH_LONG).show()
+                    finish()
+                }
+                return@Thread
+            }
+            if (!running.get()) {
+                saveGuard?.close()
+                return@Thread
+            }
             val startJson = NativeBridge.nativeStartSession(
                 buildDir,
                 saveRoot,
@@ -828,6 +848,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         displayListener = null
         NativeBridge.nativeStopSession()
+        saveGuard?.close()
         CalamansiNativeSaveSync.gameEnded(applicationContext)
         super.onDestroy()
     }
