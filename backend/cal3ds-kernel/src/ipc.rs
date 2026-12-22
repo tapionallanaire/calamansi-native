@@ -29,6 +29,8 @@
 
 mod recorder;
 mod sessions;
+#[cfg(test)]
+mod tests;
 mod translate;
 mod work;
 
