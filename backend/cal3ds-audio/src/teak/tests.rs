@@ -491,6 +491,30 @@ fn a_broken_program_does_not_stop_the_emulator() {
     }
 }
 
+/// A state file can hold values that the core itself never makes.
+#[test]
+fn any_registers_that_pass_the_check_are_safe() {
+    for number in 0..300 {
+        let mut rng = Rng(number << 32);
+        let mut teak = Teak::new();
+        for word in bytemuck::cast_slice_mut::<_, u16>(std::slice::from_mut(&mut teak.registers)) {
+            *word = rng.next() as u16;
+        }
+        let r = &mut teak.registers;
+        r.bcn %= 5;
+        r.lp = (r.bcn != 0) as u16;
+        for block in &mut r.block_repeat {
+            block.end &= 0x3_FFFF;
+            block.lc &= 0xFFFF;
+        }
+        assert!(r.is_valid());
+        let mut bus =
+            Logged::new(TestBus { seed: rng.next(), counter: 9, period: 9, line: number % 5, ..Default::default() });
+        teak.run(&mut bus, 1000);
+        assert!(teak.registers.is_valid());
+    }
+}
+
 #[test]
 fn a_state_goes_on_where_it_was_saved() {
     let mut bus = Logged::new(TestBus { seed: 3, counter: 5, period: 5, ..Default::default() });
