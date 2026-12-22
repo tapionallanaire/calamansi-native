@@ -1,6 +1,7 @@
 package org.calamansi.native3ds
 
 import android.view.Surface
+import java.nio.ByteBuffer
 
 interface BuildProgressCallback {
     fun onProgress(pct: Int, message: String)
@@ -60,4 +61,30 @@ object NativeBridge {
     external fun nativeSetAntiAliasing(mode: Int)
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
+
+    external fun nativeSetFrameGeneration(multiplier: Int, flowPercent: Int, dir: String)
+    external fun nativeImportLossless(library: String, dir: String): String
+    external fun nativeFrameGenerationReady(dir: String): Boolean
+
+    external fun nativeCapturesWanted(): Int
+    external fun nativeAllowCaptures(captures: Int)
+    external fun nativeCameraPicture(
+        y: ByteBuffer,
+        u: ByteBuffer,
+        v: ByteBuffer,
+        yStride: Int,
+        uvStride: Int,
+        uvStep: Int,
+        width: Int,
+        height: Int,
+        turn: Int,
+    )
+
+    external fun nativeWirelessPlayer(nickname: String, consoleId: Long, files: String, folders: String)
+    external fun nativeWirelessHost(name: String, port: Int, password: String): String
+    external fun nativeWirelessJoin(address: String, password: String): String
+    external fun nativeWirelessLeave()
+    external fun nativeWirelessStatusJson(): String
+    external fun nativeDownloadPlayChildrenJson(): String
+    external fun nativeDownloadPlayJoin(offer: Int)
 }

@@ -92,6 +92,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var bottomPresentation: BottomScreenPresentation? = null
     private var bottomAway = false
     private var bottomDimmed = false
+    private val capture by lazy { PhoneCapture(this) }
     private var sensorManager: SensorManager? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hudTickCount = 0
@@ -107,6 +108,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 try {
                     val obj = JSONObject(json)
                     lastStatsObj = obj
+                    FrameGeneration.tell(this@GameActivity, obj)
                     val fps = obj.optDouble("fps", 0.0)
                     val frameMs = obj.optDouble("frame_ms", 0.0)
                     val emuMs = obj.optDouble("emu_ms", 0.0)
@@ -151,6 +153,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 } catch (_: Exception) {
                 }
 
+                if (!backgroundPaused.get()) capture.poll()
+
                 // Poll for 3DS software keyboard (e.g. Pokemon Trainer Name entry)
                 if (!keyboardShowing.get()) {
                     val kbJson = NativeBridge.nativeGetKeyboardPromptJson()
@@ -167,10 +171,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         CalamansiNativeSaveSync.gameStarted()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        BottomDisplayHelper.preferSixtyHz(window, display)
         hideSystemBars()
 
         titleId = intent.getStringExtra("title_id") ?: ""
+        FrameGeneration.configure(this, titleId)
+        FrameGeneration.preferPanel(this, titleId, window, display, null)
         titleName = intent.getStringExtra("title_name") ?: titleId.ifBlank { "Calamansi Native" }
         buildDir = intent.getStringExtra("build_dir") ?: ""
         saveRoot = intent.getStringExtra("save_root") ?: ""
@@ -189,7 +194,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {}
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                    BottomDisplayHelper.voteThreeDsFrameRate(holder.surface)
+                    FrameGeneration.preferPanel(this@GameActivity, titleId, window, display, holder.surface)
                     if (sessionStarted.compareAndSet(false, true)) {
                         startNativeSessionAndLoop(holder.surface, width, height)
                     } else {
@@ -301,6 +306,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun controlsChanged() {
                 keyMap = Controls.load(prefs)
             }
+            override fun frameGenerationChanged() {
+                FrameGeneration.configure(this@GameActivity, titleId)
+                FrameGeneration.preferPanel(this@GameActivity, titleId, window, display, topSurface.holder.surface)
+            }
             override fun exitGame() {
                 finish()
             }
@@ -352,6 +361,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onPause() {
         backgroundPaused.set(true)
+        capture.stop()
         touchPressed = false
         super.onPause()
     }

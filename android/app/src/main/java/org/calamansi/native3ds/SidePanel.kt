@@ -1,6 +1,5 @@
 package org.calamansi.native3ds
 
-import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
@@ -12,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.ComponentActivity
 import org.json.JSONObject
 
 /**
@@ -22,7 +22,7 @@ import org.json.JSONObject
  * A (Nintendo B / Enter) activates, B (Nintendo A / Back) closes.
  */
 class SidePanel(
-    private val act: Activity,
+    private val act: ComponentActivity,
     private val host: Host,
 ) : FrameLayout(act) {
 
@@ -49,6 +49,7 @@ class SidePanel(
         fun readStats(): JSONObject?
         fun releaseGameInputs()
         fun controlsChanged()
+        fun frameGenerationChanged()
         fun exitGame()
     }
 
@@ -538,6 +539,9 @@ class SidePanel(
             )
         }
 
+        bodyBox.addView(sectionHeader("Frame Generation"))
+        FrameGeneration.rows(act, host.titleId(), host::frameGenerationChanged, ::rebuildKeepFocus).forEach(bodyBox::addView)
+
         bodyBox.addView(sectionHeader("Dual-Screen Layout"))
         val swapped = host.isSwapScreens()
         bodyBox.addView(
@@ -638,6 +642,14 @@ class SidePanel(
                 "Shared calamansi-saves/3ds folder • pushes automatically on exit",
                 host.saveSyncStatus(),
             ),
+        )
+
+        bodyBox.addView(sectionHeader("Microphone, Camera & Wireless"))
+        PhoneCapture.rows(act, ::rebuildKeepFocus).forEach(bodyBox::addView)
+        bodyBox.addView(
+            CalamansiTheme.settingRow(act, "Local Wireless", "Open, join or leave a room on your network", "OPEN") {
+                WirelessDialog(act, emptyList(), onStart = null).show()
+            },
         )
 
         bodyBox.addView(sectionHeader("Profile & Active Switches"))

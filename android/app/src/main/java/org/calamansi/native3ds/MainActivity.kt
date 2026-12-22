@@ -452,6 +452,24 @@ class MainActivity : AppCompatActivity() {
         }
         bar.addView(saveSyncChip)
 
+        bar.addView(
+            CalamansiTheme.pillButton(
+                this,
+                "Wireless",
+                CalamansiTheme.SURFACE_ELEVATED,
+                CalamansiTheme.SKY,
+                CalamansiTheme.STROKE,
+                12,
+            ) {
+                showWirelessDialog()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+            },
+        )
+
         screensOffChip = CalamansiTheme.pillButton(
             this,
             "Screens Off",
@@ -1596,6 +1614,16 @@ class MainActivity : AppCompatActivity() {
             }
             startActivity(intent)
         }
+    }
+
+    private fun showWirelessDialog() {
+        val folders = allItems.mapNotNull { File(it.dumpPath).parentFile?.takeIf { _ -> it.hasDump } }.distinct()
+        WirelessDialog(
+            this,
+            folders,
+            onStart = { tid, name, dir -> launchTitle(tid, name, dir, prefs.getInt("scale_$tid", 2), false) },
+            onPrepare = { tid, name, path -> startBuildForTitle(tid, name, path) },
+        ).show()
     }
 
     private fun openTexturePackSheet(tid: String, name: String) {
