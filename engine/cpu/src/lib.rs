@@ -48,6 +48,31 @@ pub enum Exit {
 }
 
 pub const PC: usize = 15;
+
+/// debugging a guest address (zakuro_core's memory watch): while set, each instruction the interpreter runs
+/// leaves its address and the link register here, for the watch to say who touched the address.
+pub static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static INSTRUCTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// debugging: instruction addresses (bit 0 clear) at which the interpreter logs the registers, set with
+/// [trace_at]; WATCHING must be on for them to be looked at.
+static TRACE: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+static TRACING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn trace_at(addresses: &[u32]) {
+    *TRACE.lock().unwrap() = addresses.to_vec();
+    TRACING.store(!addresses.is_empty(), std::sync::atomic::Ordering::Relaxed);
+    WATCHING.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cold]
+fn trace(regs: &[u32; 16]) {
+    let pc = regs[PC];
+    if TRACE.lock().unwrap().contains(&pc) {
+        log::info!("trace: pc {pc:08x} r0 {:08x} r1 {:08x} r2 {:08x} r3 {:08x} r4 {:08x} r5 {:08x} r6 {:08x} r7 {:08x} sp {:08x} lr {:08x}",
+            regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7], regs[SP], regs[LR]);
+    }
+}
 pub const LR: usize = 14;
 pub const SP: usize = 13;
 
@@ -304,6 +329,13 @@ impl Cpu {
     #[inline(always)]
     pub fn step<B: Bus>(&mut self, bus: &mut B) -> Option<Exit> {
         self.cycles += 1;
+        if WATCHING.load(std::sync::atomic::Ordering::Relaxed) {
+            let lr = self.regs[LR] as u64;
+            INSTRUCTION.store(lr << 32 | self.regs[PC] as u64 | self.cpsr.thumb as u64, std::sync::atomic::Ordering::Relaxed);
+            if TRACING.load(std::sync::atomic::Ordering::Relaxed) {
+                trace(&self.regs);
+            }
+        }
         if self.cpsr.thumb {
             let addr = self.regs[PC];
             let opcode = bus.fetch16(addr) as u32;

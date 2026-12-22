@@ -3,13 +3,33 @@
 # <enhancement> | <build> | <who made it> | <what to know about it>
 # <code lines>
 # the build is any, rev<remaster version> for a cartridge without an update,
-# or update <major>.<minor> for a game with that update. each code here was
+# or update <remaster version> for a game with that update, read from the
+# update's exheader (its title version's major part). each code here was
 # tested on its build in Zakuro, where it doubled the frames the game draws.
 # the 60 FPS codes come from the 60 FPS cheat thread on GBAtemp and Reshiban's
 # collection of them. most of these games count time in frames, so they run
 # faster too, which the note says where the code's author said so or where
 # it showed in testing. turning an enhancement off puts back what its code
 # changed, so a game goes back to its own frame rate.
+
+= 0004000000033500 The Legend of Zelda: Ocarina of Time 3D (USA)
+# 16:9: the view setup divides the viewport's width by its height into the aspect its projection uses, at 0x478E90
+# (vdiv.f32 s25, s1, s0). The bl stands in for it, the code at 0x4C99B0 (the zeros after the text) repeats the divide
+# and makes a 5:3 result 16/15 as wide. Found by watching the stored aspect being written.
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. The 2D on the top screen, menus and text, is stretched a little
+004C99B0 EEC0CA80
+004C99B4 EE1CCA90
+004C99B8 E59F3014
+004C99BC E04CC003
+004C99C0 E59F3010
+004C99C4 E15C0003
+004C99C8 3D9F0A03
+004C99CC 3E6CCA80
+004C99D0 E12FFF1E
+004C99D4 3FCCCCCD
+004C99D8 00133333
+004C99DC 3F888889
+00478E90 EB0142C6
 
 = 0004000000054000 Super Mario 3D Land (USA)
 60 FPS | rev0 | Hazerou | The whole game runs twice as fast with it.
@@ -18,12 +38,184 @@ D3000000 15000000
 D2000000 00000000
 
 = 0004000000055D00 Pokémon X (USA)
+# 16:9: the camera's perspective setter (fovy s0, aspect s1, near s2, far s3), which every top-screen camera
+# goes through each frame, at 0x2fd06c; the hook stands in for its vmov.f64 d9, d1 at 0x2fd078 (lr is saved
+# already), the code at 0x53bee0 (the zeros after the text). Found by watching the field camera's 5:3 being
+# written (X 0x2FD0A4, at frame 884 on, in Lumiose and a Pokemon Center). Assembled with the NDK's clang (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and
+# ld.lld -Ttext=0x53bee0:
+#   cave: vmov.f64 d9, d1            @ the instruction the bl replaces
+#         vmov r12, s17              @ the aspect
+#         ldr r1, low
+#         sub r12, r12, r1
+#         ldr r1, span
+#         cmp r12, r1                @ between 1.6 and 1.75: the top screen's 5:3
+#         vldrlo s0, wider
+#         vmullo.f32 s17, s17, s0    @ 16/15 as wide, 16:9; the bottom screen's 4:3 as it was
+#         bx lr
+#   low: .word 0x3FCCCCCD  span: .word 0x00133333  wider: .float 1.0666667
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+0053BEE0 EEB09B41
+0053BEE4 EE18CA90
+0053BEE8 E59F1014
+0053BEEC E04CC001
+0053BEF0 E59F1010
+0053BEF4 E15C0001
+0053BEF8 3D9F0A03
+0053BEFC 3E688A80
+0053BF00 E12FFF1E
+0053BF04 3FCCCCCD
+0053BF08 00133333
+0053BF0C 3F888889
+002FD078 EB08FB98
+# The same in the v1.5 update: the setter's hook is at 0x2FE1F0, the code at 0x53ED60 (the zeros after the text).
+16:9 | update 5 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+0053ED60 EEB09B41
+0053ED64 EE18CA90
+0053ED68 E59F1014
+0053ED6C E04CC001
+0053ED70 E59F1010
+0053ED74 E15C0001
+0053ED78 3D9F0A03
+0053ED7C 3E688A80
+0053ED80 E12FFF1E
+0053ED84 3FCCCCCD
+0053ED88 00133333
+0053ED8C 3F888889
+002FE1F0 EB0902DA
+# No Outlines: ORAS's code carried to X and Y: the same outline function (at 0x361A5C, 47 of 48 words the same as
+# ORAS rev3's 0x379BDC, branches and literal offsets aside) loads -1.0 and 1.0 with vldr s23 and s22 from 0x361D34
+# and 0x361D38, its only readers. X and Y share the address.
+No Outlines | rev0 | community | Cartridge without an update only. This removes character outlines without changing game speed.
+# Also NOPs the main render path's call of the edge pass (X/Y 0x374818 `bl 0x37569c`), so the depth copy, the compute pass and the
+# filter draws are not made at all; the zeroed constants still cover the other paths that draw edges.
+D3000000 00000000
+00361D34 00000000
+00361D38 00000000
+00374818 E320F000
+D2000000 00000000
+# The same in the v1.5 update: the outline function is at 0x362C00, and 0x3759BC calls the edge pass (0x376840).
+No Outlines | update 5 | community | Version 1.5 update only. This removes character outlines without changing game speed.
+D3000000 00000000
+00362ED8 00000000
+00362EDC 00000000
+003759BC E320F000
+D2000000 00000000
 60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.
 28C61A85 00000000
 
 = 0004000000055E00 Pokémon Y (USA)
+# 16:9: the camera's perspective setter (fovy s0, aspect s1, near s2, far s3), which every top-screen camera
+# goes through each frame, at 0x2fd06c; the hook stands in for its vmov.f64 d9, d1 at 0x2fd078 (lr is saved
+# already), the code at 0x53bee0 (the zeros after the text). Found by watching the field camera's 5:3 being
+# written (the same code as X's). Assembled with the NDK's clang (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and
+# ld.lld -Ttext=0x53bee0:
+#   cave: vmov.f64 d9, d1            @ the instruction the bl replaces
+#         vmov r12, s17              @ the aspect
+#         ldr r1, low
+#         sub r12, r12, r1
+#         ldr r1, span
+#         cmp r12, r1                @ between 1.6 and 1.75: the top screen's 5:3
+#         vldrlo s0, wider
+#         vmullo.f32 s17, s17, s0    @ 16/15 as wide, 16:9; the bottom screen's 4:3 as it was
+#         bx lr
+#   low: .word 0x3FCCCCCD  span: .word 0x00133333  wider: .float 1.0666667
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+0053BEE0 EEB09B41
+0053BEE4 EE18CA90
+0053BEE8 E59F1014
+0053BEEC E04CC001
+0053BEF0 E59F1010
+0053BEF4 E15C0001
+0053BEF8 3D9F0A03
+0053BEFC 3E688A80
+0053BF00 E12FFF1E
+0053BF04 3FCCCCCD
+0053BF08 00133333
+0053BF0C 3F888889
+002FD078 EB08FB98
+# The same in the v1.5 update: the setter's hook is at 0x2FE1F0, the code at 0x53ED60 (the zeros after the text).
+16:9 | update 5 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+0053ED60 EEB09B41
+0053ED64 EE18CA90
+0053ED68 E59F1014
+0053ED6C E04CC001
+0053ED70 E59F1010
+0053ED74 E15C0001
+0053ED78 3D9F0A03
+0053ED7C 3E688A80
+0053ED80 E12FFF1E
+0053ED84 3FCCCCCD
+0053ED88 00133333
+0053ED8C 3F888889
+002FE1F0 EB0902DA
+# No Outlines: ORAS's code carried to X and Y: the same outline function (at 0x361A5C, 47 of 48 words the same as
+# ORAS rev3's 0x379BDC, branches and literal offsets aside) loads -1.0 and 1.0 with vldr s23 and s22 from 0x361D34
+# and 0x361D38, its only readers. X and Y share the address.
+No Outlines | rev0 | community | Cartridge without an update only. This removes character outlines without changing game speed.
+# Also NOPs the main render path's call of the edge pass (X/Y 0x374818 `bl 0x37569c`), so the depth copy, the compute pass and the
+# filter draws are not made at all; the zeroed constants still cover the other paths that draw edges.
+D3000000 00000000
+00361D34 00000000
+00361D38 00000000
+00374818 E320F000
+D2000000 00000000
+# The same in the v1.5 update: the outline function is at 0x362C00, and 0x3759BC calls the edge pass (0x376840).
+No Outlines | update 5 | community | Version 1.5 update only. This removes character outlines without changing game speed.
+D3000000 00000000
+00362ED8 00000000
+00362EDC 00000000
+003759BC E320F000
+D2000000 00000000
 60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.
 28C61A85 00000000
+
+# X and Y Legacy are made from X and Y with the v1.5 update, under title IDs of their own: their outline function
+# (0x362C00), the code around the edge pass's call (0x3759BC) and the edge pass (0x376840) are that update's, word for
+# word and at its addresses, so this is its No Outlines.
+= 000400000E4C3100 Pokémon X Legacy (ROM hack)
+No Outlines | rev5 | community | This removes character outlines without changing game speed.
+D3000000 00000000
+00362ED8 00000000
+00362EDC 00000000
+003759BC E320F000
+D2000000 00000000
+# The v1.5 update's 16:9 (hook at 0x2FE1F0, the same in Legacy) with the code moved: Legacy fills the update's cave
+# (0x53ED4C-0x53EFD0) with code of its own. It sits in the 44 zero bytes left before 0x53F000, which nothing in Legacy
+# loads, calls or points at. Ten words, not twelve: cmp #0x130000 in place of a literal 0x133333, so the projections
+# widened are those of aspect 1.6 to 1.748 (5:3 among them) where the update's are 1.6 to 1.75.
+16:9 | rev5 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+0053EFD4 EEB09B41
+0053EFD8 EE18CA90
+0053EFDC E59F1010
+0053EFE0 E04CC001
+0053EFE4 E35C0813
+0053EFE8 3D9F0A02
+0053EFEC 3E688A80
+0053EFF0 E12FFF1E
+0053EFF4 3FCCCCCD
+0053EFF8 3F888889
+002FE1F0 EB090377
+
+= 000400000E4C3200 Pokémon Y Legacy (ROM hack)
+No Outlines | rev5 | community | This removes character outlines without changing game speed.
+D3000000 00000000
+00362ED8 00000000
+00362EDC 00000000
+003759BC E320F000
+D2000000 00000000
+# X Legacy's 16:9: Y Legacy's code is the same at the hook and the cave.
+16:9 | rev5 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+0053EFD4 EEB09B41
+0053EFD8 EE18CA90
+0053EFDC E59F1010
+0053EFE0 E04CC001
+0053EFE4 E35C0813
+0053EFE8 3D9F0A02
+0053EFEC 3E688A80
+0053EFF0 E12FFF1E
+0053EFF4 3FCCCCCD
+0053EFF8 3F888889
+002FE1F0 EB090377
 
 = 000400000008C300 Tomodachi Life (USA)
 60 FPS | rev2 | Hazerou | The game runs faster with it.
@@ -51,34 +243,546 @@ No Ghosting | any | Calamansi | Disables the shaders/tex3.shbin radial ghosting 
 204E3BA0 00000000
 
 = 000400000011C400 Pokémon Omega Ruby (USA)
-60 FPS | rev3 | Reshiban | The whole game runs twice as fast with it.
-28C650C1 00000000
+# 16:9: the camera's perspective setter (fovy s0, aspect s1, near s2, far s3), which every top-screen camera
+# goes through each frame, at 0x315974; the hook stands in for its vmov.f64 d9, d1 at 0x315980 (lr is saved
+# already), the code at 0x5798D0 (the zeros after the text). Found by watching the field camera's 5:3 being
+# written (X's setter, all 24 words the same, branches and literal offsets aside). Assembled with the NDK's clang (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and
+# ld.lld -Ttext=0x5798D0. Alpha Sapphire's code 0x1D0 later: the Ruthless Ruby hack keeps its mart lists at
+# 0x5796B0-0x5797CF of these zeros and its own code from 0x579900, and leaves 0x5797D0-0x5798FF zero (a cave
+# where a mod changed the code is left out):
+#   cave: vmov.f64 d9, d1            @ the instruction the bl replaces
+#         vmov r12, s17              @ the aspect
+#         ldr r1, low
+#         sub r12, r12, r1
+#         ldr r1, span
+#         cmp r12, r1                @ between 1.6 and 1.75: the top screen's 5:3
+#         vldrlo s0, wider
+#         vmullo.f32 s17, s17, s0    @ 16/15 as wide, 16:9; the bottom screen's 4:3 as it was
+#         bx lr
+#   low: .word 0x3FCCCCCD  span: .word 0x00133333  wider: .float 1.0666667
+16:9 | rev3 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+005798D0 EEB09B41
+005798D4 EE18CA90
+005798D8 E59F1014
+005798DC E04CC001
+005798E0 E59F1010
+005798E4 E15C0001
+005798E8 3D9F0A03
+005798EC 3E688A80
+005798F0 E12FFF1E
+005798F4 3FCCCCCD
+005798F8 00133333
+005798FC 3F888889
+00315980 EB098FD2
+# The same in the v1.4 update: the setter's hook is at 0x315B68, the code at 0x579900 (the zeros after the text).
+16:9 | update 7 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+00579900 EEB09B41
+00579904 EE18CA90
+00579908 E59F1014
+0057990C E04CC001
+00579910 E59F1010
+00579914 E15C0001
+00579918 3D9F0A03
+0057991C 3E688A80
+00579920 E12FFF1E
+00579924 3FCCCCCD
+00579928 00133333
+0057992C 3F888889
+00315B68 EB098F64
+# No Outlines: user-supplied Action Replay code for the v1.4 update, which zeroes the -1.0 and 1.0 the outline
+# code loads (vldr s23 and s22). The cartridge has the same function 0x28C earlier, so its constants are at 0x379EB4.
+# Checked against both builds of both games: those two loads are the constants' only readers.
+No Outlines | rev3 | community | Cartridge without an update only. This removes character outlines without changing game speed.
+# Also NOPs the main render path's call of the edge pass (ORAS 0x38C1C8 `bl 0x38d174`), so the depth copy, the compute pass and the
+# filter draws are not made at all; the zeroed constants still cover the other paths that draw edges.
+D3000000 00000000
+00379EB4 00000000
+00379EB8 00000000
+0038C1C8 E320F000
+D2000000 00000000
+No Outlines | update 7 | community | Version 1.4 update only. This removes character outlines without changing game speed.
+# Also NOPs the main render path's call of the edge pass (ORAS update 0x38C454), so the depth copy, the compute pass and the
+# filter draws are not made at all; the zeroed constants still cover the other paths that draw edges.
+D3000000 00000000
+0037A140 00000000
+0037A144 00000000
+0038C454 E320F000
+D2000000 00000000
+# No 60 FPS code: its 60 fps doubles the game's speed, and the game has native 60 fps at its own speed built in
+# (oras-mods' native60.c). Reshiban's code was 28C650C1 00000000 (rev3).
 
 = 000400000011C500 Pokémon Alpha Sapphire (USA)
-60 FPS | rev3 | Reshiban | The whole game runs twice as fast with it.
-28C650C1 00000000
+# 16:9: the camera's perspective setter (fovy s0, aspect s1, near s2, far s3), which every top-screen camera
+# goes through each frame, at 0x315974; the hook stands in for its vmov.f64 d9, d1 at 0x315980 (lr is saved
+# already), the code at 0x579700 (the zeros after the text). Found by watching the field camera's 5:3 being
+# written (X's setter, all 24 words the same, branches and literal offsets aside). Assembled with the NDK's clang (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and
+# ld.lld -Ttext=0x579700:
+#   cave: vmov.f64 d9, d1            @ the instruction the bl replaces
+#         vmov r12, s17              @ the aspect
+#         ldr r1, low
+#         sub r12, r12, r1
+#         ldr r1, span
+#         cmp r12, r1                @ between 1.6 and 1.75: the top screen's 5:3
+#         vldrlo s0, wider
+#         vmullo.f32 s17, s17, s0    @ 16/15 as wide, 16:9; the bottom screen's 4:3 as it was
+#         bx lr
+#   low: .word 0x3FCCCCCD  span: .word 0x00133333  wider: .float 1.0666667
+16:9 | rev3 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+00579700 EEB09B41
+00579704 EE18CA90
+00579708 E59F1014
+0057970C E04CC001
+00579710 E59F1010
+00579714 E15C0001
+00579718 3D9F0A03
+0057971C 3E688A80
+00579720 E12FFF1E
+00579724 3FCCCCCD
+00579728 00133333
+0057972C 3F888889
+00315980 EB098F5E
+# The same in the v1.4 update: the setter's hook is at 0x315B68, the code at 0x579900 (the zeros after the text).
+16:9 | update 7 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+00579900 EEB09B41
+00579904 EE18CA90
+00579908 E59F1014
+0057990C E04CC001
+00579910 E59F1010
+00579914 E15C0001
+00579918 3D9F0A03
+0057991C 3E688A80
+00579920 E12FFF1E
+00579924 3FCCCCCD
+00579928 00133333
+0057992C 3F888889
+00315B68 EB098F64
+# No Outlines: user-supplied Action Replay code for the v1.4 update, which zeroes the -1.0 and 1.0 the outline
+# code loads (vldr s23 and s22). The cartridge has the same function 0x28C earlier, so its constants are at 0x379EB4.
+# Checked against both builds of both games: those two loads are the constants' only readers.
+No Outlines | rev3 | community | Cartridge without an update only. This removes character outlines without changing game speed.
+# Also NOPs the main render path's call of the edge pass (ORAS 0x38C1C8 `bl 0x38d174`), so the depth copy, the compute pass and the
+# filter draws are not made at all; the zeroed constants still cover the other paths that draw edges.
+D3000000 00000000
+00379EB4 00000000
+00379EB8 00000000
+0038C1C8 E320F000
+D2000000 00000000
+No Outlines | update 7 | community | Version 1.4 update only. This removes character outlines without changing game speed.
+# Also NOPs the main render path's call of the edge pass (ORAS update 0x38C454), so the depth copy, the compute pass and the
+# filter draws are not made at all; the zeroed constants still cover the other paths that draw edges.
+D3000000 00000000
+0037A140 00000000
+0037A144 00000000
+0038C454 E320F000
+D2000000 00000000
+# No 60 FPS code: its 60 fps doubles the game's speed, and the game has native 60 fps at its own speed built in
+# (oras-mods' native60.c). Reshiban's code was 28C650C1 00000000 (rev3).
 
 = 0004000000125500 The Legend of Zelda: Majora's Mask 3D (USA)
 60 FPS | rev2 | NanashiFinal13 | The whole game runs twice as fast with it.
 206A3A14 00000001
+
+# 16:9: Ocarina of Time 3D's (see there) in this game's view setup, 0x18D534 (vdiv.f32 s1, s2, s0), the code at 0x61D1B0.
+# The addresses are the v1.1 update's.
+16:9 | update 1 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. The 2D on the top screen, menus and text, is stretched a little
+0061D1B0 EEC10A00
+0061D1B4 EE10CA90
+0061D1B8 E59F3014
+0061D1BC E04CC003
+0061D1C0 E59F3010
+0061D1C4 E15C0003
+0061D1C8 3D9F0A03
+0061D1CC 3E600A80
+0061D1D0 E12FFF1E
+0061D1D4 3FCCCCCD
+0061D1D8 00133333
+0061D1DC 3F888889
+0018D534 EB123F1D
 
 = 0004000000136D00 Inazuma Eleven GO: Chrono Stones Thunderflash (EUR)
 60 FPS | rev0 | lucky | Some things may run faster with it.
 2062C929 00000001
 
 = 0004000000164800 Pokémon Sun (USA)
+# 16:9: Ultra Sun's hook (see there) on Sun and Moon's copy of the perspective builder, 0x359BE0 (23 of its 24 words
+# around the hook the same as Ultra Sun's 0x3622D4, branches and literal offsets aside; called from 0x4A3FD4,
+# 0x4A4078, 0x4A40C8), standing in for its vmov.f32 s20, s1 at 0x359BF8, the same code at 0x595800 (the zeros after
+# the text). Sun and Moon share these addresses.
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+00595800 EEB0AA60
+00595804 E52D1004
+00595808 EE1ACA10
+0059580C E59F1018
+00595810 E04CC001
+00595814 E59F1014
+00595818 E15C0001
+0059581C E49D1004
+00595820 3D9F0A03
+00595824 3E2AAA00
+00595828 E12FFF1E
+0059582C 3FCCCCCD
+00595830 00133333
+00595834 3F888889
+00359BF8 EB08EF00
+# The same in the v1.2 update: the setter's hook is at 0x35AACC, the code at 0x597700 (the zeros after the text).
+16:9 | update 2 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+00597700 EEB0AA60
+00597704 E52D1004
+00597708 EE1ACA10
+0059770C E59F1018
+00597710 E04CC001
+00597714 E59F1014
+00597718 E15C0001
+0059771C E49D1004
+00597720 3D9F0A03
+00597724 3E2AAA00
+00597728 E12FFF1E
+0059772C 3FCCCCCD
+00597730 00133333
+00597734 3F888889
+0035AACC EB08F30B
+# No Outlines: CTRPF code archive (JourneyOver/CTRPF-AR-CHEAT-CODES), NOPs the outline setter's str r2,[r0,#4].
+# Checked against the cartridge and the v1.2 update (title version 2.4.0): the only such setter in each build's code.
+No Outlines | rev0 | community | Version 1.0 only. This removes character outlines without changing game speed.
+0041B748 E320F000
+No Outlines | update 2 | community | Version 1.2 update only. This removes character outlines without changing game speed.
+0041CFCC E320F000
+# No ghosting: Ultra Sun's (see there) in Sun and Moon, which share the addresses: the pass at 0x41AB10 on the
+# cartridge (copy 0x34B700, flush 0x523EF4) and 0x41C394 in the v1.2 update (copy 0x34C5BC, flush 0x525CBC).
+No ghosting | rev0 | Awakening-Port | Version 1.0 only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0041AB3C E59500E0
+0041AB40 E3500000
+0041AB44 0A000045
+0041AB48 E59F0124
+0041AB4C E5900000
+0041AB50 E59010E0
+0041AB54 E0812081
+0041AB58 E0821201
+0041AB5C E0801101
+0041AB60 E2811048
+0041AB64 E2802FAB
+0041AB68 EB0424E1
+0041AB6C E59F0100
+0041AB70 E5900000
+0041AB74 E590010C
+0041AB78 EBFCC2E0
+0041AB7C EA000037
+No ghosting | update 2 | Awakening-Port | Version 1.2 update only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0041C3C0 E59500E0
+0041C3C4 E3500000
+0041C3C8 0A000045
+0041C3CC E59F0124
+0041C3D0 E5900000
+0041C3D4 E59010E0
+0041C3D8 E0812081
+0041C3DC E0821201
+0041C3E0 E0801101
+0041C3E4 E2811048
+0041C3E8 E2802FAB
+0041C3EC EB042632
+0041C3F0 E59F0100
+0041C3F4 E5900000
+0041C3F8 E590010C
+0041C3FC EBFCC06E
+0041C400 EA000037
 60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.
 D3000000 30000000
 2417E569 00000000
 D2000000 00000000
 
+= 0004000000175E00 Pokémon Moon (USA)
+# 16:9: Ultra Sun's hook (see there) on Sun and Moon's copy of the perspective builder, 0x359BE0 (23 of its 24 words
+# around the hook the same as Ultra Sun's 0x3622D4, branches and literal offsets aside; called from 0x4A3FD4,
+# 0x4A4078, 0x4A40C8), standing in for its vmov.f32 s20, s1 at 0x359BF8, the same code at 0x595800 (the zeros after
+# the text). Sun and Moon share these addresses.
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+00595800 EEB0AA60
+00595804 E52D1004
+00595808 EE1ACA10
+0059580C E59F1018
+00595810 E04CC001
+00595814 E59F1014
+00595818 E15C0001
+0059581C E49D1004
+00595820 3D9F0A03
+00595824 3E2AAA00
+00595828 E12FFF1E
+0059582C 3FCCCCCD
+00595830 00133333
+00595834 3F888889
+00359BF8 EB08EF00
+# The same in the v1.2 update: the setter's hook is at 0x35AACC, the code at 0x597700 (the zeros after the text).
+16:9 | update 2 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+00597700 EEB0AA60
+00597704 E52D1004
+00597708 EE1ACA10
+0059770C E59F1018
+00597710 E04CC001
+00597714 E59F1014
+00597718 E15C0001
+0059771C E49D1004
+00597720 3D9F0A03
+00597724 3E2AAA00
+00597728 E12FFF1E
+0059772C 3FCCCCCD
+00597730 00133333
+00597734 3F888889
+0035AACC EB08F30B
+# No Outlines: CTRPF code archive (JourneyOver/CTRPF-AR-CHEAT-CODES), NOPs the outline setter's str r2,[r0,#4].
+# Checked against the cartridge and the v1.2 update (title version 2.4.0): the only such setter in each build's code.
+No Outlines | rev0 | community | Version 1.0 only. This removes character outlines without changing game speed.
+0041B748 E320F000
+No Outlines | update 2 | community | Version 1.2 update only. This removes character outlines without changing game speed.
+0041CFCC E320F000
+# No ghosting: Ultra Sun's (see there) in Sun and Moon, which share the addresses: the pass at 0x41AB10 on the
+# cartridge (copy 0x34B700, flush 0x523EF4) and 0x41C394 in the v1.2 update (copy 0x34C5BC, flush 0x525CBC).
+No ghosting | rev0 | Awakening-Port | Version 1.0 only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0041AB3C E59500E0
+0041AB40 E3500000
+0041AB44 0A000045
+0041AB48 E59F0124
+0041AB4C E5900000
+0041AB50 E59010E0
+0041AB54 E0812081
+0041AB58 E0821201
+0041AB5C E0801101
+0041AB60 E2811048
+0041AB64 E2802FAB
+0041AB68 EB0424E1
+0041AB6C E59F0100
+0041AB70 E5900000
+0041AB74 E590010C
+0041AB78 EBFCC2E0
+0041AB7C EA000037
+No ghosting | update 2 | Awakening-Port | Version 1.2 update only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0041C3C0 E59500E0
+0041C3C4 E3500000
+0041C3C8 0A000045
+0041C3CC E59F0124
+0041C3D0 E5900000
+0041C3D4 E59010E0
+0041C3D8 E0812081
+0041C3DC E0821201
+0041C3E0 E0801101
+0041C3E4 E2811048
+0041C3E8 E2802FAB
+0041C3EC EB042632
+0041C3F0 E59F0100
+0041C3F4 E5900000
+0041C3F8 E590010C
+0041C3FC EBFCC06E
+0041C400 EA000037
+
 = 00040000001B5000 Pokémon Ultra Sun (USA)
+# 16:9: the perspective builder at 0x3622D4 (fovy s0, aspect s1, near s2, far s3; its three callers 0x4C0300,
+# 0x4C03A4, 0x4C03F4 pass each camera's own), found by watching Ultra Sun's field camera's 5:3 (read each frame at
+# 0x4C02E8, handed to the builder). The hook stands in for its vmov.f32 s20, s1 at 0x3622EC (lr is saved already),
+# the code at 0x5B9B00 (the zeros after the text), the same in Ultra Sun and Ultra Moon. Assembled with the NDK's
+# clang (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and ld.lld -Ttext=0x5B9B00:
+#   cave: vmov.f32 s20, s1           @ the instruction the bl replaces
+#         push {r1}                  @ r1 is live across it
+#         vmov r12, s20
+#         ldr r1, low
+#         sub r12, r12, r1
+#         ldr r1, span
+#         cmp r12, r1                @ between 1.6 and 1.75: the top screen's 5:3
+#         pop {r1}
+#         vldrlo s0, wider           @ s0 is loaded again before it is read
+#         vmullo.f32 s20, s20, s0    @ 16/15 as wide, 16:9; the bottom screen's 4:3 as it was
+#         bx lr
+#   low: .word 0x3FCCCCCD  span: .word 0x00133333  wider: .float 1.0666667
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+005B9B00 EEB0AA60
+005B9B04 E52D1004
+005B9B08 EE1ACA10
+005B9B0C E59F1018
+005B9B10 E04CC001
+005B9B14 E59F1014
+005B9B18 E15C0001
+005B9B1C E49D1004
+005B9B20 3D9F0A03
+005B9B24 3E2AAA00
+005B9B28 E12FFF1E
+005B9B2C 3FCCCCCD
+005B9B30 00133333
+005B9B34 3F888889
+003622EC EB095E03
+# The same in the v1.2 update: the setter's hook is at 0x3631E4, the code at 0x5BB900 (the zeros after the text).
+16:9 | update 2 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+005BB900 EEB0AA60
+005BB904 E52D1004
+005BB908 EE1ACA10
+005BB90C E59F1018
+005BB910 E04CC001
+005BB914 E59F1014
+005BB918 E15C0001
+005BB91C E49D1004
+005BB920 3D9F0A03
+005BB924 3E2AAA00
+005BB928 E12FFF1E
+005BB92C 3FCCCCCD
+005BB930 00133333
+005BB934 3F888889
+003631E4 EB0961C5
+# No Outlines: the same NOP as Ultra Moon's, on Ultra Sun's copy of the setter (str r2,[r0,#4]), 4 bytes earlier.
+# The archive's Ultra Sun v1.0 entry gives Ultra Moon's 0x42E2B8, which in Ultra Sun is the setter's bx lr.
+No Outlines | rev0 | community | Ultra Sun v1.0 only. This removes character outlines without changing game speed.
+0042E2B4 E320F000
+# v1.2 update (title version 2.2.0): the archive's address, checked against the update's code.
+No Outlines | update 2 | community | Version 1.2 update only. This removes character outlines without changing game speed.
+0042FBA4 E320F000
+# No ghosting: the ghosting is BloomRenderPath's bloom (RTTI beside its vtable), its pass at 0x42D67C on the cartridge
+# and 0x42EF6C in the v1.2 update (the update's wrapper at 0x42F33C, a community code made its beq always taken).
+# Past the pass's own checks (the path's state and its targets, so a scene the game draws without a bloom gets none)
+# its body is replaced with what makes the GPU's light bloom instead (enhancements.rs, TONED):
+#   ldr r0, [r5, #0xe0]; cmp r0, #0; beq out   the pass's targets: none, no bloom
+#   ldr r0, =<graphics system>; ldr r0, [r0]   its command list split, as the pass does before its blur
+#   (0x547914, g, g + 0x48 + g[0xe0] * 0x44, g + 0x2AC): the scene's draws go first
+#   ldr r0, =<graphics system>; ldr r0, [r0]; ldr r0, [r0, #0x10c]
+#   bl 0x353E60                                a texture copy of the frame (0x18000000, 256x512 RGBA8) onto itself
+#   b out                                      the pass's own way out
+# read before the pass sets its own target, after which 0x10C holds the bloom's buffer. The copy marks where the GPU
+# lays the light bloom, and changes no byte. Not the player's choice: on whenever the GPU draws above 1x
+# (enhancements.rs). Each build's words made by one script from its own code: the pass's layout checked, the flush,
+# the graphics system's address and the copy (the same 22 words in every build) read from that build.
+No ghosting | rev0 | Awakening-Port | Ultra Sun v1.0 only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0042D6A8 E59500E0
+0042D6AC E3500000
+0042D6B0 0A000045
+0042D6B4 E59F0124
+0042D6B8 E5900000
+0042D6BC E59010E0
+0042D6C0 E0812081
+0042D6C4 E0821201
+0042D6C8 E0801101
+0042D6CC E2811048
+0042D6D0 E2802FAB
+0042D6D4 EB04688E
+0042D6D8 E59F0100
+0042D6DC E5900000
+0042D6E0 E590010C
+0042D6E4 EBFC99DD
+0042D6E8 EA000037
+No ghosting | update 2 | Awakening-Port | Version 1.2 update only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0042EF98 E59500E0
+0042EF9C E3500000
+0042EFA0 0A000045
+0042EFA4 E59F0124
+0042EFA8 E5900000
+0042EFAC E59010E0
+0042EFB0 E0812081
+0042EFB4 E0821201
+0042EFB8 E0801101
+0042EFBC E2811048
+0042EFC0 E2802FAB
+0042EFC4 EB04698E
+0042EFC8 E59F0100
+0042EFCC E5900000
+0042EFD0 E590010C
+0042EFD4 EBFC9759
+0042EFD8 EA000037
+
 60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.
 D3000000 30000000
 23F67FE9 00000000
 D2000000 00000000
 
 = 00040000001B5100 Pokémon Ultra Moon (USA)
+# 16:9: the perspective builder at 0x3622D4 (fovy s0, aspect s1, near s2, far s3; its three callers 0x4C0300,
+# 0x4C03A4, 0x4C03F4 pass each camera's own), found by watching Ultra Sun's field camera's 5:3 (read each frame at
+# 0x4C02E8, handed to the builder). The hook stands in for its vmov.f32 s20, s1 at 0x3622EC (lr is saved already),
+# the code at 0x5B9B00 (the zeros after the text), the same in Ultra Sun and Ultra Moon. Assembled with the NDK's
+# clang (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and ld.lld -Ttext=0x5B9B00:
+#   cave: vmov.f32 s20, s1           @ the instruction the bl replaces
+#         push {r1}                  @ r1 is live across it
+#         vmov r12, s20
+#         ldr r1, low
+#         sub r12, r12, r1
+#         ldr r1, span
+#         cmp r12, r1                @ between 1.6 and 1.75: the top screen's 5:3
+#         pop {r1}
+#         vldrlo s0, wider           @ s0 is loaded again before it is read
+#         vmullo.f32 s20, s20, s0    @ 16/15 as wide, 16:9; the bottom screen's 4:3 as it was
+#         bx lr
+#   low: .word 0x3FCCCCCD  span: .word 0x00133333  wider: .float 1.0666667
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+005B9B00 EEB0AA60
+005B9B04 E52D1004
+005B9B08 EE1ACA10
+005B9B0C E59F1018
+005B9B10 E04CC001
+005B9B14 E59F1014
+005B9B18 E15C0001
+005B9B1C E49D1004
+005B9B20 3D9F0A03
+005B9B24 3E2AAA00
+005B9B28 E12FFF1E
+005B9B2C 3FCCCCCD
+005B9B30 00133333
+005B9B34 3F888889
+003622EC EB095E03
+# The same in the v1.2 update: the setter's hook is at 0x3631E4, the code at 0x5BB900 (the zeros after the text).
+16:9 | update 2 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every top-screen camera's 5:3 projection is built 16/15 as wide, so the field keeps its shapes and shows more at the sides. The 2D on the top screen, menus and text boxes, is stretched a little
+005BB900 EEB0AA60
+005BB904 E52D1004
+005BB908 EE1ACA10
+005BB90C E59F1018
+005BB910 E04CC001
+005BB914 E59F1014
+005BB918 E15C0001
+005BB91C E49D1004
+005BB920 3D9F0A03
+005BB924 3E2AAA00
+005BB928 E12FFF1E
+005BB92C 3FCCCCCD
+005BB930 00133333
+005BB934 3F888889
+003631E4 EB0961C5
+# No Outlines: user-supplied CTRPF code, also used by the existing no_outlines.c override.
+# https://github.com/JourneyOver/CTRPF-AR-CHEAT-CODES/blob/master/Cheats/Pok%C3%A9mon%20Ultra%20Moon%20(GLO)/00040000001B5100.txt
+No Outlines | rev0 | community | Ultra Moon v1.0 only. This removes character outlines without changing game speed.
+0042E2B8 E320F000
+# v1.2 update (title version 2.2.0): the archive's address, checked against the update's code.
+No Outlines | update 2 | community | Version 1.2 update only. This removes character outlines without changing game speed.
+0042FBA8 E320F000
+# No ghosting: Ultra Sun's (see there): the pass at 0x42D680 on the cartridge, its flush 0x54791C; in v1.2 0x42EF70.
+No ghosting | rev0 | Awakening-Port | Ultra Moon v1.0 only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0042D6AC E59500E0
+0042D6B0 E3500000
+0042D6B4 0A000045
+0042D6B8 E59F0124
+0042D6BC E5900000
+0042D6C0 E59010E0
+0042D6C4 E0812081
+0042D6C8 E0821201
+0042D6CC E0801101
+0042D6D0 E2811048
+0042D6D4 E2802FAB
+0042D6D8 EB04688F
+0042D6DC E59F0100
+0042D6E0 E5900000
+0042D6E4 E590010C
+0042D6E8 EBFC99DC
+0042D6EC EA000037
+No ghosting | update 2 | Awakening-Port | Version 1.2 update only. Leaves out the game's bloom, which ghosts behind moving things at resolutions above 1x, and has the GPU lay a light bloom of its own over the 3D in its place.
+0042EF9C E59500E0
+0042EFA0 E3500000
+0042EFA4 0A000045
+0042EFA8 E59F0124
+0042EFAC E5900000
+0042EFB0 E59010E0
+0042EFB4 E0812081
+0042EFB8 E0821201
+0042EFBC E0801101
+0042EFC0 E2811048
+0042EFC4 E2802FAB
+0042EFC8 EB04698D
+0042EFCC E59F0100
+0042EFD0 E5900000
+0042EFD4 E590010C
+0042EFD8 EBFC9758
+0042EFDC EA000037
+
 60 FPS | rev0 | Reshiban | The whole game runs twice as fast with it.
 D3000000 30000000
 23F67FE9 00000000
@@ -95,3 +799,1079 @@ D2000000 00000000
 = 00040000001B2900 Yo-kai Watch 2: Psychic Specters (EUR)
 60 FPS | rev0 | lucky | Some things may run faster with it.
 2086128D 00000001
+
+= 00040000000A0500 Fire Emblem: Awakening (USA)
+16:9 | rev0 | fe-awakening-recomp, relocated by Awakening-Port | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. The game's camera projection builder makes every top-screen camera's 5:3 aspect 16/15 as wide, the map camera's own 5:3 becomes 16:9, and the glow pass covers the wider picture. The 2D on the top screen, menus and text boxes, is stretched a little. Fire Emblem Awakening recomp's EUR code (Zelkin1/fe-awakening-recomp 9c9543b), its addresses found again in the USA executable (Awakening-Port tools/relocate-16x9.py)
+002FDCAC EB056FD3
+00459C00 EE18CA90
+00459C04 E59F001C
+00459C08 E04CC000
+00459C0C E59F0018
+00459C10 E15C0000
+00459C14 EEB02A68
+00459C18 9DDF2A04
+00459C1C 9E282AA2
+00459C20 EE801A02
+00459C24 E12FFF1E
+00459C28 3FCCCCCD
+00459C2C 00133333
+00459C30 3F888889
+003D4DFC 3FE38E39
+002E9FAC EB05BF31
+00459C78 E59DC03C
+00459C7C E24CC818
+00459C80 E24CCA0D
+00459C84 E35C0B02
+00459C88 33A0C000
+00459C8C 358DC008
+00459C90 358DC00C
+00459C94 EAFABB78
+002D13AC EB062239
+00459C98 E5941004
+00459C9C E1D113D0
+00459CA0 E58DE010
+00459CA4 E59DC00C
+00459CA8 E35C0C02
+00459CAC 1A000008
+00459CB0 E3A0CE18
+00459CB4 E58DC004
+00459CB8 E3A0C010
+00459CBC E58DC00C
+00459CC0 E2611000
+00459CC4 E1A00005
+00459CC8 E3A02000
+00459CCC E3A03E19
+00459CD0 EBFA40B9
+00459CD4 E59DE010
+00459CD8 E28DD014
+00459CDC E12FFF1E
+No glow | rev0 | Awakening-Port | Leaves out the glow the game lays over the top screen's 3D, a haze meant for the console's small screen that halos the characters and grass in a picture drawn at several times its size. The game's glow pass copies the scene as it would and then stops, which spares the GPU the blurs and the layers drawn back over the scene. The glow also brightened the scene about twice over; where the pass stops, after the 3D and before the 2D, the GPU brightens and saturates the 3D instead, by a curve that lifts it as much without spreading light around anything, so the portraits and text boxes stay as they are
+0018D3F4 EA000164
+Combat 30 baseline test | rev0 | Awakening-Port | TEMP M3: puts back the game's own requests for 2 vblanks a frame (30 fps) where a save state still holds an older test's patch
+0015B334 E3A00002
+001ACF74 E3A00002
+002FB768 E3A00002
+Combat 60 fps (faster) | rev0 | Awakening-Port | The main loop (0x100258) no longer waits out the minimum vblanks a frame a scene asks for (combat asks for 2, 30 fps), and the vblank delta is clamped from 1 (0x1008C4) not from that minimum. Combat runs at 60 fps and twice as fast. The last three lines put back the game's own requests where a save state holds an older test's patch
+00100258 E3A01000
+001008C4 E3A02001
+0015B334 E3A00002
+001ACF74 E3A00002
+002FB768 E3A00002
+Combat 60 fps (original speed) | rev0 | Awakening-Port | As Combat 60 fps (faster), and the battle time step (0x2FAFAC, and its second entry 0x2FAFB4) is halved while the scene asks for 2 vblanks a frame, so attacks keep their original timing. The fades into and out of combat count frames and still run about 1 s shorter
+00100258 E3A01000
+001008C4 E3A02001
+0015B334 E3A00002
+001ACF74 E3A00002
+002FB768 E3A00002
+002FAFAC E5900010
+002FAFB0 E1A00000
+002FAFB4 E59F1050
+002FAFB8 ED9F0A14
+002FAFBC E5911000
+002FAFC0 E3510000
+002FAFC4 0A000008
+002FAFC8 E5D02008
+002FAFCC E3520000
+002FAFD0 0D910A08
+002FAFD4 E3520001
+002FAFD8 1A000003
+002FAFDC E591202C
+002FAFE0 E3520FFA
+002FAFE4 BD910A09
+002FAFE8 AE300A40
+002FAFEC E59F2020
+002FAFF0 E5922000
+002FAFF4 E3520002
+002FAFF8 0DDF0A06
+002FAFFC 0E200A20
+002FB000 EDD00A01
+002FB004 EE200A80
+002FB008 E12FFF1E
+002FB00C 004D195C
+002FB010 3F800000
+002FB014 004BDEFC
+002FB018 3F000000
+
+= 000400000009F100 Fire Emblem: Awakening (EUR)
+16:9 | rev0 | fe-awakening-recomp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. The game's camera projection builder makes every top-screen camera's 5:3 aspect 16/15 as wide, the map camera's own 5:3 becomes 16:9, and the glow pass covers the wider picture. The 2D on the top screen, menus and text boxes, is stretched a little. Fire Emblem Awakening recomp's EUR code (Zelkin1/fe-awakening-recomp 9c9543b), its addresses found again in the USA executable (Awakening-Port tools/relocate-16x9.py) (EUR: fe-awakening-recomp's own code, as Awakening-Port's USA one is relocated from it.)
+002FE310 EB0572FA
+0045AF00 EE18CA90
+0045AF04 E59F001C
+0045AF08 E04CC000
+0045AF0C E59F0018
+0045AF10 E15C0000
+0045AF14 EEB02A68
+0045AF18 9DDF2A04
+0045AF1C 9E282AA2
+0045AF20 EE801A02
+0045AF24 E12FFF1E
+0045AF28 3FCCCCCD
+0045AF2C 00133333
+0045AF30 3F888889
+003D57F4 3FE38E39
+002EA610 EB05C258
+0045AF78 E59DC03C
+0045AF7C E24CC818
+0045AF80 E24CCA0D
+0045AF84 E35C0B02
+0045AF88 33A0C000
+0045AF8C 358DC008
+0045AF90 358DC00C
+0045AF94 EAFAB851
+002D1984 EB062583
+0045AF98 E5941004
+0045AF9C E1D113D0
+0045AFA0 E58DE010
+0045AFA4 E59DC00C
+0045AFA8 E35C0C02
+0045AFAC 1A000008
+0045AFB0 E3A0CE18
+0045AFB4 E58DC004
+0045AFB8 E3A0C010
+0045AFBC E58DC00C
+0045AFC0 E2611000
+0045AFC4 E1A00005
+0045AFC8 E3A02000
+0045AFCC E3A03E19
+0045AFD0 EBFA3D92
+0045AFD4 E59DE010
+0045AFD8 E28DD014
+0045AFDC E12FFF1E
+No glow | rev0 | Awakening-Port | Leaves out the glow the game lays over the top screen's 3D, a haze meant for the console's small screen that halos the characters and grass in a picture drawn at several times its size. The game's glow pass copies the scene as it would and then stops, which spares the GPU the blurs and the layers drawn back over the scene. The glow also brightened the scene about twice over; where the pass stops, after the 3D and before the 2D, the GPU brightens and saturates the 3D instead, by a curve that lifts it as much without spreading light around anything, so the portraits and text boxes stay as they are (EUR: relocated from the USA code by Awakening-Port tools/relocate-eur.py, every replaced word checked; the addresses named are USA's.)
+0018D3BC EA000164
+Combat 60 fps (faster) | rev0 | Awakening-Port | The main loop (0x100258) no longer waits out the minimum vblanks a frame a scene asks for (combat asks for 2, 30 fps), and the vblank delta is clamped from 1 (0x1008C4) not from that minimum. Combat runs at 60 fps and twice as fast. The last three lines put back the game's own requests where a save state holds an older test's patch (EUR: relocated from the USA code by Awakening-Port tools/relocate-eur.py, every replaced word checked; the addresses named are USA's.)
+00100258 E3A01000
+001008C4 E3A02001
+0015B334 E3A00002
+001AD0F8 E3A00002
+002FBDCC E3A00002
+Combat 60 fps (original speed) | rev0 | Awakening-Port | As Combat 60 fps (faster), and the battle time step (0x2FAFAC, and its second entry 0x2FAFB4) is halved while the scene asks for 2 vblanks a frame, so attacks keep their original timing. The fades into and out of combat count frames and still run about 1 s shorter (EUR: relocated from the USA code by Awakening-Port tools/relocate-eur.py, every replaced word checked; the addresses named are USA's.)
+00100258 E3A01000
+001008C4 E3A02001
+0015B334 E3A00002
+001AD0F8 E3A00002
+002FBDCC E3A00002
+002FB610 E5900010
+002FB614 E1A00000
+002FB618 E59F1050
+002FB61C ED9F0A14
+002FB620 E5911000
+002FB624 E3510000
+002FB628 0A000008
+002FB62C E5D02008
+002FB630 E3520000
+002FB634 0D910A08
+002FB638 E3520001
+002FB63C 1A000003
+002FB640 E591202C
+002FB644 E3520FFA
+002FB648 BD910A09
+002FB64C AE300A40
+002FB650 E59F2020
+002FB654 E5922000
+002FB658 E3520002
+002FB65C 0DDF0A06
+002FB660 0E200A20
+002FB664 EDD00A01
+002FB668 EE200A80
+002FB66C E12FFF1E
+002FB670 004D295C
+002FB674 3F800000
+002FB678 004BEEFC
+002FB67C 3F000000
+
+= 00040000001B4000 Fire Emblem Echoes: Shadows of Valentia (USA)
+No glow | rev0 | Awakening-Port | Leaves out the bloom the game lays over its battles' 3D, a haze meant for the console's small screen, on every frame, the swirls into and out of a battle and a special attack's flash too. Its pass shrinks the scene three times and blurs it, which on this hardware means reading the picture back from the GPU several times a frame. In its place the GPU lays a light bloom of its own over the scene, after the 3D and before the battle's 2D, softer than the game's, and through the swirls into and out of a battle only as much of it as the game's own glow would lay, which keeps the map turning into the battle from flaring. Outside battles, in villages and the like, the game sets its glow lighter, and the GPU's bloom follows it, so the 3D there is not washed out. The swirls and the trail a special attack leaves still draw with the game's own pass, its glow taken out of the picture
+# the code at 0x527100 (the zeros after the text), its source; assembled with the NDK's clang
+# (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and ld.lld -Ttext=0x527100, the
+# game's functions by --defsym:
+#   cave:   push {r4, lr}
+#           sub sp, sp, #16
+#           mov r4, r0                 @ the pass's own argument
+#           bl 0x113684                @ ends the draw buffer, the scene's draws first
+#           bl 0x10B370                @ the scene's color buffer
+#           mov r3, r0
+#           ldr r12, =0x5F0D9C        @ the glow's state
+#           vldr s0, [r12, #12]        @ the glow's strength, 0 to 1, which the pass's blurs
+#                                      @ draw with (0x19B0CC); the swirls' curve (0x1E2624)
+#                                      @ eases it from 0 in and down to 0 out
+#           ldrb r1, [r12, #10]        @ a timer set around a special attack
+#           ldrb r2, [r12, #9]         @ the swirls' and the trail's blend, 0 to 255
+#           cmp r1, #0
+#           movne r2, #0               @ a special attack: the whole strength
+#           rsb r2, r2, #255           @ a swirl: what the trail of the map leaves showing,
+#           vmov s1, r2                @ squared, since the swirl draws each frame over the
+#           vcvt.f32.u32 s1, s1        @ last and what is laid over it builds up
+#           vmul.f32 s0, s0, s1
+#           vmul.f32 s0, s0, s1
+#           ldrb r1, [r12, #0x10]      @ the first blur's weight (0x19B0C8), 0x80 in a battle,
+#           mul r2, r1, r1             @ 0x40 in a village: what the glow is set to in the scene,
+#           vmov s1, r2                @ squared, as the tone at that share of the battle's
+#           vcvt.f32.u32 s1, s1        @ matches the game's glow in a village; without it the
+#           vmul.f32 s0, s0, s1        @ battle's whole tone washed the village out
+#           vldr s1, units             @ 0x6400 / (255^2 * 128^2)
+#           vmul.f32 s0, s0, s1
+#           vcvt.u32.f32 s0, s0
+#           vmov r1, s0                @ the line width in 16-byte units, 1 to 0x6400
+#           cmp r1, #0x6400
+#           movhi r1, #0x6400
+#           cmp r1, #0
+#           moveq r1, #1
+#           lsl r1, r1, #4             @ its share of the copy's size is the bloom's strength
+#           ldr r2, =0x64000           @ 256x400 RGBA8, in one line whatever its width
+#           str r1, [sp]
+#           str r2, [sp, #8]
+#           mov r2, #0
+#           str r2, [sp, #4]
+#           bl 0x4EAFDC                @ texture copy (input, width, gap, output; width, gap, size)
+#           mov r0, r4
+#           add sp, sp, #16
+#           pop {r4, lr}
+#           ldr r12, =0x5F0D9C
+#           ldrb r1, [r12, #9]
+#           ldrb r2, [r12, #10]
+#           orr r1, r1, r2
+#           ldrb r2, [r12, #0x14]      @ the radial path
+#           orrs r1, r1, r2
+#           bxeq lr                    @ no effect: the pass is left out
+#           push {r4-r11, lr}          @ the pass's own first instruction, then the pass
+#           b 0x19AF34
+#   units:  .float 0.0000240292
+# the copy of the scene onto itself marks where the GPU lays its bloom, and how much of it:
+# the swirl into a battle first turns the map, drawn bright already, which the game's glow
+# all but leaves alone (its strength eases up from 0, then the trail of the map covers two
+# thirds of the picture), and the swirl out fades the glow off over the battle. fitted on the
+# battle save (desktop, 1x): the swirl's mean brightness within 5 levels of the game's glow
+# where the full bloom took it 35-43 above; the battle's coming in and going out a little
+# darker than the game's (70-83 against 90-94, about 0.2 s each).
+# outside battles the same pass draws the glow of a village's 3D (slot 1 of the Duo, Ram Village,
+# 4x, top screen mean): the scene 112, the game's glow 121, the battle's whole tone 152, which
+# washed the village out (the 0xA byte is set there too, so the whole strength was taken). the
+# glow's first blur draws with the 0x10 byte times the strength (0x19B0C8): 0x80 in a battle,
+# 0x40 there. the tone at 0.25 of the way gives 124 (0.5: 135), so the strength is taken by the
+# byte's share of 0x80, squared; a battle's 0x80 leaves it as it was.
+# the pass's composite (0x19A918) adds the glow, its texture 1, as tex1.a * k + tex1.a (combiner stage 0, k its
+# state's +0x12) times tex1 onto the scene (stage 1): stage 0 multiplies by k = 0 instead,
+# which leaves the scene, then the colour matrix and the trail as the game draws them. the radial
+# path's composite (0x19AC0C) combines the glow the same way in its stages 3 and 4 (0x19ADF8, 0x19AE58)
+00527100 E92D4010
+00527104 E24DD010
+00527108 E1A04000
+0052710C EBEFB15C
+00527110 EBEF9096
+00527114 E1A03000
+00527118 E59FC0A8
+0052711C ED9C0A03
+00527120 E5DC100A
+00527124 E5DC2009
+00527128 E3510000
+0052712C 13A02000
+00527130 E26220FF
+00527134 EE002A90
+00527138 EEF80A60
+0052713C EE200A20
+00527140 EE200A20
+00527144 E5DC1010
+00527148 E0020191
+0052714C EE002A90
+00527150 EEF80A60
+00527154 EE200A20
+00527158 EDDF0A19
+0052715C EE200A20
+00527160 EEBC0AC0
+00527164 EE101A10
+00527168 E3510B19
+0052716C 83A01B19
+00527170 E3510000
+00527174 03A01001
+00527178 E1A01201
+0052717C E3A02919
+00527180 E58D1000
+00527184 E58D2008
+00527188 E3A02000
+0052718C E58D2004
+00527190 EBFF0F91
+00527194 E1A00004
+00527198 E28DD010
+0052719C E8BD4010
+005271A0 E59FC020
+005271A4 E5DC1009
+005271A8 E5DC200A
+005271AC E1811002
+005271B0 E5DC2014
+005271B4 E1911002
+005271B8 012FFF1E
+005271BC E92D4FF0
+005271C0 EAF1CF5B
+005271C4 37C99250
+005271C8 005F0D9C
+0019A998 E3A01000
+0019A9F4 E3A01001
+0019ADF8 E3A01000
+0019AE58 E3A01001
+0019AF30 EA0E3072
+No glow | update 1 | Awakening-Port | Leaves out the bloom the game lays over its battles' 3D, a haze meant for the console's small screen, on every frame, the swirls into and out of a battle and a special attack's flash too. Its pass shrinks the scene three times and blurs it, which on this hardware means reading the picture back from the GPU several times a frame. In its place the GPU lays a light bloom of its own over the scene, after the 3D and before the battle's 2D, softer than the game's, and through the swirls into and out of a battle only as much of it as the game's own glow would lay, which keeps the map turning into the battle from flaring. Outside battles, in villages and the like, the game sets its glow lighter, and the GPU's bloom follows it, so the 3D there is not washed out. The swirls and the trail a special attack leaves still draw with the game's own pass, its glow taken out of the picture
+# the rev0 entry's code relocated to the update (remaster version 1, title v1.2.0) (tools/relocate-eur.py --layout echoes): every game address by its verified map, the glow state 0x5F0D9C at 0x5F0DA4, and the cave from 0x527100 to 0x5279C0, past where the update's text now ends (0x5279A0). the source above holds, with those addresses
+005279C0 E92D4010
+005279C4 E24DD010
+005279C8 E1A04000
+005279CC EBEFB0A7
+005279D0 EBEF8EF4
+005279D4 E1A03000
+005279D8 E59FC0A8
+005279DC ED9C0A03
+005279E0 E5DC100A
+005279E4 E5DC2009
+005279E8 E3510000
+005279EC 13A02000
+005279F0 E26220FF
+005279F4 EE002A90
+005279F8 EEF80A60
+005279FC EE200A20
+00527A00 EE200A20
+00527A04 E5DC1010
+00527A08 E0020191
+00527A0C EE002A90
+00527A10 EEF80A60
+00527A14 EE200A20
+00527A18 EDDF0A19
+00527A1C EE200A20
+00527A20 EEBC0AC0
+00527A24 EE101A10
+00527A28 E3510B19
+00527A2C 83A01B19
+00527A30 E3510000
+00527A34 03A01001
+00527A38 E1A01201
+00527A3C E3A02919
+00527A40 E58D1000
+00527A44 E58D2008
+00527A48 E3A02000
+00527A4C E58D2004
+00527A50 EBFF0F9B
+00527A54 E1A00004
+00527A58 E28DD010
+00527A5C E8BD4010
+00527A60 E59FC020
+00527A64 E5DC1009
+00527A68 E5DC200A
+00527A6C E1811002
+00527A70 E5DC2014
+00527A74 E1911002
+00527A78 012FFF1E
+00527A7C E92D4FF0
+00527A80 EAF1D1B3
+00527A84 37C99250
+00527A88 005F0DA4
+0019BBB8 E3A01000
+0019BC14 E3A01001
+0019C018 E3A01000
+0019C078 E3A01001
+0019C150 EA0E2E1A
+Combat 60 fps | rev0 | Awakening-Port | Battles, and the swirls into and out of them, run at 60 fps, at the speed they always had. A battle asks for 2 vblanks a frame (30 fps); it gets at least 1 and at most 3, a frame running late counting for the vblanks it took. The battle's characters already move by the time that passed, and the swirl's clock, the zoom and the fade of its trail and of a special attack's, and a battle sequence's waits are made to keep their time too. Some things still count frames and run shorter at 60: a special attack's trail lasts two thirds as long, and a battle reaches its swirl out about 1.5 s sooner than at 30 fps. Between 30 and 60 fps they speed up with the frame rate, about 1.5 times as fast at 45
+# the code at 0x527200, its source; assembled with the NDK's clang (--target=armv6k-none-eabi
+# -mfloat-abi=hard -mfpu=vfpv2) and ld.lld -Ttext=0x527200 --defsym=swirl_clock_back=0x1E2DB0
+# --defsym=wait_back=0x321AB8. the frame pacing is at 0x5C84C0 (+0x10 the fewest vblanks a
+# frame, +0x14 the most, +0x1C this frame's delta, +0x20 the vblanks counted), the setter
+# 0x408300; battles ask for 2 at 0x41ACC0 and 0x17C80C; the swirl's clock is 0x1E2D8C, its
+# curves 0x1E2624; the trail's zoom 0x177848; the glow pass's composite 0x19A918;
+# MapSequenceBattleCommon::ProcWaitMSec 0x321AB0. a movie (0x429CE0) sets 1 and 2, so the
+# battle's 1 and 3 tell a battle apart; a movie ending inside a battle would put back the
+# delta it saved and with it the battle's own pacing.
+#   @ eq when a battle runs at its own pace: the fewest vblanks a frame 1 and the most 3, which
+#   @ only request sets (a movie sets 1 and 2, every other scene the same number twice)
+#   .macro battle
+#       ldr r12, =0x5C84D0
+#       ldr r12, [r12]
+#       cmp r12, #1
+#       ldreq r12, =0x5C84D4
+#       ldreq r12, [r12]
+#       cmpeq r12, #3
+#   .endm
+#   request:                        @ the battle's request for 2 vblanks a frame, from 0x41ACC8 and 0x17C814
+#       ldr r1, =0x5C84C0           @ the frame pacing
+#       mov r0, #1
+#       str r0, [r1, #0x10]         @ at least 1 vblank a frame
+#       str r0, [r1, #0x1C]         @ this frame's delta
+#       mov r0, #3
+#       str r0, [r1, #0x14]         @ at most 3, a late frame counting for the vblanks it took
+#       mov r0, #0
+#       str r0, [r1, #0x18]         @ no override
+#       bx lr
+#   time:                           @ the swirl's clock, from 0x1E2DAC: s0 += 1 a frame, half a vblank's worth in a battle
+#       battle
+#       vaddne.f32 s0, s0, s16
+#       bne back_time
+#       ldr r12, =0x5C84DC          @ this frame's delta
+#       vldr s2, [r12]
+#       vcvt.f32.u32 s2, s2
+#       vmul.f32 s2, s2, s16
+#       vldr s3, half
+#       vmla.f32 s0, s2, s3         @ += delta * 1 * 0.5
+#   back_time:
+#       b swirl_clock_back
+#   zoom:                           @ the trail's zoom a frame, from 0x1778B8: delta / 2 of it in a battle
+#       vcvt.f32.u32 s20, s0
+#       battle
+#       bxne lr
+#       ldr r12, =0x5C84DC
+#       vldr s0, [r12]
+#       vcvt.f32.u32 s0, s0
+#       vmul.f32 s20, s20, s0
+#       vldr s0, half
+#       vmul.f32 s20, s20, s0
+#       bx lr
+#   blend:                          @ how much of the trail stays a frame, from 0x19AB80: to the power delta / 2 in a battle
+#       ldrb r1, [r6, #9]
+#       battle
+#       bxne lr
+#       ldr r12, =0x5C84DC
+#       ldr r12, [r12]
+#       cmp r12, #2
+#       bxeq lr                     @ 2 vblanks: as the game made it
+#       vmov s0, r1
+#       vcvt.f32.u32 s0, s0
+#       vldr s1, full
+#       vmul.f32 s0, s0, s1
+#       vsqrt.f32 s0, s0            @ 255 * (b / 255) ^ 0.5
+#       cmp r12, #3
+#       bne round
+#       vmov s1, r1
+#       vcvt.f32.u32 s1, s1
+#       vmul.f32 s0, s0, s1
+#       vldr s1, full
+#       vdiv.f32 s0, s0, s1         @ 255 * (b / 255) ^ 1.5
+#   round:
+#       vcvt.u32.f32 s0, s0
+#       vmov r1, s0
+#       bx lr
+#   wait:                           @ a battle sequence's wait, from 0x321AB0: a frame less each frame, one every 2 vblanks in a battle
+#       ldr r1, [r0, #0x30]
+#       sub r2, r1, #1
+#       battle
+#       bne back_wait
+#       ldr r12, =0x5C84DC          @ this frame's delta
+#       ldr r12, [r12]
+#       ldr r2, =0x5C84E0           @ the vblanks counted so far, this frame's included
+#       ldr r2, [r2]
+#       sub r12, r2, r12
+#       lsr r12, r12, #1
+#       cmp r12, r2, lsr #1         @ no even count of vblanks passed this frame
+#       sub r2, r1, #1
+#       moveq r2, r1
+#   back_wait:
+#       b wait_back
+#   .ltorg
+#   half: .float 0.5
+#   full: .float 255.0
+00527200 E59F114C
+00527204 E3A00001
+00527208 E5810010
+0052720C E581001C
+00527210 E3A00003
+00527214 E5810014
+00527218 E3A00000
+0052721C E5810018
+00527220 E12FFF1E
+00527224 E59FC12C
+00527228 E59CC000
+0052722C E35C0001
+00527230 059FC124
+00527234 059CC000
+00527238 035C0003
+0052723C 1E300A08
+00527240 1A000005
+00527244 E59FC114
+00527248 ED9C1A00
+0052724C EEB81A41
+00527250 EE211A08
+00527254 EDDF1A43
+00527258 EE010A21
+0052725C EAF2EED3
+00527260 EEB8AA40
+00527264 E59FC0EC
+00527268 E59CC000
+0052726C E35C0001
+00527270 059FC0E4
+00527274 059CC000
+00527278 035C0003
+0052727C 112FFF1E
+00527280 E59FC0D8
+00527284 ED9C0A00
+00527288 EEB80A40
+0052728C EE2AAA00
+00527290 ED9F0A34
+00527294 EE2AAA00
+00527298 E12FFF1E
+0052729C E5D61009
+005272A0 E59FC0B0
+005272A4 E59CC000
+005272A8 E35C0001
+005272AC 059FC0A8
+005272B0 059CC000
+005272B4 035C0003
+005272B8 112FFF1E
+005272BC E59FC09C
+005272C0 E59CC000
+005272C4 E35C0002
+005272C8 012FFF1E
+005272CC EE001A10
+005272D0 EEB80A40
+005272D4 EDDF0A24
+005272D8 EE200A20
+005272DC EEB10AC0
+005272E0 E35C0003
+005272E4 1A000004
+005272E8 EE001A90
+005272EC EEF80A60
+005272F0 EE200A20
+005272F4 EDDF0A1C
+005272F8 EE800A20
+005272FC EEBC0AC0
+00527300 EE101A10
+00527304 E12FFF1E
+00527308 E5901030
+0052730C E2412001
+00527310 E59FC040
+00527314 E59CC000
+00527318 E35C0001
+0052731C 059FC038
+00527320 059CC000
+00527324 035C0003
+00527328 1A000008
+0052732C E59FC02C
+00527330 E59CC000
+00527334 E59F2028
+00527338 E5922000
+0052733C E042C00C
+00527340 E1A0C0AC
+00527344 E15C00A2
+00527348 E2412001
+0052734C 01A02001
+00527350 EAF7E9D8
+00527354 005C84C0
+00527358 005C84D0
+0052735C 005C84D4
+00527360 005C84DC
+00527364 005C84E0
+00527368 3F000000
+0052736C 437F0000
+00321AB0 EA081614
+0019AB80 EB0E31C5
+001778B8 EB0EBE68
+001E2DAC EA0D111C
+0017C814 EB0EAA79
+0041ACC8 EB04314C
+Combat 60 fps | update 1 | Awakening-Port | Battles, and the swirls into and out of them, run at 60 fps, at the speed they always had. A battle asks for 2 vblanks a frame (30 fps); it gets at least 1 and at most 3, a frame running late counting for the vblanks it took. The battle's characters already move by the time that passed, and the swirl's clock, the zoom and the fade of its trail and of a special attack's, and a battle sequence's waits are made to keep their time too. Some things still count frames and run shorter at 60: a special attack's trail lasts two thirds as long, and a battle reaches its swirl out about 1.5 s sooner than at 30 fps. Between 30 and 60 fps they speed up with the frame rate, about 1.5 times as fast at 45
+# the rev0 entry's code relocated to the update (remaster version 1, title v1.2.0) (tools/relocate-eur.py --layout echoes): every game address by its verified map, the frame pacing 0x5C84C0 at 0x5C84CC (each field +0xC, checked by hand against the setter at 0x408D10), and the cave from 0x527200 to 0x527AC0. the source above holds, with those addresses
+00527AC0 E59F114C
+00527AC4 E3A00001
+00527AC8 E5810010
+00527ACC E581001C
+00527AD0 E3A00003
+00527AD4 E5810014
+00527AD8 E3A00000
+00527ADC E5810018
+00527AE0 E12FFF1E
+00527AE4 E59FC12C
+00527AE8 E59CC000
+00527AEC E35C0001
+00527AF0 059FC124
+00527AF4 059CC000
+00527AF8 035C0003
+00527AFC 1E300A08
+00527B00 1A000005
+00527B04 E59FC114
+00527B08 ED9C1A00
+00527B0C EEB81A41
+00527B10 EE211A08
+00527B14 EDDF1A43
+00527B18 EE010A21
+00527B1C EAF2EFA6
+00527B20 EEB8AA40
+00527B24 E59FC0EC
+00527B28 E59CC000
+00527B2C E35C0001
+00527B30 059FC0E4
+00527B34 059CC000
+00527B38 035C0003
+00527B3C 112FFF1E
+00527B40 E59FC0D8
+00527B44 ED9C0A00
+00527B48 EEB80A40
+00527B4C EE2AAA00
+00527B50 ED9F0A34
+00527B54 EE2AAA00
+00527B58 E12FFF1E
+00527B5C E5D61009
+00527B60 E59FC0B0
+00527B64 E59CC000
+00527B68 E35C0001
+00527B6C 059FC0A8
+00527B70 059CC000
+00527B74 035C0003
+00527B78 112FFF1E
+00527B7C E59FC09C
+00527B80 E59CC000
+00527B84 E35C0002
+00527B88 012FFF1E
+00527B8C EE001A10
+00527B90 EEB80A40
+00527B94 EDDF0A24
+00527B98 EE200A20
+00527B9C EEB10AC0
+00527BA0 E35C0003
+00527BA4 1A000004
+00527BA8 EE001A90
+00527BAC EEF80A60
+00527BB0 EE200A20
+00527BB4 EDDF0A1C
+00527BB8 EE800A20
+00527BBC EEBC0AC0
+00527BC0 EE101A10
+00527BC4 E12FFF1E
+00527BC8 E5901030
+00527BCC E2412001
+00527BD0 E59FC040
+00527BD4 E59CC000
+00527BD8 E35C0001
+00527BDC 059FC038
+00527BE0 059CC000
+00527BE4 035C0003
+00527BE8 1A000008
+00527BEC E59FC02C
+00527BF0 E59CC000
+00527BF4 E59F2028
+00527BF8 E5922000
+00527BFC E042C00C
+00527C00 E1A0C0AC
+00527C04 E15C00A2
+00527C08 E2412001
+00527C0C 01A02001
+00527C10 EAF7EAE7
+00527C14 005C84CC
+00527C18 005C84DC
+00527C1C 005C84E0
+00527C20 005C84E8
+00527C24 005C84EC
+00527C28 3F000000
+00527C2C 437F0000
+003227AC EA081505
+0019BDA0 EB0E2F6D
+001789D8 EB0EBC50
+001E39B8 EA0D1049
+0017D934 EB0EA861
+0041B6D8 EB0430F8
+16:9 | rev0 | Awakening-Port | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every camera's projection with the top screen's 5:3 aspect is built 16/15 as wide, so the map, battles, the swirls and the scenes keep their shapes and show more at the sides. The 2D on the top screen, menus, portraits and text boxes, is stretched a little, as with Awakening's
+# the code at 0x527400 (the zeros after the text), its source; assembled with the NDK's clang
+# (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and ld.lld -Ttext=0x527400. each
+# hook stands in for one vdiv.f32 d, n, a of a projection builder, a the aspect, called by a bl
+# in its place (each builder has called sin and cos before, so lr is saved already):
+#   .macro hook d, n, a
+#       push {r0}
+#       vmov r12, \a
+#       ldr r0, low
+#       sub r12, r12, r0
+#       ldr r0, span
+#       cmp r12, r0                @ the aspect between 1.6 and 1.75: the top screen's 5:3
+#       pop {r0}
+#       vmovhs.f32 \d, \a          @ any other (the bottom screen's 4:3) as it was
+#       vldrlo \d, wider
+#       vmullo.f32 \d, \d, \a      @ 5:3 taken 16/15 as wide, 16:9
+#       vdiv.f32 \d, \n, \d
+#       bx lr
+#   .endm
+#   builder: hook s2, s4, s17      @ 0x12BC2C, nn::math's perspective (out, fovy, aspect, near, far)
+#   camera:  hook s2, s0, s19      @ 0x3E2B70, the camera's own third matrix (aspect at +44)
+#   pivot:   hook s2, s0, s16      @ 0x191DDC, a rotated projection (aspect at +44)
+#   low:     .word 0x3FCCCCCD
+#   span:    .word 0x00133333
+#   wider:   .float 1.0666667
+# the game's cameras get their 5:3 from literals (0x11256C, 0x11BBD0, 0x11BE78, 0x17DC68,
+# 0x17E294, 0x3E2920, 0x46B394) through the perspective setter 0x124948, which the hooks cover;
+# the only other sin-and-divide (0x3DFBA8) fits a distance to a field of view, not a projection.
+# desktop, 1x: the map, battles, the title, the opening scenes and their backgrounds drawn
+# exactly 15/16 as wide about the middle, shown 16:9 in their own shapes.
+00527400 E52D0004
+00527404 EE18CA90
+00527408 E59F0080
+0052740C E04CC000
+00527410 E59F007C
+00527414 E15C0000
+00527418 E49D0004
+0052741C 2EB01A68
+00527420 3D9F1A1C
+00527424 3E211A28
+00527428 EE821A01
+0052742C E12FFF1E
+00527430 E52D0004
+00527434 EE19CA90
+00527438 E59F0050
+0052743C E04CC000
+00527440 E59F004C
+00527444 E15C0000
+00527448 E49D0004
+0052744C 2EB01A69
+00527450 3D9F1A10
+00527454 3E211A29
+00527458 EE801A01
+0052745C E12FFF1E
+00527460 E52D0004
+00527464 EE18CA10
+00527468 E59F0020
+0052746C E04CC000
+00527470 E59F001C
+00527474 E15C0000
+00527478 E49D0004
+0052747C 2EB01A48
+00527480 3D9F1A04
+00527484 3E211A08
+00527488 EE801A01
+0052748C E12FFF1E
+00527490 3FCCCCCD
+00527494 00133333
+00527498 3F888889
+0012BC2C EB0FEDF3
+003E2B70 EB05122E
+00191DDC EB0E559F
+16:9 | update 1 | Awakening-Port | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. Every camera's projection with the top screen's 5:3 aspect is built 16/15 as wide, so the map, battles, the swirls and the scenes keep their shapes and show more at the sides. The 2D on the top screen, menus, portraits and text boxes, is stretched a little, as with Awakening's
+# the rev0 entry's code relocated to the update (remaster version 1, title v1.2.0) (tools/relocate-eur.py --layout echoes): the three builders at 0x12CE80, 0x3E3580 and 0x192FF0, and the cave from 0x527400 to 0x527CC0. the source above holds, with those addresses
+00527CC0 E52D0004
+00527CC4 EE18CA90
+00527CC8 E59F0080
+00527CCC E04CC000
+00527CD0 E59F007C
+00527CD4 E15C0000
+00527CD8 E49D0004
+00527CDC 2EB01A68
+00527CE0 3D9F1A1C
+00527CE4 3E211A28
+00527CE8 EE821A01
+00527CEC E12FFF1E
+00527CF0 E52D0004
+00527CF4 EE19CA90
+00527CF8 E59F0050
+00527CFC E04CC000
+00527D00 E59F004C
+00527D04 E15C0000
+00527D08 E49D0004
+00527D0C 2EB01A69
+00527D10 3D9F1A10
+00527D14 3E211A29
+00527D18 EE801A01
+00527D1C E12FFF1E
+00527D20 E52D0004
+00527D24 EE18CA10
+00527D28 E59F0020
+00527D2C E04CC000
+00527D30 E59F001C
+00527D34 E15C0000
+00527D38 E49D0004
+00527D3C 2EB01A48
+00527D40 3D9F1A04
+00527D44 3E211A08
+00527D48 EE801A01
+00527D4C E12FFF1E
+00527D50 3FCCCCCD
+00527D54 00133333
+00527D58 3F888889
+0012CE80 EB0FEB8E
+003E3580 EB0511DA
+00192FF0 EB0E534A
+
+= 0004000000179800 Fire Emblem Fates: Special Edition (USA)
+Combat 60 fps | rev0 | Awakening-Port | Battles run at 60 fps. A battle asks for at least 2 vblanks a frame (30 fps): the main loop (0x106180) now waits one, and the frame delta (0x1098B0) is clamped from 1 instead of from that minimum. The battle's moves keep their time, as they go by the delta. A few timers count frames instead, and caves in the text segment's zero padding (0x610200) step them by the delta: the zoom from the map into a battle (0x1F1A80 adds delta/fewest, not 1), a battle HUD's hold and fade-in byte counters (0x1C83EC, 0x1C8528, which tick once per 30 fps frame) and a float countdown (0x206DC4, 0x206E28). The first prologue battle takes 890 vblanks against 920 at 30 fps (850 with the frame-counted timers): the EXP bar and the return to the map match, and about 0.5 s is still lost in small waits between the attacks and before the EXP bar. The game keeps its pacing at 0x6DCA84 (+0x10 the fewest vblanks a frame, +0x14 the most, +0x18 the clamped delta)
+00106190 E3A05001
+001098DC 33A02001
+001F1A80 EB1079DE
+00610200 E59FC018
+00610204 ED9C1A06
+00610208 EDDC1A04
+0061020C EEB81A41
+00610210 EEF81A61
+00610214 EE811A21
+00610218 EE300A01
+0061021C E12FFF1E
+00610220 006DCA84
+001C83EC EB111F96
+001C8528 1B111F4B
+001C852C E320F000
+00206DC4 CB102535
+00206E28 EB102517
+00610224 E59FC088
+00610228 E59C1018
+0061022C E59C2010
+00610230 E1510002
+00610234 23A01001
+00610238 212FFF1E
+0061023C E59C101C
+00610240 E2011001
+00610244 E2211001
+00610248 E12FFF1E
+0061024C E52DE004
+00610250 EBFFFFF3
+00610254 E0400001
+00610258 E49DF004
+0061025C E52DE004
+00610260 EBFFFFEF
+00610264 E0800001
+00610268 E5C4003F
+0061026C E49DF004
+00610270 E59FC03C
+00610274 ED9C1A06
+00610278 EDDC1A04
+0061027C EEB81A41
+00610280 EEF81A61
+00610284 EE811A21
+00610288 E12FFF1E
+0061028C E52DE004
+00610290 EBFFFFF6
+00610294 EE200A01
+00610298 EE300AC0
+0061029C E49DF004
+006102A0 E52DE004
+006102A4 EBFFFFF1
+006102A8 EE201A81
+006102AC EE300A41
+006102B0 E49DF004
+006102B4 006DCA84
+16:9 | rev0 | Awakening-Port | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. The cameras' projections with the top screen's 5:3 aspect are drawn 16/15 as wide, so the map, battles and the scenes keep their shapes and show more at the sides; the cameras move as they always did. The 2D on the top screen, menus, portraits and text boxes, is stretched a little, as with Awakening's and Echoes'
+# the code at 0x610400 (the text segment's zero padding, after Combat 60 fps's caves at 0x610200;
+# 0x610300 is left for another), its source; assembled with the NDK's clang
+# (--target=armv6k-none-eabi -mfloat-abi=hard -mfpu=vfpv2) and ld.lld -Ttext=0x610400:
+#   draw:                         @ for add r0, sp, #0x50 at 0x4DB490, by a bl in its place
+#       ldr r12, [sp, #0x4C]
+#       cmp r12, #0               @ a perspective (its last element 0), not an ortho
+#       bne 1f
+#       vldr s0, [sp, #0x10]
+#       vldr s1, [sp, #0x24]
+#       vdiv.f32 s1, s1, s0       @ its aspect, m[1][1] / m[0][0]
+#       vmov r12, s1
+#       ldr r3, low
+#       sub r12, r12, r3
+#       ldr r3, span
+#       cmp r12, r3               @ between 1.6 and 1.75: the top screen's 5:3
+#       vldrlo s1, narrow
+#       vmullo.f32 s0, s0, s1     @ m[0][0] 15/16 as large: 16/15 as wide, 16:9
+#       vstrlo s0, [sp, #0x10]
+#   1:  add r0, sp, #0x50
+#       bx lr
+#   low:    .word 0x3FCCCCCD
+#   span:   .word 0x00133333
+#   narrow: .float 0.9375
+# every 3D scene seen is drawn by one camera class (vtables 0x68C954, 0x68DDE0 and others): its
+# projection at +0xC8 (built by nn::math's perspective 0x12EA7C from 0x4DAF40, or inlined at
+# 0x196700 in a subclass), its frustum (0x4DB750) and its draw (0x4DB474), which copies the
+# projection to the stack (0x4DB48C) before drawing with it. only that copy is widened: the
+# battle camera aims by the projection and the frustum (widening either one in the class
+# turned its shots), so they stay 5:3. the game culls nothing at the new sides (a picture
+# 1/0.6 as wide showed the bridge, soldiers and grass there). nn::math's perspective from the
+# setter 0x126960, and the projections at 0x1A3914 and 0x1E6E78, were not reached in the
+# prologue (menus, the opening, its scenes, the map and battles) and are left as they are.
+# r3, r12, s0 and s1 are not read again before they are written.
+00610400 E59DC04C
+00610404 E35C0000
+00610408 1A00000A
+0061040C ED9D0A04
+00610410 EDDD0A09
+00610414 EEC00A80
+00610418 EE10CA90
+0061041C E59F301C
+00610420 E04CC003
+00610424 E59F3018
+00610428 E15C0003
+0061042C 3DDF0A05
+00610430 3E200A20
+00610434 3D8D0A04
+00610438 E28D0050
+0061043C E12FFF1E
+00610440 3FCCCCCD
+00610444 00133333
+00610448 3F700000
+004DB490 EB04D3DA
+
+= 00040000000EDF00 Super Smash Bros. for Nintendo 3DS (USA)
+16:9 | rev0 | 3comp | Widens 5:3 top-screen perspective projections for 16:9. Set the top screen shape to 16:9 too. The battle clock sits farther in from the wider right edge.
+# 0x372AEC builds a perspective matrix from fovy s0, aspect s1, near s2 and far s3.
+# The hook at 0x372AFC replaces vmov.f32 s17, s1. LR is already saved, and the
+# next VFP instruction loads s1 anew. The cave scales only the builder's local
+# aspect in [1.6, 1.75). The fight paths at 0x75F278 and 0x75F32C pass in 5:3;
+# menus use this builder too.
+# Cave at 0xA81500 in the zero padding of the text segment. ARMv6K, VFPv2:
+#   vmov.f32 s17, s1
+#   push {r1, r12}
+#   vmov r12, s17
+#   ldr r1, low
+#   sub r12, r12, r1
+#   ldr r1, span
+#   cmp r12, r1                   @ aspect in [1.6, 1.75)
+#   pop {r1, r12}
+#   vldrlo s1, wider
+#   vmullo.f32 s17, s17, s1        @ aspect * 16/15
+#   bx lr
+#   low:   .word 0x3FCCCCCD
+#   span:  .word 0x00133333
+#   wider: .float 1.0666667
+00A81500 EEF08A60
+00A81504 E92D1002
+00A81508 EE18CA90
+00A8150C E59F1018
+00A81510 E04CC001
+00A81514 E59F1014
+00A81518 E15C0001
+00A8151C E8BD1002
+00A81520 3DDF0A03
+00A81524 3E688AA0
+00A81528 E12FFF1E
+00A8152C 3FCCCCCD
+00A81530 00133333
+00A81534 3F888889
+00372AFC EB1C3A7F
+
+16:9 | update 34 | 3comp | Version 1.1.7 update only. Widens 5:3 top-screen perspective projections for 16:9. Set the top screen shape to 16:9 too. The battle clock sits farther in from the wider right edge.
+# The same patch as the rev0 entry above, for the v34.30.0 update's code. Its perspective
+# builder is at 0x380BAC (rev0 0x372AEC): the same 60 instructions, found by matching the
+# prologue, apart from the relative branches, and its callers (0x7FD8E0 and others) pass
+# fovy s0, aspect s1, near s2 and far s3 as before. The hook at 0x380BBC replaces
+# vmov.f32 s17, s1 (builder + 0x10, as in rev0).
+# The update's text segment ends at 0xB6110C and its pages at 0xB62000, so the cave sits at
+# 0xB61200 in that verified zero padding. The cave is rev0's, position independent, with the
+# hook's bl worked out for the new places; its source is in the rev0 entry.
+00B61200 EEF08A60
+00B61204 E92D1002
+00B61208 EE18CA90
+00B6120C E59F1018
+00B61210 E04CC001
+00B61214 E59F1014
+00B61218 E15C0001
+00B6121C E8BD1002
+00B61220 3DDF0A03
+00B61224 3E688AA0
+00B61228 E12FFF1E
+00B6122C 3FCCCCCD
+00B61230 00133333
+00B61234 3F888889
+00380BBC EB1F818F
+
+= 0004000000183600 Kirby Planet Robobot (USA)
+16:9 | rev0 | 3comp | Widens the stage and map perspectives and keeps the HUD in proportion. Set the top screen shape to 16:9 too.
+# 0x544BF8 replaces the stage projection's call to the stock 5:3 getter.
+# This leaves the getter's other callers, including camera framing, alone.
+# The cave at 0x678540 returns 16:9 in s0 (vldr s0, [pc]; bx lr).
+# The map builders save s1 in s18 at 0x4D68CC and 0x4D6B88.
+# The cave at 0x678500 replays that move and preserves r1 and r12.
+# It multiplies the local aspect in [1.6, 1.75) by 16/15 using s1, which
+# both builders load again before using. The instructions are ARMv6K/VFPv2.
+# The HUD's 0x1BC60C conversion is replaced with a conditional load.
+# The original screen test sets Z for the bottom screen (160 half-width).
+# The top half-width becomes 213 1/3 and the HUD stays centered.
+00678500 EEB09A60
+00678504 E92D1002
+00678508 EE19CA10
+0067850C E59F1018
+00678510 E04CC001
+00678514 E59F1014
+00678518 E15C0001
+0067851C E8BD1002
+00678520 3DDF0A03
+00678524 3E299A20
+00678528 E12FFF1E
+0067852C 3FCCCCCD
+00678530 00133333
+00678534 3F888889
+00678540 ED9F0A00
+00678544 E12FFF1E
+00678548 3FE38E39
+00678550 0DDF1A01
+00678554 1DDF1A01
+00678558 E12FFF1E
+0067855C 43200000
+00678560 43555555
+004D68CC EB06870B
+004D6B88 EB06865C
+00544BF8 EB04CE50
+001BC60C EB12EFCF
+
+= 000400000010BF00 Kirby Triple Deluxe (USA)
+16:9 | rev0 | 3comp | Widens the stage and map perspectives and keeps the HUD in proportion. Set the top screen shape to 16:9 too.
+# As in Planet Robobot, the stage aspect is changed at the projection call
+# (0x1DA7B4) to the 5:3 getter. The cave at 0x5B2E80 returns 16:9.
+# The map perspective builders save the aspect at 0x3E4230 and 0x3E44EC.
+# Their cave at 0x5B2E40 replays vmov.f32 s18, s1 and scales the local
+# aspect by 16/15 in [1.6, 1.75). It preserves r1 and r12.
+# The HUD hook at 0x18A740 uses the existing screen test to load the half-
+# width into s3: 160 for the bottom screen and 213 1/3 for the top.
+005B2E40 EEB09A60
+005B2E44 E92D1002
+005B2E48 EE19CA10
+005B2E4C E59F1018
+005B2E50 E04CC001
+005B2E54 E59F1014
+005B2E58 E15C0001
+005B2E5C E8BD1002
+005B2E60 3DDF0A03
+005B2E64 3E299A20
+005B2E68 E12FFF1E
+005B2E6C 3FCCCCCD
+005B2E70 00133333
+005B2E74 3F888889
+005B2E80 ED9F0A00
+005B2E84 E12FFF1E
+005B2E88 3FE38E39
+005B2E90 0DDF1A01
+005B2E94 1DDF1A01
+005B2E98 E12FFF1E
+005B2E9C 43200000
+005B2EA0 43555555
+003E4230 EB073B02
+003E44EC EB073A53
+001DA7B4 EB0F61B1
+0018A740 EB10A1D2
+
+= 00040000000A5E00 Paper Mario: Sticker Star (USA)
+16:9 | rev0 | 3comp | Widens the top-screen projection and keeps dialogue in proportion. Set the top screen shape to 16:9 too.
+# Screen 0 loads this aspect at 0x2B2400 and stores it at +0x70.
+# The same constructor handles the bottom screen with a separate 4:3
+# literal at 0x2B246C. Render target dimensions are separate from the aspect.
+# The orthographic builder at 0x2A18E4 also draws top-screen dialogue.
+# The cave at 0x3D6780 replaces the exact 400x240 span with 426 2/3x240.
+# It widens the span about its center and replays the original vdiv.f32
+# s1, s6, s12 before returning to 0x2A1914. Bottom layouts use 320x240.
+002B2470 3FE38E39
+003D6780 E92D1002
+003D6784 EE16CA10
+003D6788 E59F1020
+003D678C E15C0001
+003D6790 1A000003
+003D6794 EE15CA90
+003D6798 E59F1014
+003D679C E15C0001
+003D67A0 0D9F6A04
+003D67A4 E8BD1002
+003D67A8 EEC30A06
+003D67AC E59FF008
+003D67B0 43C80000
+003D67B4 43700000
+003D67B8 43D55555
+003D67BC 002A1914
+002A1910 EA04D39A
+
+= 00040000001D1900 Luigi's Mansion (USA)
+# 16:9: the two camera classes build their projection with cot(fovy / 2) / aspect, at 0x303C28 and 0x280CF0
+# (vdiv.f32 s3, s1, s17). Both bls go to the code at 0x4265C0 (the zeros after the text), which makes a 5:3 camera
+# 16/15 as wide.
+16:9 | rev0 | 3comp | Draws the top screen's 3D wider for 16:9: set the top screen shape to 16:9 too. The 2D on the top screen, menus and text, is stretched a little
+004265C0 EE18CA90
+004265C4 E59F3018
+004265C8 E04CC003
+004265CC E59F3014
+004265D0 E15C0003
+004265D4 EEC01AA8
+004265D8 3D9F3A03
+004265DC 3E611A83
+004265E0 E12FFF1E
+004265E4 3FCCCCCD
+004265E8 00133333
+004265EC 3F700000
+00303C28 EB048A64
+00280CF0 EB069632

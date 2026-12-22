@@ -25,7 +25,30 @@ impl Changes {
     }
 }
 
-/// where some of the layered image's bytes come from
+/// the most a file patch may make a file. a patched file is kept whole in
+/// memory, so a broken patch must not ask for gigabytes: this is the New
+/// 3DS's whole FCRAM, more than any game can hold of one file at once.
+const MAX_PATCHED_BYTES: usize = 256 << 20;
+
+/// a mod's file patches in romfs_ext, as laid over one image or more: the
+/// ones that applied and the ones that didn't, with why. the same mod goes
+/// over a game and over its update, whose versions of a file can differ, so
+/// a patch need apply to only one of the images that hold its file.
+#[derive(Debug, Default)]
+pub struct Patches {
+    pub applied: Vec<PathBuf>,
+    pub refused: Vec<(PathBuf, FsError)>,
+}
+
+impl Patches {
+    /// a patch that applied to none of the images holding its file, and why.
+    pub fn unapplied(self) -> Option<(PathBuf, FsError)> {
+        let Patches { applied, refused } = self;
+        refused.into_iter().find(|(path, _)| !applied.contains(path))
+    }
+}
+
+/// where some of the layered image's bytes come from.
 enum Source {
     /// the ROM image, from this offset
     Image(u64),
@@ -59,8 +82,10 @@ impl std::fmt::Debug for Layered {
 }
 
 impl Layered {
-    /// romfs, a RomFS in image, w/ the mod in dir over it, None when the mod changes nothing in it
-    pub fn new(romfs: &RomFs, image: &[u8], dir: &Path) -> Result<Option<Layered>, FsError> {
+    /// romfs, a RomFS in image, with the mod in dir over it. None when the
+    /// mod changes nothing in it. its file patches go in patches, applied or
+    /// not; an error is a file of the mod's that can't be read.
+    pub fn new(romfs: &RomFs, image: &[u8], dir: &Path, patches: &mut Patches) -> Result<Option<Layered>, FsError> {
         let mut tree = Tree::read(romfs)?;
         let content = tree.content();
         let mut changes = Changes::default();
@@ -68,9 +93,9 @@ impl Layered {
         if files.is_dir() {
             tree.lay(&files, content, &mut changes)?;
         }
-        let patches = dir.join("romfs_ext");
-        if patches.is_dir() {
-            tree.patch(&patches, content, (romfs, image), &mut changes)?;
+        let ext = dir.join("romfs_ext");
+        if ext.is_dir() {
+            tree.patch(&ext, content, (romfs, image), &mut changes, patches)?;
         }
         if !changes.any() {
             return Ok(None);
@@ -87,10 +112,19 @@ impl Layered {
         self.size == 0
     }
 
-    /// reads the layered image from offset into out (image is the ROM's bytes), returns how many bytes there were to read
-    pub fn read(&self, image: &[u8], offset: u64, out: &mut [u8]) -> usize {
+    /// the header and metadata tables, which lay out every file, the mod's
+    /// with the game's, and where its bytes are.
+    pub fn metadata(&self) -> &[u8] {
+        &self.meta
+    }
+
+    /// reads the layered image from offset into out, image being the ROM's
+    /// bytes. how many bytes there were to read. an error when a piece's
+    /// bytes are not all there (a mod's file gone with the card it was on),
+    /// never zeros in their place.
+    pub fn read(&self, image: &[u8], offset: u64, out: &mut [u8]) -> Result<usize, FsError> {
         if offset >= self.size {
-            return 0;
+            return Ok(0);
         }
         let count = (out.len() as u64).min(self.size - offset) as usize;
         let out = &mut out[..count];
@@ -116,23 +150,23 @@ impl Layered {
             match &piece.source {
                 Source::Image(at) => {
                     let start = (at + within) as usize;
-                    if let Some(bytes) = image.get(start..start + dest.len()) {
-                        dest.copy_from_slice(bytes);
-                    }
+                    let bytes = image.get(start..start + dest.len()).ok_or(FsError::Truncated { offset: start, len: image.len() })?;
+                    dest.copy_from_slice(bytes);
                 }
                 Source::Memory(data) => dest.copy_from_slice(&data[within as usize..within as usize + dest.len()]),
-                Source::Host(path) => read_host(path, within, dest),
+                Source::Host(path) => read_host(path, within, dest)?,
             }
         }
-        count
+        Ok(count)
     }
 
-    /// the files the mod put in (replacing, patching or adding them) whose paths wanted takes, w/ their bytes
-    /// a path goes from where the mod's paths start, / separated
-    pub fn modded_files(&self, wanted: impl Fn(&str) -> bool) -> Vec<(String, Vec<u8>)> {
+    /// the files the mod put in, replacing, patching or adding them, whose
+    /// paths wanted takes, with their bytes. a path goes from where the
+    /// mod's paths start, / separated. an error when one can't be read.
+    pub fn modded_files(&self, wanted: impl Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>, FsError> {
         let mut files = Vec::new();
-        let Ok(romfs) = RomFs::parse_level3(&self.meta, 0) else { return files };
-        let Ok(root) = romfs.root() else { return files };
+        let Ok(romfs) = RomFs::parse_level3(&self.meta, 0) else { return Ok(files) };
+        let Ok(root) = romfs.root() else { return Ok(files) };
         let mut pending = vec![(String::new(), root)];
         while let Some((path, dir)) = pending.pop() {
             for (_, file) in romfs.files(&dir) {
@@ -140,7 +174,7 @@ impl Layered {
                 if !wanted(&path) {
                     continue;
                 }
-                if let Some(bytes) = self.modded(romfs.file_data_offset(&file), file.data_size) {
+                if let Some(bytes) = self.modded(romfs.file_data_offset(&file), file.data_size)? {
                     files.push((path, bytes));
                 }
             }
@@ -148,19 +182,22 @@ impl Layered {
                 pending.push((join(&path, &child.name), child));
             }
         }
-        files
+        Ok(files)
     }
 
-    /// the size bytes at start in the image, when they're a file the mod put there
-    fn modded(&self, start: u64, size: u64) -> Option<Vec<u8>> {
-        let piece = self.pieces.iter().find(|piece| piece.start == start && piece.size == size)?;
+    /// the size bytes at start in the image, when they are a file the mod
+    /// put there.
+    fn modded(&self, start: u64, size: u64) -> Result<Option<Vec<u8>>, FsError> {
+        let Some(piece) = self.pieces.iter().find(|piece| piece.start == start && piece.size == size) else {
+            return Ok(None);
+        };
         let mut bytes = vec![0; size as usize];
         match &piece.source {
-            Source::Image(_) => return None,
+            Source::Image(_) => return Ok(None),
             Source::Memory(data) => bytes.copy_from_slice(data),
-            Source::Host(path) => read_host(path, 0, &mut bytes),
+            Source::Host(path) => read_host(path, 0, &mut bytes)?,
         }
-        Some(bytes)
+        Ok(Some(bytes))
     }
 }
 
@@ -241,7 +278,7 @@ impl Tree {
                 self.lay(&path, child, changes)?;
                 continue;
             }
-            let size = std::fs::metadata(&path)?.len();
+            let size = std::fs::metadata(&path).map_err(|error| FsError::from(error).in_mod(&path))?.len();
             match self.find_file(at, &name) {
                 Some(leaf) => {
                     self.leaves[leaf].size = size;
@@ -259,12 +296,14 @@ impl Tree {
         Ok(())
     }
 
-    /// the patches and stubs in host, for the files of the dir at
-    fn patch(&mut self, host: &Path, at: usize, game: (&RomFs, &[u8]), changes: &mut Changes) -> Result<(), FsError> {
+    /// the patches and stubs in host, for the files of the directory at. a
+    /// patch for a file this image doesn't have is left to the other images
+    /// the mod goes over; one that doesn't apply goes in patches.refused.
+    fn patch(&mut self, host: &Path, at: usize, game: (&RomFs, &[u8]), changes: &mut Changes, patches: &mut Patches) -> Result<(), FsError> {
         for (path, name) in entries(host)? {
             if path.is_dir() {
                 match self.find_dir(at, &name) {
-                    Some(child) => self.patch(&path, child, game, changes)?,
+                    Some(child) => self.patch(&path, child, game, changes, patches)?,
                     None => log::warn!("mods: {} is for a directory the game doesn't have", path.display()),
                 }
                 continue;
@@ -287,16 +326,24 @@ impl Tree {
                 changes.removed += 1;
                 continue;
             }
-            let patch = std::fs::read(&path)?;
-            let data = self.data(leaf, game)?;
-            let patched = if kind == "ips" { patch::ips(&patch, &data) } else { patch::bps(&patch, &data) };
+            let patch = std::fs::read(&path).map_err(|error| FsError::from(error).in_mod(&path))?;
+            let data = self.data(leaf, game).map_err(|error| error.in_mod(&path))?;
+            let patched = if kind == "ips" {
+                patch::ips(&patch, &data, MAX_PATCHED_BYTES)
+            } else {
+                patch::bps(&patch, &data, MAX_PATCHED_BYTES)
+            };
             match patched {
                 Ok(patched) => {
                     self.leaves[leaf].size = patched.len() as u64;
                     self.leaves[leaf].modded = Some(Source::Memory(patched));
                     changes.patched += 1;
+                    patches.applied.push(path);
                 }
-                Err(error) => log::warn!("mods: {}: {error}", path.display()),
+                Err(error) => {
+                    log::warn!("mods: {}: {error}", path.display());
+                    patches.refused.push((path, error));
+                }
             }
         }
         Ok(())
@@ -364,35 +411,33 @@ fn join(path: &str, name: &str) -> String {
 
 /// a host dir's entries and their names, sorted by name so a mod lays out the same way every time
 fn entries(host: &Path) -> Result<Vec<(PathBuf, String)>, FsError> {
+    let in_mod = |error: std::io::Error| FsError::from(error).in_mod(host);
     let mut entries = Vec::new();
-    for entry in std::fs::read_dir(host)? {
-        let path = entry?.path();
+    for entry in std::fs::read_dir(host).map_err(in_mod)? {
+        let path = entry.map_err(in_mod)?.path();
         match path.file_name().and_then(|name| name.to_str()) {
             Some(name) => entries.push((path.clone(), name.to_owned())),
-            None => log::warn!("mods: {} has a name a RomFS can't hold", path.display()),
+            None => return Err(FsError::bad_mod(&path, "its name isn't text a RomFS can hold")),
         }
     }
     entries.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(entries)
 }
 
-/// reads a mod's file from at into out, as much of it as there is
-fn read_host(path: &Path, at: u64, out: &mut [u8]) {
+/// reads a mod's file from at into out, all of it: the file was laid out at
+/// its size, so less is an error (it shrank, or went with the card it was on).
+fn read_host(path: &Path, at: u64, out: &mut [u8]) -> Result<(), FsError> {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut file) = std::fs::File::open(path) else {
-        log::warn!("mods: {} can't be read", path.display());
-        return;
-    };
-    if file.seek(SeekFrom::Start(at)).is_err() {
-        return;
-    }
-    let mut filled = 0;
-    while filled < out.len() {
-        match file.read(&mut out[filled..]) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => filled += read,
-        }
-    }
+    let mut file = std::fs::File::open(path).map_err(|error| host_error(path, error))?;
+    file.seek(SeekFrom::Start(at)).map_err(|error| host_error(path, error))?;
+    file.read_exact(out).map_err(|error| host_error(path, error))
+}
+
+/// error, naming the mod's file it was reading.
+fn host_error(path: &Path, error: std::io::Error) -> FsError {
+    let error = std::io::Error::new(error.kind(), format!("{}: {error}", path.display()));
+    log::error!("mods: {error}");
+    FsError::Io(error)
 }
 
 #[cfg(test)]
@@ -423,7 +468,7 @@ mod tests {
     /// the whole layered image, read the way a game reads it
     fn whole(layered: &Layered, image: &[u8]) -> Vec<u8> {
         let mut out = vec![0xAA; layered.len() as usize];
-        assert_eq!(layered.read(image, 0, &mut out), out.len());
+        assert_eq!(layered.read(image, 0, &mut out).unwrap(), out.len());
         out
     }
 
@@ -454,7 +499,7 @@ mod tests {
         put(&mods, "romfs_ext/Data/text.bin.ips", &ips);
         put(&mods, "romfs_ext/Data/unused.bin.stub", b"");
 
-        let layered = Layered::new(&romfs, &image, &mods).unwrap().expect("the mod changes the RomFS");
+        let layered = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().expect("the mod changes the RomFS");
         assert_eq!(layered.changes, Changes { replaced: 1, added: 2, patched: 1, removed: 1 });
         let layered_image = whole(&layered, &image);
         assert_eq!(file(&layered_image, "Data/model.bin").unwrap(), b"a new, bigger model");
@@ -467,7 +512,30 @@ mod tests {
         std::fs::remove_dir_all(mods).unwrap();
     }
 
-    /// reads that start and end anywhere get the same bytes as reading the whole image, games read in chunks
+    /// a patch that doesn't apply is reported, the others go on: whether the
+    /// launch is refused is for whoever lays the mod over every image. one
+    /// for a file this image hasn't got is neither applied nor refused here.
+    #[test]
+    fn file_patches_say_which_applied_and_which_did_not() {
+        let image = game(&[("a.bin", b"aaaa"), ("b.bin", b"bbbb")]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let mods = folder("report");
+        let mut good = b"PATCH".to_vec();
+        good.extend_from_slice(&[0, 0, 0, 0, 1, b'A', b'E', b'O', b'F']);
+        put(&mods, "romfs_ext/a.bin.ips", &good);
+        put(&mods, "romfs_ext/b.bin.ips", b"not a patch");
+        put(&mods, "romfs_ext/elsewhere.bin.ips", &good);
+        let mut patches = Patches::default();
+        let layered = Layered::new(&romfs, &image, &mods, &mut patches).unwrap().unwrap();
+        assert_eq!(file(&whole(&layered, &image), "a.bin").unwrap(), b"Aaaa");
+        assert_eq!(patches.applied, vec![mods.join("romfs_ext").join("a.bin.ips")]);
+        assert_eq!(patches.refused.len(), 1);
+        assert_eq!(patches.unapplied().unwrap().0, mods.join("romfs_ext").join("b.bin.ips"));
+        std::fs::remove_dir_all(mods).unwrap();
+    }
+
+    /// reads that start and end anywhere get the same bytes as reading the
+    /// whole image, games read in chunks.
     #[test]
     fn reads_in_pieces_match_the_whole() {
         let image = game(&[("a.bin", &[1; 100]), ("b.bin", &[2; 37])]);
@@ -475,14 +543,57 @@ mod tests {
         let mods = folder("pieces");
         put(&mods, "romfs/b.bin", &[3; 50]);
         put(&mods, "romfs/c.bin", &[4; 20]);
-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
+        let layered = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().unwrap();
         let all = whole(&layered, &image);
         for start in 0..all.len() {
             for len in [1, 7, 16, 64] {
                 let mut out = vec![0xAA; len];
-                let read = layered.read(&image, start as u64, &mut out);
+                let read = layered.read(&image, start as u64, &mut out).unwrap();
                 assert_eq!(&out[..read], &all[start..(start + len).min(all.len())]);
             }
+        }
+        std::fs::remove_dir_all(mods).unwrap();
+    }
+
+    /// a mod's file gone after it was laid out (the card it was on taken
+    /// out) or shorter than it was is an error to read, never zeros the game
+    /// takes as the file.
+    #[test]
+    fn a_mod_file_that_went_away_is_a_failed_read() {
+        let image = game(&[("a.bin", &[1; 16])]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let mods = folder("gone");
+        put(&mods, "romfs/b.bin", &[2; 32]);
+        let layered = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().unwrap();
+        let mut out = vec![0; layered.len() as usize];
+        layered.read(&image, 0, &mut out).unwrap();
+
+        put(&mods, "romfs/b.bin", &[2; 8]);
+        assert!(layered.read(&image, 0, &mut out).is_err());
+        assert!(layered.modded_files(|_| true).is_err());
+        std::fs::remove_file(mods.join("romfs/b.bin")).unwrap();
+        assert!(layered.read(&image, 0, &mut out).is_err());
+        assert!(layered.modded_files(|_| true).is_err());
+        // what doesn't touch the mod's file still reads
+        let mut header = [0; 4];
+        assert_eq!(layered.read(&image, 0, &mut header).unwrap(), 4);
+        std::fs::remove_dir_all(mods).unwrap();
+    }
+
+    /// the same game and mod lay out the same every time, which a saved
+    /// state's mark of the layer counts on.
+    #[test]
+    fn a_mod_lays_out_the_same_every_time() {
+        let image = game(&[("Data/a.bin", &[1; 16]), ("Data/b.bin", &[2; 8]), ("c.bin", &[3; 4])]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let mods = folder("same");
+        put(&mods, "romfs/Data/b.bin", &[4; 12]);
+        put(&mods, "romfs/New/d.bin", &[5; 6]);
+        put(&mods, "romfs/e.bin", &[6; 3]);
+        let first = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().unwrap();
+        for _ in 0..4 {
+            let again = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().unwrap();
+            assert_eq!((again.len(), again.metadata()), (first.len(), first.metadata()));
         }
         std::fs::remove_dir_all(mods).unwrap();
     }
@@ -493,7 +604,7 @@ mod tests {
         let romfs = RomFs::parse_level3(&image, 0).unwrap();
         let mods = folder("case");
         put(&mods, "romfs/data/model.bin", b"new");
-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
+        let layered = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().unwrap();
         assert_eq!(layered.changes, Changes { replaced: 1, ..Changes::default() });
         let layered_image = whole(&layered, &image);
         let romfs = RomFs::parse_level3(&layered_image, 0).unwrap();
@@ -510,10 +621,10 @@ mod tests {
         let romfs = RomFs::parse_level3(&image, 0).unwrap();
         let mods = folder("nameless");
         put(&mods, "romfs/US/country.bin", &[2, 2]);
-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
+        let layered = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().unwrap();
         assert_eq!(layered.changes, Changes { replaced: 1, ..Changes::default() });
         assert_eq!(file(&whole(&layered, &image), "US/country.bin").unwrap(), [2, 2]);
-        assert_eq!(layered.modded_files(|_| true), [("US/country.bin".to_owned(), vec![2, 2])]);
+        assert_eq!(layered.modded_files(|_| true).unwrap(), [("US/country.bin".to_owned(), vec![2, 2])]);
         std::fs::remove_dir_all(mods).unwrap();
     }
 
@@ -539,12 +650,12 @@ mod tests {
         put(&mods, "romfs_ext/static.crs.ips", &ips);
         put(&mods, "romfs_ext/cro/Gone.cro.stub", b"");
 
-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
-        let mut modules = layered.modded_files(|path| path.ends_with(".cro") || path == "static.crs");
+        let layered = Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().unwrap();
+        let mut modules = layered.modded_files(|path| path.ends_with(".cro") || path == "static.crs").unwrap();
         modules.sort();
         let expected = [("cro/Battle.cro", &b"new battle"[..]), ("cro/Extra.cro", b"extra"), ("static.crs", b"Crs")];
         assert_eq!(modules, expected.map(|(path, bytes)| (path.to_owned(), bytes.to_vec())));
-        assert_eq!(layered.modded_files(|_| true).len(), 4);
+        assert_eq!(layered.modded_files(|_| true).unwrap().len(), 4);
         std::fs::remove_dir_all(mods).unwrap();
     }
 
@@ -554,7 +665,7 @@ mod tests {
         let romfs = RomFs::parse_level3(&image, 0).unwrap();
         let mods = folder("empty");
         std::fs::create_dir_all(mods.join("romfs")).unwrap();
-        assert!(Layered::new(&romfs, &image, &mods).unwrap().is_none());
+        assert!(Layered::new(&romfs, &image, &mods, &mut Patches::default()).unwrap().is_none());
         std::fs::remove_dir_all(mods).unwrap();
     }
 }

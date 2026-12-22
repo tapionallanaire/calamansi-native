@@ -489,14 +489,15 @@ pub fn coprocessor_register(cpu: &mut Cpu, op: u32) -> Option<Exit> {
         return None;
     }
 
-    // VMOV between a core register and a single precision register
-    if opc1 == 0 {
-        let sn = sreg(bits(op, 16, 19), bit(op, 7));
+    // cp10 transfers an Sn; cp11 transfers the low (opc1 0) or high (opc1 1) word of a Dn.
+    let high_word = opc1 == 1 && bits(op, 8, 11) == 11 && bits(op, 5, 7) == 0 && bits(op, 0, 3) == 0;
+    if opc1 == 0 || high_word {
+        let word = sreg(bits(op, 16, 19), high_word || bit(op, 7));
         if load {
-            let value = cpu.vfp.regs[sn];
+            let value = cpu.vfp.regs[word];
             cpu.set_reg(rt, value);
         } else {
-            cpu.vfp.regs[sn] = cpu.regs[rt];
+            cpu.vfp.regs[word] = cpu.regs[rt];
         }
         return None;
     }
@@ -625,3 +626,25 @@ fn move_pair(cpu: &mut Cpu, op: u32, double: bool) -> Option<Exit> {
 
 /// kept so the default NaN bit doesn't get silently dropped when we add strict NaN propagation
 pub const _FPSCR_DN: u32 = FPSCR_DN;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transfers_both_words_of_a_double_register() {
+        for register in [0, 15] {
+            let mut cpu = Cpu::new();
+            cpu.regs[0] = 0xBFF0_0000;
+            cpu.regs[1] = 0x8765_4321;
+            let dn = (register as u32) << 16;
+
+            coprocessor_register(&mut cpu, 0xEE00_1B10 | dn); // FMDLR Dn, r1
+            coprocessor_register(&mut cpu, 0xEE20_0B10 | dn); // FMDHR Dn, r0
+            assert_eq!(cpu.vfp.get_f64(register).to_bits(), 0xBFF0_0000_8765_4321);
+            coprocessor_register(&mut cpu, 0xEE30_2B10 | dn); // FMRDH r2, Dn
+            coprocessor_register(&mut cpu, 0xEE10_3B10 | dn); // FMRDL r3, Dn
+            assert_eq!(cpu.regs[2..4], cpu.regs[..2]);
+        }
+    }
+}

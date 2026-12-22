@@ -10,6 +10,10 @@ use crate::lighting::{Lighting, Tables};
 
 #[cfg(feature = "vulkan")]
 pub(crate) mod hardware;
+#[cfg(feature = "gles")]
+pub(crate) mod gles;
+#[cfg(feature = "vulkan")]
+pub(crate) mod host_gpu;
 use crate::texture::TextureFormat;
 use crate::shader::{self, ShaderUnit, Vec4};
 use crate::{format::ColorFormat, GpuMemory};
@@ -627,6 +631,7 @@ fn process_vertices<'a>(
     inputs: &[[Vec4; shader::INPUT_REGISTERS]],
     order: Option<&'a [usize]>,
 ) -> (Vec<Vertex>, Option<&'a [usize]>) {
+    let _timed = crate::timed(2);
     if log::log_enabled!(log::Level::Trace) {
         if let Some(input) = inputs.first() {
             let used_uniforms = vertex_shader.float_uniforms.iter().filter(|u| **u != shader::ZERO).count();
@@ -647,11 +652,13 @@ fn process_vertices<'a>(
             Some(order) => Box::new(order.iter().map(|&i| shaded[i])),
             None => Box::new(shaded.iter().copied()),
         };
-        return (geometry_stage(registers, geometry_shader, &map, outputs), None);
+        let vertices = geometry_stage(registers, geometry_shader, &map, outputs);
+        Spare::give(shaded);
+        return (vertices, None);
     }
     // each vertex made once, by the threads that shade it
     let plan = VertexPlan::new(&map, registers[REG_VS_OUTPUT_MASK]);
-    let vertices = shade_with(vertex_shader, inputs, |outputs| plan.vertex(&outputs));
+    let vertices = shade_with(vertex_shader, inputs, Spare::take(inputs.len()), |outputs| plan.vertex(&outputs));
     (vertices, order)
 }
 
@@ -690,17 +697,170 @@ impl Vertices<'_> {
     }
 }
 
-/// a draw's vertices thru the shaders, then clipped, culled and placed on the screen like the GPU or the software fill takes them
-struct Prepared {
+/// a draw's vertices through the shaders, then clipped, culled and placed
+/// on the screen as the GPU or the software fill takes them.
+pub(crate) struct Prepared {
     shaded: Vec<Vertex>,
     /// which of the shaded vertices each vertex of the draw is
     order: Option<Vec<usize>>,
     placement: Placement,
 }
 
-/// the triangles of a draw on the screen
-/// each vertex inside the volume lands once however many triangles share it, the triangles index those,
-/// and what clipping makes goes after them
+/// a real draw's CPU outputs before clipping, and the identities the
+/// original arrays gave them. compacted order alone loses those identities.
+pub(crate) struct ShadedDraw {
+    shaded: Vec<Vertex>,
+    order: Option<Vec<usize>>,
+    indices: Vec<u8>,
+    indexed: bool,
+    first: u32,
+    count: u32,
+    short: bool,
+    topology: u32,
+    output: [u32; 9],
+}
+
+impl ShadedDraw {
+    fn new(registers: &[u32], shaded: Vec<Vertex>, order: Option<Vec<usize>>, indices: Vec<u8>, indexed: bool) -> Self {
+        let mut output = [0; 9];
+        output[0] = registers[REG_SHADER_OUTPUT_TOTAL];
+        output[1..8].copy_from_slice(&registers[REG_SHADER_OUTPUT_MAP..=REG_SHADER_OUTPUT_MAP_END]);
+        output[8] = registers[REG_VS_OUTPUT_MASK];
+        Self {
+            shaded, order, indices, indexed, output,
+            first: if indexed { 0 } else { registers[REG_VERTEX_OFFSET] },
+            count: registers[REG_VERTEX_COUNT],
+            short: indexed && registers[REG_INDEX_ARRAY] & 0x8000_0000 != 0,
+            topology: registers[REG_PRIMITIVE_CONFIG],
+        }
+    }
+
+    /// keeps at most one draw's spare storage when the older frame goes.
+    pub(crate) fn recycle(self, scratch: &mut BlendScratch) {
+        scratch.keep(self.shaded, self.order);
+    }
+}
+
+/// storage reused by successive twins, and replenished from older samples.
+#[derive(Default)]
+pub(crate) struct BlendScratch {
+    shaded: Vec<Vertex>,
+    order: Vec<usize>,
+}
+
+impl BlendScratch {
+    fn keep(&mut self, mut shaded: Vec<Vertex>, order: Option<Vec<usize>>) {
+        if shaded.capacity() > self.shaded.capacity() {
+            shaded.clear();
+            self.shaded = shaded;
+        }
+        if let Some(mut order) = order {
+            if order.capacity() > self.order.capacity() {
+                order.clear();
+                self.order = order;
+            }
+        }
+    }
+
+    pub(crate) fn recycle(&mut self, mut prepared: Prepared) {
+        // taken out, Prepared's drop gives the pool nothing (Spare::give skips empty vectors)
+        self.keep(std::mem::take(&mut prepared.shaded), prepared.order.take());
+    }
+}
+
+/// averages homogeneous coordinates and varyings, aligning quaternion
+/// signs before averaging and normalising. nothing divided by w is blended.
+/// whole blends every output; otherwise colour and the textures' coordinates are the frame's own. only the clip
+/// coordinates must be finite: an output that can't be averaged (one the program leaves unwritten, a quaternion of
+/// a draw without light, which is all zeros, or two that cancel out) is the frame's own, as the shader would give it.
+fn blend_vertices(before: &[Vertex], now: &[Vertex], whole: bool, out: &mut Vec<Vertex>) -> Option<()> {
+    out.clear();
+    if before.len() != now.len() {
+        return None;
+    }
+    let average = |a: f32, b: f32| if a.is_finite() && b.is_finite() { a * 0.5 + b * 0.5 } else { b };
+    let shading = |a: f32, b: f32| if whole { average(a, b) } else { b };
+    for (before, now) in before.iter().zip(now) {
+        if !before.clip.iter().chain(&now.clip).all(|v| v.is_finite()) {
+            return None;
+        }
+        let quaternion = {
+            let finite = before.quaternion.iter().chain(&now.quaternion).all(|v| v.is_finite());
+            let dot = before.quaternion.iter().zip(now.quaternion).map(|(&a, b)| a as f64 * b as f64).sum::<f64>();
+            let sign = if dot < 0.0 { -1.0 } else { 1.0 };
+            let sum: [f64; 4] = std::array::from_fn(|i| sign * before.quaternion[i] as f64 + now.quaternion[i] as f64);
+            let norm = sum.iter().map(|v| v * v).sum::<f64>().sqrt();
+            match finite && norm.is_finite() && norm >= 1e-8 {
+                // as long as the frame's own, which is what fragment lighting expects of a rotation
+                true => {
+                    let length = now.quaternion.iter().map(|&v| (v as f64).powi(2)).sum::<f64>().sqrt();
+                    std::array::from_fn(|i| (sum[i] / norm * length) as f32)
+                }
+                false => now.quaternion,
+            }
+        };
+        out.push(Vertex {
+            clip: std::array::from_fn(|i| before.clip[i] * 0.5 + now.clip[i] * 0.5),
+            color: std::array::from_fn(|i| shading(before.color[i], now.color[i])),
+            texcoords: std::array::from_fn(|set| std::array::from_fn(|i| shading(before.texcoords[set][i], now.texcoords[set][i]))),
+            quaternion,
+            view: std::array::from_fn(|i| average(before.view[i], now.view[i])),
+            texcoord0_w: shading(before.texcoord0_w, now.texcoord0_w),
+        });
+    }
+    Some(())
+}
+
+/// prepares a twin without running a shader, only when both real draws
+/// have compatible CPU outputs and the same original vertex identities.
+pub(crate) fn blend_shaded(registers: &[u32], before: &ShadedDraw, now: &ShadedDraw, whole: bool, scratch: &mut BlendScratch) -> Option<Prepared> {
+    // which check failed, counted for the benchmark line (crate::TWIN_MISMATCH)
+    let failed = [
+        registers[REG_GEOSTAGE_CONFIG] & 0x3 == 2,
+        before.indexed != now.indexed,
+        before.count != now.count,
+        before.indices != now.indices,
+        before.order != now.order,
+        before.first != now.first || before.short != now.short,
+        before.topology != now.topology,
+        before.output != now.output,
+        before.shaded.len() != now.shaded.len(),
+    ];
+    if let Some(check) = failed.iter().position(|&failed| failed) {
+        crate::TWIN_MISMATCH[check].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return None;
+    }
+    let viewport = viewport(registers)?;
+    if ![viewport.0, viewport.1, viewport.2, viewport.3].into_iter().all(f32::is_finite) {
+        return None;
+    }
+    if blend_vertices(&before.shaded, &now.shaded, whole, &mut scratch.shaded).is_none() {
+        crate::TWIN_MISMATCH[9].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return None;
+    }
+    let placement = place(registers, &scratch.shaded, now.order.as_deref(), viewport);
+    if !placement.placed.iter().all(|v| {
+        [v.x, v.y, v.z, v.inv_w, v.texcoord0_w_over_w].iter().chain(&v.color_over_w)
+            .chain(v.texcoords_over_w.iter().flatten()).chain(&v.quaternion_over_w).chain(&v.view_over_w).all(|v| v.is_finite())
+    }) {
+        return None;
+    }
+    let order = now.order.as_ref().map(|order| {
+        scratch.order.clear();
+        scratch.order.extend_from_slice(order);
+        std::mem::take(&mut scratch.order)
+    });
+    Some(Prepared { shaded: std::mem::take(&mut scratch.shaded), order, placement })
+}
+
+/// draws vertices whose twin placement was rebuilt from blended outputs.
+pub(crate) fn draw_prepared<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Resources, prepared: &Prepared) {
+    rasterize(registers, memory, resources, Vertices::Prepared(prepared));
+}
+
+/// the triangles of a draw on the screen. each vertex inside the volume
+/// lands once however many triangles share it, the triangles index those,
+/// and what clipping makes goes after them.
 struct Placement {
     placed: Vec<Screen>,
     indices: Vec<u32>,
@@ -710,8 +870,138 @@ struct Placement {
     culled: u32,
 }
 
-/// what a draw's vertex work reads besides the vertices, as the walk ahead of a command list saw it at the draw
-/// what another thread shades w/, and what the real walk checks it reached the draw w/
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        Spare::give(std::mem::take(&mut self.shaded));
+        if let Some(order) = self.order.take() {
+            Spare::give(order);
+        }
+    }
+}
+
+/// a vector from Spares, given back when it is dropped.
+struct Pooled<T: Spare>(Vec<T>);
+
+impl<T: Spare> Drop for Pooled<T> {
+    fn drop(&mut self) {
+        Spare::give(std::mem::take(&mut self.0));
+    }
+}
+
+impl Drop for Placement {
+    fn drop(&mut self) {
+        Spare::give(std::mem::take(&mut self.placed));
+        Spare::give(std::mem::take(&mut self.indices));
+    }
+}
+
+/// vectors of draws' vertex work kept for the next draws to fill once a
+/// draw is done with them. a draw of thousands of vertices makes vectors of
+/// hundreds of KiB, which the allocator maps for the thread that shades it
+/// and unmaps on the thread that draws it, its pages faulted in zeroed each
+/// time (Echoes' battle, about 90 such draws a frame).
+#[derive(Default)]
+struct Spares {
+    vertices: Vec<Vec<Vertex>>,
+    screens: Vec<Vec<Screen>>,
+    words: Vec<Vec<u32>>,
+    /// shader inputs and outputs, 256 bytes a vertex.
+    registers: Vec<Vec<[Vec4; 16]>>,
+    /// which vertex each of a draw's is.
+    places: Vec<Vec<usize>>,
+}
+
+/// the most vectors of a kind kept, the largest kept, and the most bytes of a
+/// kind kept, so that at most a few MiB wait here. Echoes' battle has dozens
+/// of draws' vectors out at once, the workers taking them for the draws ahead
+/// while the emulation thread gives back the ones it drew: with 8 kept, a
+/// third of the takes found none and the big vectors given back when 8 were
+/// kept went back to the system, unmapped.
+const SPARES: usize = 64;
+const SPARE_BYTES: usize = 1 << 20;
+const SPARE_TOTAL_BYTES: usize = 8 << 20;
+
+static SPARE: Mutex<Spares> =
+    Mutex::new(Spares { vertices: Vec::new(), screens: Vec::new(), words: Vec::new(), registers: Vec::new(), places: Vec::new() });
+
+/// the kinds of vector kept in Spares.
+trait Spare: Sized {
+    fn kept(spares: &mut Spares) -> &mut Vec<Vec<Self>>;
+
+    /// an empty vector for at least capacity items: the smallest kept that
+    /// holds them, else the largest kept grown, else a new one.
+    fn take(capacity: usize) -> Vec<Self> {
+        let found = SPARE.lock().ok().and_then(|mut spares| {
+            let kept = Self::kept(&mut spares);
+            let fits = (0..kept.len()).filter(|&i| kept[i].capacity() >= capacity).min_by_key(|&i| kept[i].capacity());
+            let at = fits.or_else(|| (0..kept.len()).max_by_key(|&i| kept[i].capacity()))?;
+            Some(kept.swap_remove(at))
+        });
+        let mut vector = found.unwrap_or_default();
+        vector.reserve(capacity);
+        vector
+    }
+
+    /// a vector holding a copy of items.
+    fn copied(items: &[Self]) -> Vec<Self>
+    where
+        Self: Copy,
+    {
+        let mut vector = Self::take(items.len());
+        vector.extend_from_slice(items);
+        vector
+    }
+
+    /// keeps a vector done with, emptied, unless it is too big or there are
+    /// enough of its kind.
+    fn give(mut vector: Vec<Self>) {
+        if vector.capacity() == 0 || vector.capacity() * size_of::<Self>() > SPARE_BYTES {
+            return;
+        }
+        vector.clear();
+        if let Ok(mut spares) = SPARE.lock() {
+            let kept = Self::kept(&mut spares);
+            let bytes: usize = kept.iter().map(|kept| kept.capacity()).sum::<usize>() * size_of::<Self>();
+            if kept.len() < SPARES && bytes + vector.capacity() * size_of::<Self>() <= SPARE_TOTAL_BYTES {
+                kept.push(vector);
+            }
+        }
+    }
+}
+
+impl Spare for Vertex {
+    fn kept(spares: &mut Spares) -> &mut Vec<Vec<Self>> {
+        &mut spares.vertices
+    }
+}
+
+impl Spare for Screen {
+    fn kept(spares: &mut Spares) -> &mut Vec<Vec<Self>> {
+        &mut spares.screens
+    }
+}
+
+impl Spare for u32 {
+    fn kept(spares: &mut Spares) -> &mut Vec<Vec<Self>> {
+        &mut spares.words
+    }
+}
+
+impl Spare for [Vec4; 16] {
+    fn kept(spares: &mut Spares) -> &mut Vec<Vec<Self>> {
+        &mut spares.registers
+    }
+}
+
+impl Spare for usize {
+    fn kept(spares: &mut Spares) -> &mut Vec<Vec<Self>> {
+        &mut spares.places
+    }
+}
+
+/// what a draw's vertex work reads besides the vertices, as the walk ahead
+/// of a command list saw it at the draw: what another thread shades with,
+/// and what the real walk checks it reached the draw with.
 struct Seen {
     registers: Box<[u32]>,
     vertex_shader: ShaderUnit,
@@ -746,11 +1036,11 @@ enum Work {
 }
 
 impl Job {
-    /// does the work, unless another thread took it
-    fn run(&self, seen: &Seen) {
+    /// does the work, unless another thread took it, and says whether it did.
+    fn run(&self, seen: &Seen) -> bool {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, Work::Waiting(_)) {
-            return;
+            return false;
         }
         let Work::Waiting(fetched) = std::mem::replace(&mut *state, Work::Running) else {
             unreachable!("work that was waiting")
@@ -759,7 +1049,90 @@ impl Job {
         let prepared = prepare(seen, fetched);
         *self.state.lock().unwrap() = Work::Done(prepared);
         self.done.notify_all();
+        true
     }
+}
+
+/// work handed to the pool and not yet run by one of its threads, which
+/// take the heaviest first, then the earliest in the list.
+struct Queued {
+    weight: u64,
+    order: u64,
+    seen: Arc<Seen>,
+    job: Arc<Job>,
+}
+
+impl Queued {
+    fn key(&self) -> (u64, std::cmp::Reverse<u64>) {
+        (self.weight, std::cmp::Reverse(self.order))
+    }
+}
+
+impl PartialEq for Queued {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Queued {}
+
+impl PartialOrd for Queued {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Queued {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+/// the work queued, and the order the next goes in at.
+static QUEUED: Mutex<(std::collections::BinaryHeap<Queued>, u64)> = Mutex::new((std::collections::BinaryHeap::new(), 0));
+
+/// the pool's threads running queued work, at most runners().
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// how many of the pool's threads run queued work at once: the pool's size.
+fn runners() -> usize {
+    rayon::current_num_threads()
+}
+
+/// on a thread of the pool: runs the work queued, the heaviest first, until
+/// there is none, skipping work the real walk took or dropped. a runner
+/// that goes on rather than one spawned for each piece of work: waking a
+/// sleeping thread for each cost the emulation thread a futex call a draw.
+fn run_queued() {
+    use std::sync::atomic::Ordering;
+    loop {
+        loop {
+            let popped = QUEUED.lock().ok().and_then(|mut queued| {
+                let next = queued.0.pop()?;
+                Some((next, !queued.0.is_empty()))
+            });
+            let Some((next, more)) = popped else { break };
+            // Further runners are woken from here, so the emulation thread pays
+            // for at most one wake per idle period (see `Handed::start`).
+            if more && claim_runner() {
+                rayon::spawn(run_queued);
+            }
+            next.job.run(&next.seen);
+        }
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        // work queued after the queue looked empty, and before this runner
+        // stopped counting, would wait for the next start otherwise
+        let more = QUEUED.lock().is_ok_and(|queued| !queued.0.is_empty());
+        if !more || !claim_runner() {
+            return;
+        }
+    }
+}
+
+/// counts one more runner unless there are enough, and says whether it did.
+fn claim_runner() -> bool {
+    use std::sync::atomic::Ordering;
+    RUNNING.try_update(Ordering::SeqCst, Ordering::SeqCst, |running| (running < runners()).then_some(running + 1)).is_ok()
 }
 
 impl Handed {
@@ -820,9 +1193,13 @@ pub(crate) fn same_bits(a: &[Vec4], b: &[Vec4]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits))
 }
 
-/// do draws hand their vertex work to other threads (see Gpu::scout), unless ZAKURO_SHADE_AHEAD is 0
+/// whether draws hand their vertex work to other threads, see Gpu::scout,
+/// unless ZAKURO_SHADE_AHEAD is 0 or the renderer options turn it off.
 #[cfg(feature = "vulkan")]
 fn shading_ahead() -> bool {
+    if let Some(options) = crate::backend::renderer_options() {
+        return options.shade_ahead;
+    }
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("ZAKURO_SHADE_AHEAD").map_or(true, |value| value != "0"))
 }
@@ -874,7 +1251,9 @@ pub(crate) fn hand_out<M: GpuMemory>(
         })),
         None => {
             fetch(registers, memory, scratch, indexed);
-            Fetched::Inputs(std::mem::take(&mut scratch.inputs), indexed.then(|| scratch.order.clone()))
+            let fresh = Spare::take(scratch.inputs.len());
+            let inputs = std::mem::replace(&mut scratch.inputs, fresh);
+            Fetched::Inputs(inputs, indexed.then(|| Spare::copied(&scratch.order)))
         }
     };
     let seen = Arc::new(Seen {
@@ -884,14 +1263,59 @@ pub(crate) fn hand_out<M: GpuMemory>(
         fixed_attributes: *fixed_attributes,
     });
     let job = Arc::new(Job { state: Mutex::new(Work::Waiting(fetched)), done: Condvar::new() });
-    let (shared, work) = (seen.clone(), job.clone());
-    rayon::spawn(move || work.run(&shared));
     Some(Handed { seen, writes, job })
 }
 
-/// what the walk ahead read of a draw's vertices
-/// the shader inputs of each vertex it names (once each) and which one each vertex of the draw is when it's
-/// indexed, or what the thread doing the work decodes them from
+impl Handed {
+    /// about how long the work takes: its vertices, a geometry shader's
+    /// several times over for the primitives it makes of them (Echoes'
+    /// battle: about 980 primitives a frame making 15.9k vertices).
+    fn weight(&self) -> u64 {
+        let vertices = self.seen.registers[REG_VERTEX_COUNT] as u64;
+        if self.seen.geometry_shader.is_some() { vertices * 8 } else { vertices }
+    }
+
+    /// hands the work to the pool's threads, as the walk ahead finds it:
+    /// they start on it at once, the heaviest queued first.
+    pub(crate) fn start(&self) {
+        if let Ok(mut queued) = QUEUED.lock() {
+            let order = queued.1;
+            queued.1 += 1;
+            queued.0.push(Queued { weight: self.weight(), order, seen: self.seen.clone(), job: self.job.clone() });
+        }
+        // Wake a runner only when none is running. A running one wakes the
+        // others as it pops jobs, and one that is leaving decrements RUNNING
+        // before it checks the queue, so a job pushed here is never stranded.
+        if RUNNING.load(std::sync::atomic::Ordering::SeqCst) == 0 && claim_runner() {
+            rayon::spawn(run_queued);
+        }
+    }
+
+    /// whether a thread of the pool is doing the work now.
+    fn running(&self) -> bool {
+        matches!(*self.job.state.lock().unwrap(), Work::Running)
+    }
+}
+
+/// while a thread of the pool still does the work of the draw the real walk
+/// reached, the walk does the work of the draws after it that no thread
+/// started yet, nearest first, instead of waiting: it would do most of them
+/// itself on reaching them. Echoes' battle at 3x: the real walk waited on
+/// about 3 draws a frame, 1 ms in all, while the pool's threads were busy a
+/// quarter of the time.
+pub(crate) fn help<'a>(handed: &Handed, after: impl Iterator<Item = &'a Handed>) {
+    for next in after {
+        if !handed.running() {
+            return;
+        }
+        next.job.run(&next.seen);
+    }
+}
+
+/// what the walk ahead read of a draw's vertices: the shader inputs of
+/// each vertex it names, once each, and which one each vertex of the draw
+/// is when it is indexed, or what the thread doing the work decodes them
+/// from.
 enum Fetched {
     Inputs(Vec<[Vec4; shader::INPUT_REGISTERS]>, Option<Vec<usize>>),
     Arrays(Box<Arrays>),
@@ -931,9 +1355,9 @@ impl Arrays {
                     scratch.unique.extend((0..self.count).map(|i| self.first + i));
                 }
             }
-            let mut inputs = Vec::new();
+            let mut inputs = Spare::take(scratch.unique.len());
             self.plan.decode(&self.arrays, self.low, &scratch.unique, &mut inputs);
-            (inputs, self.indices.is_some().then(|| scratch.order.clone()))
+            (inputs, self.indices.is_some().then(|| Spare::copied(&scratch.order)))
         })
     }
 }
@@ -953,15 +1377,24 @@ fn prepare(seen: &Seen, fetched: Fetched) -> Option<Prepared> {
     };
     let geometry_shader = seen.geometry_shader.as_ref().unwrap_or_else(|| OFF.get_or_init(ShaderUnit::new));
     let (shaded, kept) = process_vertices(registers, &seen.vertex_shader, geometry_shader, &inputs, order.as_deref());
+    let kept = kept.is_some();
+    Spare::give(inputs);
     // the geometry shader's vertices come in order
-    let order = if kept.is_some() { order } else { None };
+    let order = match order {
+        Some(order) if !kept => {
+            Spare::give(order);
+            None
+        }
+        order => order,
+    };
     let placement = place(registers, &shaded, order.as_deref(), viewport);
     Some(Prepared { shaded, order, placement })
 }
 
-/// the viewport's left, bottom, width and height, none where it has no extent to draw in
-fn viewport(registers: &[u32]) -> Option<(f32, f32, f32, f32)> {
-    // the offset is two signed 10 bit fields
+/// the viewport's left, bottom, width and height, none where it has no
+/// extent to draw in.
+pub(crate) fn viewport(registers: &[u32]) -> Option<(f32, f32, f32, f32)> {
+    // the offset is two signed 10-bit fields.
     let signed10 = |value: u32| (((value & 0x3FF) << 22) as i32 >> 22) as f32;
     let viewport_x = signed10(registers[REG_VIEWPORT_XY]);
     let viewport_y = signed10(registers[REG_VIEWPORT_XY] >> 16);
@@ -997,22 +1430,21 @@ fn place(registers: &[u32], shaded: &[Vertex], order: Option<&[usize]>, viewport
     let mut clipped_away = 0u32;
     let mut culled = 0u32;
     const OUTSIDE: u32 = u32::MAX;
-    let mut placed: Vec<Screen> = Vec::with_capacity(shaded.len());
-    let slots: Vec<u32> = shaded
-        .iter()
-        .map(|vertex| match inside(vertex).then(|| to_window(vertex)).flatten() {
-            Some(screen) => {
-                placed.push(screen);
-                placed.len() as u32 - 1
-            }
-            None => OUTSIDE,
-        })
-        .collect();
-    let mut indices: Vec<u32> = Vec::with_capacity(triangles * 3);
+    let mut placed: Vec<Screen> = Spare::take(shaded.len());
+    let mut slots: Vec<u32> = Spare::take(shaded.len());
+    slots.extend(shaded.iter().map(|vertex| match inside(vertex).then(|| to_window(vertex)).flatten() {
+        Some(screen) => {
+            placed.push(screen);
+            placed.len() as u32 - 1
+        }
+        None => OUTSIDE,
+    }));
+    let mut indices: Vec<u32> = Spare::take(triangles * 3);
     let culls = |p: &Screen, q: &Screen, r: &Screen| {
         let counter_clockwise = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0.0;
         cull_mode != 0 && (counter_clockwise != flip.is_some()) == (cull_mode == 1)
     };
+    let (mut polygon, mut spare, mut screen) = (Vec::new(), Vec::new(), Vec::new());
     for (ia, ib, ic) in triangle_indices {
         let (a, b, c) = (at(ia), at(ib), at(ic));
         if a >= slots.len() || b >= slots.len() || c >= slots.len() || a >= shaded.len() || b >= shaded.len() || c >= shaded.len() {
@@ -1031,8 +1463,9 @@ fn place(registers: &[u32], shaded: &[Vertex], order: Option<&[usize]>, viewport
             }
             continue;
         }
-        let polygon = clip_triangle([shaded[a], shaded[b], shaded[c]]);
-        let screen: Vec<Screen> = polygon.iter().filter_map(to_window).collect();
+        clip_triangle([shaded[a], shaded[b], shaded[c]], &mut polygon, &mut spare);
+        screen.clear();
+        screen.extend(polygon.iter().filter_map(to_window));
         if screen.len() < 3 || screen.len() != polygon.len() {
             clipped_away += 1;
             continue;
@@ -1047,6 +1480,7 @@ fn place(registers: &[u32], shaded: &[Vertex], order: Option<&[usize]>, viewport
             indices.extend([first, first + i, first + i + 1]);
         }
     }
+    Spare::give(slots);
     Placement { placed, indices, triangles, clipped_away, culled }
 }
 
@@ -1056,8 +1490,24 @@ fn projected(registers: &[u32]) -> bool {
     (registers[TEXTURE_UNIT_BASES[0] + 2] >> 28) & 7 == 3
 }
 
-/// is the framebuffer upside down, the window's rows running from the top of the buffer down, bit 24 of GPUREG_FRAMEBUFFER_DIMENSIONS clear
-/// titles set it, Star Fox 64 3D clears it for some passes
+/// the window a draw is kept in, its first pixel and the one past its last, cut down to the
+/// scissor's rectangle when the scissor test keeps drawing inside it. one keeping drawing
+/// outside it is left alone, which a rectangle cannot hold, and no title seen uses.
+fn scissored(registers: &[u32], (left, bottom): (i32, i32), (right, top): (i32, i32)) -> ((i32, i32), (i32, i32)) {
+    if registers[REG_SCISSOR_MODE] & 3 != 3 {
+        return ((left, bottom), (right, top));
+    }
+    let corner = |register: u32| ((register & 0x3FF) as i32, ((register >> 16) & 0x3FF) as i32);
+    let (first, last) = (corner(registers[REG_SCISSOR_FIRST]), corner(registers[REG_SCISSOR_LAST]));
+    let (left, bottom) = (left.max(first.0), bottom.max(first.1));
+    // nothing at all when the rectangle misses the window
+    let (right, top) = (right.min(last.0 + 1).max(left), top.min(last.1 + 1).max(bottom));
+    ((left, bottom), (right, top))
+}
+
+/// whether the framebuffer is upside down, the window's rows running from
+/// the top of the buffer down: bit 24 of GPUREG_FRAMEBUFFER_DIMENSIONS
+/// clear. titles set it, Star Fox 64 3D clears it for some passes.
 pub(super) fn upside_down(registers: &[u32]) -> bool {
     registers[REG_FRAMEBUFFER_DIMENSIONS] & (1 << 24) == 0
 }
@@ -1136,6 +1586,14 @@ struct LastSemantics {
     semantics: Option<[u32; 24]>,
 }
 
+/// whether the GPU shades a draw's vertices, as Hardware::shades_program
+/// says for its program.
+#[cfg(feature = "vulkan")]
+fn gpu_shades(resources: &mut Resources, registers: &[u32], unit: &ShaderUnit) -> bool {
+    let semantics = resources.semantics.get(registers);
+    resources.hardware.as_mut().is_some_and(|hardware| hardware.shades() && hardware.shades_program(unit, semantics))
+}
+
 #[cfg(feature = "vulkan")]
 impl LastSemantics {
     fn get(&mut self, registers: &[u32]) -> [u32; 24] {
@@ -1160,24 +1618,43 @@ const PARALLEL_VERTICES: usize = 512;
 /// the fewest vertices each thread takes at a time, whole batches of the shader's
 const PARALLEL_CHUNK: usize = 64;
 
-fn shade(registers: &[u32], unit: &ShaderUnit, inputs: &[[Vec4; shader::INPUT_REGISTERS]]) -> Vec<[Vec4; 16]> {
-    let mask = registers[REG_VS_OUTPUT_MASK];
-    shade_with(unit, inputs, |outputs| pack_outputs(&outputs, mask))
+/// whether this thread is one of the pool's, whose work it can share out.
+/// the emulation thread is not: what it shares out it waits for until the
+/// pool's threads come to it, which at the draws they are busy shading for
+/// it is later than it would have done the work itself.
+fn in_pool() -> bool {
+    rayon::current_thread_index().is_some()
 }
 
-/// runs the vertex shader over inputs, over threads when there are enough of them,
-/// plus what to do w/ each one's outputs on the thread that made them, in the inputs' order
+fn shade(registers: &[u32], unit: &ShaderUnit, inputs: &[[Vec4; shader::INPUT_REGISTERS]]) -> Vec<[Vec4; 16]> {
+    let mask = registers[REG_VS_OUTPUT_MASK];
+    shade_with(unit, inputs, Spare::take(inputs.len()), |outputs| pack_outputs(&outputs, mask))
+}
+
+/// runs the vertex shader over inputs, over threads when there are enough
+/// of them, and what to do with each one's outputs on the thread that made
+/// them, in the inputs' order, onto the end of made.
 fn shade_with<T: Send>(
     unit: &ShaderUnit,
     inputs: &[[Vec4; shader::INPUT_REGISTERS]],
+    mut made: Vec<T>,
     then: impl Fn([Vec4; shader::OUTPUT_REGISTERS]) -> T + Sync,
 ) -> Vec<T> {
-    if inputs.len() < PARALLEL_VERTICES {
-        return shader::run_vertices(unit, inputs).into_iter().map(then).collect();
+    if inputs.len() < PARALLEL_VERTICES || !in_pool() {
+        let mut outputs = Spare::take(inputs.len());
+        shader::run_vertices_into(unit, inputs, &mut outputs);
+        made.extend(outputs.drain(..).map(then));
+        Spare::give(outputs);
+        return made;
     }
     // a few chunks per thread, handing out lots of small ones costs more than the threads waiting on the last
     let chunk = (inputs.len() / (rayon::current_num_threads() * 4)).next_multiple_of(8).max(PARALLEL_CHUNK);
-    inputs.par_chunks(chunk).flat_map_iter(|chunk| shader::run_vertices(unit, chunk).into_iter().map(&then)).collect()
+    made.par_extend(inputs.par_chunks(chunk).flat_map_iter(|chunk| {
+        let mut outputs = Vec::new();
+        shader::run_vertices_into(unit, chunk, &mut outputs);
+        outputs.into_iter().map(&then)
+    }));
+    made
 }
 
 fn geometry_stage(
@@ -1187,6 +1664,9 @@ fn geometry_stage(
     vertex_outputs: impl Iterator<Item = [Vec4; 16]>,
 ) -> Vec<Vertex> {
     let mode = registers[REG_GS_CONFIG] & 0xFF;
+    if mode == 2 {
+        return fixed_geometry(registers, unit, map, vertex_outputs);
+    }
     if mode != 0 {
         log::warn!("geometry shader mode {mode} is not implemented");
         return Vec::new();
@@ -1197,7 +1677,7 @@ fn geometry_stage(
 
     // every invocation's inputs, then all of them thru the shader in batches
     let mut pending: Vec<Vec4> = Vec::with_capacity(16);
-    let mut invocations = Vec::new();
+    let mut invocations: Vec<[Vec4; 16]> = Spare::take(vertex_outputs.size_hint().0 / per_invocation);
     for outputs in vertex_outputs {
         pending.extend_from_slice(&outputs[..per_vertex]);
         if pending.len() < per_invocation {
@@ -1206,37 +1686,66 @@ fn geometry_stage(
         invocations.push(map_inputs(registers, REG_GS_BLOCK, &pending[..per_invocation]));
         pending.clear();
     }
-    // many primitives go over threads, like many vertices do
-    let emitted: Vec<Vec<_>> = if invocations.len() < PARALLEL_VERTICES / 4 {
-        shader::run_geometry_many(unit, &invocations)
-    } else {
-        invocations.par_chunks(PARALLEL_CHUNK / 4).flat_map_iter(|chunk| shader::run_geometry_many(unit, chunk)).collect()
-    };
-
+    // many primitives go over threads, like many vertices do, each chunk's
+    // triangles made vertices where they were shaded
     let plan = VertexPlan::new(map, output_mask);
+    let shade = |chunk: &[[Vec4; shader::INPUT_REGISTERS]]| -> Vec<Vertex> {
+        // a quad or so a primitive, as most emit
+        let mut vertices: Vec<Vertex> = Spare::take(chunk.len() * 6);
+        shader::run_geometry_with(unit, chunk, |triangle| vertices.extend(triangle.iter().map(|outputs| plan.vertex(outputs))));
+        vertices
+    };
+    let vertices: Vec<Vertex> = if invocations.len() < PARALLEL_VERTICES / 4 || !in_pool() {
+        shade(&invocations)
+    } else {
+        invocations.par_chunks(PARALLEL_CHUNK / 4).flat_map_iter(shade).collect()
+    };
+    if log::log_enabled!(log::Level::Trace) {
+        let used_uniforms = unit.float_uniforms.iter().filter(|u| **u != shader::ZERO).count();
+        log::trace!(
+            "geometry shader: entry {} com mode 0x{:X}, {per_vertex} per vertex, \
+             {per_invocation} per invocation, input map 0x{:08X}, output mask 0x{:X}, \
+             {used_uniforms} non-zero uniforms, bools 0x{:X}, ints {:?}, first inputs {:?}, \
+             {} primitives, {} vertices",
+            unit.entry_point,
+            registers[REG_VS_COM_MODE],
+            registers[REG_GS_BLOCK + SHADER_INPUT_MAP_LOW],
+            output_mask,
+            unit.bool_uniforms,
+            unit.int_uniforms,
+            invocations.first().map(|input| &input[..per_invocation.min(4)]),
+            invocations.len(),
+            vertices.len(),
+        );
+    }
+    Spare::give(invocations);
+    vertices
+}
+
+/// the fixed primitive mode: each vertex's outputs go into the geometry
+/// shader's float uniforms from the one bits 16-23 name on, and the shader
+/// runs, with no inputs, once every vertex count in bits 8-11 has.
+/// Kid Icarus: Uprising draws with it.
+fn fixed_geometry(registers: &[u32], unit: &ShaderUnit, map: &OutputMap, vertex_outputs: impl Iterator<Item = [Vec4; 16]>) -> Vec<Vertex> {
+    let config = registers[REG_GS_CONFIG];
+    let per_vertex = ((registers[REG_VS_OUTPUT_TOTAL] & 0xF) + 1) as usize;
+    let start = (config >> 16 & 0xFF) as usize;
+    let end = start + per_vertex * ((config >> 8 & 0xF) + 1) as usize;
+    let plan = VertexPlan::new(map, registers[REG_GS_BLOCK + SHADER_OUTPUT_MASK]);
+    let mut unit = unit.clone();
+    let mut at = start;
     let mut vertices = Vec::new();
-    for (input, triangles) in invocations.iter().zip(&emitted) {
-        if vertices.is_empty() && log::log_enabled!(log::Level::Trace) {
-            let used_uniforms = unit.float_uniforms.iter().filter(|u| **u != shader::ZERO).count();
-            log::trace!(
-                "geometry shader: entry {} com mode 0x{:X}, {per_vertex} per vertex, \
-                 {per_invocation} per invocation, input map 0x{:08X}, output mask 0x{:X}, \
-                 {used_uniforms} non-zero uniforms, bools 0x{:X}, ints {:?}, inputs {:?}, \
-                 first output {:?}, {} triangles",
-                unit.entry_point,
-                registers[REG_VS_COM_MODE],
-                registers[REG_GS_BLOCK + SHADER_INPUT_MAP_LOW],
-                output_mask,
-                unit.bool_uniforms,
-                unit.int_uniforms,
-                &input[..per_invocation.min(4)],
-                triangles.first().map(|t| &t[0][..4]),
-                triangles.len(),
-            );
+    for outputs in vertex_outputs {
+        for &value in &outputs[..per_vertex] {
+            if let Some(uniform) = unit.float_uniforms.get_mut(at) {
+                *uniform = value;
+            }
+            at += 1;
         }
-        for triangle in triangles {
-            for outputs in triangle {
-                vertices.push(plan.vertex(outputs));
+        if at >= end {
+            at = start;
+            for triangle in shader::run_geometry_many(&unit, &[[shader::ZERO; shader::INPUT_REGISTERS]]) {
+                vertices.extend(triangle.iter().map(|outputs| plan.vertex(outputs)));
             }
         }
     }
@@ -1306,33 +1815,34 @@ fn held_in_range(mut vertex: Vertex) -> Vertex {
     vertex
 }
 
-/// clips a triangle to the volume the PICA draws
-fn clip_triangle(triangle: [Vertex; 3]) -> Vec<Vertex> {
+/// clips a triangle to the volume the PICA draws,
+/// into polygon, with spare as the second buffer: a draw reuses both
+/// for all its triangles, an allocation for each costs more than the clipping.
+fn clip_triangle(triangle: [Vertex; 3], polygon: &mut Vec<Vertex>, spare: &mut Vec<Vertex>) {
     let triangle = triangle.map(held_in_range);
-    let planes = CLIP_PLANES;
+    polygon.clear();
+    polygon.extend_from_slice(&triangle);
     if triangle.iter().all(inside) {
-        return triangle.to_vec();
+        return;
     }
-
-    let mut polygon = triangle.to_vec();
-    for plane in planes {
-        let mut clipped = Vec::with_capacity(polygon.len() + 1);
+    for plane in CLIP_PLANES {
+        spare.clear();
         for (i, current) in polygon.iter().enumerate() {
             let next = &polygon[(i + 1) % polygon.len()];
             let (d0, d1) = (plane(current), plane(next));
             if d0 >= 0.0 {
-                clipped.push(*current);
+                spare.push(*current);
             }
             if (d0 >= 0.0) != (d1 >= 0.0) {
-                clipped.push(current.lerp(next, d0 / (d0 - d1)));
+                spare.push(current.lerp(next, d0 / (d0 - d1)));
             }
         }
-        polygon = clipped;
+        std::mem::swap(polygon, spare);
         if polygon.len() < 3 {
-            return Vec::new();
+            polygon.clear();
+            return;
         }
     }
-    polygon
 }
 
 /// a texture that's rows of a buffer the GPU drew and still holds, the GPU copies it instead of guest memory getting the buffer back
@@ -1358,16 +1868,19 @@ struct BoundTexture {
     border: [f32; 4],
     /// the texture pack's picture for it, the host's GPU draws w/ it in its place once it's been read
     replacement: Option<Arc<crate::pack::Material>>,
-    /// how many sizes the texels hold, each half the last
+    /// the HD movie frame drawn in its place, see movie.rs.
+    movie: Option<Arc<crate::movie::Frame>>,
+    /// how many sizes the texels hold, each half the last.
     levels: u32,
     lod: Lod,
 }
 
-/// how a unit goes between a texture's sizes, from GPUREG_TEXUNITi_LOD and the filters in GPUREG_TEXUNITi_PARAM
-/// the level of detail the rate the coords change across the screen gives, plus the bias,
-/// kept between the smallest and largest level the unit allows,
-/// 0 is the biggest size and each step up half the last
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// how a unit goes between a texture's sizes, from GPUREG_TEXUNITi_LOD and
+/// the filters in GPUREG_TEXUNITi_PARAM: the level of detail the rate the
+/// coordinates change across the screen gives, plus the bias, kept between
+/// the smallest and largest level the unit allows, 0 being the largest
+/// size and each step up half the last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct Lod {
     /// in 256ths
     bias: i16,
@@ -1468,7 +1981,7 @@ pub struct Resources {
     semantics: LastSemantics,
     /// the host GPU, when draws go to it instead of the software path
     #[cfg(feature = "vulkan")]
-    pub(crate) hardware: Option<hardware::Hardware>,
+    pub(crate) hardware: Option<host_gpu::HostGpu>,
 }
 
 impl Resources {
@@ -1495,11 +2008,21 @@ impl Resources {
         }
     }
 
-    /// what the next draws do for frame interpolation
+    /// whether the next draws go into the bottom screen's buffer, see Gpu::prepare_bottom_draw.
+    pub(crate) fn set_bottom_draw(&mut self, bottom: bool) {
+        #[cfg(feature = "vulkan")]
+        if let Some(hardware) = self.hardware.as_mut() {
+            hardware.set_bottom_draw(bottom);
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = bottom;
+    }
+
+    /// what the next draws do for frame interpolation.
     pub(crate) fn set_pass(&mut self, pass: Pass) {
         #[cfg(feature = "vulkan")]
         if let Some(hardware) = self.hardware.as_mut() {
-            hardware.pass = pass;
+            hardware.set_pass(pass);
         }
         #[cfg(not(feature = "vulkan"))]
         let _ = pass;
@@ -1583,6 +2106,14 @@ pub struct TextureCache {
     /// the texture pack whose pictures replace textures, and where a texture is laid out to hash it like Citra did
     pack: Option<Arc<crate::pack::Pack>>,
     rows: Vec<u8>,
+    /// fast_texture_decode, read on the first decode.
+    fast: Option<bool>,
+    /// async_pack_lookup, read on the first decode.
+    threaded_lookup: Option<bool>,
+    /// textures the walk ahead of this command list read and handed to the
+    /// pool to decode, which a draw takes when memory still holds what was
+    /// read, see prefetch_textures.
+    prefetched: zakuro_common::hash::IntMap<TextureKey, Prefetched>,
 }
 
 /// addr, format, width, height and how many sizes
@@ -1598,12 +2129,19 @@ struct Decoded {
     texels: Arc<[[u8; 4]]>,
     /// the list it was last checked in, and how many writes that list had made by then
     checked: (u64, usize),
-    replacement: Option<Arc<crate::pack::Material>>,
-    /// what memory gave when the bytes were last read, it tells while nothing wrote them since, see GpuMemory::watch
+    replacement: Lookup,
+    /// what memory gave when the bytes were last read, which tells while
+    /// nothing wrote them since, see GpuMemory::watch.
     watch: Option<u64>,
 }
 
-/// how many texels the cache holds b4 it starts over, 256 MiB of them
+/// the pack's picture for a texture, set once its lookup has run.
+type Lookup = Arc<std::sync::OnceLock<Option<Arc<crate::pack::Material>>>>;
+fn found(lookup: &Lookup) -> Option<Arc<crate::pack::Material>> {
+    lookup.get().cloned().flatten()
+}
+
+/// how many texels the cache holds before it starts over, 256 MiB of them.
 const CACHED_TEXELS: usize = 64 * 1024 * 1024;
 
 impl TextureCache {
@@ -1645,7 +2183,7 @@ impl TextureCache {
             .written
             .iter()
             .any(|&(start, length, at)| at > writes && start < addr.saturating_add(size) && addr < start.saturating_add(length));
-        (list == self.list && !overwritten).then(|| (decoded.texels.clone(), decoded.replacement.clone()))
+        (list == self.list && !overwritten).then(|| (decoded.texels.clone(), found(&decoded.replacement)))
     }
 
     /// the texture, when memory had nothing written over it since its bytes were last read, which then counts as checked in this list too
@@ -1656,7 +2194,7 @@ impl TextureCache {
             return None;
         }
         decoded.checked = (self.list, self.writes);
-        Some((decoded.texels.clone(), decoded.replacement.clone()))
+        Some((decoded.texels.clone(), found(&decoded.replacement)))
     }
 
     /// has memory watch the bytes the texture was just read from
@@ -1667,9 +2205,11 @@ impl TextureCache {
     }
 
     fn decoded(&mut self, key: TextureKey, data: &[u8]) -> Found {
+        let _timed = crate::timed(1);
         let (_, format, width, height, levels) = key;
         let hash = fingerprint(data);
         let checked = (self.list, self.writes);
+        let threaded = *self.threaded_lookup.get_or_insert_with(|| crate::backend::renderer_options().is_none_or(|options| options.async_pack_lookup));
         if let Some(decoded) = self.entries.get_mut(&key) {
             if decoded.hash != hash && decoded.bytes.len() == data.len() && width % 8 == 0 && height % 8 == 0 {
                 // a title changing a few sprites of an atlas rewrites a handful of its 8x8 tiles,
@@ -1681,9 +2221,19 @@ impl TextureCache {
                     let span = level.bytes..level.bytes + (level.width * level.height) as usize * tile / 64;
                     let (old, new) = (&decoded.bytes[span.clone()], &data[span]);
                     let tiles = old.chunks(tile).zip(new.chunks(tile)).enumerate();
-                    for (index, _) in tiles.filter(|(_, (old, new))| old != new) {
+                    for (index, (_, bytes)) in tiles.filter(|(_, (old, new))| old != new) {
                         let columns = level.width / 8;
                         let (tile_x, tile_y) = (index as u32 % columns * 8, index as u32 / columns * 8);
+                        // a tile is stored as a texture of its own 8x8 texels
+                        let whole = bytes.len() == tile;
+                        let same = (self.fast == Some(true) && whole).then(|| crate::texture::decode_texture(bytes, format, 8, 8)).flatten();
+                        if let Some(same) = same {
+                            for (row, line) in same.chunks_exact(8).enumerate() {
+                                let start = level.texels + (tile_y as usize + row) * level.width as usize + tile_x as usize;
+                                texels[start..start + 8].copy_from_slice(line);
+                            }
+                            continue;
+                        }
                         for y in tile_y..tile_y + 8 {
                             for x in tile_x..tile_x + 8 {
                                 texels[level.texels + (y * level.width + x) as usize] =
@@ -1695,34 +2245,251 @@ impl TextureCache {
                 decoded.bytes.copy_from_slice(data);
                 decoded.texels = copy;
                 decoded.hash = hash;
-                decoded.replacement = picture_for(self.pack.as_deref(), data, &decoded.texels, key, &mut self.rows);
+                decoded.replacement = lookup(&self.pack, threaded, &mut self.rows, data, &decoded.texels, key);
             }
             if decoded.hash == hash {
                 decoded.checked = checked;
-                return (decoded.texels.clone(), decoded.replacement.clone());
+                return (decoded.texels.clone(), found(&decoded.replacement));
             }
         }
-        let texels: Arc<[[u8; 4]]> = texture_levels(format, width, height, levels)
-            .flat_map(|level| {
-                let data = &data[level.bytes..];
-                (0..level.height)
-                    .flat_map(move |y| (0..level.width).map(move |x| (x, y)))
-                    .map(move |(x, y)| crate::texture::sample_texel(data, format, level.width, x, y))
-            })
-            .collect();
+        let texels = decode_whole(data, key, self.fast());
+        self.insert(key, hash, data.to_vec(), texels)
+    }
+
+    /// fast_texture_decode, read once.
+    fn fast(&mut self) -> bool {
+        *self.fast.get_or_insert_with(|| crate::backend::renderer_options().is_none_or(|options| options.fast_texture_decode))
+    }
+
+    /// keeps a texture decoded whole from bytes of the hash given, as
+    /// checked in this list, and looks it up in the pack.
+    fn insert(&mut self, key: TextureKey, hash: u64, bytes: Vec<u8>, texels: Arc<[[u8; 4]]>) -> Found {
+        let threaded = *self.threaded_lookup.get_or_insert_with(|| crate::backend::renderer_options().is_none_or(|options| options.async_pack_lookup));
         let count = texels.len();
         if self.texels + count > CACHED_TEXELS {
             self.entries.clear();
             self.texels = 0;
         }
-        let replacement = picture_for(self.pack.as_deref(), data, &texels, key, &mut self.rows);
-        let decoded = Decoded { hash, bytes: data.to_vec(), texels: texels.clone(), checked, replacement: replacement.clone(), watch: None };
+        let replacement = lookup(&self.pack, threaded, &mut self.rows, &bytes, &texels, key);
+        let checked = (self.list, self.writes);
+        let decoded = Decoded { hash, bytes, texels: texels.clone(), checked, replacement: replacement.clone(), watch: None };
+        let replacement = found(&replacement);
         if let Some(old) = self.entries.insert(key, decoded) {
             self.texels -= old.texels.len();
         }
         self.texels += count;
         (texels, replacement)
     }
+
+    /// the texture the walk ahead read and the pool decoded, when memory
+    /// still holds the bytes it read; waits for the pool's thread if one
+    /// is on it, or decodes it here if none started. none when nothing was
+    /// read ahead for it, or memory was written since.
+    fn take_prefetched<M: GpuMemory>(&mut self, key: TextureKey, size: u32, memory: &mut M) -> Option<Found> {
+        let prefetched = self.prefetched.remove(&key)?;
+        if !memory.unchanged(key.0, size, prefetched.watch) {
+            count(&crate::TEXTURES_AHEAD[2]);
+            return None;
+        }
+        let (hash, bytes, texels) = {
+            let _timed = crate::timed(1);
+            prefetched.job.take()?
+        };
+        count(&crate::TEXTURES_AHEAD[1]);
+        Some(self.insert(key, hash, bytes, texels))
+    }
+
+    /// lets go of what was read ahead for a command list and not drawn.
+    pub fn drop_prefetched(&mut self) {
+        self.prefetched.clear();
+    }
+}
+
+fn count(counter: &std::sync::atomic::AtomicU32) {
+    counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// a texture's bytes decoded to RGBA, every size, the way a draw and the
+/// pool's threads both do it: each size on its own, those not made of 8x8
+/// tiles texel by texel.
+fn decode_whole(data: &[u8], key: TextureKey, fast: bool) -> Arc<[[u8; 4]]> {
+    let (_, format, width, height, levels) = key;
+    let mut texels: Vec<[u8; 4]> = Vec::new();
+    for level in texture_levels(format, width, height, levels) {
+        let data = &data[level.bytes..];
+        let blocks = if fast && matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) {
+            crate::texture::decode_etc1_texture(data, format, level.width, level.height)
+        } else if fast {
+            crate::texture::decode_texture(data, format, level.width, level.height)
+        } else {
+            None
+        };
+        match blocks {
+            Some(blocks) => texels.extend_from_slice(&blocks),
+            None => texels.extend(
+                (0..level.height)
+                    .flat_map(|y| (0..level.width).map(move |x| (x, y)))
+                    .map(|(x, y)| crate::texture::sample_texel(data, format, level.width, x, y)),
+            ),
+        }
+    }
+    texels.into()
+}
+
+/// a texture read ahead of its draw: what memory gave at the read, see
+/// GpuMemory::watch, and its decode.
+struct Prefetched {
+    watch: u64,
+    job: Arc<TextureJob>,
+}
+
+/// a texture's decode, which whichever thread gets to it first does: a
+/// thread of the pool, or the draw when it comes before any did.
+struct TextureJob {
+    state: Mutex<TextureWork>,
+    done: Condvar,
+}
+
+enum TextureWork {
+    /// the bytes, the texture, and fast_texture_decode.
+    Waiting(Vec<u8>, TextureKey, bool),
+    Running,
+    /// the bytes' hash, the bytes and the texels.
+    Done(u64, Vec<u8>, Arc<[[u8; 4]]>),
+    /// taken, or not wanted any more.
+    Gone,
+}
+
+impl TextureJob {
+    fn decode(bytes: Vec<u8>, key: TextureKey, fast: bool) -> (u64, Vec<u8>, Arc<[[u8; 4]]>) {
+        let texels = decode_whole(&bytes, key, fast);
+        (fingerprint(&bytes), bytes, texels)
+    }
+
+    /// on a thread of the pool: decodes, unless the draw took it first.
+    fn run(&self) {
+        let mut state = self.state.lock().unwrap();
+        let (bytes, key, fast) = match std::mem::replace(&mut *state, TextureWork::Running) {
+            TextureWork::Waiting(bytes, key, fast) => (bytes, key, fast),
+            // taken by the draw, or not wanted
+            other => {
+                *state = other;
+                return;
+            }
+        };
+        drop(state);
+        let (hash, bytes, texels) = TextureJob::decode(bytes, key, fast);
+        *self.state.lock().unwrap() = TextureWork::Done(hash, bytes, texels);
+        self.done.notify_all();
+    }
+
+    /// the decode, here if no thread started on it, else once the thread
+    /// doing it finishes. none when the thread doing it died.
+    fn take(&self) -> Option<(u64, Vec<u8>, Arc<[[u8; 4]]>)> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            match std::mem::replace(&mut *state, TextureWork::Gone) {
+                TextureWork::Waiting(bytes, key, fast) => {
+                    drop(state);
+                    return Some(TextureJob::decode(bytes, key, fast));
+                }
+                TextureWork::Running => {
+                    *state = TextureWork::Running;
+                    count(&crate::TEXTURES_AHEAD[3]);
+                    state = self.done.wait(state).unwrap();
+                }
+                TextureWork::Done(hash, bytes, texels) => return Some((hash, bytes, texels)),
+                TextureWork::Gone => return None,
+            }
+        }
+    }
+}
+
+impl Drop for Prefetched {
+    /// a decode no draw took is left undone.
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.job.state.lock() {
+            if matches!(*state, TextureWork::Waiting(..)) {
+                *state = TextureWork::Gone;
+            }
+        }
+    }
+}
+
+/// whether the walk ahead of a command list reads textures and has the
+/// pool decode them, see prefetch_textures, unless ZAKURO_TEXTURES_AHEAD is 0.
+fn textures_ahead() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("ZAKURO_TEXTURES_AHEAD").map_or(true, |value| value != "0"))
+}
+
+/// the walk ahead of a command list's half of bind_texture: reads each
+/// texture a draw's units use that the cache has nothing at, and hands it
+/// to the pool to decode, so the draw finds it decoded. Only formats a
+/// color buffer cannot have: one the GPU drew into is the GPU's to copy
+/// and may be written back from it before the draw (see raster::draw),
+/// which a read this early would not see. memory's watch tells the draw
+/// whether anything wrote the bytes since, a draw before it in the list
+/// among them.
+pub(crate) fn prefetch_textures<M: GpuMemory>(registers: &[u32], memory: &mut M, cache: &mut TextureCache) {
+    if !textures_ahead() {
+        return;
+    }
+    for unit in 0..3 {
+        if registers[REG_TEXTURE_CONFIG] & (1 << unit) == 0 {
+            continue;
+        }
+        let Some((addr, format, width, height)) = unit_texture(registers, memory, unit) else { continue };
+        if drawable(format) {
+            continue;
+        }
+        let levels = level_count(registers, TEXTURE_UNIT_BASES[unit], width, height);
+        let size = texture_bytes(format, width, height, levels);
+        let key = (addr, format, width, height, levels);
+        if cache.entries.contains_key(&key) || cache.prefetched.contains_key(&key) {
+            continue;
+        }
+        let Some(watch) = memory.watch(addr, size as u32) else { continue };
+        let bytes = match memory.slice(addr, size) {
+            Some(data) => data.to_vec(),
+            None => {
+                let mut data = vec![0u8; size];
+                memory.read(addr, &mut data);
+                data
+            }
+        };
+        let job = Arc::new(TextureJob { state: Mutex::new(TextureWork::Waiting(bytes, key, cache.fast())), done: Condvar::new() });
+        let running = job.clone();
+        rayon::spawn(move || running.run());
+        count(&crate::TEXTURES_AHEAD[0]);
+        cache.prefetched.insert(key, Prefetched { watch, job });
+    }
+}
+
+/// whether a color buffer can have the format, and a texture of it may be
+/// one the GPU drew, see drawn_texture.
+fn drawable(format: TextureFormat) -> bool {
+    matches!(format, TextureFormat::Rgba8 | TextureFormat::Rgb8 | TextureFormat::Rgba5551 | TextureFormat::Rgb565 | TextureFormat::Rgba4)
+}
+
+/// looks a texture up in the pack, on the lookup thread when threaded (the
+/// picture shows a frame or so later; it is read in the background anyway),
+/// else at once. recording a dump stays here, in draw order.
+fn lookup(pack: &Option<Arc<crate::pack::Pack>>, threaded: bool, rows: &mut Vec<u8>, data: &[u8], texels: &Arc<[[u8; 4]]>, key: TextureKey) -> Lookup {
+    let result: Lookup = Arc::default();
+    match pack {
+        Some(pack) if threaded && !crate::pack::recording() => {
+            let (pack, set, data, texels) = (pack.clone(), result.clone(), data.to_vec(), texels.clone());
+            crate::pack::look_up(move || {
+                let _ = set.set(picture_for(Some(&pack), &data, &texels, key, &mut Vec::new()));
+            });
+        }
+        _ => {
+            let _timed = crate::timed(6);
+            let _ = result.set(picture_for(pack.as_deref(), data, texels, key, rows));
+        }
+    }
+    result
 }
 
 /// the pack's picture for a texture of these bytes, whenever they change
@@ -1846,7 +2613,13 @@ impl BoundTexture {
         let fy = (1.0 - v) * (self.height >> level) as f32;
 
         if !linear {
-            return self.texel(level, fx.floor() as i32, fy.floor() as i32);
+            // the PICA rounds v down to a texel counted from the bottom and
+            // flips that: on a texel's edge flipping first would round into the
+            // texel above. Etrian Odyssey V's map overlay samples its icon
+            // atlas at v = 1 for nothing, the transparent bottom row.
+            let rows = (self.height >> level) as i32;
+            let y = rows - 1 - (v * rows as f32).floor() as i32;
+            return self.texel(level, fx.floor() as i32, y);
         }
 
         // texel centers sit at half integer positions
@@ -1888,12 +2661,26 @@ fn empty_texture() -> BoundTexture {
         height: 1,
         border: [0.0; 4],
         replacement: None,
+        movie: None,
         levels: 1,
         lod: Lod::default(),
     }
 }
 
-/// reads one texture unit's config and copies its image out of guest memory, or None when the unit's off or unusable
+/// the texture a unit reads, at its address in memory, with its format,
+/// width and height: none when it has no size or points at nothing.
+fn unit_texture<M: GpuMemory>(registers: &[u32], memory: &M, unit: usize) -> Option<(u32, TextureFormat, u32, u32)> {
+    let base = TEXTURE_UNIT_BASES[unit];
+    let dimensions = registers[base + 1];
+    let (height, width) = (dimensions & 0x7FF, (dimensions >> 16) & 0x7FF);
+    let format_register = if unit == 0 { base + 13 } else { base + 5 };
+    let format = TextureFormat::from_raw(registers[format_register]);
+    let address = loc_register(registers, base + 4);
+    (width != 0 && height != 0 && address != 0).then(|| (memory.translate(address), format, width, height))
+}
+
+/// reads the configuration of one texture unit and copies its image out of
+/// guest memory, or None when the unit is disabled or unusable.
 fn bind_texture<M: GpuMemory>(
     registers: &[u32],
     memory: &mut M,
@@ -1908,22 +2695,10 @@ fn bind_texture<M: GpuMemory>(
     }
 
     let base = TEXTURE_UNIT_BASES[unit];
-    let dimensions = registers[base + 1];
-    let height = dimensions & 0x7FF;
-    let width = (dimensions >> 16) & 0x7FF;
-    if width == 0 || height == 0 {
+    let Some((addr, format, width, height)) = unit_texture(registers, memory, unit) else {
         return Some(empty_texture());
-    }
-
-    let format_register = if unit == 0 { base + 13 } else { base + 5 };
-    let format = crate::texture::TextureFormat::from_raw(registers[format_register]);
+    };
     let address = loc_register(registers, base + 4);
-    if address == 0 {
-        // a unit pointed at nothing
-        return Some(empty_texture());
-    }
-
-    let addr = memory.translate(address);
     log::trace!("texture unit {unit}: 0x{address:08X} -> 0x{addr:08X}, {width}x{height} {format:?}");
     // a buffer drawn into has the one size
     let levels = if drawn.is_some() { 1 } else { level_count(registers, base, width, height) };
@@ -1936,13 +2711,16 @@ fn bind_texture<M: GpuMemory>(
         (_, None) => match cache.unchanged(key, size as u32, memory) {
             Some(found) => found,
             None => {
-                let found = match memory.slice(addr, size) {
-                    Some(data) => cache.decoded(key, data),
-                    None => {
-                        let mut data = vec![0u8; size];
-                        memory.read(addr, &mut data);
-                        cache.decoded(key, &data)
-                    }
+                let found = match cache.take_prefetched(key, size as u32, memory) {
+                    Some(found) => found,
+                    None => match memory.slice(addr, size) {
+                        Some(data) => cache.decoded(key, data),
+                        None => {
+                            let mut data = vec![0u8; size];
+                            memory.read(addr, &mut data);
+                            cache.decoded(key, &data)
+                        }
+                    },
                 };
                 cache.watch(key, size as u32, memory);
                 found
@@ -1950,7 +2728,14 @@ fn bind_texture<M: GpuMemory>(
         },
     };
 
-    // filter mode in bit 1 (magnification) and 2 (minification), the wrap modes for T and S in bits 8 to 10 and 12 to 14
+    // a movie frame the game converted through y2r, drawn from the player's
+    // HD movies instead when they have the frame
+    let movie = match (drawn, format) {
+        (None, crate::texture::TextureFormat::Rgb8) => crate::movie::frame_for(&texels, width, height),
+        _ => None,
+    };
+    // filter mode in bit 1 (magnification) and 2 (minification), the wrap
+    // modes for T and S in bits 8-10 and 12-14.
     let config = registers[base + 2];
     Some(BoundTexture {
         texels,
@@ -1964,6 +2749,7 @@ fn bind_texture<M: GpuMemory>(
         border: registers[base].to_le_bytes().map(|c| c as f32 / 255.0),
         // a buffer drawn into is the GPU's, not a pack's picture
         replacement: replacement.filter(|_| drawn.is_none()),
+        movie,
         levels,
         lod: Lod::read(registers, base, levels),
     })
@@ -2735,6 +3521,24 @@ pub fn draw<M: GpuMemory>(
     indexed: bool,
     handed: Option<Handed>,
 ) -> u32 {
+    draw_with_sample::<M, false>(registers, vertex_shader, geometry_shader, fixed_attributes, memory, resources, indexed, handed, None)
+}
+
+/// draws as usual, optionally moving actual CPU outputs into history.
+/// a successful GPU shading path leaves the sample absent.
+/// capture is compiled out of ordinary draws.
+pub(crate) fn draw_with_sample<M: GpuMemory, const CAPTURE: bool>(
+    registers: &[u32],
+    vertex_shader: &ShaderUnit,
+    geometry_shader: &ShaderUnit,
+    fixed_attributes: &[Vec4; 16],
+    memory: &mut M,
+    resources: &mut Resources,
+    indexed: bool,
+    handed: Option<Handed>,
+    sample: Option<&mut Option<ShadedDraw>>,
+) -> u32 {
+    let sample = if CAPTURE { sample.filter(|_| registers[REG_GEOSTAGE_CONFIG] & 0x3 != 2) } else { None };
     let vertex_count = registers[REG_VERTEX_COUNT];
     if vertex_count == 0 || vertex_count > 0x1_0000 {
         return 0;
@@ -2743,8 +3547,21 @@ pub fn draw<M: GpuMemory>(
     // the vertex work another thread did, when the walk ahead saw the draw as it is
     if let Some(handed) = handed.filter(|handed| handed.holds(registers, vertex_shader, geometry_shader, fixed_attributes, memory.writes())) {
         match handed.take() {
-            Some(Some(prepared)) => {
+            Some(Some(mut prepared)) => {
+                // holds checked that memory has not changed since the
+                // walk ahead fetched these vertices. read their original
+                // identities before rasterizing can write over them.
+                let indices = if sample.is_some() && indexed {
+                    let scratch = resources.scratch.get_or_insert_with(Box::default);
+                    read_indices(registers, memory, scratch, indexed);
+                    std::mem::take(&mut scratch.bytes)
+                } else {
+                    Vec::new()
+                };
                 rasterize(registers, memory, resources, Vertices::Prepared(&prepared));
+                if let Some(sample) = sample {
+                    *sample = Some(ShadedDraw::new(registers, std::mem::take(&mut prepared.shaded), prepared.order.take(), indices, indexed));
+                }
                 return vertex_count;
             }
             // nothing to draw it in
@@ -2766,9 +3583,14 @@ pub fn draw<M: GpuMemory>(
         registers[REG_ATTRIBUTE_FORMAT_LOW],
         plan.loaders.iter().map(|l| (l.offset, l.stride, l.size)).collect::<Vec<_>>(),
     );
-    // the GPU decodes the arrays itself when it shades the draw, from the first vertex the draw uses to the last
+    // the GPU decodes the arrays itself when it shades the draw, from the
+    // first vertex the draw uses to the last
+    // development switch: ZAKURO_NO_RAW (debug.zakuro.no_raw on Android) has the CPU decode the arrays
+    // of a draw the GPU shades, as when they are not in one piece; read once
     #[cfg(feature = "vulkan")]
-    if resources.hardware.as_ref().is_some_and(|hardware| hardware.shades()) && registers[REG_GEOSTAGE_CONFIG] & 0x3 != 2 {
+    static NO_RAW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    #[cfg(feature = "vulkan")]
+    if registers[REG_GEOSTAGE_CONFIG] & 0x3 != 2 && !*NO_RAW.get_or_init(|| std::env::var_os("ZAKURO_NO_RAW").is_some()) && gpu_shades(resources, registers, vertex_shader) {
         let index_short = registers[REG_INDEX_ARRAY] & 0x8000_0000 != 0;
         let first_vertex = registers[REG_VERTEX_OFFSET];
         let (first, span) = if indexed {
@@ -2802,7 +3624,13 @@ pub fn draw<M: GpuMemory>(
     fetch(registers, memory, &mut scratch, indexed);
     let order = indexed.then_some(&scratch.order[..]);
     let vertices = Vertices::Unshaded { vertex_shader, geometry_shader, inputs: &scratch.inputs, order };
-    rasterize(registers, memory, resources, vertices);
+    let mut shaded = None;
+    rasterize_with_sample::<M, CAPTURE>(registers, memory, resources, vertices, sample.as_ref().map(|_| &mut shaded));
+    if let (Some(sample), Some(shaded)) = (sample, shaded) {
+        let order = indexed.then(|| std::mem::take(&mut scratch.order));
+        let indices = if indexed { std::mem::take(&mut scratch.bytes) } else { Vec::new() };
+        *sample = Some(ShadedDraw::new(registers, shaded, order, indices, indexed));
+    }
     resources.scratch = Some(scratch);
     vertex_count
 }
@@ -2974,18 +3802,30 @@ fn primitives<'a>(
     hardware::Primitives::Triangles(assembled)
 }
 
-/// the vertices of each triangle out of count of them, for a list, a strip (1) or a fan (2)
-fn assemble(topology: u32, count: usize) -> Vec<(usize, usize, usize)> {
-    match topology {
-        1 => (2..count).map(|i| if i % 2 == 0 { (i - 2, i - 1, i) } else { (i - 1, i - 2, i) }).collect(),
-        2 => (2..count).map(|i| (0, i - 1, i)).collect(),
-        _ => (0..count / 3).map(|t| (t * 3, t * 3 + 1, t * 3 + 2)).collect(),
-    }
+/// the vertices of each triangle out of count of them, for a list, a strip
+/// (1) or a fan (2), made as they are wanted rather than kept in a vector.
+fn assemble(topology: u32, count: usize) -> impl ExactSizeIterator<Item = (usize, usize, usize)> {
+    let triangles = if matches!(topology, 1 | 2) { count.saturating_sub(2) } else { count / 3 };
+    (0..triangles).map(move |t| match topology {
+        1 if t % 2 == 0 => (t, t + 1, t + 2),
+        1 => (t + 1, t, t + 2),
+        2 => (0, t + 1, t + 2),
+        _ => (t * 3, t * 3 + 1, t * 3 + 2),
+    })
 }
 
 /// assembles shaded vertices into triangles like the primitive config says and fills them w/ the current back end state
 /// returns the triangles drawn, none for arrays the GPU couldn't decode, the CPU decodes those then
 fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Resources, vertices: Vertices) -> Option<u32> {
+    rasterize_with_sample::<M, false>(registers, memory, resources, vertices, None)
+}
+
+/// keeps CPU outputs before any placement or hardware return can drop
+/// them. unshaded inputs successfully shaded by the GPU never reach here.
+fn rasterize_with_sample<M: GpuMemory, const CAPTURE: bool>(
+    registers: &[u32], memory: &mut M, resources: &mut Resources, vertices: Vertices,
+    sample: Option<&mut Option<Vec<Vertex>>>,
+) -> Option<u32> {
     let vertex_count = vertices.len();
     let Some(viewport) = viewport(registers) else {
         return Some(0);
@@ -3002,6 +3842,10 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
     let (target_width, target_height) = (buffer_width, buffer_height);
     // drawing stays inside the viewport, its rows flipped on an upside down buffer
     let (bottom, top) = ((viewport_y.round() as i32).max(0), viewport_top.min(buffer_height as i32));
+    let (left, right) = ((viewport_x.round() as i32).max(0), viewport_right.min(buffer_width as i32));
+    // and inside the scissor's rectangle, Fire Emblem Awakening scrolls a line of text up out
+    // of its box under one (B03)
+    let ((left, bottom), (right, top)) = scissored(registers, (left, bottom), (right, top));
     let (bottom, top) = match upside_down(registers) {
         true => (buffer_height as i32 - top, buffer_height as i32 - bottom),
         false => (bottom, top),
@@ -3014,11 +3858,12 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
             "draw: {vertex_count} vertices, topology reg 0x{:X}, viewport \
              {viewport_width}x{viewport_height} @({viewport_x},{viewport_y}), color buffer raw \
              0x{color_buffer_raw:08X} -> 0x{target_addr:08X} {target_format:?}, \
-             texture0_addr=0x{:08X} texture0_config=0x{:08X} texture0_format=0x{:X}",
+             texture0_addr=0x{:08X} texture0_config=0x{:08X} texture0_format=0x{:X} texture0_parameters=0x{:08X}",
             registers[REG_PRIMITIVE_CONFIG],
             registers[REG_TEXTURE0_ADDRESS],
             registers[REG_TEXTURE_CONFIG],
             registers[REG_TEXTURE0_FORMAT],
+            registers[REG_TEXTURE0_PARAMETERS],
         );
     }
 
@@ -3035,8 +3880,12 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
         for (unit, drawn) in drawn.iter_mut().enumerate() {
             // one memory holds as drawn is still the GPU's to copy, unless the unit reads smaller sizes after it, which memory has
             let one_size = |texture: &DrawnTexture| level_count(registers, TEXTURE_UNIT_BASES[unit], texture.width, texture.height) == 1;
-            *drawn = drawn_texture(registers, memory, unit)
-                .filter(|texture| hardware.holds(texture) || (one_size(texture) && hardware.holds_unchanged(memory, texture)));
+            let candidate = drawn_texture(registers, memory, unit);
+            // a texture that starts before a buffer the GPU drew, around it (B04 D1)
+            if let Some(texture) = &candidate {
+                hardware.merge_for_texture(memory, texture);
+            }
+            *drawn = candidate.filter(|texture| hardware.holds(texture) || (one_size(texture) && hardware.holds_unchanged(memory, texture)));
             if let Some(texture) = drawn {
                 past[unit] = !hardware.covers(texture);
                 continue;
@@ -3056,9 +3905,9 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
     let state = DrawState {
         target: ColorTarget {
             addr: target_addr,
-            left: (viewport_x.round() as i32).max(0),
+            left,
             bottom,
-            right: viewport_right.min(buffer_width as i32),
+            right,
             top,
             buffer_width,
             buffer_height,
@@ -3100,9 +3949,13 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
             Vertices::Raw { vertex_shader, raw, order } => Some((vertex_shader, hardware::Inputs::Raw(raw), None, Some(order))),
             Vertices::Shaded(_) | Vertices::Prepared(_) => None,
         };
-        if let Some((unit, inputs, order, raw)) = unshaded.filter(|_| hardware.shades() && whole && registers[REG_GEOSTAGE_CONFIG] & 0x3 != 2) {
-            // GPUREG_PRIMITIVE_CONFIG bits 9 to 8, 0 = triangle list, 1 = strip, 2 = fan,
-            // 3 = whatever the geometry shader emitted, which is a list
+        let gpu = |unit: &ShaderUnit, hardware: &mut host_gpu::HostGpu, semantics: &mut LastSemantics| {
+            hardware.shades() && whole && registers[REG_GEOSTAGE_CONFIG] & 0x3 != 2 && hardware.shades_program(unit, semantics.get(registers))
+        };
+        if let Some((unit, inputs, order, raw)) = unshaded.filter(|&(unit, ..)| gpu(unit, hardware, &mut resources.semantics)) {
+            // GPUREG_PRIMITIVE_CONFIG bits [9:8], 0 = triangle list, 1 =
+            // strip, 2 = fan, 3 = whatever the geometry shader emitted,
+            // which is a list.
             let topology = (registers[REG_PRIMITIVE_CONFIG] >> 8) & 0x3;
             // GPUREG_FACECULLING_CONFIG, 0 keeps everything,
             // 1 keeps triangles wound clockwise and 2 counterclockwise, seen w/ y pointing up
@@ -3117,17 +3970,28 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
                 viewport,
                 cull: cull_mode,
             };
-            let drawn = hardware.draw(memory, &state.hardware(registers, hardware::Geometry::Shaded(&shading)));
+            let draw = state.hardware(registers, hardware::Geometry::Shaded(&shading));
             let triangles = primitives.triangles() as u32;
+            // a quad that would replace what another buffer drew over the
+            // same memory is shaded on the CPU instead, which places its
+            // corners where the surface cache sees that it does, and then
+            // has no need to bring that buffer down first. Echoes copies its
+            // scene down over the same memory with such quads every frame
+            let drawn = match triangles <= 2 && hardware.replaces_if_placed(&draw) {
+                true => None,
+                false => Some(hardware.draw(memory, &draw)),
+            };
             resources.triangles = assembled;
             match drawn {
-                Ok(()) => return Some(triangles),
-                Err(error) => log::error!("the GPU could not shade, {error}, shading on the CPU"),
+                None => {}
+                Some(Ok(())) => return Some(triangles),
+                Some(Err(error)) if error == hardware::NOT_MADE_YET => log::debug!("{error}, shading on the CPU"),
+                Some(Err(error)) => log::error!("the GPU could not shade, {error}, shading on the CPU"),
             }
         }
     }
-    let (processed, placed_here);
-    // the order goes to the software path, only the GPU falls back on it
+    let (shaded_here, placed_here);
+    // the order goes to the software path the GPU falls back on alone
     #[cfg_attr(not(feature = "vulkan"), allow(unused_variables))]
     let (shaded, order, placement) = match vertices {
         Vertices::Prepared(prepared) => (&prepared.shaded[..], prepared.order.as_deref(), &prepared.placement),
@@ -3136,9 +4000,17 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
             (shaded, None, &placed_here)
         }
         Vertices::Unshaded { vertex_shader, geometry_shader, inputs, order } => {
-            processed = process_vertices(registers, vertex_shader, geometry_shader, inputs, order);
-            placed_here = place(registers, &processed.0, processed.1, viewport);
-            (&processed.0[..], processed.1, &placed_here)
+            let (shaded, order) = process_vertices(registers, vertex_shader, geometry_shader, inputs, order);
+            // a captured sample keeps the vertices; otherwise they go back to the pool after the draw
+            let shaded = match if CAPTURE { sample } else { None } {
+                Some(sample) => &sample.insert(shaded)[..],
+                None => {
+                    shaded_here = Pooled(shaded);
+                    &shaded_here.0[..]
+                }
+            };
+            placed_here = place(registers, shaded, order, viewport);
+            (shaded, order, &placed_here)
         }
         // arrays the GPU didn't draw, the CPU decodes those first
         #[cfg(feature = "vulkan")]
@@ -3159,8 +4031,9 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
                 Err(error) => log::error!("the GPU could not draw, {error}, drawing in software"),
             }
         }
-        // the draw in between goes into twins alone, the software path has none of those
-        if hardware.pass == Pass::Twin {
+        // the draw in between goes into twins alone, which the software
+        // path has none of
+        if hardware.pass() == Pass::Twin {
             return Some(0);
         }
         // the software path works on guest memory, which has to hold what the GPU drew
@@ -3242,10 +4115,158 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
 
 #[cfg(test)]
 mod tests {
+    /// a lookup on the lookup thread finds the picture a direct one does.
+    #[test]
+    fn threaded_pack_lookup_finds_the_same_picture() {
+        let data: Vec<u8> = (0..256).map(|i| (i * 7 % 251) as u8).collect();
+        let key = (0, TextureFormat::Rgba8, 8, 8, 1);
+        let pack = Some(crate::pack::pack_for(&data, TextureFormat::Rgba8, 8, 8));
+        let texels: Arc<[[u8; 4]]> = vec![[0; 4]; 64].into();
+        let direct = found(&lookup(&pack, false, &mut Vec::new(), &data, &texels, key)).map(|m| m.hash());
+        assert!(direct.is_some());
+        let threaded = lookup(&pack, true, &mut Vec::new(), &data, &texels, key);
+        let start = std::time::Instant::now();
+        while threaded.get().is_none() && start.elapsed().as_secs() < 5 {
+            std::thread::yield_now();
+        }
+        assert_eq!(found(&threaded).map(|m| m.hash()), direct);
+    }
+
     use super::*;
     use std::collections::HashMap;
 
-    /// the varyings picked out of packed attributes one by one, like b4 VertexPlan
+    /// twins average clip coordinates before dividing, all the varyings,
+    /// and sign-aligned unit quaternions, rejecting unsafe outputs.
+    #[test]
+    fn twin_vertices_blend_before_dividing() {
+        let before = Vertex {
+            clip: [2.0, 4.0, -2.0, 2.0], color: [0.0; 4], texcoords: [[2.0, 4.0]; 3],
+            quaternion: [0.0, 0.0, 0.0, -2.0], view: [2.0; 3], texcoord0_w: 2.0,
+        };
+        let now = Vertex {
+            clip: [6.0, 8.0, -4.0, 4.0], color: [1.0; 4], texcoords: [[4.0, 8.0]; 3],
+            quaternion: [0.0, 0.0, 2.0, 2.0], view: [4.0; 3], texcoord0_w: 4.0,
+        };
+        let mut out = Vec::new();
+        assert!(blend_vertices(&[before], &[now], true, &mut out).is_some());
+        // geometry only: colour and coordinates are the frame's own
+        let mut part = Vec::new();
+        assert!(blend_vertices(&[before], &[now], false, &mut part).is_some());
+        assert_eq!((part[0].color, part[0].texcoords, part[0].clip), (now.color, now.texcoords, out[0].clip));
+        let blended = out[0];
+        assert_eq!(blended.clip, [4.0, 6.0, -3.0, 3.0]);
+        assert_eq!(blended.color, [0.5; 4]);
+        assert_eq!(blended.texcoords, [[3.0, 6.0]; 3]);
+        assert_eq!(blended.view, [3.0; 3]);
+        assert_eq!(blended.texcoord0_w, 3.0);
+        // the direction halfway, as long as the frame's own (2√2)
+        let length = 8.0f32.sqrt();
+        assert!((blended.quaternion[2] - length / 5.0f32.sqrt()).abs() < 1e-5);
+        assert!((blended.quaternion[3] - 2.0 * length / 5.0f32.sqrt()).abs() < 1e-5);
+        assert!(blend_vertices(&[before], &[], true, &mut out).is_none());
+        // a draw without light has no quaternion, and keeps none
+        let zero = Vertex { quaternion: [0.0; 4], ..now };
+        assert!(blend_vertices(&[zero], &[zero], true, &mut out).is_some());
+        assert_eq!(out[0].quaternion, [0.0; 4]);
+        let opposite = Vertex { quaternion: before.quaternion.map(|v| -v), ..before };
+        assert!(blend_vertices(&[before], &[opposite], true, &mut out).is_some());
+        assert_eq!(out[0].quaternion, [0.0, 0.0, 0.0, 2.0]);
+        // only the clip coordinates must be finite; anything else that isn't is the frame's own
+        assert!(blend_vertices(&[before], &[Vertex { clip: [f32::NAN; 4], ..now }], true, &mut out).is_none());
+        assert!(blend_vertices(&[Vertex { clip: [f32::INFINITY; 4], ..now }], &[now], true, &mut out).is_none());
+        let unwritten = Vertex { color: [f32::NAN; 4], view: [f32::INFINITY; 3], ..now };
+        assert!(blend_vertices(&[unwritten], &[now], true, &mut out).is_some());
+        assert_eq!((out[0].color, out[0].view), (now.color, now.view));
+    }
+
+    /// equal compacted orders do not mean the same source vertices. twins
+    /// also need the same output layout and topology, and fresh placement.
+    #[test]
+    fn twin_samples_check_identity_and_rebuild_placement() {
+        let mut registers = target_registers();
+        registers[REG_VERTEX_COUNT] = 3;
+        let sample = || ShadedDraw::new(&registers, cover(-0.5, [1.0; 4]), Some(vec![0, 1, 2]), vec![2, 4, 6], true);
+        let before = sample();
+        let mut now = sample();
+        let mut scratch = BlendScratch::default();
+        let prepared = blend_shaded(&registers, &before, &now, true, &mut scratch).unwrap();
+        assert_eq!(prepared.order.as_deref(), Some(&[0, 1, 2][..]));
+        assert_eq!(prepared.placement.triangles, 1);
+        scratch.recycle(prepared);
+        now.indices = vec![3, 5, 7];
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+        now = sample();
+        now.order = Some(vec![0, 2, 1]);
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+        now = sample();
+        now.indexed = false;
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+        now = sample();
+        now.topology ^= 1 << 8;
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+        now = sample();
+        now.output[1] ^= 1;
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+        now = sample();
+        now.shaded.pop();
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+        now = sample();
+        now.first += 1;
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+        now = sample();
+        // one endpoint lies outside the near plane, but their midpoint is
+        // inside. placement must be made from the midpoint, not an endpoint.
+        for v in &mut now.shaded { v.clip[2] = 0.25; }
+        let prepared = blend_shaded(&registers, &before, &now, true, &mut scratch).unwrap();
+        assert_eq!(prepared.placement.clipped_away, 0);
+        assert!(prepared.shaded.iter().all(|v| v.clip[2] == -0.125));
+        scratch.recycle(prepared);
+        registers[REG_GEOSTAGE_CONFIG] = 2;
+        assert!(blend_shaded(&registers, &before, &now, true, &mut scratch).is_none());
+    }
+
+    /// samples follow the match rather than draw order, including samples
+    /// recorded before twins start. an absent CPU result cannot reuse one.
+    #[test]
+    fn twin_history_follows_the_matched_draw() {
+        let mut registers = target_registers();
+        registers[REG_VERTEX_COUNT] = 3;
+        let unit = |x| {
+            let mut unit = ShaderUnit::new();
+            unit.float_uniforms[0][3] = x;
+            unit
+        };
+        let sample = |x| {
+            let mut shaded = cover(-0.5, [1.0; 4]);
+            for v in &mut shaded { v.clip[0] = x; }
+            ShadedDraw::new(&registers, shaded, None, Vec::new(), false)
+        };
+        let mut interpolation = crate::interpolation::Interpolation::default();
+        for (x, clip) in [(-3.7, -0.6), (3.7, 0.6)] {
+            assert!(interpolation.draw(&registers, &unit(x), None, false).is_none());
+            interpolation.record(Some(sample(clip)));
+        }
+        interpolation.frame_done();
+        let uniforms = interpolation.draw(&registers, &unit(3.8), None, true).unwrap();
+        interpolation.record(Some(sample(0.7)));
+        let prepared = interpolation.prepare_twin(&registers).unwrap();
+        assert!(prepared.shaded.iter().all(|v| (v.clip[0] - 0.65).abs() < 1e-6));
+        interpolation.recycle_twin(prepared);
+        interpolation.give_back(uniforms);
+        let uniforms = interpolation.draw(&registers, &unit(-3.6), None, true).unwrap();
+        interpolation.record(None);
+        assert!(interpolation.prepare_twin(&registers).is_none(), "this draw was not shaded on the CPU");
+        interpolation.give_back(uniforms);
+        interpolation.frame_done();
+        let uniforms = interpolation.draw(&registers, &unit(-3.5), None, true).unwrap();
+        interpolation.record(Some(sample(-0.4)));
+        assert!(interpolation.prepare_twin(&registers).is_none(), "its matched predecessor had no CPU sample");
+        interpolation.give_back(uniforms);
+        interpolation.frame_done();
+    }
+
+    /// the varyings picked out of packed attributes one by one, the way
+    /// they were before VertexPlan.
     fn picked_vertex(map: &OutputMap, attributes: &[Vec4; 16]) -> Vertex {
         let get = |slot: (usize, usize)| attributes[slot.0][slot.1];
         let color_or = |slot: Option<(usize, usize)>| slot.map_or(1.0, get);
@@ -3470,6 +4491,99 @@ mod tests {
         rasterize(registers, memory, resources, Vertices::Shaded(shaded)).unwrap_or(0)
     }
 
+    /// B03: the scissor test keeping drawing inside its rectangle, both corners' pixels
+    /// in, its y counted up from the window's bottom as the viewport's is, in software and
+    /// on the GPU at every scale. Fire Emblem Awakening clips a line scrolling out of its
+    /// text box with it.
+    #[test]
+    fn the_scissor_keeps_drawing_inside_its_rectangle() {
+        let mut registers = target_registers();
+        registers[REG_SCISSOR_MODE] = 3;
+        registers[REG_SCISSOR_FIRST] = 2 | 1 << 16;
+        registers[REG_SCISSOR_LAST] = 4 | 5 << 16;
+        let check = |memory: &mut ConsoleMemory, what: &str| {
+            let mut bytes = vec![0u8; 8 * 8 * 4];
+            memory.read(COLOR, &mut bytes);
+            for y in 0..8u32 {
+                for x in 0..8u32 {
+                    // memory's rows run down from the window's top
+                    let at = crate::format::morton_offset(x, 7 - y, 8, 4) as usize;
+                    let drawn = ColorFormat::Rgba8.decode(&bytes[at..at + 4]) == [255, 0, 0, 255];
+                    let inside = (2..=4).contains(&x) && (1..=5).contains(&y);
+                    assert_eq!(drawn, inside, "{what}: pixel ({x}, {y})");
+                }
+            }
+        };
+        let mut memory = ConsoleMemory::default();
+        let mut resources = Resources::default();
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+        check(&mut memory, "software");
+        #[cfg(feature = "vulkan")]
+        for scale in [1, 4] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            assert_eq!(hardware.set_scale(scale), scale);
+            let mut memory = ConsoleMemory::default();
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+            resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+            check(&mut memory, &format!("GPU at {scale}x"));
+        }
+        // off, everything
+        registers[REG_SCISSOR_MODE] = 0;
+        let mut memory = ConsoleMemory::default();
+        rasterize_shaded(&registers, &mut memory, &mut Resources::default(), &cover(-0.5, RED));
+        let mut bytes = vec![0u8; 8 * 8 * 4];
+        memory.read(COLOR, &mut bytes);
+        assert!(bytes.as_chunks::<4>().0.iter().all(|p| ColorFormat::Rgba8.decode(p) == [255, 0, 0, 255]));
+    }
+
+    #[cfg(feature = "vulkan")]
+    /// the resolution changed with the title running on (Gpu::restart_hardware_renderer): what
+    /// the GPU drew comes down to memory, and the renderer at the new scale draws on from it as
+    /// one that started at that scale does.
+    #[test]
+    fn the_resolution_changes_with_the_picture_kept() {
+        let Ok(device) = hardware::own_device() else { return };
+        let device = std::sync::Arc::new(device);
+        let registers = target_registers();
+        // the target's lower left half, drawn over the whole
+        let half: Vec<Vertex> = cover(-0.5, RED)
+            .into_iter()
+            .zip([[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0]])
+            .map(|(vertex, [x, y])| Vertex { clip: [x, y, -0.5, 1.0], ..vertex })
+            .collect();
+        let draw = |gpu: &mut crate::Gpu, memory: &mut ConsoleMemory, shaded: &[Vertex]| {
+            rasterize_shaded(&registers, memory, &mut gpu.resources, shaded);
+        };
+        let read = |memory: &mut ConsoleMemory| {
+            let mut bytes = vec![0u8; 8 * 8 * 4];
+            memory.read(COLOR, &mut bytes);
+            bytes
+        };
+
+        let mut fresh = crate::Gpu::default();
+        let mut fresh_memory = ConsoleMemory::default();
+        fresh.enable_hardware_renderer(4, Some(device.clone()), None).unwrap();
+        draw(&mut fresh, &mut fresh_memory, &cover(-0.5, BLUE));
+        draw(&mut fresh, &mut fresh_memory, &half);
+        fresh.resources.hardware.as_mut().unwrap().flush(&mut fresh_memory).unwrap();
+        let expected = read(&mut fresh_memory);
+        assert!(expected.as_chunks::<4>().0.iter().any(|p| ColorFormat::Rgba8.decode(p) == [0, 0, 255, 255]), "some of the first draw shows");
+
+        let mut gpu = crate::Gpu::default();
+        let mut memory = ConsoleMemory::default();
+        assert!(gpu.restart_hardware_renderer(&mut memory, 4, false, Some(device.clone()), None).is_err(), "no renderer to restart");
+        gpu.enable_hardware_renderer(2, Some(device.clone()), None).unwrap();
+        draw(&mut gpu, &mut memory, &cover(-0.5, BLUE));
+        let name = gpu.restart_hardware_renderer(&mut memory, 4, false, Some(device), None).unwrap();
+        assert!(name.contains("at 4x"), "{name}");
+        assert_eq!(gpu.scale(), 4);
+        assert!(read(&mut memory).as_chunks::<4>().0.iter().all(|p| ColorFormat::Rgba8.decode(p) == [0, 0, 255, 255]), "the 2x picture came down to memory");
+        draw(&mut gpu, &mut memory, &half);
+        gpu.resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+        assert_eq!(read(&mut memory), expected);
+    }
+
     fn target_registers() -> Vec<u32> {
         let mut registers = vec![0u32; 0x300];
         registers[REG_VIEWPORT_WIDTH] = float24(4.0);
@@ -3491,6 +4605,44 @@ mod tests {
             .into_iter()
             .map(|[x, y]| Vertex { clip: [x, y, z, 1.0], color, texcoords: [[0.0; 2]; 3], quaternion: [0.0, 0.0, 0.0, 1.0], view: [0.0; 3], texcoord0_w: 1.0 })
             .collect()
+    }
+
+    /// the fixed primitive mode: three vertices' outputs go into the
+    /// geometry shader's uniforms, c0.. two to a vertex, and one run of its
+    /// program, which emits them as they are, gives the triangle back.
+    #[test]
+    fn fixed_geometry_runs_once_per_primitive_over_uniforms() {
+        let mut registers = target_registers();
+        registers[REG_SHADER_OUTPUT_TOTAL] = 2;
+        registers[REG_SHADER_OUTPUT_MAP] = 0x0302_0100;
+        registers[REG_SHADER_OUTPUT_MAP + 1] = 0x0B0A_0908;
+        registers[REG_VS_OUTPUT_TOTAL] = 1; // two outputs a vertex
+        registers[REG_GS_CONFIG] = 2 | 2 << 8; // fixed, three vertices, from c0
+        let mut unit = ShaderUnit::new();
+        unit.descriptors[0] = 0xF | 0x1B << 5 | 0x1B << 14 | 0x1B << 23;
+        let mov = |destination: u32, uniform: u32| 0x13 << 26 | destination << 21 | (0x20 + uniform) << 12;
+        let setemit = |vertex: u32, completes: u32| 0x2B << 26 | vertex << 24 | completes << 23;
+        let mut program = Vec::new();
+        for vertex in 0..3 {
+            program.extend([setemit(vertex, (vertex == 2) as u32), mov(0, vertex * 2), mov(1, vertex * 2 + 1), 0x2A << 26]);
+        }
+        program.push(0x22 << 26);
+        unit.program[..program.len()].copy_from_slice(&program);
+        unit.prepare();
+
+        let vertex_outputs = (0..3u32).map(|vertex| {
+            let mut outputs = [shader::ZERO; 16];
+            outputs[0] = [vertex as f32, 1.0, 0.5, 1.0];
+            outputs[1] = [0.0, vertex as f32 / 4.0, 1.0, 1.0];
+            outputs
+        });
+        let map = read_output_map(&registers);
+        let vertices = fixed_geometry(&registers, &unit, &map, vertex_outputs);
+        assert_eq!(vertices.len(), 3, "one triangle");
+        for (index, vertex) in vertices.iter().enumerate() {
+            assert_eq!(vertex.clip, [index as f32, 1.0, 0.5, 1.0], "position {index}");
+            assert_eq!(vertex.color, [0.0, index as f32 / 4.0, 1.0, 1.0], "color {index}");
+        }
     }
 
     fn pixels(memory: &mut ConsoleMemory) -> Vec<[u8; 4]> {
@@ -3554,7 +4706,7 @@ mod tests {
         let mut renderers = vec![("the CPU", Resources::default())];
         #[cfg(feature = "vulkan")]
         if let Ok(hardware) = hardware::Hardware::new() {
-            renderers.push(("the GPU", Resources { hardware: Some(hardware), ..Default::default() }));
+            renderers.push(("the GPU", Resources { hardware: Some(hardware.into()), ..Default::default() }));
         }
         for (renderer, mut resources) in renderers {
             let mut memory = ConsoleMemory::default();
@@ -3728,6 +4880,7 @@ mod tests {
             height: 8,
             border: RED,
             replacement: None,
+            movie: None,
             levels: 1,
             lod: Lod::default(),
         };
@@ -3738,8 +4891,40 @@ mod tests {
         assert_eq!(texture(Wrap::ClampToEdge).texel(0, -1, 3), white);
     }
 
-    /// a texture drawn at half its size samples the half size after it in memory when GPUREG_TEXUNIT0_LOD lets it,
-    /// the nearer size or a blend of the two, the bias moving the level, on the CPU and GPU alike
+    /// point sampling on a texel's edge takes the texel above the edge
+    /// counted from the bottom, as the PICA rounds v before it flips it:
+    /// Etrian Odyssey V's map overlay reads v = 1 as the bottom row.
+    #[test]
+    fn point_samples_on_a_texel_edge_round_up_from_the_bottom() {
+        // rows top to bottom, one texel each
+        let rows: [[u8; 4]; 4] = [[0, 0, 0, 255], [85, 0, 0, 255], [170, 0, 0, 255], [255, 0, 0, 255]];
+        let texture = |wrap: Wrap| BoundTexture {
+            drawn: None,
+            texels: rows.to_vec().into(),
+            linear: false,
+            wrap_s: wrap,
+            wrap_t: wrap,
+            width: 1,
+            height: 4,
+            border: RED,
+            replacement: None,
+            movie: None,
+            levels: 1,
+            lod: Lod::default(),
+        };
+        let row = |index: usize| rows[index].map(|c| c as f32 / 255.0);
+        let repeat = texture(Wrap::Repeat);
+        assert_eq!(repeat.sample(0.0, 0.0), row(3));
+        assert_eq!(repeat.sample(0.0, 0.5), row(1));
+        assert_eq!(repeat.sample(0.0, 0.6), row(1));
+        assert_eq!(repeat.sample(0.0, 1.0), row(3));
+        assert_eq!(texture(Wrap::ClampToEdge).sample(0.0, 1.0), row(0));
+        assert_eq!(texture(Wrap::ClampToBorder).sample(0.0, 1.0), RED);
+    }
+
+    /// a texture drawn at half its size samples the half size after it in
+    /// memory, when GPUREG_TEXUNIT0_LOD lets it, the nearer size or a blend
+    /// of the two, the bias moving the level, on the CPU and the GPU alike.
     #[test]
     fn a_minified_texture_samples_its_smaller_sizes() {
         const TEXTURE: u32 = 0x10000;
@@ -3768,7 +4953,7 @@ mod tests {
         let mut renderers = vec![("the CPU", Resources::default())];
         #[cfg(feature = "vulkan")]
         if let Ok(hardware) = hardware::Hardware::new() {
-            renderers.push(("the GPU", Resources { hardware: Some(hardware), ..Default::default() }));
+            renderers.push(("the GPU", Resources { hardware: Some(hardware.into()), ..Default::default() }));
         }
         for (renderer, mut resources) in renderers {
             // 16x16 red, then 8x8 green, A, B, G and R a texel
@@ -3845,6 +5030,9 @@ mod tests {
             let updated = cache.decoded(key, &after).0;
             let whole = TextureCache::default().decoded(key, &after).0;
             assert_eq!(updated, whole, "{format:?}");
+            // the fast decode of every size gives what sampling each texel does
+            let sampled = TextureCache { fast: Some(false), ..TextureCache::default() }.decoded(key, &after).0;
+            assert_eq!(sampled, whole, "{format:?} fast");
             let changed = old.iter().zip(updated.iter()).enumerate().filter(|(_, (a, b))| a != b);
             let mut levels = [false; 2];
             for (index, _) in changed {
@@ -3925,7 +5113,7 @@ mod tests {
         };
         let mut software = ConsoleMemory::default();
         let mut gpu = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         let mut differing = 0;
         // one at a time over a cleared buffer, so every edge shows
         for _ in 0..200 {
@@ -3987,7 +5175,7 @@ mod tests {
         };
         let mut software = ConsoleMemory::default();
         let mut gpu = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         for round in 0..40 {
             let start: Vec<u8> = (0..64 * 4).map(|_| random(256) as u8).collect();
             software.write(COLOR, &start);
@@ -4058,7 +5246,7 @@ mod tests {
             let (bottom, top) = (k as f32 / 4.0 - 1.0, (k + 1) as f32 / 4.0 - 1.0);
             [(-1.0, bottom), (1.0, bottom), (1.0, top), (-1.0, bottom), (1.0, top), (-1.0, top)]
         };
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         for shaded in [false, false, true, true] {
             let mut software = ConsoleMemory::default();
             let mut gpu = ConsoleMemory::default();
@@ -4140,7 +5328,7 @@ mod tests {
             let (bottom, top) = (k as f32 / 4.0 - 1.0, (k + 1) as f32 / 4.0 - 1.0);
             [(-1.0, bottom), (1.0, bottom), (1.0, top), (-1.0, bottom), (1.0, top), (-1.0, top)]
         };
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         let mut software = ConsoleMemory::default();
         let mut gpu = ConsoleMemory::default();
         for memory in [&mut software, &mut gpu] {
@@ -4191,7 +5379,7 @@ mod tests {
         registers[REG_DEPTH_COLOR_MASK] |= 1 << 12;
         let mut memory = ConsoleMemory::default();
         let mut guarded = Guarded(&mut memory, Vec::new(), Vec::new());
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&registers, &mut guarded, &mut resources, &cover(-0.5, RED));
         // the whole 8 by 8 depth buffer, of four bytes a pixel
         assert_eq!(guarded.1, [(DEPTH, 8 * 8 * 4)]);
@@ -4237,7 +5425,7 @@ mod tests {
         #[cfg(feature = "vulkan")]
         if let Ok(hardware) = hardware::Hardware::new() {
             let mut gpu = ConsoleMemory::default();
-            resources.hardware = Some(hardware);
+            resources.hardware = Some(hardware.into());
             rasterize_shaded(&registers, &mut gpu, &mut resources, &cover(-0.5, RED));
             resources.hardware.as_mut().unwrap().flush(&mut gpu).unwrap();
             assert!(pixels(&mut gpu).iter().all(|&p| p == [143, 32, 64, 255]), "{:?}", pixels(&mut gpu)[0]);
@@ -4276,7 +5464,7 @@ mod tests {
         registers[REG_VIEWPORT_HEIGHT] = float24(4.0);
         let mut memory = ConsoleMemory::default();
         let mut guarded = Guarded(&mut memory, Vec::new());
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&registers, &mut guarded, &mut resources, &cover(-0.5, RED));
         assert_eq!(guarded.1, [(COLOR, 256)]);
         let fill = [0u8; 256];
@@ -4300,7 +5488,7 @@ mod tests {
         short[REG_DEPTH_COLOR_MASK] |= 1 << 12;
         short[REG_DEPTH_BUFFER_ADDRESS] = 0x5000 >> 3;
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&tall, &mut memory, &mut resources, &cover(-0.5, RED));
         let fill = [0u8; 256];
         memory.write(COLOR, &fill);
@@ -4315,6 +5503,7 @@ mod tests {
             input: COLOR,
             output: OUTPUT,
             input_width: 8,
+            input_height: 8,
             output_width: 8,
             output_height: 8,
             copy: (8, 8),
@@ -4324,6 +5513,7 @@ mod tests {
             output_tiled: false,
             input_format: ColorFormat::Rgba8,
             output_format: ColorFormat::Rgba8,
+            keep_alpha: false,
         };
         assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
         hardware.flush(&mut memory).unwrap();
@@ -4342,7 +5532,7 @@ mod tests {
             let Ok(hardware) = hardware::Hardware::new() else { return };
             let mut registers = target_registers();
             sized(&mut registers, 8, 16);
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
             let fill = [0u8; 256];
             memory.write(COLOR, &fill);
@@ -4360,6 +5550,7 @@ mod tests {
                 input: COLOR,
                 output: OUTPUT,
                 input_width: 8,
+                input_height: 16,
                 output_width: 8,
                 output_height: 16,
                 copy: (8, 16),
@@ -4369,6 +5560,7 @@ mod tests {
                 output_tiled: false,
                 input_format: ColorFormat::Rgba8,
                 output_format: ColorFormat::Rgba8,
+                keep_alpha: false,
             };
             assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
             hardware.flush(&mut memory).unwrap();
@@ -4390,7 +5582,7 @@ mod tests {
         let mut registers = target_registers();
         sized(&mut registers, 8, 16);
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
         let hardware = resources.hardware.as_mut().unwrap();
         let texture = DrawnTexture { addr: COLOR, width: 8, height: 16, format: ColorFormat::Rgba8 };
@@ -4416,7 +5608,7 @@ mod tests {
         sized(&mut drawing, 16, 16);
         drawing[REG_COLOR_BUFFER_ADDRESS] = BUFFER >> 3;
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&drawing, &mut memory, &mut resources, &cover(-0.5, RED));
         resources.hardware.as_mut().unwrap().sync(&mut memory, BUFFER, 16 * 16 * 4).unwrap();
         // the half size after it, green
@@ -4461,7 +5653,7 @@ mod tests {
         sized(&mut wide, 16, 16);
         let narrow = target_registers();
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&wide, &mut memory, &mut resources, &cover(-0.5, RED));
         // its first row of tiles, 8 rows of 16 pixels
         let fill = [0u8; 512];
@@ -4473,6 +5665,7 @@ mod tests {
             input: COLOR,
             output: OUTPUT,
             input_width: 16,
+            input_height: 16,
             output_width: 16,
             output_height: 16,
             copy: (16, 16),
@@ -4482,6 +5675,7 @@ mod tests {
             output_tiled: false,
             input_format: ColorFormat::Rgba8,
             output_format: ColorFormat::Rgba8,
+            keep_alpha: false,
         };
         assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
         hardware.sync(&mut memory, COLOR + 512, 512).unwrap();
@@ -4501,7 +5695,7 @@ mod tests {
         registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
         registers[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
         let fill = [0x11u8, 0x22, 0x33, 0x44].repeat(64);
         memory.write(COLOR, &fill);
@@ -4527,7 +5721,7 @@ mod tests {
     fn a_fill_over_part_of_a_drawing_leaves_the_rest_on_the_gpu() {
         let Ok(hardware) = hardware::Hardware::new() else { return };
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&target_registers(), &mut memory, &mut resources, &cover(-0.5, RED));
         // a three byte pattern of zeros, as memory held them, over 100 bytes
         let hardware = resources.hardware.as_mut().unwrap();
@@ -4543,9 +5737,63 @@ mod tests {
         assert!(all[100..].as_chunks::<4>().0.iter().all(|p| ColorFormat::Rgba8.decode(p) == [255, 0, 0, 255]), "the rest of the drawing comes down");
     }
 
-    /// a texture reaching past the rows of the buffer drawn into it (its sides are powers of two) samples the same
-    /// from a copy the GPU makes, w/o the buffer coming down first, as from memory once it has the buffer,
-    /// the rows past the buffer as memory holds them either way
+    /// point samples on a texel's edge, v = 1 included, take the texel the PICA picks under
+    /// OpenGL ES as on the CPU, at each wrap: Etrian Odyssey V's map overlay reads its icon
+    /// atlas at v = 1 for the transparent bottom row.
+    #[cfg(feature = "gles")]
+    #[test]
+    fn point_samples_on_texel_edges_match_the_cpu_under_gles() {
+        let gles = match gles::Gles::new() {
+            Ok(gles) => gles,
+            Err(error) => {
+                eprintln!("no OpenGL ES here, skipped: {error}");
+                return;
+            }
+        };
+        const TEXTURE: u32 = 0x8_0000;
+        const SIZE: u32 = 8;
+        // REPEAT, CLAMP_TO_EDGE and CLAMP_TO_BORDER, both ways, as GPUREG_TEXUNIT0_PARAM has them
+        const WRAPS: [u32; 3] = [2, 0, 1];
+        let texels: Vec<u8> = (0..SIZE * SIZE * 4).map(|i| (i * 37 + i / 7) as u8 | 1).collect();
+        let mut sampling = target_registers();
+        sampling[REG_TEXTURE_CONFIG] = 1;
+        sampling[REG_TEXTURE0_DIMENSIONS] = SIZE | (SIZE << 16);
+        sampling[REG_TEXTURE0_ADDRESS] = TEXTURE >> 3;
+        sampling[0x0C0] = 0x3 | (0x3 << 16);
+        for stage in [0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8] {
+            sampling[stage] = 0xF | (0xF << 16);
+        }
+        let mut gpu = Resources { hardware: Some(gles.into()), ..Default::default() };
+        let mut gpu_memory = ConsoleMemory::default();
+        gpu_memory.write(TEXTURE, &texels);
+        for wrap in WRAPS {
+            // the border color, opaque blue, where the unit clamps to it
+            sampling[REG_TEXTURE0_BORDER_COLOR] = 0xFF00_0000 | 0xFF << 16;
+            sampling[REG_TEXTURE0_PARAMETERS] = wrap << 8 | wrap << 12;
+            for v in [0.0, 0.125, 0.25, 0.5, 0.875, 1.0] {
+                let mut quad = cover(-0.5, [1.0; 4]);
+                for vertex in &mut quad {
+                    vertex.texcoords[0] = [0.3, v];
+                }
+                let mut cpu_memory = ConsoleMemory::default();
+                cpu_memory.write(TEXTURE, &texels);
+                rasterize_shaded(&sampling, &mut cpu_memory, &mut Resources::default(), &quad);
+                rasterize_shaded(&sampling, &mut gpu_memory, &mut gpu, &quad);
+                gpu.hardware.as_mut().unwrap().flush(&mut gpu_memory).unwrap();
+                let read = |memory: &mut ConsoleMemory| {
+                    let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
+                    memory.read(COLOR, &mut pixels);
+                    pixels
+                };
+                assert_eq!(read(&mut gpu_memory), read(&mut cpu_memory), "wrap {wrap}, v = {v}");
+            }
+        }
+    }
+
+    /// a texture reaching past the rows of the buffer drawn into it, as its
+    /// sides are powers of two, samples the same from a copy the GPU makes,
+    /// without the buffer coming down first, as from memory once it has the
+    /// buffer, the rows past the buffer as memory holds them either way.
     #[cfg(feature = "vulkan")]
     #[test]
     fn a_texture_reaching_past_a_drawing_samples_like_memory() {
@@ -4606,7 +5854,7 @@ mod tests {
 
         let mut results = Vec::new();
         for (hardware, back_first) in [(first, false), (second, true)] {
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             let mut memory = ConsoleMemory::default();
             memory.write(COLOR + SIZE * SIZE / 2 * 4, &past);
             for triangle in &triangles {
@@ -4643,13 +5891,14 @@ mod tests {
         registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
         registers[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
         let hardware = resources.hardware.as_mut().unwrap();
         let transfer = |input: u32, output: u32| hardware::Transfer {
             input,
             output,
             input_width: 8,
+            input_height: 8,
             output_width: 8,
             output_height: 8,
             copy: (8, 8),
@@ -4659,6 +5908,7 @@ mod tests {
             output_tiled: false,
             input_format: ColorFormat::Rgba8,
             output_format: ColorFormat::Rgba8,
+            keep_alpha: false,
         };
         // the second row of tiles to a plain buffer over the first
         assert!(hardware.display_transfer(&mut memory, &transfer(COLOR + 256, COLOR)).unwrap(), "the CPU did it");
@@ -4670,7 +5920,418 @@ mod tests {
         assert!(!hardware.display_transfer(&mut memory, &transfer(COLOR + 256, COLOR + 384)).unwrap());
     }
 
-    /// a transfer on the GPU of an 8 pixel wide buffer at COLOR, of rows pixels, to a plain one at OUTPUT, plus the pixels it leaves there
+    /// a texture copy of whole rows of tiles out of a buffer the GPU drew is
+    /// done on the GPU and leaves memory holding the same bytes the CPU's
+    /// copy would, as Fire Emblem Awakening copies its scene for depth of
+    /// field. a copy of part of a row of tiles goes to the CPU.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_texture_copy_of_a_buffer_the_gpu_drew_stays_on_the_gpu() {
+        const OUTPUT: u32 = 0x10_0000;
+        let Ok(hardware) = hardware::Hardware::new() else { return };
+        let mut registers = target_registers();
+        // eight by sixteen, two rows of tiles
+        registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
+        registers[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
+        let mut memory = ConsoleMemory::default();
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+        let hardware = resources.hardware.as_mut().unwrap();
+        let size = 8 * 16 * 4;
+        assert!(!hardware.texture_copy(&mut memory, COLOR, OUTPUT, 100).unwrap(), "part of a row of tiles");
+        assert!(hardware.texture_copy(&mut memory, COLOR, OUTPUT, size).unwrap(), "the CPU did it");
+        hardware.flush(&mut memory).unwrap();
+        let (mut input, mut output) = (vec![0u8; size as usize], vec![0u8; size as usize]);
+        memory.read(COLOR, &mut input);
+        memory.read(OUTPUT, &mut output);
+        assert_eq!(input, output, "the same bytes as a copy on the CPU");
+        assert!(output.as_chunks::<4>().0.iter().any(|p| ColorFormat::Rgba8.decode(p) == [255, 0, 0, 255]), "what was drawn");
+    }
+
+    /// B07: a compute pass in the middle of a batch, here the copy of a buffer the GPU drew,
+    /// has the next draw push all its bindings again rather than only those that changed. the
+    /// Adreno 740's driver lets the compute pass's pushed set disturb the draws', which no
+    /// desktop driver shows, so this pins the bookkeeping.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_draw_after_a_compute_pass_pushes_every_binding_again() {
+        const OUTPUT: u32 = 0x10_0000;
+        let Ok(hardware) = hardware::Hardware::new() else { return };
+        let mut registers = target_registers();
+        registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
+        registers[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
+        let mut memory = ConsoleMemory::default();
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+        let hardware = resources.hardware.as_mut().unwrap();
+        assert!(!hardware.pushes_all(), "the draw pushed its bindings");
+        assert!(hardware.texture_copy(&mut memory, COLOR, OUTPUT, 8 * 16 * 4).unwrap(), "the CPU did it");
+        assert!(hardware.pushes_all(), "the copy's compute pass left the draw's bindings as pushed");
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.6, GREEN));
+        let hardware = resources.hardware.as_mut().unwrap();
+        assert!(!hardware.pushes_all(), "the next draw pushed them again");
+        hardware.flush(&mut memory).unwrap();
+        let mut output = vec![0u8; 8 * 16 * 4];
+        memory.read(COLOR, &mut output);
+        assert!(output.as_chunks::<4>().0.iter().all(|p| ColorFormat::Rgba8.decode(p) == [0, 255, 0, 255]), "the second draw, drawn right");
+    }
+
+    /// B04: a buffer the GPU drew at COLOR (8x16), and memory's own row of tiles before it,
+    /// a blue one, which reads that start a row of tiles early take in.
+    #[cfg(feature = "vulkan")]
+    fn drawn_after_memory_rows(scale: u32) -> Option<(ConsoleMemory, Resources)> {
+        let mut hardware = hardware::Hardware::new().ok()?;
+        assert_eq!(hardware.set_scale(scale), scale, "the GPU draws at the scale");
+        let mut registers = target_registers();
+        registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
+        registers[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
+        let mut memory = ConsoleMemory::default();
+        let mut pixel = [0u8; 4];
+        ColorFormat::Rgba8.encode([0, 0, 255, 255], &mut pixel);
+        let blue: Vec<u8> = (0..64).flat_map(|_| pixel).collect();
+        memory.write(COLOR - 256, &blue);
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+        Some((memory, resources))
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn decoded(memory: &mut ConsoleMemory, addr: u32, len: usize) -> Vec<[u8; 4]> {
+        let mut bytes = vec![0u8; len];
+        memory.read(addr, &mut bytes);
+        bytes.as_chunks::<4>().0.iter().map(|p| ColorFormat::Rgba8.decode(p)).collect()
+    }
+
+    /// B04 D1: a transfer whose input starts a row of tiles before a buffer the GPU drew
+    /// merges the buffer into one around it on the GPU rather than writing it back, and
+    /// leaves memory as a transfer on the CPU would.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_transfer_starting_before_a_drawn_buffer_merges_it_on_the_gpu() {
+        for scale in [1, 2, 4] {
+            const OUTPUT: u32 = 0x10_0000;
+            let Some((mut memory, mut resources)) = drawn_after_memory_rows(scale) else { return };
+            let hardware = resources.hardware.as_mut().unwrap();
+            let transfer = hardware::Transfer {
+                input: COLOR - 256,
+                output: OUTPUT,
+                input_width: 8,
+                input_height: 24,
+                output_width: 8,
+                output_height: 24,
+                copy: (8, 24),
+                scale: (1, 1),
+                flip: false,
+                input_linear: false,
+                output_tiled: true,
+                input_format: ColorFormat::Rgba8,
+                output_format: ColorFormat::Rgba8,
+                keep_alpha: false,
+            };
+            assert!(hardware.display_transfer(&mut memory, &transfer).unwrap(), "the CPU did it");
+            // the drawn rows are now rows of the merged buffer, found from either start
+            let texture = |addr, height| DrawnTexture { addr, width: 8, height, format: ColorFormat::Rgba8 };
+            assert!(hardware.holds(&texture(COLOR - 256, 24)), "the merged buffer holds the drawing");
+            assert!(hardware.holds(&texture(COLOR, 16)), "found inside the merged buffer");
+            hardware.flush(&mut memory).unwrap();
+            let (input, output) = (decoded(&mut memory, COLOR - 256, 768), decoded(&mut memory, OUTPUT, 768));
+            assert_eq!(input, output, "an identity transfer");
+            assert!(input[..64].iter().all(|&p| p == [0, 0, 255, 255]), "memory's row of tiles stays");
+            assert!(input[64..].iter().all(|&p| p == [255, 0, 0, 255]), "the drawing reaches memory");
+        }
+    }
+
+    /// B04 D1 for a texture: one that starts before a buffer the GPU drew is copied from
+    /// the merged buffer, not memory.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_texture_starting_before_a_drawn_buffer_merges_it_on_the_gpu() {
+        for scale in [1, 2, 4] {
+            let Some((mut memory, mut resources)) = drawn_after_memory_rows(scale) else { return };
+            let hardware = resources.hardware.as_mut().unwrap();
+            let texture = DrawnTexture { addr: COLOR - 256, width: 8, height: 24, format: ColorFormat::Rgba8 };
+            assert!(!hardware.holds(&texture), "nothing holds it before the merge");
+            hardware.merge_for_texture(&mut memory, &texture);
+            assert!(hardware.holds(&texture));
+            hardware.flush(&mut memory).unwrap();
+            let rows = decoded(&mut memory, COLOR - 256, 768);
+            assert!(rows[..64].iter().all(|&p| p == [0, 0, 255, 255]));
+            assert!(rows[64..].iter().all(|&p| p == [255, 0, 0, 255]));
+        }
+    }
+
+    /// B04 D2: a texture copy into rows of a merged buffer goes into it on the GPU, rather
+    /// than into a new buffer over it, which would write it back.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_texture_copy_into_a_merged_buffer_stays_in_it() {
+        for scale in [1, 2, 4] {
+            const OTHER: u32 = 0x6000;
+            let Some((mut memory, mut resources)) = drawn_after_memory_rows(scale) else { return };
+            let texture = |addr, height| DrawnTexture { addr, width: 8, height, format: ColorFormat::Rgba8 };
+            resources.hardware.as_mut().unwrap().merge_for_texture(&mut memory, &texture(COLOR - 256, 24));
+            // another buffer drawn green
+            let mut other = target_registers();
+            other[REG_VIEWPORT_HEIGHT] = float24(8.0);
+            other[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
+            other[REG_COLOR_BUFFER_ADDRESS] = OTHER >> 3;
+            other[REG_DEPTH_BUFFER_ADDRESS] = 0x8000 >> 3;
+            rasterize_shaded(&other, &mut memory, &mut resources, &cover(-0.5, GREEN));
+            let hardware = resources.hardware.as_mut().unwrap();
+            assert!(hardware.texture_copy(&mut memory, OTHER, COLOR, 8 * 16 * 4).unwrap(), "the CPU did it");
+            assert!(hardware.holds(&texture(COLOR - 256, 24)), "the merged buffer still holds its rows");
+            hardware.flush(&mut memory).unwrap();
+            let rows = decoded(&mut memory, COLOR - 256, 768);
+            assert!(rows[..64].iter().all(|&p| p == [0, 0, 255, 255]), "memory's row of tiles stays");
+            assert_eq!(rows[64..], decoded(&mut memory, OTHER, 512)[..], "the copied rows");
+            assert!(rows[64..].iter().all(|&p| p == [0, 255, 0, 255]));
+        }
+    }
+
+    /// B04: with nothing the GPU drew that memory lacks, a transfer starting before a
+    /// buffer goes the usual way and nothing merges.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_buffer_memory_already_has_is_not_merged() {
+        let Some((mut memory, mut resources)) = drawn_after_memory_rows(1) else { return };
+        let hardware = resources.hardware.as_mut().unwrap();
+        hardware.flush(&mut memory).unwrap();
+        let texture = DrawnTexture { addr: COLOR - 256, width: 8, height: 24, format: ColorFormat::Rgba8 };
+        hardware.merge_for_texture(&mut memory, &texture);
+        assert!(!hardware.holds(&texture), "memory has it all");
+    }
+
+    /// B04 D3: a texture copy of whole tiles of each row of tiles of a buffer the GPU drew,
+    /// skipping the rest of each row, is a rectangle of the buffer copied on the GPU, and
+    /// memory ends up as the CPU's copy would leave it. lines of part of a tile go to the CPU.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_strided_texture_copy_of_whole_tiles_stays_on_the_gpu() {
+        const OUTPUT: u32 = 0x10_0000;
+        for scale in [1, 2, 4] {
+            for column in [0u32, 1] {
+                let Ok(mut hardware) = hardware::Hardware::new() else { return };
+                assert_eq!(hardware.set_scale(scale), scale);
+                // sixteen by sixteen, two tiles across and two rows of tiles down
+                let mut registers = target_registers();
+                registers[REG_VIEWPORT_WIDTH] = float24(8.0);
+                registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
+                registers[REG_FRAMEBUFFER_DIMENSIONS] = 16 | (15 << 12) | 1 << 24;
+                let mut memory = ConsoleMemory::default();
+                let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+                rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+                // green over part of it, so each rectangle differs
+                let corner: Vec<Vertex> = cover(-0.6, GREEN)
+                    .into_iter()
+                    .zip([[-1.0, -1.0], [0.4, -1.0], [-1.0, 0.7]])
+                    .map(|(mut v, [x, y])| {
+                        v.clip[0] = x;
+                        v.clip[1] = y;
+                        v
+                    })
+                    .collect();
+                rasterize_shaded(&registers, &mut memory, &mut resources, &corner);
+                let hardware = resources.hardware.as_mut().unwrap();
+                // one tile of each row of tiles: a line of 256 bytes, skipping the other 256
+                let input = COLOR + column * 256;
+                assert!(!hardware.strided_texture_copy(&mut memory, input, OUTPUT, 256, (128, 384, 0)).unwrap(), "part of a tile");
+                // laid out as the input inside the input's own buffer, a second surface over it
+                assert!(!hardware.strided_texture_copy(&mut memory, input, COLOR + 512, 256, (256, 256, 256)).unwrap(), "inside the input's buffer");
+                assert!(hardware.strided_texture_copy(&mut memory, input, OUTPUT, 512, (256, 256, 0)).unwrap(), "the CPU did it");
+                // into a buffer laid out as the input's, whose skipped tiles keep their bytes
+                const LAID_OUT: u32 = 0x20_0000;
+                memory.write(LAID_OUT, &[0xAB; 1024]);
+                assert!(hardware.strided_texture_copy(&mut memory, input, LAID_OUT, 512, (256, 256, 256)).unwrap(), "laid out as the input");
+                hardware.flush(&mut memory).unwrap();
+                let mut source = vec![0u8; 1024];
+                memory.read(COLOR, &mut source);
+                let pick = |column: u32| -> Vec<u8> { (0..2).flat_map(|line| source[(column * 256 + line * 512) as usize..][..256].to_vec()).collect() };
+                assert_ne!(pick(0), pick(1), "the two columns differ, so a wrong rectangle shows");
+                let expected = pick(column);
+                let mut copied = vec![0u8; 512];
+                memory.read(OUTPUT, &mut copied);
+                assert_eq!(copied, expected, "scale {scale}, column {column}: the bytes a copy on the CPU leaves");
+                let mut laid_out = vec![0u8; 1024];
+                memory.read(LAID_OUT, &mut laid_out);
+                let (lines, skipped): (Vec<_>, Vec<_>) = laid_out.chunks(256).enumerate().partition(|(i, _)| i % 2 == 0);
+                assert_eq!(lines.into_iter().flat_map(|(_, l)| l.to_vec()).collect::<Vec<_>>(), expected, "scale {scale}, column {column}: laid out");
+                assert!(skipped.iter().all(|(_, l)| l.iter().all(|&b| b == 0xAB)), "scale {scale}, column {column}: the skipped tiles kept");
+            }
+        }
+    }
+
+    /// tiles of a buffer the GPU keeps whole (Hardware::set_held) copied, cleared and halved
+    /// in place on the GPU leave memory as the CPU would: the copies and the fill at any
+    /// scale, the halving at the console's, as at others the GPU averages scaled pixels.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_held_buffer_is_copied_cleared_and_halved_on_the_gpu_as_the_cpu_would() {
+        for scale in [1, 2, 4] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            assert_eq!(hardware.set_scale(scale), scale);
+            hardware.set_held(vec![(COLOR, 16 * 16 * 4, 16)]);
+            let mut registers = target_registers();
+            registers[REG_VIEWPORT_WIDTH] = float24(8.0);
+            registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
+            registers[REG_FRAMEBUFFER_DIMENSIONS] = 16 | (15 << 12) | 1 << 24;
+            let mut memory = ConsoleMemory::default();
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+            // green over part of it, so the tiles differ
+            let corner: Vec<Vertex> = cover(-0.6, GREEN)
+                .into_iter()
+                .zip([[-1.0, -1.0], [0.4, -1.0], [-1.0, 0.7]])
+                .map(|(mut v, [x, y])| {
+                    v.clip[0] = x;
+                    v.clip[1] = y;
+                    v
+                })
+                .collect();
+            rasterize_shaded(&registers, &mut memory, &mut resources, &corner);
+            let hardware = resources.hardware.as_mut().unwrap();
+            hardware.flush(&mut memory).unwrap();
+            let mut before = vec![0u8; 1024];
+            memory.read(COLOR, &mut before);
+            assert_ne!(before[..256], before[768..], "the tiles differ, so a wrong one shows");
+            // tiles 0 and 2 into 1 and 3, a line of a tile skipping one
+            assert!(hardware.held_copy(&mut memory, COLOR, COLOR + 256, 512, (256, 256, 256)).unwrap());
+            // tiles read that the copy writes, the CPU does in order
+            assert!(!hardware.held_copy(&mut memory, COLOR, COLOR + 256, 512, (0, 0, 0)).unwrap());
+            // tile 2 filled, memory written as the fill engine does
+            assert!(hardware.held_fill(&mut memory, COLOR + 512, 256, &[1, 2, 3, 4]).unwrap());
+            memory.write(COLOR + 512, &[1, 2, 3, 4].repeat(64));
+            hardware.flush(&mut memory).unwrap();
+            let mut expected = before.clone();
+            expected.copy_within(0..256, 256);
+            expected.copy_within(512..768, 768);
+            expected[512..768].copy_from_slice(&[1, 2, 3, 4].repeat(64));
+            let mut after = vec![0u8; 1024];
+            memory.read(COLOR, &mut after);
+            assert_eq!(after, expected, "scale {scale}: copied and filled as the CPU would");
+            // halved into its own first tile, 8 wide
+            let transfer = hardware::Transfer {
+                input: COLOR,
+                output: COLOR,
+                input_width: 16,
+                input_height: 16,
+                output_width: 8,
+                output_height: 8,
+                copy: (8, 8),
+                scale: (2, 2),
+                flip: false,
+                input_linear: false,
+                output_tiled: true,
+                input_format: ColorFormat::Rgba8,
+                output_format: ColorFormat::Rgba8,
+                keep_alpha: false,
+            };
+            assert!(hardware.display_transfer(&mut memory, &transfer).unwrap(), "scale {scale}: halved on the GPU");
+            hardware.flush(&mut memory).unwrap();
+            let mut halved = vec![0u8; 1024];
+            memory.read(COLOR, &mut halved);
+            assert_eq!(halved[256..], after[256..], "scale {scale}: the rest of the buffer kept");
+            if scale == 1 {
+                let mut cpu = vec![0u8; 256];
+                crate::halve_tiles(&after, 16, &mut cpu, 8, (8, 8));
+                assert_eq!(halved[..256], cpu[..], "halved as the CPU would");
+            }
+        }
+    }
+
+    /// the tone's bloom spreads a bright spot's light onto the dark around it at any scale,
+    /// and without a bloom the tone leaves a black pixel black.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_bloom_spreads_a_bright_spot_and_no_bloom_keeps_black_black() {
+        const SIZE: u32 = 32 * 32 * 4;
+        for (scale, bloom) in [(1, 0.0), (1, 1.0), (4, 1.0)] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            assert_eq!(hardware.set_scale(scale), scale);
+            let mut registers = target_registers();
+            registers[REG_VIEWPORT_WIDTH] = float24(16.0);
+            registers[REG_VIEWPORT_HEIGHT] = float24(16.0);
+            registers[REG_FRAMEBUFFER_DIMENSIONS] = 32 | (31 << 12) | 1 << 24;
+            let mut memory = ConsoleMemory::default();
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, [0.0, 0.0, 0.0, 1.0]));
+            // a white spot of about 4x4 pixels in the middle
+            let spot: Vec<Vertex> = [[-0.125, -0.125], [0.375, -0.125], [-0.125, 0.375]]
+                .into_iter()
+                .zip(cover(-0.6, [1.0; 4]))
+                .map(|([x, y], mut v)| {
+                    v.clip[0] = x;
+                    v.clip[1] = y;
+                    v
+                })
+                .collect();
+            rasterize_shaded(&registers, &mut memory, &mut resources, &spot);
+            let lit = |memory: &mut ConsoleMemory| {
+                let mut pixels = vec![0u8; SIZE as usize];
+                memory.read(COLOR, &mut pixels);
+                // RGBA8 in memory goes alpha, blue, green, red
+                pixels.chunks(4).filter(|p| p[1..].iter().any(|&c| c > 0)).count()
+            };
+            let hardware = resources.hardware.as_mut().unwrap();
+            hardware.flush(&mut memory).unwrap();
+            let before = lit(&mut memory);
+            assert!((4..32).contains(&before), "the spot drawn, {before} pixels");
+            let tone = crate::ToneCopy { input: COLOR, output: COLOR, size: SIZE, lift: 0.0, gain: 1.0, contrast: 1.0, saturation: 1.0, bloom, threshold: 0.4, faded: false };
+            assert!(hardware.tone(&mut memory, COLOR, SIZE, &tone).unwrap());
+            hardware.flush(&mut memory).unwrap();
+            let after = lit(&mut memory);
+            if bloom > 0.0 {
+                assert!(after > before + 16, "scale {scale}: light spread from {before} to {after} pixels");
+            } else {
+                assert_eq!(after, before, "the black around the spot stays black");
+            }
+        }
+    }
+
+    /// B05: a transfer's output nobody reads stops being copied for the host after a few
+    /// frames, and memory still gets the newest picture when something does read it.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn an_output_left_unread_is_still_right_once_read() {
+        const OUTPUT: u32 = 0x10_0000;
+        let Ok(hardware) = hardware::Hardware::new() else { return };
+        let mut registers = target_registers();
+        registers[REG_VIEWPORT_HEIGHT] = float24(8.0);
+        registers[REG_FRAMEBUFFER_DIMENSIONS] = 8 | (15 << 12) | 1 << 24;
+        let mut memory = ConsoleMemory::default();
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+        let transfer = hardware::Transfer {
+            input: COLOR,
+            output: OUTPUT,
+            input_width: 8,
+            input_height: 16,
+            output_width: 8,
+            output_height: 16,
+            copy: (8, 16),
+            scale: (1, 1),
+            flip: false,
+            input_linear: false,
+            output_tiled: true,
+            input_format: ColorFormat::Rgba8,
+            output_format: ColorFormat::Rgba8,
+            keep_alpha: false,
+        };
+        // red, transferred over and over with nothing reading the output
+        for _ in 0..8 {
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+            assert!(resources.hardware.as_mut().unwrap().display_transfer(&mut memory, &transfer).unwrap());
+        }
+        // then green, and memory read
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, GREEN));
+        let hardware = resources.hardware.as_mut().unwrap();
+        assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
+        hardware.flush(&mut memory).unwrap();
+        let mut out = [0u8; 512];
+        memory.read(OUTPUT, &mut out);
+        assert!(out.as_chunks::<4>().0.iter().all(|p| ColorFormat::Rgba8.decode(p) == [0, 255, 0, 255]), "the newest picture");
+    }
+
+    /// a transfer on the GPU of an 8 pixel wide buffer at COLOR, of rows
+    /// pixels, to a plain one at OUTPUT, and the pixels it leaves there.
     #[cfg(feature = "vulkan")]
     fn transferred(memory: &mut ConsoleMemory, resources: &mut Resources, rows: u32) -> Vec<[u8; 4]> {
         const OUTPUT: u32 = 0x10_0000;
@@ -4679,6 +6340,7 @@ mod tests {
             input: COLOR,
             output: OUTPUT,
             input_width: 8,
+            input_height: rows,
             output_width: 8,
             output_height: rows,
             copy: (8, rows),
@@ -4688,6 +6350,7 @@ mod tests {
             output_tiled: false,
             input_format: ColorFormat::Rgba8,
             output_format: ColorFormat::Rgba8,
+            keep_alpha: false,
         };
         assert!(hardware.display_transfer(memory, &transfer).unwrap());
         hardware.flush(memory).unwrap();
@@ -4704,7 +6367,7 @@ mod tests {
     fn a_pixel_written_after_a_fill_reaches_the_buffer() {
         for mut memory in [ConsoleMemory::default(), ConsoleMemory::scattered()] {
             let Ok(hardware) = hardware::Hardware::new() else { return };
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             rasterize_shaded(&target_registers(), &mut memory, &mut resources, &cover(-0.5, RED));
             let (mut blue, mut green) = ([0u8; 4], [0u8; 4]);
             ColorFormat::Rgba8.encode([0, 0, 255, 255], &mut blue);
@@ -4726,7 +6389,7 @@ mod tests {
     fn a_drawing_over_a_pixel_past_the_first_group_reaches_memory() {
         for mut memory in [ConsoleMemory::default(), ConsoleMemory::scattered()] {
             let Ok(hardware) = hardware::Hardware::new() else { return };
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             let mut registers = target_registers();
             sized(&mut registers, 64, 64);
             registers[REG_DEPTH_BUFFER_ADDRESS] = 0x8_0000 >> 3;
@@ -4762,7 +6425,7 @@ mod tests {
             ColorFormat::Rgba8.encode([128, 128, 128, 255], &mut gray);
             ColorFormat::Rgba8.encode([0, 255, 0, 255], &mut green);
             memory.write(COLOR, &gray.repeat(128));
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
             // a sync of rows it didn't draw, which makes it look at memory again
             resources.hardware.as_mut().unwrap().sync(&mut memory, COLOR + 256, 256).unwrap();
@@ -4781,7 +6444,7 @@ mod tests {
         for mut memory in [ConsoleMemory::default(), ConsoleMemory::scattered()] {
             let Ok(hardware) = hardware::Hardware::new() else { return };
             let registers = target_registers();
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
             memory.write(COLOR, &[0x5A; 16]);
             resources.hardware.as_mut().unwrap().sync(&mut memory, COLOR, 8 * 8 * 4).unwrap();
@@ -4800,7 +6463,7 @@ mod tests {
         let Ok(hardware) = hardware::Hardware::new() else { return };
         let registers = target_registers();
         let mut memory = ConsoleMemory::default();
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
         let hardware = resources.hardware.as_mut().unwrap();
         hardware.sync(&mut memory, COLOR, 16).unwrap();
@@ -4904,7 +6567,7 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 8) as f32 / (1 << 24) as f32
         };
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         let (mut differing, mut drawn, mut deepest) = (0, 0, 0);
         for case in 0..36 {
             let (topology, cull) = (case % 3, case / 3 % 3);
@@ -5094,7 +6757,7 @@ mod tests {
             decoded.write(0x1400_0000 + at, bytes);
             raw.write(0x1400_0000 + at, bytes);
         }
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         let mut kept = Vec::new();
         for round in 0..6 {
             // a title moving what it draws writes over the arrays
@@ -5194,7 +6857,7 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             seed >> 8
         };
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         for (number, case) in cases.iter().enumerate() {
             let nibble = |(ty, count): (u32, u32)| (count - 1) << 2 | ty;
             registers[REG_ATTRIBUTE_FORMAT_LOW] = nibble(case.position) | nibble(case.color) << 4;
@@ -5422,7 +7085,19 @@ mod tests {
                     memory.write(0x8000, &[1]);
                 }
                 assert_eq!(handed.holds(drawn, &unit, &unit, &fixed, memory.writes()), holds);
-                draw(drawn, &unit, &unit, &fixed, &mut memory, &mut Resources::default(), true, Some(handed));
+                let mut sample = None;
+                draw_with_sample::<_, true>(drawn, &unit, &unit, &fixed, &mut memory, &mut Resources::default(), true, Some(handed), Some(&mut sample));
+                let sample = sample.expect("both handed and synchronous CPU draws keep their outputs");
+                assert_eq!(sample.indices, arrays[INDICES as usize..]);
+                let unique: std::collections::HashSet<_> = sample.indices.as_chunks::<2>().0.iter().copied().collect();
+                assert_eq!(sample.shaded.len(), unique.len());
+                let order = sample.order.as_ref().unwrap();
+                assert_eq!(order.len(), VERTICES as usize);
+                let mut sources = HashMap::new();
+                for (&compact, bytes) in order.iter().zip(sample.indices.as_chunks::<2>().0) {
+                    let source = u16::from_le_bytes(*bytes);
+                    if let Some(kept) = sources.insert(compact, source) { assert_eq!(kept, source); }
+                }
                 let (got, expected) = (pixels(&mut memory), alone(drawn));
                 assert!(expected.chunks(4).filter(|pixel| *pixel != [0; 4]).count() > 50, "too little drawn to tell");
                 assert!(got == expected, "base 0x{base:08X}, a draw that holds {holds} drew differently");
@@ -5560,19 +7235,22 @@ mod tests {
         interpreting.set_translates(false, true);
         let mut random = Random(seed);
         let registers = translation_registers();
-        let mut translators = Resources { hardware: Some(translating), ..Default::default() };
-        let mut interpreters = Resources { hardware: Some(interpreting), ..Default::default() };
+        let mut translators = Resources { hardware: Some(translating.into()), ..Default::default() };
+        let mut interpreters = Resources { hardware: Some(interpreting.into()), ..Default::default() };
         let mut drawn = 0;
         for case in 0..cases {
             let (unit, program) = random_unit(&mut random, &program);
-            // the only program left to the interpreter is one that can run on into the words after it
+            // the only program not translated is one that can run on into
+            // the words after it, which the CPU shades, drawing a little
+            // differently
             if let Err(error) = unit.translate(&output_semantics(&registers)) {
                 assert!(error.contains("reachable instructions"), "case {case} not translated, {error}, program {program:08X?}");
+                continue;
             }
             let inputs = random_inputs(&mut random);
             let translated = draw_on_gpu(&registers, &mut translators, &unit, &inputs);
             let interpreted = draw_on_gpu(&registers, &mut interpreters, &unit, &inputs);
-            assert!(translated == interpreted, "case {case} draws differently translated, program {program:08X?}");
+            assert!(translated == interpreted, "case {case} draws differently translated, {:?}, program {program:08X?}", unit.translate(&output_semantics(&registers)).map(|glsl| glsl.len()));
             let bytes = (TRANSLATION_SIZE * TRANSLATION_SIZE * 4) as usize;
             drawn += translated[..bytes].chunks(4).filter(|pixel| *pixel != [0; 4]).count();
         }
@@ -5601,7 +7279,7 @@ mod tests {
         let hardware = |translates: bool| {
             hardware::Hardware::new().ok().map(|mut hardware| {
                 hardware.set_translates(translates, true);
-                Resources { hardware: Some(hardware), ..Default::default() }
+                Resources { hardware: Some(hardware.into()), ..Default::default() }
             })
         };
         let (mut interpreting, mut translating) = (hardware(false), hardware(true));
@@ -5631,21 +7309,25 @@ mod tests {
         }
     }
 
-    /// a program gets interpreted while the compiler thread translates it and compiles its pipeline,
-    /// then runs translated, drawing the same to the bit throughout,
-    /// and the compiler stops w/ the GPU while it works
+    /// a program is shaded on the CPU while the compiler thread translates
+    /// it and compiles its pipeline, then runs translated, drawing the same
+    /// to the bit as the CPU and then as the interpreter, and the compiler
+    /// stops with the GPU while it works.
     #[cfg(feature = "vulkan")]
     #[test]
     fn programs_translate_while_drawing_goes_on() {
         let (Ok(mut translating), Ok(mut interpreting)) = (hardware::Hardware::new(), hardware::Hardware::new()) else {
             return;
         };
+        let Ok(mut placing) = hardware::Hardware::new() else { return };
         translating.set_translates(true, false);
         interpreting.set_translates(false, true);
+        placing.set_shades(false);
+        let mut placers = Resources { hardware: Some(placing.into()), ..Default::default() };
         let mut random = Random(24);
         let registers = translation_registers();
-        let mut translators = Resources { hardware: Some(translating), ..Default::default() };
-        let mut interpreters = Resources { hardware: Some(interpreting), ..Default::default() };
+        let mut translators = Resources { hardware: Some(translating.into()), ..Default::default() };
+        let mut interpreters = Resources { hardware: Some(interpreting.into()), ..Default::default() };
         // a loop around a call to after the end, then an if
         let (unit, _) = random_unit(&mut random, |random| {
             let mut arithmetic = || random.arithmetic();
@@ -5669,9 +7351,12 @@ mod tests {
             // a pipeline made before the draw is the one it uses
             let translated = translators.hardware.as_ref().unwrap().translated_pipelines() > 0;
             assert!(draws > 0 || !translated, "the first draw waited for its program to be translated");
+            // shaded on the CPU until the translation is done, then the
+            // interpreter's pipeline until the translated one is made
             let a = draw_on_gpu(&registers, &mut translators, &unit, &inputs);
-            let b = draw_on_gpu(&registers, &mut interpreters, &unit, &inputs);
-            assert!(a == b, "draw {draws} differs, translated {translated}");
+            let interpreted = draw_on_gpu(&registers, &mut interpreters, &unit, &inputs);
+            let alike = a == interpreted || (!translated && a == draw_on_gpu(&registers, &mut placers, &unit, &inputs));
+            assert!(alike, "draw {draws} differs, translated {translated}");
             draws += 1;
             if translated {
                 break;
@@ -5718,9 +7403,278 @@ mod tests {
         registers[REG_DEPTHMAP_ENABLE] = random.next() & 1;
     }
 
-    /// the generic fragment shader (it draws while the one made for a combination compiles) draws what that one
-    /// draws, to the bit, over random fragment stages,
-    /// w/ the triangles placed by the CPU and w/ the vertices shaded on the GPU
+    /// B05: random fragment stages bent so a specialized pipeline takes its shortcuts, the
+    /// alpha test before lighting and the combiners (alpha inputs that read neither lighting
+    /// nor a color channel of an earlier result, no DOT3_RGBA, the test on), or lighting
+    /// left out (no stage reads it), still draw to the bit what the generic shader draws,
+    /// which takes neither.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn specialized_shortcuts_draw_like_the_generic_shader() {
+        let (Ok(mut generic), Ok(specialized)) = (hardware::Hardware::new(), hardware::Hardware::new()) else {
+            return;
+        };
+        generic.set_generic(true);
+        const TEXTURES: u32 = 0x8_0000;
+        const STAGES: [usize; 6] = [0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8];
+        let lit = |source: u32| source == 1 || source == 2;
+        let chained = |source: u32| source > 6 && source != 0xE;
+        let mut random = Random(77);
+        let mut generics = Resources { hardware: Some(generic.into()), ..Default::default() };
+        let mut specializeds = Resources { hardware: Some(specialized.into()), ..Default::default() };
+        let bytes = (TRANSLATION_SIZE * TRANSLATION_SIZE * 4) as usize;
+        let (mut early, mut unlit, mut drawn) = (0, 0, 0);
+        let (mut differing, mut dump) = (Vec::new(), Vec::new());
+        for case in 0..240 {
+            let mut registers = translation_registers();
+            random_fragment_stages(&mut random, &mut registers, TEXTURES);
+            if case % 2 == 0 {
+                // the alpha test first: alpha inputs off lighting and off earlier colors
+                for base in STAGES {
+                    for i in 0..3 {
+                        let shift = 16 + 4 * i;
+                        let mut source = (registers[base] >> shift) & 0xF;
+                        if lit(source) {
+                            source = 3 + random.next() % 4;
+                            registers[base] = registers[base] & !(0xF << shift) | source << shift;
+                        }
+                        let operand_shift = 12 + 4 * i;
+                        if chained(source) && (registers[base + 1] >> operand_shift) & 7 >= 2 {
+                            registers[base + 1] &= !(6 << operand_shift);
+                        }
+                    }
+                    if registers[base + 2] & 0xF == 7 {
+                        registers[base + 2] = registers[base + 2] & !0xF | 1;
+                    }
+                }
+                registers[REG_ALPHA_TEST] |= 1;
+                registers[crate::lighting::REG_ENABLE] = 1;
+                early += 1;
+            } else {
+                // lighting on, but no stage reads it
+                for base in STAGES {
+                    for shift in [0, 4, 8, 16, 20, 24] {
+                        if lit((registers[base] >> shift) & 0xF) {
+                            registers[base] = registers[base] & !(0xF << shift) | (3 + random.next() % 4) << shift;
+                        }
+                    }
+                }
+                registers[crate::lighting::REG_ENABLE] = 1;
+                unlit += 1;
+            }
+            // lighting in the inputs the operations leave unread, as Fire Emblem Awakening's
+            // pass-through stages have, which must not keep the shortcuts from applying
+            for base in STAGES {
+                for (sources_shift, op) in [(0, registers[base + 2] & 0xF), (16, (registers[base + 2] >> 16) & 0xF)] {
+                    if op == 0 {
+                        registers[base] = registers[base] & !(0xF << (sources_shift + 4)) | 1 << (sources_shift + 4);
+                    }
+                    if !(op == 4 || op >= 8) {
+                        registers[base] = registers[base] & !(0xF << (sources_shift + 8)) | 2 << (sources_shift + 8);
+                    }
+                }
+            }
+            // the shader's conditions hold, so the shortcuts are what is drawn, worked out
+            // the way the pipeline's key holds the registers
+            let mut fragment = [0u32; 28];
+            for (stage, base) in STAGES.into_iter().enumerate() {
+                fragment[stage] = registers[base] & 0x0FFF_0FFF;
+                fragment[6 + stage] = registers[base + 1] & 0x0077_7FFF;
+                fragment[12 + stage] = registers[base + 2] & 0x000F_000F;
+            }
+            fragment[27] = registers[REG_ALPHA_TEST] & 0x71;
+            let (alpha_first, reads_lighting) = hardware::fragment_shortcuts(&fragment);
+            assert!(if case % 2 == 0 { alpha_first } else { !reads_lighting }, "case {case} misses its shortcut");
+            let texels: Vec<u8> = (0..0x300).map(|_| random.next() as u8).collect();
+            let triangles: Vec<Vec<Vertex>> = (0..4)
+                .map(|_| {
+                    (0..3)
+                        .map(|_| {
+                            let mut float = || (random.next() % 2000) as f32 / 1000.0 - 1.0;
+                            let w = 1.5 + float();
+                            Vertex {
+                                clip: [float() * w, float() * w, (float() * 0.5 - 0.5) * w, w],
+                                color: [float().abs(), float().abs(), float().abs(), float().abs()],
+                                texcoords: [[float() * 2.0, float() * 2.0], [float() * 2.0, float() * 2.0], [float() * 2.0, float() * 2.0]],
+                                quaternion: [float(), float(), float(), float()],
+                                view: [float(), float(), float()],
+                                texcoord0_w: 1.0,
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut results = Vec::new();
+            for resources in [&mut generics, &mut specializeds] {
+                let mut memory = ConsoleMemory::default();
+                memory.write(COLOR, &vec![0u8; bytes]);
+                memory.write(DEPTH, &vec![0xFFu8; bytes]);
+                memory.write(TEXTURES, &texels);
+                for triangle in &triangles {
+                    rasterize_shaded(&registers, &mut memory, resources, triangle);
+                }
+                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+                let mut out = vec![0u8; bytes * 2];
+                memory.read(COLOR, &mut out[..bytes]);
+                memory.read(DEPTH, &mut out[bytes..]);
+                results.push(out);
+            }
+            drawn += results[0][..bytes].iter().any(|&b| b != 0) as u32;
+            if results[0] != results[1] {
+                differing.push(case);
+            }
+            dump.extend_from_slice(&results[1]);
+        }
+        // ZAKURO_DUMP_SHORTCUTS=<file> keeps the specialized results, to compare builds of the shader
+        if let Some(path) = std::env::var_os("ZAKURO_DUMP_SHORTCUTS") {
+            std::fs::write(path, &dump).unwrap();
+            eprintln!("differing cases: {differing:?}");
+            return;
+        }
+        // case 183 differs from the generic shader with the shaders from before the shortcuts
+        // too (Awakening-Port B06), and the specialized output is the same either way
+        assert_eq!(differing, [183], "cases differing from the generic shader");
+        assert!(early > 100 && unlit > 100 && drawn > 120, "{early} alpha-first, {unlit} unlit, {drawn} drew something");
+    }
+
+    /// random fragment lighting set up in the registers: lights with colors, positions,
+    /// spot directions, distance attenuation and flags, any count of them, any lookup
+    /// configuration, inputs, abs and scales, bump and shadow from the textures, and random
+    /// lookup tables.
+    #[cfg(feature = "vulkan")]
+    fn random_lighting(random: &mut Random, registers: &mut [u32], tables: &mut crate::lighting::Tables) {
+        use crate::lighting::*;
+        registers[REG_ENABLE] = 1;
+        registers[REG_DISABLE] = 0;
+        // a half float (10-bit mantissa, 5-bit exponent) between about 1/32 and 16
+        let half = |random: &mut Random| (random.next() & 0x83FF) | ((10 + random.next() % 10) << 10);
+        for light in 0..8 {
+            let block = REG_LIGHTS + light * 0x10;
+            for color in 0..4 {
+                registers[block + color] = random.next() & 0x3FFF_FFFF;
+            }
+            registers[block + 4] = half(random) | half(random) << 16;
+            registers[block + 5] = half(random);
+            registers[block + 6] = random.next() & 0x1FFF_1FFF;
+            registers[block + 7] = random.next() & 0x1FFF;
+            registers[block + 9] = random.next() & 0xF;
+            // distance bias and scale, 12-bit mantissas with exponents near 1
+            let near_one = |random: &mut Random| (random.next() & 0x8_0FFF) | ((60 + random.next() % 6) << 12);
+            registers[block + 10] = near_one(random);
+            registers[block + 11] = near_one(random);
+        }
+        registers[REG_GLOBAL_AMBIENT] = random.next() & 0x3FFF_FFFF;
+        registers[REG_LIGHT_COUNT] = random.next() & 7;
+        let config = [0, 1, 2, 3, 4, 5, 6, 8][(random.next() % 8) as usize];
+        let shadow = (random.next() % 4 == 0) as u32;
+        registers[REG_CONFIG0] = shadow
+            | (random.next() & 0xC)
+            | config << 4
+            | (random.next() & 0xF_0000)
+            | (random.next() & 0xF << 22)
+            | (random.next() & 1) << 27
+            | (random.next() % 3) << 28
+            | (random.next() & 1) << 30;
+        registers[REG_CONFIG1] = random.next();
+        registers[REG_TABLE_ABSOLUTE] = random.next();
+        registers[REG_TABLE_INPUT] = random.next();
+        registers[REG_TABLE_SCALE] = random.next();
+        registers[REG_LIGHT_SLOTS] = random.next();
+        let mut index = vec![0u32; REG_TABLE_INDEX + 1];
+        for table in 0..TABLES as u32 {
+            index[REG_TABLE_INDEX] = table << 8;
+            let entries: Vec<u32> = (0..256).map(|_| random.next() & 0xFF_FFFF).collect();
+            tables.write_all(&mut index, [&entries, &[]]);
+        }
+    }
+
+    /// B05: lit draws, with lighting read by the combiners, draw the same with the
+    /// specialized shader as with the generic one, over random lighting set-ups.
+    /// ZAKURO_DUMP_LIGHTING=<file> keeps the specialized then the generic results, to compare
+    /// builds of the shader byte for byte.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn lit_draws_specialized_like_the_generic_shader() {
+        let (Ok(mut generic), Ok(specialized)) = (hardware::Hardware::new(), hardware::Hardware::new()) else {
+            return;
+        };
+        generic.set_generic(true);
+        const TEXTURES: u32 = 0x8_0000;
+        const STAGES: [usize; 6] = [0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8];
+        let mut random = Random(91);
+        let mut generics = Resources { hardware: Some(generic.into()), ..Default::default() };
+        let mut specializeds = Resources { hardware: Some(specialized.into()), ..Default::default() };
+        let bytes = (TRANSLATION_SIZE * TRANSLATION_SIZE * 4) as usize;
+        let (mut drawn, mut differing, mut dump) = (0, Vec::new(), [Vec::new(), Vec::new()]);
+        for case in 0..200 {
+            let mut registers = translation_registers();
+            random_fragment_stages(&mut random, &mut registers, TEXTURES);
+            // a third of the inputs read the primary or the secondary fragment color
+            for base in STAGES {
+                for shift in [0, 4, 8, 16, 20, 24] {
+                    if random.next() % 3 == 0 {
+                        registers[base] = registers[base] & !(0xF << shift) | (1 + random.next() % 2) << shift;
+                    }
+                }
+            }
+            let mut tables = crate::lighting::Tables::default();
+            random_lighting(&mut random, &mut registers, &mut tables);
+            let texels: Vec<u8> = (0..0x300).map(|_| random.next() as u8).collect();
+            let triangles: Vec<Vec<Vertex>> = (0..4)
+                .map(|_| {
+                    (0..3)
+                        .map(|_| {
+                            let mut float = || (random.next() % 2000) as f32 / 1000.0 - 1.0;
+                            let w = 1.5 + float();
+                            Vertex {
+                                clip: [float() * w, float() * w, (float() * 0.5 - 0.5) * w, w],
+                                color: [float().abs(), float().abs(), float().abs(), float().abs()],
+                                texcoords: [[float() * 2.0, float() * 2.0], [float() * 2.0, float() * 2.0], [float() * 2.0, float() * 2.0]],
+                                quaternion: [float(), float(), float(), float()],
+                                view: [float() * 4.0, float() * 4.0, float() * 4.0],
+                                texcoord0_w: 1.0,
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut results = Vec::new();
+            for resources in [&mut generics, &mut specializeds] {
+                resources.light_tables.restore(&tables.saved());
+                let mut memory = ConsoleMemory::default();
+                memory.write(COLOR, &vec![0u8; bytes]);
+                memory.write(DEPTH, &vec![0xFFu8; bytes]);
+                memory.write(TEXTURES, &texels);
+                for triangle in &triangles {
+                    rasterize_shaded(&registers, &mut memory, resources, triangle);
+                }
+                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+                let mut out = vec![0u8; bytes];
+                memory.read(COLOR, &mut out);
+                results.push(out);
+            }
+            drawn += results[0].iter().any(|&b| b != 0) as u32;
+            if results[0] != results[1] {
+                differing.push(case);
+            }
+            dump[0].extend_from_slice(&results[1]);
+            dump[1].extend_from_slice(&results[0]);
+        }
+        if let Some(path) = std::env::var_os("ZAKURO_DUMP_LIGHTING") {
+            std::fs::write(path, dump.concat()).unwrap();
+            eprintln!("lit cases differing from the generic shader: {differing:?}, {drawn} drew something");
+            return;
+        }
+        // case 104 differs from the generic shader with the shaders from before the lighting
+        // shape too (Awakening-Port B06), and the specialized output is the same either way
+        assert_eq!(differing, [104], "lit cases differing from the generic shader");
+        assert!(drawn > 140, "{drawn} drew something");
+    }
+
+    /// the generic fragment shader, which draws while the one made for a
+    /// combination compiles, draws what that one draws, to the bit, over
+    /// random fragment stages, with the triangles placed by the CPU and with
+    /// the vertices shaded on the GPU.
     #[cfg(feature = "vulkan")]
     #[test]
     fn the_generic_fragment_shader_draws_like_the_specialized_ones() {
@@ -5730,8 +7684,8 @@ mod tests {
         generic.set_generic(true);
         const TEXTURES: u32 = 0x8_0000;
         let mut random = Random(25);
-        let mut generics = Resources { hardware: Some(generic), ..Default::default() };
-        let mut specializeds = Resources { hardware: Some(specialized), ..Default::default() };
+        let mut generics = Resources { hardware: Some(generic.into()), ..Default::default() };
+        let mut specializeds = Resources { hardware: Some(specialized.into()), ..Default::default() };
         let bytes = (TRANSLATION_SIZE * TRANSLATION_SIZE * 4) as usize;
         let (mut drawn, mut differing) = (0, 0);
         for case in 0..180 {
@@ -5858,11 +7812,76 @@ mod tests {
         });
     }
 
-    /// programs laid out like the SDK's compiler lays them out, a main part calling subroutines after its end,
-    /// each running into the next where its call ends it, w/ ifs, loops, breaks and calls of their own,
-    /// draw the same translated as interpreted, to the bit
-    /// a jump out of a loop leaves the loop's block over the call's, which then never ends,
-    /// and execution runs on to the end of the program memory, so some of them stay interpreted, as they should
+    /// the programs a saved programs file holds, ZAKURO_PROGRAMS naming it
+    /// (local/notes/as-battle-programs.bin has ORAS's battle ones), drawn
+    /// translated and interpreted on the GPU with uniforms of every kind,
+    /// counting the draws and pixels that differ. GPUs round the two a bit
+    /// differently (fused multiplies and the like), so it says rather than
+    /// asserts. run with --ignored --nocapture.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    #[ignore]
+    fn saved_programs_draw_like_the_interpreter() {
+        let Some(path) = std::env::var_os("ZAKURO_PROGRAMS") else { return };
+        let (Ok(mut translating), Ok(mut interpreting)) = (hardware::Hardware::new(), hardware::Hardware::new()) else {
+            return;
+        };
+        translating.set_translates(true, true);
+        interpreting.set_translates(false, true);
+        let mut translators = Resources { hardware: Some(translating.into()), ..Default::default() };
+        let mut interpreters = Resources { hardware: Some(interpreting.into()), ..Default::default() };
+        let registers = translation_registers();
+        let bytes = std::fs::read(path).unwrap();
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let mut random = Random(31);
+        let (mut at, mut drawn, mut programs, mut cases, mut differing, mut pixels) = (12, 0, 0, 0, 0, 0);
+        for _ in 0..word(8) {
+            let (entry, length, descriptors) = (word(at + 8), word(at + 12) as usize, word(at + 16) as usize);
+            at += 20;
+            let words: Vec<u32> = (0..length + descriptors).map(|i| word(at + 4 * i)).collect();
+            at += 4 * (length + descriptors);
+            for case in 0..4 {
+                let mut unit = ShaderUnit::new();
+                unit.program[..length].copy_from_slice(&words[..length]);
+                unit.descriptors[..descriptors].copy_from_slice(&words[length..]);
+                for uniform in unit.float_uniforms.iter_mut() {
+                    *uniform = std::array::from_fn(|_| (random.next() % 2000) as f32 / 1000.0 - 1.0);
+                }
+                for integer in &mut unit.int_uniforms {
+                    *integer = [(random.next() % 3) as u8, (random.next() % 8) as u8, (random.next() % 3) as u8, 0];
+                }
+                unit.bool_uniforms = random.next() as u16;
+                unit.entry_point = entry;
+                unit.prepare();
+                unit.translate(&output_semantics(&registers)).unwrap();
+                let inputs = random_inputs(&mut random);
+                let translated = draw_on_gpu(&registers, &mut translators, &unit, &inputs);
+                let interpreted = draw_on_gpu(&registers, &mut interpreters, &unit, &inputs);
+                let bytes = (TRANSLATION_SIZE * TRANSLATION_SIZE * 4) as usize;
+                let off = translated[..bytes].chunks(4).zip(interpreted[..bytes].chunks(4)).filter(|(a, b)| a != b).count();
+                cases += 1;
+                differing += usize::from(translated != interpreted);
+                pixels += off;
+                let _ = case;
+                drawn += translated[..bytes].chunks(4).filter(|pixel| *pixel != [0; 4]).count();
+            }
+            programs += 1;
+        }
+        let hardware = translators.hardware.as_ref().unwrap();
+        eprintln!(
+            "{programs} programs, {} translated, {} translated pipelines made, {cases} draws, {differing} differ, {pixels} of {drawn} pixels drawn differ",
+            hardware.translations(),
+            hardware.translated_pipelines()
+        );
+    }
+
+    /// programs laid out the way the SDK's compiler lays them out, a main
+    /// part calling subroutines after its end, each running into the next
+    /// one where its call ends it, with ifs, loops, breaks and calls of
+    /// their own, draw the same translated as interpreted, to the bit. a
+    /// jump out of a loop leaves the loop's block over the call's, which
+    /// then never ends, and execution runs on to the end of the program
+    /// memory, so some of them stay interpreted, as they should.
     #[cfg(feature = "vulkan")]
     #[test]
     fn subroutines_draw_like_the_interpreter() {
@@ -6001,7 +8020,7 @@ mod tests {
         // once w/ the texture copied on the GPU, once w/ memory given the drawing back first
         let mut results = Vec::new();
         for (hardware, back_first) in [(first, false), (second, true)] {
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             let mut memory = ConsoleMemory::default();
             for triangle in &triangles {
                 rasterize_shaded(&drawing, &mut memory, &mut resources, triangle);
@@ -6020,8 +8039,178 @@ mod tests {
         assert!(colors.len() > 8, "only {} colors", colors.len());
     }
 
-    /// a display transfer out of a buffer drawn on the GPU leaves the same bytes as the CPU's,
-    /// whatever the formats, flip, downscale and layout, and from rows into the buffer as well as its start
+    /// a texture that is the whole of a color buffer the GPU just drew is
+    /// sampled straight from the buffer's image, unflipped by the shader, the
+    /// same as from a copy of it, clamped, repeated and mirrored.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn whole_buffers_sampled_straight_from_the_gpu_sample_like_memory() {
+        // clamp to edge, repeat, mirrored repeat, for s and t, nearest and linear
+        for (wrap, filter) in [0u32, 2, 3].into_iter().flat_map(|wrap| [(wrap, 0u32), (wrap, 6)]) {
+            let (Ok(first), Ok(second)) = (hardware::Hardware::new(), hardware::Hardware::new()) else { return };
+            const SIZE: u32 = 32;
+            const TARGET: u32 = 0x10_0000;
+            let mut drawing = target_registers();
+            drawing[REG_VIEWPORT_WIDTH] = float24(SIZE as f32 / 2.0);
+            drawing[REG_VIEWPORT_HEIGHT] = float24(SIZE as f32 / 2.0);
+            drawing[REG_FRAMEBUFFER_DIMENSIONS] = SIZE | ((SIZE - 1) << 12) | 1 << 24;
+            let mut sampling = drawing.clone();
+            sampling[REG_COLOR_BUFFER_ADDRESS] = TARGET >> 3;
+            sampling[REG_TEXTURE_CONFIG] = 1;
+            sampling[REG_TEXTURE0_DIMENSIONS] = SIZE | (SIZE << 16);
+            sampling[REG_TEXTURE0_ADDRESS] = COLOR >> 3;
+            sampling[TEXTURE_UNIT_BASES[0] + 2] = (wrap << 8) | (wrap << 12) | filter;
+            sampling[0x0C0] = 0x3 | (0x3 << 16);
+            for stage in [0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8] {
+                sampling[stage] = 0xF | (0xF << 16);
+            }
+            let mut seed = 11u32;
+            let mut random = move || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as f32 / (1 << 24) as f32
+            };
+            let triangles: Vec<Vec<Vertex>> = (0..30)
+                .map(|_| {
+                    let color = [random(), random(), random(), random()];
+                    (0..3)
+                        .map(|_| Vertex {
+                            clip: [random() * 2.0 - 1.0, random() * 2.0 - 1.0, -random(), 1.0],
+                            color,
+                            texcoords: [[0.0; 2]; 3],
+                            quaternion: [0.0, 0.0, 0.0, 1.0],
+                            view: [0.0; 3],
+                            texcoord0_w: 1.0,
+                        })
+                        .collect()
+                })
+                .collect();
+            // the texture spread over the target from -0.6 to 1.4 of it, so wrapping shows
+            let quad: Vec<Vertex> = [[-1.0, -1.0, -0.6, -0.6], [3.0, -1.0, 3.4, -0.6], [-1.0, 3.0, -0.6, 3.4]]
+                .into_iter()
+                .map(|[x, y, u, v]| Vertex {
+                    clip: [x, y, -0.5, 1.0],
+                    color: [1.0; 4],
+                    texcoords: [[u, v], [0.0; 2], [0.0; 2]],
+                    quaternion: [0.0, 0.0, 0.0, 1.0],
+                    view: [0.0; 3],
+                    texcoord0_w: 1.0,
+                })
+                .collect();
+            let mut results = Vec::new();
+            // once straight from the buffer, once from a copy of it as before
+            for (mut hardware, copies) in [(first, false), (second, true)] {
+                hardware.copies_only = copies;
+                let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+                let mut memory = ConsoleMemory::default();
+                for triangle in &triangles {
+                    rasterize_shaded(&drawing, &mut memory, &mut resources, triangle);
+                }
+                rasterize_shaded(&sampling, &mut memory, &mut resources, &quad);
+                let direct = resources.hardware.as_ref().unwrap().direct_samples;
+                assert_eq!(direct > 0, !copies, "sampled straight from the buffer");
+                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+                let mut sampled = vec![0u8; (SIZE * SIZE * 4) as usize];
+                memory.read(TARGET, &mut sampled);
+                results.push(sampled);
+            }
+            assert!(results[0] == results[1], "wrap {wrap}, filter {filter}");
+            let colors: std::collections::HashSet<&[u8]> = results[0].chunks(4).collect();
+            assert!(colors.len() > 8, "only {} colors", colors.len());
+        }
+    }
+
+    /// a picture in between that samples a whole buffer straight from the GPU
+    /// reads it as it was when the draw came, as a copy taken then would: a
+    /// draw in between queued while the buffer's own rendering is open, then a
+    /// draw into the buffer, leave the same pictures either way.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn pictures_in_between_sample_whole_buffers_as_they_were() {
+        use crate::format::ColorFormat::Rgba8;
+        const SIZE: u32 = 32;
+        const TARGET: u32 = 0x10_0000;
+        const OUTPUT: u32 = 0x20_0000;
+        let band = |left: f32, color: Vec4| -> Vec<Vertex> {
+            [[left, -1.0], [left + 1.0, -1.0], [left, 1.0], [left + 1.0, -1.0], [left + 1.0, 1.0], [left, 1.0]]
+                .into_iter()
+                .map(|[x, y]| Vertex { clip: [x, y, 0.0, 1.0], color, texcoords: [[0.0; 2]; 3], quaternion: [0.0, 0.0, 0.0, 1.0], view: [0.0; 3], texcoord0_w: 1.0 })
+                .collect()
+        };
+        let mut drawing = target_registers();
+        drawing[REG_VIEWPORT_WIDTH] = float24(SIZE as f32 / 2.0);
+        drawing[REG_VIEWPORT_HEIGHT] = float24(SIZE as f32 / 2.0);
+        drawing[REG_FRAMEBUFFER_DIMENSIONS] = SIZE | ((SIZE - 1) << 12) | 1 << 24;
+        let mut target = drawing.clone();
+        target[REG_COLOR_BUFFER_ADDRESS] = TARGET >> 3;
+        let mut sampling = target.clone();
+        sampling[REG_TEXTURE_CONFIG] = 1;
+        sampling[REG_TEXTURE0_DIMENSIONS] = SIZE | (SIZE << 16);
+        sampling[REG_TEXTURE0_ADDRESS] = COLOR >> 3;
+        sampling[0x0C0] = 0x3 | (0x3 << 16);
+        for stage in [0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8] {
+            sampling[stage] = 0xF | (0xF << 16);
+        }
+        let quad: Vec<Vertex> = [[-1.0, -1.0, 0.0, 0.0], [3.0, -1.0, 2.0, 0.0], [-1.0, 3.0, 0.0, 2.0]]
+            .into_iter()
+            .map(|[x, y, u, v]| Vertex { clip: [x, y, -0.5, 1.0], color: [1.0; 4], texcoords: [[u, v], [0.0; 2], [0.0; 2]], quaternion: [0.0, 0.0, 0.0, 1.0], view: [0.0; 3], texcoord0_w: 1.0 })
+            .collect();
+        let transfer = hardware::Transfer {
+            input: TARGET,
+            output: OUTPUT,
+            input_width: SIZE,
+            input_height: SIZE,
+            output_width: SIZE,
+            output_height: SIZE,
+            copy: (SIZE, SIZE),
+            scale: (1, 1),
+            flip: false,
+            input_linear: false,
+            output_tiled: false,
+            input_format: Rgba8,
+            output_format: Rgba8,
+            keep_alpha: false,
+        };
+        let scene = |copies: bool| -> Option<(Vec<u8>, Vec<u8>, u64)> {
+            let device = hardware::own_device().ok()?;
+            let mut hardware = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
+            hardware.set_twins(true);
+            hardware.copies_only = copies;
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            let pass = |resources: &mut Resources, pass| resources.hardware.as_mut().unwrap().pass = pass;
+            rasterize_shaded(&target, &mut memory, &mut resources, &cover(0.0, GREEN));
+            // the target twinned already, so nothing closes the buffer's rendering below
+            pass(&mut resources, Pass::Twinned);
+            rasterize_shaded(&target, &mut memory, &mut resources, &band(0.5, BLUE));
+            pass(&mut resources, Pass::Twin);
+            rasterize_shaded(&target, &mut memory, &mut resources, &band(0.0, BLUE));
+            pass(&mut resources, Pass::Real);
+            rasterize_shaded(&drawing, &mut memory, &mut resources, &cover(0.0, BLUE));
+            // the buffer's rendering open, a draw in between samples it
+            rasterize_shaded(&drawing, &mut memory, &mut resources, &band(-1.0, RED));
+            pass(&mut resources, Pass::Twin);
+            rasterize_shaded(&sampling, &mut memory, &mut resources, &quad);
+            pass(&mut resources, Pass::Real);
+            // then the buffer is drawn over
+            rasterize_shaded(&drawing, &mut memory, &mut resources, &band(0.0, GREEN));
+            let hardware = resources.hardware.as_mut().unwrap();
+            assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
+            let screen = hardware.screen(OUTPUT, (SIZE, SIZE), SIZE, Rgba8, &[]).expect("drawn on the GPU");
+            let (own, _) = hardware.upright_pixels(screen, false).unwrap();
+            let (between, _) = hardware.upright_pixels(screen, true).unwrap();
+            Some((own, between, hardware.direct_samples))
+        };
+        let Some((own, between, direct)) = scene(false) else { return };
+        let (own_copied, between_copied, copied) = scene(true).unwrap();
+        assert!(direct > 0 && copied == 0, "sampled straight from the buffer once, from copies the other time");
+        assert!(own == own_copied, "the title's own picture");
+        assert!(between == between_copied, "the picture in between");
+        assert!(own != between, "the picture in between drew the buffer in");
+    }
+
+    /// a display transfer out of a buffer drawn on the GPU leaves the same
+    /// bytes as the CPU's, whatever the formats, flip, downscale and layout,
+    /// and from rows into the buffer as well as its start.
     #[cfg(feature = "vulkan")]
     #[test]
     fn transfers_on_the_gpu_match_the_cpu() {
@@ -6029,7 +8218,7 @@ mod tests {
         let Ok(hardware) = hardware::Hardware::new() else { return };
         const SIZE: u32 = 32;
         const OUTPUT: u32 = 0x10_0000;
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         let mut seed = 7u32;
         let mut random = move || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -6072,6 +8261,7 @@ mod tests {
                         input,
                         output: OUTPUT,
                         input_width: SIZE,
+                        input_height: height * scale_y,
                         output_width: width,
                         output_height: height,
                         copy: (width, height),
@@ -6081,6 +8271,7 @@ mod tests {
                         output_tiled: tiled,
                         input_format,
                         output_format,
+                        keep_alpha: false,
                     };
                     assert!(hardware.display_transfer(&mut gpu, &transfer).unwrap());
                     hardware.flush(&mut gpu).unwrap();
@@ -6125,7 +8316,7 @@ mod tests {
         for scale in [1, 2] {
             let Ok(mut hardware) = hardware::Hardware::new() else { return };
             let scale = hardware.set_scale(scale);
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             for format in [Rgba8, Rgb565] {
                 let mut registers = target_registers();
                 registers[REG_VIEWPORT_WIDTH] = float24(WIDTH as f32 / 2.0);
@@ -6176,7 +8367,7 @@ mod tests {
                     }
                     let hardware = resources.hardware.as_mut().unwrap();
                     let copy = hardware::TileCopy { input, output: OUTPUT, size, input_line, output_line };
-                    assert!(hardware.texture_copy(&mut memory, &copy).unwrap(), "{format:?} at {input:X}, scale {scale}");
+                    assert!(hardware.tile_copy(&mut memory, &copy).unwrap(), "{format:?} at {input:X}, scale {scale}");
                     hardware.flush(&mut memory).unwrap();
                     // the CPU's from what the GPU drew
                     let mut cpu = memory.clone();
@@ -6199,11 +8390,11 @@ mod tests {
                     (COLOR + 16, (4 * tile, 4 * tile), (4 * tile, 0)),
                 ] {
                     let copy = hardware::TileCopy { input, output: OUTPUT, size: 4 * input_line.0, input_line, output_line };
-                    assert!(!hardware.texture_copy(&mut memory, &copy).unwrap(), "{format:?} {input_line:?} into {output_line:?}");
+                    assert!(!hardware.tile_copy(&mut memory, &copy).unwrap(), "{format:?} {input_line:?} into {output_line:?}");
                 }
                 // which the GPU would've taken whole
                 let copy = hardware::TileCopy { input: COLOR, output: OUTPUT, size: 16 * tile, input_line: (4 * tile, 4 * tile), output_line: (4 * tile, 0) };
-                assert!(hardware.texture_copy(&mut memory, &copy).unwrap());
+                assert!(hardware.tile_copy(&mut memory, &copy).unwrap());
                 hardware.flush(&mut memory).unwrap();
             }
         }
@@ -6217,7 +8408,7 @@ mod tests {
                 let mut indices = vec![99];
                 assemble_into(topology, count, |i| 100 + i as u32, &mut indices);
                 let triangles: Vec<u32> =
-                    assemble(topology, count).into_iter().flat_map(|(a, b, c)| [a, b, c].map(|i| 100 + i as u32)).collect();
+                    assemble(topology, count).flat_map(|(a, b, c)| [a, b, c].map(|i| 100 + i as u32)).collect();
                 assert_eq!(indices, triangles, "topology {topology}, {count} vertices");
             }
         }
@@ -6323,7 +8514,7 @@ mod tests {
         const SIZE: u32 = 32;
         const LINEAR: u32 = 0x10_0000;
         const OUTPUT: u32 = 0x18_0000;
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         let mut seed = 13u32;
         let mut random = move || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -6368,6 +8559,7 @@ mod tests {
                         input: COLOR,
                         output: LINEAR,
                         input_width: SIZE,
+                        input_height: SIZE,
                         output_width: SIZE,
                         output_height: SIZE,
                         copy: (SIZE, SIZE),
@@ -6377,6 +8569,7 @@ mod tests {
                         output_tiled: false,
                         input_format: Rgba8,
                         output_format: linear_format,
+                        keep_alpha: false,
                     };
                     let back = hardware::Transfer {
                         input: LINEAR,
@@ -6417,6 +8610,7 @@ mod tests {
             input: 0x0C_0000,
             output: OUTPUT,
             input_width: SIZE,
+            input_height: SIZE,
             output_width: SIZE,
             output_height: SIZE,
             copy: (SIZE, SIZE),
@@ -6426,6 +8620,7 @@ mod tests {
             output_tiled: true,
             input_format: Rgb565,
             output_format: Rgb565,
+            keep_alpha: false,
         };
         assert!(!hardware.display_transfer(&mut drawn.clone(), &elsewhere).unwrap());
         // an output of part of a tile is the CPU's too
@@ -6443,7 +8638,7 @@ mod tests {
         const SIZE: u32 = 32;
         const LINEAR: u32 = 0x10_0000;
         const OUTPUT: u32 = 0x18_0000;
-        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
         let mut registers = target_registers();
         registers[REG_VIEWPORT_WIDTH] = float24(SIZE as f32 / 2.0);
         registers[REG_VIEWPORT_HEIGHT] = float24(SIZE as f32 / 2.0);
@@ -6475,6 +8670,7 @@ mod tests {
             input: COLOR,
             output: LINEAR,
             input_width: SIZE,
+            input_height: SIZE,
             output_width: SIZE,
             output_height: SIZE,
             copy: (SIZE, SIZE),
@@ -6484,6 +8680,7 @@ mod tests {
             output_tiled: false,
             input_format: Rgba8,
             output_format: Rgb565,
+            keep_alpha: false,
         };
         let back = hardware::Transfer { input: LINEAR, output: OUTPUT, input_linear: true, output_tiled: true, input_format: Rgb565, ..to_linear };
         fill(hardware, &mut gpu);
@@ -6519,7 +8716,7 @@ mod tests {
             let mut pictures = Vec::new();
             for mut hardware in [copied, direct] {
                 let scale = hardware.set_scale(scale);
-                let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+                let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
                 let mut registers = target_registers();
                 registers[REG_VIEWPORT_WIDTH] = float24(SIZE as f32 / 2.0);
                 registers[REG_VIEWPORT_HEIGHT] = float24(SIZE as f32 / 2.0);
@@ -6549,6 +8746,7 @@ mod tests {
                     input: COLOR,
                     output: OUTPUT,
                     input_width: SIZE,
+                    input_height: SIZE,
                     output_width: SIZE,
                     output_height: SIZE,
                     copy: (SIZE, SIZE),
@@ -6558,6 +8756,7 @@ mod tests {
                     output_tiled: false,
                     input_format: Rgba8,
                     output_format: Rgba8,
+                    keep_alpha: false,
                 };
                 assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
                 // 20 rows from the fourth, of 24 pixels each
@@ -6566,11 +8765,20 @@ mod tests {
                     Some(image) => {
                         let (pixels, width) = hardware.upright_pixels(screen, false).unwrap();
                         let height = pixels.len() as u32 / 4 / width;
-                        let [x, y, w, h] = image.area.map(f64::from);
+                        // drawn straight from the surface, area and bounds are in its coordinates,
+                        // the upright picture's (u, v) at the surface's (1 - v, 1 - u)
+                        let (area, bounds) = match image.transposed {
+                            true => {
+                                let ([x, y, w, h], [l, t, r, b]) = (image.area, image.bounds);
+                                ([1.0 - y - h, 1.0 - x - w, h, w], [1.0 - b, 1.0 - r, 1.0 - t, 1.0 - l])
+                            }
+                            false => (image.area, image.bounds),
+                        };
+                        let [x, y, w, h] = area.map(f64::from);
                         let [left, top] = [(x * width as f64).round() as usize, (y * height as f64).round() as usize];
                         let [right, bottom] = [((x + w) * width as f64).round() as usize, ((y + h) * height as f64).round() as usize];
                         // the bounds half a texel in from the area's edges
-                        let [l, t, r, b] = image.bounds.map(f64::from);
+                        let [l, t, r, b] = bounds.map(f64::from);
                         let half = [0.5 / width as f64, 0.5 / height as f64];
                         assert!((l - x - half[0]).abs() < 1e-6 && (t - y - half[1]).abs() < 1e-6);
                         assert!((x + w - r - half[0]).abs() < 1e-6 && (y + h - b - half[1]).abs() < 1e-6);
@@ -6613,6 +8821,7 @@ mod tests {
             input: COLOR,
             output: OUTPUT,
             input_width: SIZE,
+            input_height: SIZE,
             output_width: SIZE,
             output_height: SIZE,
             copy: (SIZE, SIZE),
@@ -6622,13 +8831,14 @@ mod tests {
             output_tiled: false,
             input_format: Rgba8,
             output_format: Rgba8,
+            keep_alpha: false,
         };
         // each scene drawn plainly, and with what moved in between
         let scene = |red: f32, between: Option<f32>| -> Option<(Vec<u8>, Option<Vec<u8>>)> {
             let device = hardware::own_device().ok()?;
             let mut hardware = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
             hardware.set_twins(between.is_some());
-            let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
             let mut memory = ConsoleMemory::default();
             let pass = |resources: &mut Resources, pass| resources.hardware.as_mut().unwrap().pass = pass;
             rasterize_shaded(&registers, &mut memory, &mut resources, &cover(0.0, BLUE));
@@ -6658,4 +8868,489 @@ mod tests {
         assert!(between == halfway, "the picture in between");
         assert!(own != between);
     }
+
+    /// flat memory from address 0 that counts its writes and the one each
+    /// 256 bytes last had, for watches.
+    struct Watched {
+        bytes: Vec<u8>,
+        writes: u64,
+        written: Vec<u64>,
+    }
+
+    impl Watched {
+        fn new(len: usize) -> Watched {
+            // bytes that decode to something other than one color
+            let bytes = (0..len).map(|i| (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[3]).collect();
+            Watched { bytes, writes: 0, written: vec![0; len.div_ceil(0x100)] }
+        }
+    }
+
+    impl GpuMemory for Watched {
+        fn read(&mut self, addr: u32, out: &mut [u8]) {
+            out.copy_from_slice(&self.bytes[addr as usize..addr as usize + out.len()]);
+        }
+
+        fn write(&mut self, addr: u32, data: &[u8]) {
+            self.writes += 1;
+            let at = addr as usize;
+            self.bytes[at..at + data.len()].copy_from_slice(data);
+            for page in at >> 8..(at + data.len()).div_ceil(0x100) {
+                self.written[page] = self.writes;
+            }
+        }
+
+        fn slice(&mut self, addr: u32, len: usize) -> Option<&[u8]> {
+            self.bytes.get(addr as usize..addr as usize + len)
+        }
+
+        fn watch(&mut self, _addr: u32, _len: u32) -> Option<u64> {
+            Some(self.writes)
+        }
+
+        fn unchanged(&mut self, addr: u32, len: u32, watch: u64) -> bool {
+            let at = addr as usize;
+            self.written[at >> 8..(at + len as usize).div_ceil(0x100)].iter().all(|&write| write <= watch)
+        }
+    }
+
+    /// registers with texture unit 0 on, reading a texture of the format
+    /// at addr, 64x64 with three sizes.
+    fn texture_registers(addr: u32, format: u32) -> Vec<u32> {
+        let mut registers = vec![0u32; 0x300];
+        let base = TEXTURE_UNIT_BASES[0];
+        registers[REG_TEXTURE_CONFIG] = 1;
+        registers[base + 1] = 64 << 16 | 64;
+        registers[base + 3] = 2 << 16;
+        registers[base + 4] = addr >> 3;
+        registers[base + 13] = format;
+        registers
+    }
+
+    fn texels_of(texture: Option<BoundTexture>) -> Arc<[[u8; 4]]> {
+        texture.expect("unit 0 is on").texels
+    }
+
+    /// a texture the walk ahead read and the pool decoded draws as the one
+    /// a draw decodes itself, for the formats read ahead, and the draw
+    /// takes it rather than decoding again.
+    #[test]
+    fn textures_read_ahead_draw_as_they_would() {
+        const ADDR: u32 = 0x1000;
+        for format in [12, 13, 7, 11] {
+            let registers = texture_registers(ADDR, format);
+            let mut memory = Watched::new(0x1_0000);
+            let mut own = TextureCache::default();
+            let expected = texels_of(bind_texture(&registers, &mut memory, &mut own, 0, None, false));
+            let mut ahead = TextureCache::default();
+            prefetch_textures(&registers, &mut memory, &mut ahead);
+            assert_eq!(ahead.prefetched.len(), 1, "format {format} read ahead");
+            let texels = texels_of(bind_texture(&registers, &mut memory, &mut ahead, 0, None, false));
+            assert!(ahead.prefetched.is_empty(), "format {format}: the draw took it");
+            assert!(*texels == *expected, "format {format}: the same texels");
+            // and the cache keeps it as one it decoded: a second draw finds it
+            let again = texels_of(bind_texture(&registers, &mut memory, &mut ahead, 0, None, false));
+            assert!(Arc::ptr_eq(&again, &texels), "format {format}: kept");
+        }
+    }
+
+    /// bytes written between the walk ahead's read and the draw are drawn
+    /// as memory has them, not as they were read.
+    #[test]
+    fn textures_written_after_the_read_ahead_draw_as_written() {
+        const ADDR: u32 = 0x1000;
+        let registers = texture_registers(ADDR, 12);
+        let mut memory = Watched::new(0x1_0000);
+        let mut ahead = TextureCache::default();
+        prefetch_textures(&registers, &mut memory, &mut ahead);
+        memory.write(ADDR + 0x200, &[0x5A; 0x100]);
+        let texels = texels_of(bind_texture(&registers, &mut memory, &mut ahead, 0, None, false));
+        let expected = texels_of(bind_texture(&registers, &mut memory, &mut TextureCache::default(), 0, None, false));
+        assert!(*texels == *expected, "drawn as written");
+        assert!(ahead.prefetched.is_empty(), "the stale read is let go");
+    }
+
+    /// formats a color buffer can have are left to the draw, and a texture
+    /// the cache holds is not read again.
+    #[test]
+    fn textures_not_read_ahead() {
+        const ADDR: u32 = 0x1000;
+        let mut memory = Watched::new(0x1_0000);
+        for format in 0..=4 {
+            let mut cache = TextureCache::default();
+            prefetch_textures(&texture_registers(ADDR, format), &mut memory, &mut cache);
+            assert!(cache.prefetched.is_empty(), "format {format} may be a buffer the GPU drew");
+        }
+        let registers = texture_registers(ADDR, 12);
+        let mut cache = TextureCache::default();
+        bind_texture(&registers, &mut memory, &mut cache, 0, None, false);
+        prefetch_textures(&registers, &mut memory, &mut cache);
+        assert!(cache.prefetched.is_empty(), "already decoded");
+    }
+
+    /// a decode is done once, by whichever comes first: the draw takes what
+    /// a thread finished, decodes it itself when none started, and a decode
+    /// no draw wants is not done.
+    #[test]
+    fn texture_decodes_run_once() {
+        let key = (0, TextureFormat::Etc1, 64, 64, 1);
+        let bytes = Watched::new(texture_bytes(TextureFormat::Etc1, 64, 64, 1)).bytes;
+        let expected = decode_whole(&bytes, key, true);
+        let job = || Arc::new(TextureJob { state: Mutex::new(TextureWork::Waiting(bytes.clone(), key, true)), done: Condvar::new() });
+        // a thread finished it
+        let done = job();
+        let running = done.clone();
+        std::thread::spawn(move || running.run()).join().unwrap();
+        let (hash, kept, texels) = done.take().expect("decoded");
+        assert!(*texels == *expected && kept == bytes && hash == fingerprint(&bytes));
+        // a thread still on it: the take waits for it
+        let busy = job();
+        *busy.state.lock().unwrap() = TextureWork::Running;
+        let finisher = busy.clone();
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            *finisher.state.lock().unwrap() = TextureWork::Done(1, Vec::new(), expected.clone());
+            finisher.done.notify_all();
+        });
+        assert!(busy.take().is_some_and(|(hash, _, _)| hash == 1), "waited for the thread");
+        thread.join().unwrap();
+        // none started: the take decodes it, and a thread after finds it gone
+        let waiting = job();
+        assert!(waiting.take().is_some_and(|(_, _, texels)| *texels == *decode_whole(&bytes, key, true)));
+        waiting.run();
+        assert!(matches!(*waiting.state.lock().unwrap(), TextureWork::Gone));
+        // dropped before any thread started: not decoded
+        let dropped = job();
+        drop(Prefetched { watch: 0, job: dropped.clone() });
+        dropped.run();
+        assert!(matches!(*dropped.state.lock().unwrap(), TextureWork::Gone));
+    }
+
+    /// Compare the experiment selector without changing global state. Require a device:
+    /// silently skipping these comparisons would not validate loadOp CLEAR.
+    /// a fill waits for the next drawing into its buffer across batches, as if it had been
+    /// cleared at once, but a buffer a screen shows straight from the GPU is cleared as its
+    /// batch goes.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn fills_wait_across_batches_unless_a_screen_shows_them() {
+        use crate::format::ColorFormat::*;
+        const OUTPUT: u32 = 0x10_0000;
+        let device = std::sync::Arc::new(hardware::own_device().expect("Vulkan device for pending clears"));
+        let mut results = Vec::new();
+        for immediate in [false, true] {
+            let gpu = hardware::Hardware::with_device(device.clone(), true, None).unwrap();
+            let mut resources = Resources { hardware: Some(gpu.into()), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            let mut registers = target_registers();
+            sized(&mut registers, 16, 16);
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.9, BLUE));
+            let gpu = resources.hardware.as_mut().unwrap();
+            let transfer = hardware::Transfer {
+                input: COLOR, output: OUTPUT, input_width: 16, input_height: 16, output_width: 16, output_height: 16,
+                copy: (16, 16), scale: (1, 1), flip: false, input_linear: false, output_tiled: false,
+                input_format: Rgba8, output_format: Rgba8,
+                keep_alpha: false,
+            };
+            assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
+            let mut result = Vec::new();
+            let screen = gpu.screen(OUTPUT, (16, 16), 16, Rgba8, &[]).unwrap();
+            result.extend(gpu.upright_pixels(screen, false).unwrap().0);
+            // the drawn buffer's fill outlives the batch
+            let fill = [0xB7, 0x68, 0x93, 0xD2].repeat(16 * 16);
+            memory.write(COLOR, &fill);
+            gpu.filled_path(COLOR, &fill, immediate).unwrap();
+            gpu.submit_batch().unwrap();
+            assert_eq!(gpu.pending_clears(), usize::from(!immediate), "the fill waits across the batch");
+            // the screen's buffer's does not
+            let shown = [0x21, 0x43, 0x65, 0xFF].repeat(16 * 16);
+            memory.write(OUTPUT, &shown);
+            gpu.filled_path(OUTPUT, &shown, immediate).unwrap();
+            assert_eq!(gpu.pending_clears(), 2 * usize::from(!immediate), "the shown buffer's fill waits in its batch");
+            gpu.submit_batch().unwrap();
+            assert_eq!(gpu.pending_clears(), usize::from(!immediate), "the shown buffer's fill went with its batch");
+            // half drawn over in a later batch, the other half as the fill left it
+            registers[REG_VIEWPORT_WIDTH] = float24(4.0);
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+            let gpu = resources.hardware.as_mut().unwrap();
+            assert_eq!(gpu.pending_clears(), 0, "the draw took the fill");
+            gpu.flush(&mut memory).unwrap();
+            let mut bytes = vec![0; 16 * 16 * 4];
+            memory.read(COLOR, &mut bytes);
+            result.extend(&bytes);
+            memory.read(OUTPUT, &mut bytes);
+            result.extend(bytes);
+            results.push(result);
+        }
+        assert_eq!(results[0], results[1]);
+    }
+
+    /// writing one buffer back leaves another's fill waiting for its next drawing, which takes
+    /// it as if it had been cleared at once.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn writing_back_one_buffer_leaves_anothers_fill_waiting() {
+        use crate::format::ColorFormat::*;
+        const OUTPUT: u32 = 0x10_0000;
+        let device = std::sync::Arc::new(hardware::own_device().expect("Vulkan device for pending clears"));
+        let mut results = Vec::new();
+        for immediate in [false, true] {
+            let gpu = hardware::Hardware::with_device(device.clone(), false, None).unwrap();
+            let mut resources = Resources { hardware: Some(gpu.into()), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            let mut registers = target_registers();
+            sized(&mut registers, 16, 16);
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.9, BLUE));
+            let gpu = resources.hardware.as_mut().unwrap();
+            let transfer = hardware::Transfer {
+                input: COLOR, output: OUTPUT, input_width: 16, input_height: 16, output_width: 16, output_height: 16,
+                copy: (16, 16), scale: (1, 1), flip: false, input_linear: false, output_tiled: false,
+                input_format: Rgba8, output_format: Rgba8,
+                keep_alpha: false,
+            };
+            assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
+            let fill = [0xB7, 0x68, 0x93, 0xD2].repeat(16 * 16);
+            memory.write(COLOR, &fill);
+            gpu.filled_path(COLOR, &fill, immediate).unwrap();
+            // the CPU reads the transfer's output, which goes back to memory; the drawn buffer's
+            // fill keeps waiting
+            gpu.sync(&mut memory, OUTPUT, 16 * 16 * 4).unwrap();
+            assert_eq!(gpu.pending_clears(), usize::from(!immediate), "the fill outlives another buffer's write-back");
+            registers[REG_VIEWPORT_WIDTH] = float24(4.0);
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+            let gpu = resources.hardware.as_mut().unwrap();
+            assert_eq!(gpu.pending_clears(), 0, "the draw took the fill");
+            gpu.flush(&mut memory).unwrap();
+            let mut result = vec![0; 16 * 16 * 4];
+            memory.read(COLOR, &mut result);
+            let mut output = vec![0; 16 * 16 * 4];
+            memory.read(OUTPUT, &mut output);
+            result.extend(output);
+            results.push(result);
+        }
+        assert_eq!(results[0], results[1]);
+    }
+
+    #[cfg(feature = "vulkan")]
+    /// the bottom screen drawn at half the scale (half_res_bottom), colour and depth, transfers
+    /// and comes back to memory as it would drawn whole at that scale.
+    #[test]
+    fn the_bottom_screen_halved_comes_out_as_drawn_at_half_the_scale() {
+        use crate::format::ColorFormat::*;
+        const SIZE: u32 = 32;
+        const OUTPUT: u32 = 0x10_0000;
+        let Ok(device) = hardware::own_device() else { return };
+        let device = std::sync::Arc::new(device);
+        for scale in [2, 4] {
+            let mut results = Vec::new();
+            for (n, half) in [(scale, true), (scale / 2, false)] {
+                let mut gpu = hardware::Hardware::with_device(device.clone(), true, None).unwrap();
+                assert_eq!(gpu.set_scale(n), n);
+                gpu.set_half_bottom(half).unwrap();
+                gpu.bottom_draw = true;
+                let mut resources = Resources { hardware: Some(gpu.into()), ..Default::default() };
+                let mut memory = ConsoleMemory::default();
+                let mut registers = target_registers();
+                sized(&mut registers, SIZE, SIZE);
+                registers[REG_VIEWPORT_DEPTH_RANGE] = float24(-1.0);
+                registers[REG_DEPTHMAP_ENABLE] = 1;
+                // depth tested (less) and written
+                registers[REG_DEPTH_COLOR_MASK] |= 1 | (4 << 4) | (1 << 12);
+                // the buffers are made, then cleared whole, which a halved buffer starts from
+                rasterize_shaded(&registers, &mut memory, &mut resources, &cover(0.0, BLUE));
+                let gpu = resources.hardware.as_mut().unwrap();
+                assert_eq!(gpu.halved(), 0, "nothing to start from before the clear");
+                for (addr, pixel) in [(COLOR, [0x21, 0x43, 0x65, 0x87]), (DEPTH, [0xFF, 0xFF, 0xFF, 0x00])] {
+                    let fill = pixel.repeat((SIZE * SIZE) as usize);
+                    memory.write(addr, &fill);
+                    gpu.filled_path(addr, &fill, false).unwrap();
+                }
+                let mut seed = 7u32;
+                let mut random = move || {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 8) as f32 / (1 << 24) as f32
+                };
+                for _ in 0..40 {
+                    let color = [random(), random(), random(), random()];
+                    let triangle: Vec<Vertex> = (0..3)
+                        .map(|_| Vertex {
+                            clip: [random() * 2.0 - 1.0, random() * 2.0 - 1.0, random() * 2.0 - 1.0, 1.0],
+                            color,
+                            texcoords: [[0.0; 2]; 3],
+                            quaternion: [0.0, 0.0, 0.0, 1.0],
+                            view: [0.0; 3],
+                            texcoord0_w: 1.0,
+                        })
+                        .collect();
+                    rasterize_shaded(&registers, &mut memory, &mut resources, &triangle);
+                }
+                let gpu = resources.hardware.as_mut().unwrap();
+                assert_eq!(gpu.halved(), if half { 2 } else { 0 }, "color and depth halved at {n}x");
+                let transfer = hardware::Transfer {
+                    input: COLOR, output: OUTPUT, input_width: SIZE, input_height: SIZE, output_width: SIZE, output_height: SIZE,
+                    copy: (SIZE, SIZE), scale: (1, 1), flip: false, input_linear: false, output_tiled: false,
+                    input_format: Rgba8, output_format: Rgba8,
+                    keep_alpha: false,
+                };
+                assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
+                assert_eq!(gpu.halved(), if half { 2 } else { 0 }, "the transfer reads the half-scale image");
+                // once the CPU leaves the screen's copies unread, the screen's buffer stays at the
+                // scale the picture was drawn at, which the presenter samples as it is
+                for _ in 0..6 {
+                    assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
+                }
+                assert_eq!(gpu.halved(), if half { 3 } else { 0 }, "the screen's buffer halved too");
+                let screen = gpu.screen(OUTPUT, (SIZE, SIZE), SIZE, Rgba8, &[]).unwrap();
+                let shown = gpu.screen_image(screen).unwrap().expect("the screen straight from the GPU");
+                assert_eq!(shown.rect, [0, 0, SIZE * scale / 2, SIZE * scale / 2], "shown at {}x", scale / 2);
+                // a fill over the first two rows of tiles, which brings the color back whole first
+                let rows = [0x5A, 0x3C, 0x96, 0xFF].repeat((SIZE * 16) as usize);
+                memory.write(COLOR, &rows);
+                gpu.filled_path(COLOR, &rows, false).unwrap();
+                assert_eq!(gpu.halved(), 2 * usize::from(half), "depth and the screen's buffer stay halved");
+                // the CPU reading them brings them back whole
+                gpu.flush(&mut memory).unwrap();
+                assert_eq!(gpu.halved(), 0);
+                let mut read = |addr: u32| {
+                    let mut bytes = vec![0u8; (SIZE * SIZE * 4) as usize];
+                    memory.read(addr, &mut bytes);
+                    bytes
+                };
+                let output = read(OUTPUT);
+                let colors: std::collections::HashSet<&[u8]> = output.chunks(4).collect();
+                assert!(colors.len() > 8, "something worth comparing");
+                results.push([output, read(COLOR), read(DEPTH)]);
+            }
+            assert!(results[0] == results[1], "halved at {scale}x as drawn whole at {}x", scale / 2);
+        }
+    }
+
+    /// a buffer, or a buffer's first half-scale image, made while a rendering into another is
+    /// open: its layout barrier has to come after that rendering, which image() asserts.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn images_made_between_draws_end_the_open_rendering() {
+        const SIZE: u32 = 32;
+        const OTHER: u32 = 0x10_0000;
+        let Ok(device) = hardware::own_device() else { return };
+        let mut gpu = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
+        assert_eq!(gpu.set_scale(2), 2);
+        gpu.set_half_bottom(true).unwrap();
+        let mut resources = Resources { hardware: Some(gpu.into()), ..Default::default() };
+        let mut memory = ConsoleMemory::default();
+        let mut registers = target_registers();
+        sized(&mut registers, SIZE, SIZE);
+        let mut other = registers.clone();
+        other[REG_COLOR_BUFFER_ADDRESS] = OTHER >> 3;
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(0.0, BLUE));
+        // the other buffer is made here, the first one's rendering open
+        rasterize_shaded(&other, &mut memory, &mut resources, &cover(0.0, BLUE));
+        // a clear waiting on the first buffer, so its next bottom-screen draw halves it
+        let fill = [0x21, 0x43, 0x65, 0x87].repeat((SIZE * SIZE) as usize);
+        memory.write(COLOR, &fill);
+        resources.hardware.as_mut().unwrap().filled_path(COLOR, &fill, false).unwrap();
+        rasterize_shaded(&other, &mut memory, &mut resources, &cover(0.0, BLUE));
+        // and its half image is made here, the other's rendering open
+        resources.hardware.as_mut().unwrap().bottom_draw = true;
+        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(0.0, BLUE));
+        assert_eq!(resources.hardware.as_ref().unwrap().halved(), 1, "the bottom-screen draw halved its buffer");
+    }
+
+    #[test]
+    fn pending_attachment_clears_match_immediate_fills() {
+        use crate::format::ColorFormat::*;
+        const OUTPUT: u32 = 0x10_0000;
+        let device = std::sync::Arc::new(hardware::own_device().expect("Vulkan device for pending clears"));
+        // draw, depth/stencil test, texture copy, display transfer, CPU write-back,
+        // repeated fill, and independent real/twin draws.
+        for case in 0..7 {
+            let formats: &[ColorFormat] = if case == 0 { &[Rgba8, Rgb8, Rgb565, Rgb5A1, Rgba4] } else { &[Rgba8] };
+            for &format in formats {
+                let mut results = Vec::new();
+                for immediate in [false, true] {
+                    let mut gpu = hardware::Hardware::with_device(device.clone(), true, None).unwrap();
+                    gpu.set_twins(case == 6);
+                    let mut resources = Resources { hardware: Some(gpu.into()), ..Default::default() };
+                    let mut memory = ConsoleMemory::default();
+                    let mut registers = target_registers();
+                    sized(&mut registers, 16, 16);
+                    registers[REG_COLOR_BUFFER_FORMAT] = format.color_buffer_raw() << 16;
+                    registers[REG_DEPTH_COLOR_MASK] |= 1 << 12;
+                    registers[REG_VIEWPORT_DEPTH_RANGE] = float24(-1.0);
+                    registers[REG_DEPTHMAP_ENABLE] = 1;
+                    rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.9, BLUE));
+                    let bpp = format.bytes_per_pixel();
+                    let pixel = &([0xB7, 0x68, 0x93, 0xD2][..bpp]);
+                    let fill = pixel.repeat(16 * 16);
+                    memory.write(COLOR, &fill);
+                    let gpu = resources.hardware.as_mut().unwrap();
+                    gpu.filled_path(COLOR, &fill, immediate).unwrap();
+                    assert_eq!(gpu.pending_clears(), usize::from(!immediate));
+                    if case == 1 {
+                        let depth = [0xFF, 0xFF, 0xBF, 0xA5].repeat(16 * 16);
+                        memory.write(DEPTH, &depth);
+                        gpu.filled_path(DEPTH, &depth, immediate).unwrap();
+                        assert_eq!(gpu.pending_clears(), 2 * usize::from(!immediate));
+                        registers[REG_DEPTH_COLOR_MASK] |= 1 | (4 << 4); // less
+                        registers[REG_STENCIL_TEST] = 1 | (2 << 4) | (0xA5 << 16) | (0xFF << 24); // equal
+                    }
+                    if case == 5 {
+                        let fill = [0xE9, 0x15, 0x46, 0x81].repeat(16 * 16);
+                        memory.write(COLOR, &fill);
+                        gpu.filled_path(COLOR, &fill, immediate).unwrap();
+                        assert_eq!(gpu.pending_clears(), usize::from(!immediate));
+                    }
+                    // the fills outlive the batch, and whatever comes next takes them in the next
+                    gpu.submit_batch().unwrap();
+                    assert_eq!(gpu.pending_clears(), if immediate { 0 } else if case == 1 { 2 } else { 1 });
+                    if matches!(case, 0 | 1 | 5 | 6) {
+                        // Leave half the clear visible and test the other half by drawing.
+                        registers[REG_VIEWPORT_WIDTH] = float24(4.0);
+                        if case == 6 { gpu.pass = Pass::Twinned; }
+                        rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, RED));
+                        if case == 6 {
+                            let gpu = resources.hardware.as_mut().unwrap();
+                            assert_eq!(gpu.pending_clears(), usize::from(!immediate), "twin initialization remains independent");
+                            gpu.pass = Pass::Twin;
+                            registers[REG_VIEWPORT_XY] = 8;
+                            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.5, GREEN));
+                            resources.hardware.as_mut().unwrap().pass = Pass::Real;
+                        } else {
+                            assert_eq!(resources.hardware.as_ref().unwrap().pending_clears(), 0, "draw consumed the clear");
+                        }
+                    }
+                    let gpu = resources.hardware.as_mut().unwrap();
+                    let mut result = Vec::new();
+                    if case == 2 {
+                        assert!(gpu.texture_copy(&mut memory, COLOR, OUTPUT, (16 * 16 * bpp) as u32).unwrap());
+                    }
+                    if case == 3 || case == 6 {
+                        let transfer = hardware::Transfer {
+                            input: COLOR, output: OUTPUT, input_width: 16, input_height: 16, output_width: 16, output_height: 16,
+                            copy: (16, 16), scale: (1, 1), flip: false, input_linear: false, output_tiled: false,
+                            input_format: format, output_format: Rgba8,
+                            keep_alpha: false,
+                        };
+                        assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
+                        let screen = gpu.screen(OUTPUT, (16, 16), 16, Rgba8, &[]).unwrap();
+                        result.extend(gpu.upright_pixels(screen, false).unwrap().0);
+                        if case == 6 { result.extend(gpu.upright_pixels(screen, true).unwrap().0); }
+                    }
+                    gpu.flush(&mut memory).unwrap();
+                    assert_eq!(gpu.pending_clears(), 0, "no clear crosses submission");
+                    let mut bytes = vec![0; 16 * 16 * bpp];
+                    memory.read(if case == 2 { OUTPUT } else { COLOR }, &mut bytes);
+                    result.extend(bytes);
+                    if case == 1 {
+                        let mut depth = vec![0; 16 * 16 * 4];
+                        memory.read(DEPTH, &mut depth);
+                        assert!(depth.chunks_exact(4).all(|p| p[3] == 0xA5));
+                        result.extend(depth);
+                    }
+                    results.push(result);
+                }
+                assert_eq!(results[0], results[1], "case {case}, format {format:?}");
+            }
+        }
+    }
+
 }

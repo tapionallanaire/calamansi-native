@@ -7,19 +7,19 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const REG_ENABLE: usize = 0x08F;
-const REG_LIGHTS: usize = 0x140;
-const REG_GLOBAL_AMBIENT: usize = 0x1C0;
-const REG_LIGHT_COUNT: usize = 0x1C2;
-const REG_CONFIG0: usize = 0x1C3;
-const REG_CONFIG1: usize = 0x1C4;
+pub(crate) const REG_LIGHTS: usize = 0x140;
+pub(crate) const REG_GLOBAL_AMBIENT: usize = 0x1C0;
+pub(crate) const REG_LIGHT_COUNT: usize = 0x1C2;
+pub(crate) const REG_CONFIG0: usize = 0x1C3;
+pub(crate) const REG_CONFIG1: usize = 0x1C4;
 pub const REG_TABLE_INDEX: usize = 0x1C5;
-const REG_DISABLE: usize = 0x1C6;
+pub(crate) const REG_DISABLE: usize = 0x1C6;
 pub const REG_TABLE_DATA: usize = 0x1C8;
 pub const REG_TABLE_DATA_END: usize = 0x1CF;
-const REG_TABLE_ABSOLUTE: usize = 0x1D0;
-const REG_TABLE_INPUT: usize = 0x1D1;
-const REG_TABLE_SCALE: usize = 0x1D2;
-const REG_LIGHT_SLOTS: usize = 0x1D9;
+pub(crate) const REG_TABLE_ABSOLUTE: usize = 0x1D0;
+pub(crate) const REG_TABLE_INPUT: usize = 0x1D1;
+pub(crate) const REG_TABLE_SCALE: usize = 0x1D2;
+pub(crate) const REG_LIGHT_SLOTS: usize = 0x1D9;
 
 /// the tables, the specular distributions, fresnel, the reflections, plus a spotlight and a distance attenuation for each light
 const DISTRIBUTION0: usize = 0;
@@ -462,47 +462,68 @@ impl Lighting {
         read
     }
 
-    /// compact 22-bit specialization mask for raster.frag's LIGHTING constant (bit 0 = lighting on)
-    /// so the GPU compiler unrolls the light loop and dead-codes unused lookups, bump, shadow, distance, and spotlight logic.
-    pub(crate) fn spec_mask(&self) -> u32 {
-        let bump = match self.bump {
-            Bump::None => 0u32,
-            Bump::Normal(_, _) => 1,
-            Bump::Tangent(_) => 2,
-        };
-        let mut lookups = 0u32;
-        if self.distribution0.is_some() { lookups |= 1 << 0; }
-        if self.distribution1.is_some() { lookups |= 1 << 1; }
-        if self.fresnel.is_some() { lookups |= 1 << 2; }
-        if self.reflect[0].is_some() { lookups |= 1 << 3; }
-        if self.reflect[1].is_some() { lookups |= 1 << 4; }
-        if self.reflect[2].is_some() { lookups |= 1 << 5; }
-        let mut any_point = false;
-        let mut any_dist = false;
-        let mut any_geo = false;
-        let mut any_spot = false;
-        for light in self.lights() {
-            any_point |= !light.directional;
-            any_dist |= light.distance.is_some();
-            any_geo |= light.geometric0 || light.geometric1;
-            any_spot |= light.spotlight;
-        }
-        if any_spot { lookups |= 1 << 6; }
-        1u32
-            | ((self.light_count as u32) & 0xF) << 1
-            | (lookups << 5)
-            | (bump << 12)
-            | ((self.shadow.is_some() as u32) << 14)
-            | (((self.config == 8) as u32) << 15)
-            | ((self.needs_half as u32) << 16)
-            | ((self.needs_view as u32) << 17)
-            | ((any_point as u32) << 18)
-            | ((any_dist as u32) << 19)
-            | ((any_geo as u32) << 20)
-            | ((any_spot as u32) << 21)
+    /// what the lighting does, for the GPU's per-class times: lights, then each lookup table
+    /// in use with its input (d0, d1, fr, rr, rg, rb, sp).
+    pub(crate) fn summary(&self) -> String {
+        let names = ["d0", "d1", "fr", "rr", "rg", "rb", "sp"];
+        let tables = [self.distribution0, self.distribution1, self.fresnel].into_iter().chain(self.reflect).chain([Some(self.spotlight)]);
+        let used: Vec<String> = names
+            .iter()
+            .zip(tables)
+            .filter_map(|(name, table)| table.map(|lookup| format!("{name}:{}", lookup.input)))
+            .collect();
+        let distance = self.lights().iter().filter(|light| light.distance.is_some()).count();
+        let spot = self.lights().iter().filter(|light| light.spotlight).count();
+        format!("{} lights ({distance} distance, {spot} spot) tables [{}] bump {} shadow {}", self.light_count, used.join(" "), !matches!(self.bump, Bump::None), self.shadow.is_some())
     }
 
-    /// the lighting as the words of the hardware renderer's uniform block, in the order its shader declares them
+    /// the lights the shader goes through and the lookups it reads (input, abs, scale), as
+    /// the uniforms and the shape both hold them. development experiments (crate::EXPERIMENT):
+    /// 65536 lights only the first light, 32768 turns every lookup table off, to measure what
+    /// lighting costs on a device.
+    fn as_drawn(&self) -> (usize, [Option<Lookup>; 7]) {
+        let experiment = crate::EXPERIMENT.load(std::sync::atomic::Ordering::Relaxed);
+        let light_count = if experiment & 65536 != 0 { self.light_count.min(1) } else { self.light_count };
+        let tables = [self.distribution0, self.distribution1, self.fresnel, self.reflect[0], self.reflect[1], self.reflect[2], Some(self.spotlight)];
+        (light_count, if experiment & 32768 != 0 { [None; 7] } else { tables })
+    }
+
+    /// the shape of the lighting as raster.frag's LIGHTING and LIGHT_LOOKUPS specialization
+    /// constants (see there), the same values pack puts in the uniforms, so a pipeline made for
+    /// them draws what one reading the uniforms draws.
+    pub(crate) fn shape(&self) -> (u32, u32) {
+        let (light_count, tables) = self.as_drawn();
+        let lights = &self.lights[..light_count];
+        let any = |has: fn(&Light) -> bool| lights.iter().any(has) as u32;
+        let mut lighting = 1
+            | 2
+            | (light_count as u32 - 1) << 2
+            | ((self.config == 8) as u32) << 5
+            | (self.fresnel_primary as u32) << 6
+            | (self.fresnel_secondary as u32) << 7
+            | (self.clamp_highlights as u32) << 8
+            | (self.needs_half as u32) << 9
+            | (self.needs_view as u32) << 10
+            | (!matches!(self.bump, Bump::None) as u32) << 11
+            | (self.shadow.is_some() as u32) << 12
+            | any(|light| light.distance.is_some()) << 13
+            | any(|light| light.spotlight) << 14
+            | any(|light| light.geometric0 || light.geometric1) << 15
+            | any(|light| light.shadowed) << 16
+            | any(|light| light.two_sided) << 17
+            | (lights.iter().all(|light| light.directional) as u32) << 18;
+        let mut inputs = 0;
+        for (i, table) in tables.iter().enumerate() {
+            if let Some(lookup) = table {
+                lighting |= 1 << (20 + i);
+                inputs |= (lookup.input & 7 | (lookup.absolute as u32) << 3) << (4 * i);
+            }
+        }
+        (lighting, inputs)
+    }
+
+    /// the lighting as the words of the hardware renderer's uniform block,
+    /// in the order its shader declares them.
     pub(crate) fn pack(&self, words: &mut Vec<u32>) {
         let bump = match self.bump {
             Bump::None => 0,
@@ -516,22 +537,16 @@ impl Lighting {
                 | (shadow.secondary as u32) << 10
                 | (shadow.alpha as u32) << 11
         });
-        words.extend([self.config, self.light_count as u32, bump, shadow]);
+        let (light_count, tables) = self.as_drawn();
+        words.extend([self.config, light_count as u32, bump, shadow]);
         words.extend([
             self.fresnel_primary as u32,
             self.fresnel_secondary as u32,
             self.clamp_highlights as u32,
             self.needs_half as u32 | (self.needs_view as u32) << 1,
         ]);
-        let lookup = |lookup: Option<Lookup>| {
-            lookup.map_or([0; 4], |lookup| [1, lookup.input, lookup.absolute as u32, lookup.scale.to_bits()])
-        };
-        for table in [self.distribution0, self.distribution1, self.fresnel]
-            .into_iter()
-            .chain(self.reflect)
-            .chain([Some(self.spotlight)])
-        {
-            words.extend(lookup(table));
+        for table in tables {
+            words.extend(table.map_or([0; 4], |lookup| [1, lookup.input, lookup.absolute as u32, lookup.scale.to_bits()]));
         }
         let vector = |v: [f32; 3]| [v[0].to_bits(), v[1].to_bits(), v[2].to_bits(), 0];
         words.extend(vector(self.global_ambient));

@@ -71,20 +71,22 @@ pub fn bad_word_list() -> Vec<u8> {
 /// where the Mii resources dumped from a console get looked for, relative to the cwd then the user's data dir, like the shared font
 const MII_RESOURCE_PATHS: &[&str] = &["sysdata/CFL_Res.dat", "CFL_Res.dat"];
 
-/// builds the Mii data archive, it holds the models and textures Miis get drawn from, the user's own when dumped
-/// titles load it whole while starting up and give up when it's missing,
-/// an empty resource file lets them start w/ nothing to draw a Mii from
-pub fn mii_data(data_dir: Option<&std::path::Path>) -> Vec<u8> {
+/// builds the Mii data archive, which holds the models and textures Miis
+/// are drawn from: the user's own when dumped or imported, else the parts
+/// made here (mii_resource). titles load it whole while starting up and give
+/// up when it is missing.
+pub fn mii_data(data_dir: Option<&std::path::Path>, imported: Option<&std::path::Path>) -> Vec<u8> {
     let dumped = MII_RESOURCE_PATHS
         .iter()
         .map(std::path::PathBuf::from)
         .chain(MII_RESOURCE_PATHS.iter().filter_map(|path| Some(data_dir?.join(path))))
+        .chain(imported.map(std::path::PathBuf::from))
         .find_map(|path| std::fs::read(path).ok().filter(|data| !data.is_empty()));
     match &dumped {
         Some(data) => log::info!("using the dumped Mii resources ({} KiB)", data.len() / 1024),
-        None => log::info!("no Mii resource file found, Miis will have nothing to be drawn from"),
+        None => log::info!("no Mii resource file found, Miis are drawn from the built-in parts"),
     }
-    let data = dumped.unwrap_or_else(|| vec![0u8; 0x1000]);
+    let data = dumped.unwrap_or_else(super::mii_resource::file);
     romfs_build::build(&[BuildFile { path: "CFL_Res.dat".into(), data }])
 }
 
@@ -167,7 +169,7 @@ fn write_lock_bitmap(out: &mut Vec<u8>, entries: usize) {
 }
 
 /// wraps data in an LZ11 container w/o actually compressing it, every byte goes out as a literal (peak compression)
-fn lz11_store(data: &[u8]) -> Vec<u8> {
+pub(crate) fn lz11_store(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 8);
     out.push(0x11);
     let size = data.len() as u32;
@@ -206,8 +208,9 @@ mod tests {
         out
     }
 
-    /// a CFL_Res.dat dumped from the user's own console, in their data folder,
-    /// is what the Mii data archive hands out (Miis need it to be drawn), an empty stand in otherwise
+    /// a CFL_Res.dat dumped from the user's own console, in their data
+    /// folder, is what the Mii data archive hands out, and the built-in
+    /// parts otherwise.
     #[test]
     fn the_mii_data_archive_takes_a_dumped_resource_file() {
         let dir = std::env::temp_dir().join(format!("zakuro-mii-{}", std::process::id()));
@@ -220,9 +223,10 @@ mod tests {
             let start = romfs.file_data_offset(&entry) as usize;
             image[start..start + entry.data_size as usize].to_vec()
         };
-        assert_eq!(resource(mii_data(Some(&dir))), dumped);
+        assert_eq!(resource(mii_data(Some(&dir), None)), dumped);
+        assert_eq!(resource(mii_data(None, Some(&dir.join("sysdata/CFL_Res.dat")))), dumped);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(resource(mii_data(Some(&dir))).iter().all(|&byte| byte == 0));
+        assert!(resource(mii_data(Some(&dir), None)) == super::super::mii_resource::file());
     }
 
     #[test]

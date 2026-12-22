@@ -5,7 +5,7 @@
 use zakuro_common::result::errors;
 
 use crate::kernel::ipc::{CommandBuffer, Header};
-use crate::services::cfg::REGION_USA;
+use crate::services::cfg::{self, USERNAME_SIZE};
 use crate::System;
 
 /// the platform a profile names, the 3DS
@@ -13,7 +13,7 @@ const PLATFORM_CTR: u32 = 2;
 
 pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bool {
     let command = header.command_id();
-    let (region, language) = (system.config.region, system.config.language);
+    let config = &system.config;
     let memory = &mut system.memory;
     match command {
         // HasLoggedIn and IsOnline, neither
@@ -27,8 +27,7 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
         0x0006 => buffer.reply(memory, command, &[0; 3]),
         // GetMyProfile, region, country, area and language, then platform
         0x0007 => {
-            let country: u32 = if region == REGION_USA { 49 } else { 110 };
-            let first = region as u32 | country << 8 | (language as u32) << 24;
+            let first = config.region as u32 | (cfg::country(config) as u32) << 8 | (config.language as u32) << 24;
             buffer.reply(memory, command, &[first, PLATFORM_CTR]);
         }
         // GetMyPresence, into a static buffer that stays as it is
@@ -36,9 +35,7 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
         // GetMyScreenName, the user's name in eleven UTF 16 units
         0x0009 => {
             let mut name = [0u8; 24];
-            for (i, unit) in "Zakuro".encode_utf16().enumerate() {
-                name[i * 2..i * 2 + 2].copy_from_slice(&unit.to_le_bytes());
-            }
+            cfg::put_name(&mut name[..USERNAME_SIZE], &config.username);
             let words: Vec<u32> = name.as_chunks::<4>().0.iter().map(|&w| u32::from_le_bytes(w)).collect();
             buffer.reply(memory, command, &words);
         }

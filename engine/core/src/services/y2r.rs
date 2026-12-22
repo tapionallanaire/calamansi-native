@@ -232,6 +232,7 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
         // StartConversion
         0x0026 => {
             convert(system);
+            zakuro_gpu::movie::converted();
             let object = event(system);
             system.kernel.signal_event(object);
             reply(system, &[]);

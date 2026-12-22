@@ -175,6 +175,24 @@ pub fn answer(system: &mut System, text: &str, button: usize) {
     );
 }
 
+/// closes the keyboard the title cancelled, with no answer: the
+/// configuration goes back the way the title gave it.
+pub fn cancel(system: &mut System) -> bool {
+    let Some(pending) = system.services.apt.keyboard.take() else { return false };
+    log::info!("keyboard: cancelled by the title");
+    apt::send_parameter(
+        system,
+        Parameter {
+            sender: APPLET_ID,
+            destination: apt::APPLICATION,
+            signal: apt::SIGNAL_WAKEUP_BY_EXIT,
+            buffer: pending.config,
+            object: None,
+        },
+    );
+    true
+}
+
 /// where the shared block is and how big
 fn block(system: &System, memory: Option<ObjectId>) -> Option<(u32, u32)> {
     match system.kernel.objects.get(memory?)? {
@@ -254,6 +272,33 @@ mod tests {
         let mut text = [0u8; 10];
         text.copy_from_slice(system.memory.phys.host_slice_mut(block.addr, 10).unwrap());
         assert_eq!(utf16(&text, 5), "Tatl");
+        assert!(request(&system).is_none());
+    }
+
+    /// a title cancelling the keyboard it opened gets it back closed with
+    /// its configuration as it gave it, and no keyboard is left waiting.
+    #[test]
+    fn a_cancelled_keyboard_closes_unanswered() {
+        use crate::kernel::ipc::Header;
+        use crate::services::tests::system_with_thread;
+        use crate::services::{handle_request, Target};
+        let (mut system, buffer) = system_with_thread();
+        let mut config = vec![0u8; 0x400];
+        config[BUTTON_COUNT] = 1;
+        config[MAX_TEXT_LENGTH] = 8;
+        config[RESULT..RESULT + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        start(&mut system, config.clone(), None);
+        assert!(request(&system).is_some());
+
+        // CancelLibraryApplet(not exiting)
+        buffer.set(&mut system.memory, 0, Header::new(0x003B, 1, 0).0);
+        buffer.set(&mut system.memory, 1, 0);
+        handle_request(&mut system, Target::service("APT:A".into(), 0));
+
+        assert_eq!(buffer.get(&mut system.memory, 1), 0);
+        let parameter = system.services.apt.parameter.clone().expect("a wake-up");
+        assert_eq!((parameter.sender, parameter.signal), (APPLET_ID, apt::SIGNAL_WAKEUP_BY_EXIT));
+        assert_eq!(parameter.buffer, config);
         assert!(request(&system).is_none());
     }
 

@@ -26,6 +26,9 @@ pub enum Hashing {
 pub struct Pack {
     hashing: Hashing,
     materials: HashMap<u64, Arc<Material>>,
+    /// the sizes in the names of the pictures, none when a picture's hash
+    /// does not come from its name, or fast_texture_decode is off.
+    sizes: Option<HashSet<(u32, u32)>>,
 }
 
 /// one picture of a pack, read from disk once a texture it replaces gets drawn w/, and dropped once the GPU has it
@@ -72,10 +75,16 @@ impl Pack {
         if !dir.is_dir() {
             return None;
         }
+        let started = std::time::Instant::now();
         let mut files = Vec::new();
-        let mut scanned = HashSet::from_iter(dir.canonicalize().ok());
-        scan(dir, 0, &mut scanned, &mut files);
-        // the pack.json at the top, or for a pack put in w/ the folders around it (like its title id's) the one nearest the top
+        let real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let mut scanned = HashSet::from([real.clone()]);
+        let mut listings = list_all(dir);
+        let (listed, folders) = (started.elapsed(), listings.len());
+        scan(dir, &real, 0, &mut listings, &mut scanned, &mut files);
+        log::info!("texture pack: {folders} folders listed in {listed:?}, followed in {:?}", started.elapsed() - listed);
+        // the pack.json at the top, or for a pack put in with the folders
+        // around it, such as its title id's, the one nearest the top
         let top = dir.join("pack.json");
         let nested = files.iter().filter(|path| path.file_name().is_some_and(|name| name == "pack.json")).min_by_key(|path| path.components().count());
         let config = match nested {
@@ -87,9 +96,18 @@ impl Pack {
         };
         let mut materials: HashMap<u64, Arc<Material>> = HashMap::new();
         let (mut duplicates, mut other_formats) = (0, 0);
+        let mut sizes = crate::backend::renderer_options().is_none_or(|options| options.fast_texture_decode).then(HashSet::new);
         for path in files {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
             let Some(hashes) = config.hashes(name, &mut other_formats) else { continue };
+            match (name.split('.').next().and_then(name_size), config.mapped.contains_key(name)) {
+                (Some(size), false) => {
+                    if let Some(sizes) = &mut sizes {
+                        sizes.insert(size);
+                    }
+                }
+                _ => sizes = None,
+            }
             for hash in hashes {
                 // the first file in the order Windows lists them wins, like in Citra, and packs do hold the same picture twice
                 match materials.entry(hash) {
@@ -121,13 +139,18 @@ impl Pack {
             materials.len(),
             if duplicates > 0 { format!(", {duplicates} files left out for another of the same hash") } else { String::new() }
         );
-        Some(Pack { hashing: config.hashing, materials })
+        Some(Pack { hashing: config.hashing, materials, sizes })
     }
 
     /// the picture replacing a texture of these bytes, format and size,
     /// w/ rows where the texture is laid out for the hash when the pack hashes them like Citra did
     /// the hash pack.json doesn't ask for gets tried too, packs carry Citra's pack.json made for the other one, or pictures of both
     pub fn find(&self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>) -> Option<Arc<Material>> {
+        // ponytail: trusts the size in a picture's name to be its texture's,
+        // as dumped, so a pack renamed to other sizes needs fast_texture_decode off
+        if self.sizes.as_ref().is_some_and(|sizes| !sizes.contains(&(width, height))) {
+            return None;
+        }
         let other = match self.hashing {
             Hashing::Bytes => Hashing::Rows,
             Hashing::Rows => Hashing::Bytes,
@@ -150,8 +173,15 @@ impl Material {
             State::Read(picture) => Some(picture.clone()),
             State::OnDisk => {
                 *state = State::Reading { wanted: true };
+                let Some(pool) = readers() else {
+                    // ponytail: no reader threads, so the picture is decoded here and the frame waits for it;
+                    // a hitch the first time each picture is wanted, instead of a panic
+                    drop(state);
+                    self.read(kept);
+                    return None;
+                };
                 let material = Arc::downgrade(self);
-                readers().spawn(move || {
+                pool.spawn(move || {
                     // a game closed meanwhile takes its pack with it
                     if let Some(material) = material.upgrade() {
                         material.read(kept);
@@ -167,8 +197,15 @@ impl Material {
         }
     }
 
+    /// the picture read now on this thread, apart from the one the GPU
+    /// gets: for a picture shown outside the game, such as the picker's logo.
+    pub fn read_now(&self, kept: u32) -> Result<Picture, String> {
+        read_png(&self.path, self.flipped, kept)
+    }
+
     fn read(&self, kept: u32) {
-        let read = read_png(&self.path, self.flipped, kept);
+        // A panic in a reader task would leave the texture in Reading for good (and rayon aborts on one in a spawned task).
+        let read = std::panic::catch_unwind(|| read_png(&self.path, self.flipped, kept)).unwrap_or_else(|_| Err("the decoder panicked".into()));
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         *state = match (&*state, read) {
             (State::Broken, _) => return,
@@ -199,17 +236,41 @@ impl Material {
     }
 }
 
-/// the threads pictures get read on, half the cores and at most four, so the game goes on meanwhile
-fn readers() -> &'static rayon::ThreadPool {
-    static READERS: OnceLock<rayon::ThreadPool> = OnceLock::new();
-    READERS.get_or_init(|| {
-        let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
-        rayon::ThreadPoolBuilder::new()
-            .num_threads((cores / 2).clamp(1, 4))
-            .thread_name(|index| format!("texture pack {index}"))
-            .build()
-            .expect("threads to read texture packs on")
-    })
+/// the threads pictures are read on, half the cores and at most four, so
+/// that the game goes on meanwhile. none when the system refuses the threads.
+fn readers() -> Option<&'static rayon::ThreadPool> {
+    static READERS: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    READERS
+        .get_or_init(|| {
+            let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
+            rayon::ThreadPoolBuilder::new()
+                .num_threads((cores / 2).clamp(1, 4))
+                .thread_name(|index| format!("texture pack {index}"))
+                .build()
+                .inspect_err(|error| log::warn!("could not start threads to read texture packs on, {error}, reading on the game's own"))
+                .ok()
+        })
+        .as_ref()
+}
+
+/// a pack with one picture, named for these bytes as Citra hashed them.
+#[cfg(test)]
+pub(crate) fn pack_for(data: &[u8], format: TextureFormat, width: u32, height: u32) -> Arc<Pack> {
+    let hash = hash(Hashing::Rows, data, format, width, height, &mut Vec::new()).expect("a hashable texture");
+    let material = Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk) });
+    Arc::new(Pack { hashing: Hashing::Rows, materials: HashMap::from([(hash, material)]), sizes: None })
+}
+
+/// runs a texture's pack lookup on a thread of its own, apart from the
+/// picture readers, so a frame bringing many new textures does not wait on
+/// hashing them.
+pub(crate) fn look_up(job: impl FnOnce() + Send + 'static) {
+    static LOOKUP: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    match LOOKUP.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|_| "pack lookup".into()).build().ok()) {
+        Some(pool) => pool.spawn(job),
+        // ponytail: no thread to look up on, so the frame hashes it itself
+        None => job(),
+    }
 }
 
 /// what pack.json says, or what holds without one
@@ -296,7 +357,14 @@ impl Config {
     }
 }
 
-/// the hash in a picture's name, tex1_<width>x<height>_<hash>_<format> w/ anything after, like Azahar's _mip0
+/// the size in a picture's name, tex1_<width>x<height>_...
+fn name_size(name: &str) -> Option<(u32, u32)> {
+    let (width, rest) = name.strip_prefix("tex1_")?.split_once('x')?;
+    Some((width.parse().ok()?, rest.split('_').next()?.parse().ok()?))
+}
+
+/// the hash in a picture's name, tex1_<width>x<height>_<hash>_<format>
+/// with anything after, such as Azahar's _mip0.
 fn name_hash(name: &str) -> Option<u64> {
     // what follows a decimal number text starts with
     fn decimal(text: &str) -> Option<&str> {
@@ -360,22 +428,81 @@ fn without_comments(text: &str) -> String {
     out
 }
 
-/// every file under dir, each folder's entries in the order Windows lists them,
-/// which decides between pictures of the same hash like in Citra
-/// links get followed, to a folder not scanned already
-fn scan(dir: &Path, depth: u32, scanned: &mut HashSet<PathBuf>, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<(String, PathBuf)> =
-        entries.filter_map(Result::ok).map(|entry| (entry.file_name().to_string_lossy().to_uppercase(), entry.path())).collect();
+/// one folder's entries: upper-cased name, path, whether it is a folder, and whether it is a link. The kind comes with the listing: a stat of
+/// every picture is slow where a pack is kept (a microSD card's folder), and this runs while the game starts. Only a
+/// link needs a stat, to see what it points to.
+type Listing = Vec<(String, PathBuf, bool, bool)>;
+
+fn list(dir: &Path) -> Option<Listing> {
+    let mut entries: Listing = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let path = entry.path();
+            let (is_dir, is_link) = match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => (path.is_dir(), true),
+                Ok(kind) => (kind.is_dir(), false),
+                Err(_) => (path.is_dir(), path.is_symlink()),
+            };
+            (entry.file_name().to_string_lossy().to_uppercase(), path, is_dir, is_link)
+        })
+        .collect();
     entries.sort();
-    for (_, path) in entries {
-        if path.is_dir() {
-            let new = path.canonicalize().is_ok_and(|real| scanned.insert(real));
-            if new && depth < 64 {
-                scan(&path, depth + 1, scanned, files);
+    Some(entries)
+}
+
+/// how many folders are listed at once: a folder on a microSD card takes tens of milliseconds to list, which is waiting
+/// on the card, not work, so listing them side by side makes a pack of a hundred folders start in a fraction of the time.
+const LIST_THREADS: usize = 8;
+
+/// the listing of every real folder under dir, taken a level at a time with the folders of a level listed side by
+/// side. Links are left for scan to list when it follows them (it decides which are new).
+fn list_all(dir: &Path) -> HashMap<PathBuf, Listing> {
+    let mut listings: HashMap<PathBuf, Listing> = HashMap::new();
+    let mut level = vec![dir.to_path_buf()];
+    for _ in 0..64 {
+        if level.is_empty() {
+            break;
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done: Mutex<Vec<(PathBuf, Listing)>> = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..LIST_THREADS.min(level.len()) {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(folder) = level.get(i) else { break };
+                    if let Some(listing) = list(folder) {
+                        done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((folder.clone(), listing));
+                    }
+                });
             }
-        } else {
+        });
+        level = Vec::new();
+        for (folder, listing) in done.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+            // a folder that is a link is not followed here
+            level.extend(listing.iter().filter(|(_, _, is_dir, is_link)| *is_dir && !is_link).map(|(_, path, _, _)| path.clone()));
+            listings.insert(folder, listing);
+        }
+    }
+    listings
+}
+
+/// every file under dir, each folder's entries in the order Windows lists
+/// them, which decides between pictures of the same hash as in Citra. links
+/// are followed, to a folder not scanned already. listings: the folders
+/// already listed (list_all), the others are listed here. real: dir's own
+/// path with its links resolved; a folder reached without a link has its
+/// real path from its parent's, which saves asking the storage for it.
+fn scan(dir: &Path, real: &Path, depth: u32, listings: &mut HashMap<PathBuf, Listing>, scanned: &mut HashSet<PathBuf>, files: &mut Vec<PathBuf>) {
+    let Some(entries) = listings.remove(dir).or_else(|| list(dir)) else { return };
+    for (_, path, is_dir, is_link) in entries {
+        if !is_dir {
             files.push(path);
+            continue;
+        }
+        let real_path = if is_link { path.canonicalize().ok() } else { path.file_name().map(|own| real.join(own)) };
+        if real_path.as_ref().is_some_and(|real_path| scanned.insert(real_path.clone())) && depth < 64 {
+            scan(&path, real_path.as_deref().unwrap_or(&path), depth + 1, listings, scanned, files);
         }
     }
 }
@@ -540,10 +667,37 @@ fn etc1_colors(block: u64) -> [[[u8; 3]; 4]; 2] {
     })
 }
 
-/// a PNG as RGBA8 rows from the top, flipped when stored from the bottom, halved down to kept, w/ its smaller sizes after it
+/// a PNG file's bytes with the metadata chunks some packs' pictures put
+/// before IHDR taken out (an iTXt or tIME in three of Fates' combined HD
+/// pack's), which the png crate refuses and Citra reads. any other chunk
+/// before IHDR is still an error. the file is far smaller than its picture.
+fn png_from_header(mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    if !bytes.starts_with(&SIGNATURE) {
+        return Err("it is not a PNG".to_owned());
+    }
+    let mut at = SIGNATURE.len();
+    loop {
+        let Some(chunk) = bytes.get(at..at + 8) else { return Err("it ends before IHDR".to_owned()) };
+        if &chunk[4..] == b"IHDR" {
+            break;
+        }
+        // an ancillary chunk's name starts in lower case
+        if !chunk[4].is_ascii_lowercase() {
+            return Err(format!("its chunk {} comes before IHDR", String::from_utf8_lossy(&chunk[4..])));
+        }
+        let size = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize;
+        at = at.saturating_add(size).saturating_add(12);
+    }
+    bytes.drain(SIGNATURE.len()..at);
+    Ok(bytes)
+}
+
+/// a PNG as RGBA8 rows from the top, turned over when stored from the
+/// bottom, halved down to kept, with its smaller sizes after it.
 fn read_png(path: &Path, flipped: bool, kept: u32) -> Result<Picture, String> {
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let mut decoder = png::Decoder::new_with_limits(std::io::BufReader::new(file), png::Limits { bytes: 1 << 30 });
+    let bytes = png_from_header(std::fs::read(path).map_err(|error| error.to_string())?)?;
+    let mut decoder = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), png::Limits { bytes: 1 << 30 });
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
     // the size first, b4 memory for the picture gets taken
@@ -847,8 +1001,35 @@ mod tests {
         assert!(Pack::open(&dir).is_none());
     }
 
-    /// a pack put in w/ its title id's folder around it (how packs come) still gets its pack.json read,
-    /// and a link back up doesn't get gone round
+    /// a picture with metadata before its IHDR (tIME, as some Fates pack
+    /// files have) is read; one with a critical chunk there is not.
+    #[test]
+    fn a_picture_with_metadata_before_its_header_is_read() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-early-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("plain.png");
+        write_png(&plain, 1, 1, &[9, 8, 7, 255]);
+        let bytes = std::fs::read(&plain).unwrap();
+        let with = |kind: &[u8; 4]| {
+            let mut early = bytes[..8].to_vec();
+            early.extend_from_slice(&[0, 0, 0, 7]);
+            early.extend_from_slice(kind);
+            // seven bytes of date, then a CRC nothing checks
+            early.extend_from_slice(&[0x07, 0xE5, 3, 29, 12, 0, 0, 0, 0, 0, 0]);
+            early.extend_from_slice(&bytes[8..]);
+            early
+        };
+        let (early, critical) = (dir.join("early.png"), dir.join("critical.png"));
+        std::fs::write(&early, with(b"tIME")).unwrap();
+        std::fs::write(&critical, with(b"PLTE")).unwrap();
+        assert_eq!(read_png(&early, false, 4096).unwrap().texels, read_png(&plain, false, 4096).unwrap().texels);
+        assert!(read_png(&critical, false, 4096).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// a pack put in with its title id's folder around it, as packs come,
+    /// still has its pack.json read, and a link back up is not gone round.
     #[test]
     fn a_pack_in_its_own_folders_finds_its_pack_json() {
         let dir = std::env::temp_dir().join(format!("zakuro-pack-nested-{}", std::process::id()));
@@ -878,8 +1059,13 @@ mod tests {
         let material = |hash| Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk) });
         for hashing in [Hashing::Bytes, Hashing::Rows] {
             for named in [bytes, laid_out] {
-                let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]) };
+                let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]), sizes: Some(HashSet::from([(8, 8)])) };
                 assert_eq!(pack.find(&data, format, 8, 8, &mut rows).map(|found| found.hash), Some(named));
+                // a size no picture is named for is not hashed, and another size is not found
+                assert!(pack.find(&data, format, 16, 8, &mut rows).is_none());
+                let unknown = Pack { sizes: None, ..pack };
+                assert_eq!(unknown.find(&data, format, 8, 8, &mut rows).map(|found| found.hash), Some(named));
+                assert_eq!(name_size("tex1_64x32_00AA_12_mip0"), Some((64, 32)));
             }
         }
     }
@@ -900,6 +1086,15 @@ mod tests {
         material.read(4096);
         assert!(matches!(*material.state.lock().unwrap(), State::Broken));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// a picture that can't be read leaves the texture as it is for good, not reading.
+    #[test]
+    fn an_unreadable_picture_is_broken_not_left_reading() {
+        let missing = std::env::temp_dir().join(format!("zakuro-missing-{}.png", std::process::id()));
+        let material = Material { hash: 1, path: missing, flipped: false, state: Mutex::new(State::Reading { wanted: true }) };
+        material.read(4096);
+        assert!(matches!(*material.state.lock().unwrap(), State::Broken));
     }
 
     #[test]

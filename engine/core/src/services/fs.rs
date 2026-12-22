@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use zakuro_common::result::{errors, ResultCode};
 
 use crate::kernel::ipc::{CommandBuffer, Descriptor, Header};
 use crate::kernel::thread::nanos_to_ticks;
 use crate::services::host_archive::{self, DirectoryEntry, FormatInfo, HostArchive};
+use crate::services::mii_selector;
 use crate::kernel::object::{ClientSession, KObject};
 use crate::services::Target;
 use crate::System;
@@ -92,6 +94,12 @@ const SELF_NCCH_UPDATE_ROMFS: u32 = 5;
 /// OpenFile flags
 const OPEN_CREATE: u32 = 1 << 2;
 
+/// Write flags, the write on the medium before the reply.
+const WRITE_FLUSH: u32 = 1 << 0;
+
+/// ControlArchive action that commits a save archive.
+const ARCHIVE_ACTION_COMMIT_SAVE_DATA: u32 = 0;
+
 /// size of one entry a dir read returns
 const DIRECTORY_ENTRY_SIZE: u32 = 0x228;
 
@@ -103,18 +111,18 @@ pub enum FileBacking {
     /// a file in one of the writable archives, kept on the host
     Host(PathBuf),
     /// read only bytes made in memory
-    Memory(Vec<u8>),
+    Memory(Arc<Vec<u8>>),
     /// a RomFS w/ mods over it, and the image it's in
     Layered(std::sync::Arc<zakuro_fs::layered::Layered>, std::sync::Arc<zakuro_fs::RomImage>),
 }
 
 impl FileBacking {
-    pub fn size(&self) -> u64 {
+    pub fn size(&self) -> Result<u64, ResultCode> {
         match self {
-            FileBacking::RomImage { size, .. } => *size,
+            FileBacking::RomImage { size, .. } => Ok(*size),
             FileBacking::Host(path) => host_archive::size_of(path),
-            FileBacking::Memory(data) => data.len() as u64,
-            FileBacking::Layered(layered, _) => layered.len(),
+            FileBacking::Memory(data) => Ok(data.len() as u64),
+            FileBacking::Layered(layered, _) => Ok(layered.len()),
         }
     }
 }
@@ -149,7 +157,7 @@ impl OpenFile {
         let backing = match &self.backing {
             FileBacking::RomImage { image, offset, size } => SavedBacking::RomImage { image: place(image)?, offset: *offset, size: *size },
             FileBacking::Host(path) => SavedBacking::Host(path.clone()),
-            FileBacking::Memory(bytes) => SavedBacking::Memory(bytes.clone()),
+            FileBacking::Memory(bytes) => SavedBacking::Memory(bytes.as_ref().clone()),
             FileBacking::Layered(layered, image) => SavedBacking::Layered {
                 layered: layers.iter().position(|known| std::sync::Arc::ptr_eq(known, layered))? as u32,
                 image: place(image)?,
@@ -165,7 +173,7 @@ impl SavedFile {
         let backing = match self.backing {
             SavedBacking::RomImage { image, offset, size } => FileBacking::RomImage { image: images.get(image as usize)?.clone(), offset, size },
             SavedBacking::Host(path) => FileBacking::Host(path),
-            SavedBacking::Memory(bytes) => FileBacking::Memory(bytes),
+            SavedBacking::Memory(bytes) => FileBacking::Memory(Arc::new(bytes)),
             SavedBacking::Layered { layered, image } => {
                 FileBacking::Layered(layers.get(layered as usize)?.clone(), images.get(image as usize)?.clone())
             }
@@ -206,6 +214,32 @@ pub struct FsState {
     pub priority: u32,
     /// the tick each medium (the game's and the SD card) is busy till, a medium reads one request after another
     pub busy_until: [u64; 2],
+}
+
+impl FsState {
+    /// after a saved state is loaded: its open archives and files name host paths under the
+    /// user folder it was saved with, put under this run's. A state outlives its folder: the
+    /// Android app's data folder is a new one each time a game is set up again (the old one
+    /// deleted, its states moved along), and a state from before then read and wrote saves in
+    /// a folder that was gone: no save data, and the game's save error (ExaltDS, 2026-11-21).
+    pub fn rebase(&mut self) {
+        let user_dir = self.user_dir.clone();
+        for archive in self.archives.values_mut() {
+            if let Some(rebased) = archive.host.as_ref().and_then(|host| host.rebased(&user_dir)) {
+                if archive.host.as_ref() != Some(&rebased) {
+                    log::info!("fs: a loaded state's archive {:?} moved to {:?}", archive.host, rebased);
+                }
+                archive.host = Some(rebased);
+            }
+        }
+        for file in self.files.values_mut() {
+            if let FileBacking::Host(path) = &mut file.backing {
+                if let Some(rebased) = host_archive::rebase(path, &user_dir) {
+                    *path = rebased;
+                }
+            }
+        }
+    }
 }
 
 impl Default for FsState {
@@ -312,8 +346,12 @@ fn open_host_archive(system: &System, archive_id: u32, path: &[u8]) -> Result<Ho
         return Ok(archive);
     }
     let id = path.get(4..8).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
-    if archive_id == ARCHIVE_SHARED_EXTDATA && id == PLAY_COINS && !archive.exists() {
-        make_play_coins(&archive)?;
+    if archive_id == ARCHIVE_SHARED_EXTDATA && id == PLAY_COINS {
+        if !archive.exists() {
+            make_play_coins(&archive)?;
+        }
+        // also when the play coins were made before the database was
+        make_mii_database(&archive, &system.config.username, &system.config.miis)?;
     }
     if archive.exists() {
         return Ok(archive);
@@ -324,8 +362,25 @@ fn open_host_archive(system: &System, archive_id: u32, path: &[u8]) -> Result<Ho
     })
 }
 
-/// the shared extra data w/ the play coins, every console has it and titles open it w/o ever creating it
+/// the shared extra data holding the play coins and the Mii database, which
+/// every console has and titles open without ever creating it.
 const PLAY_COINS: u32 = 0xF000_000B;
+
+/// puts the console's Mii and the imported ones in the Mii database in the
+/// play coins' extra data, making the database if there is none; a player's
+/// own Miis are never replaced (mii_selector::database_with_miis).
+fn make_mii_database(archive: &HostArchive, username: &str, miis: &mii_selector::ImportedMiis) -> Result<(), ResultCode> {
+    let file = archive.resolve(mii_selector::DATABASE_FILE)?;
+    let existing = match std::fs::read(&file) {
+        Ok(existing) => existing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Err(errors::FS_NOT_FORMATTED),
+    };
+    match mii_selector::database_with_miis(&existing, username, miis) {
+        Some(database) => std::fs::write(file, database).map_err(|_| errors::FS_NOT_FORMATTED),
+        None => Ok(()),
+    }
+}
 
 /// makes the play coins' extra data like a console that never walked anywhere has it (couch potato), a magic,
 /// 42 coins, no steps and the date they were last counted
@@ -542,12 +597,20 @@ fn user_command(system: &mut System, buffer: &CommandBuffer, header: Header) -> 
             true
         }
 
-        // ControlArchive(archive handle, action, input size, output size, <input>, <output>)
-        // the one action titles use commits save data, host files do that on every write anyway
+        // ControlArchive(archive handle, action, input size, output size,
+        //   <input>, <output>). The one action titles use commits save
+        //   data: everything written to the archive onto the storage.
         0x080D => {
+            let archive = read_u64(system, buffer, 1);
+            let action = buffer.get(&mut system.memory, 3);
             let descriptors: Vec<u32> = (6..10).map(|i| buffer.get(&mut system.memory, i)).collect();
+            let host = system.services.fs.archives.get(&archive).and_then(|archive| archive.host.clone());
+            let result = match host {
+                Some(host) if action == ARCHIVE_ACTION_COMMIT_SAVE_DATA => host.commit(),
+                _ => Ok(()),
+            };
             buffer.set(&mut system.memory, 0, Header::new(command, 1, 4).0);
-            buffer.set(&mut system.memory, 1, 0);
+            buffer.set(&mut system.memory, 1, result.err().map_or(0, |code| code.0));
             for (i, word) in descriptors.into_iter().enumerate() {
                 buffer.set(&mut system.memory, 2 + i as u32, word);
             }
@@ -783,9 +846,12 @@ fn file_command(
             let dest = buffer.get(&mut system.memory, 5);
             log::trace!("fs: file {file_id} read offset 0x{offset:X} size 0x{size:X}");
 
-            let read = read_file(system, file_id, offset, size, dest);
+            let (code, read) = match read_file(system, file_id, offset, size, dest) {
+                Ok(read) => (0, read),
+                Err(code) => (code.0, 0),
+            };
             buffer.set(&mut system.memory, 0, Header::new(command, 2, 2).0);
-            buffer.set(&mut system.memory, 1, 0);
+            buffer.set(&mut system.memory, 1, code);
             buffer.set(&mut system.memory, 2, read);
             buffer.set(&mut system.memory, 3, (size << 4) | 0xC);
             buffer.set(&mut system.memory, 4, dest);
@@ -805,20 +871,25 @@ fn file_command(
         0x0803 => {
             let offset = read_u64(system, buffer, 1);
             let size = buffer.get(&mut system.memory, 3);
+            let flags = buffer.get(&mut system.memory, 4);
             let source = buffer.get(&mut system.memory, 6);
 
-            let written = match backing {
+            let result = match backing {
                 Some(FileBacking::Host(path)) => {
                     let mut data = vec![0u8; size as usize];
                     system.memory.read_bytes(source, &mut data);
-                    host_archive::write_at(&path, offset, &data) as u32
+                    host_archive::write_at(&path, offset, &data, flags & WRITE_FLUSH != 0).map(|()| size)
                 }
                 // anything else is read only, the ROM image and the generated system archives have nowhere to put writes
-                _ => 0,
+                _ => Ok(0),
+            };
+            let (code, written) = match result {
+                Ok(written) => (0, written),
+                Err(code) => (code.0, 0),
             };
 
             buffer.set(&mut system.memory, 0, Header::new(command, 2, 2).0);
-            buffer.set(&mut system.memory, 1, 0);
+            buffer.set(&mut system.memory, 1, code);
             buffer.set(&mut system.memory, 2, written);
             buffer.set(&mut system.memory, 3, (size << 4) | 0xA);
             buffer.set(&mut system.memory, 4, source);
@@ -826,12 +897,10 @@ fn file_command(
         }
         // GetSize => u64
         0x0804 => {
-            let size = backing.map_or(0, |b| b.size());
-            buffer.reply(
-                &mut system.memory,
-                command,
-                &[size as u32, (size >> 32) as u32],
-            );
+            match backing.map_or(Ok(0), |b| b.size()) {
+                Ok(size) => buffer.reply(&mut system.memory, command, &[size as u32, (size >> 32) as u32]),
+                Err(code) => buffer.reply_error(&mut system.memory, command, code.0),
+            }
             true
         }
         // SetSize(size u64)
@@ -855,8 +924,17 @@ fn file_command(
             buffer.reply(&mut system.memory, command, &[]);
             true
         }
-        // SetAttributes / Flush / SetPriority, host writes are already durable
-        0x0807 | 0x0809 | 0x080A => {
+        // Flush, what was written onto the storage.
+        0x0809 => {
+            let result = match backing {
+                Some(FileBacking::Host(path)) => host_archive::sync(&path),
+                _ => Ok(()),
+            };
+            reply_result(system, buffer, command, result);
+            true
+        }
+        // SetAttributes / SetPriority
+        0x0807 | 0x080A => {
             buffer.reply(&mut system.memory, command, &[]);
             true
         }
@@ -865,10 +943,15 @@ fn file_command(
             buffer.reply(&mut system.memory, command, &[0]);
             true
         }
-        // OpenLinkFile, hand back another session onto the same file
+        // OpenLinkFile shares the backing, with a file ID closed independently.
         0x080C => {
-            let handle = make_session(system, "FSFile", file_id);
-            buffer.reply_with_handle(&mut system.memory, command, handle);
+            if let Some(file) = system.services.fs.files.get(&file_id).cloned() {
+                let linked = system.services.fs.add_file(file);
+                let handle = make_session(system, "FSFile", linked);
+                buffer.reply_with_handle(&mut system.memory, command, handle);
+            } else {
+                buffer.reply_error(&mut system.memory, command, errors::FS_NOT_FOUND.0);
+            }
             true
         }
         _ => false,
@@ -1030,6 +1113,25 @@ fn open_self_ncch(
         SELF_NCCH_ROMFS
     };
 
+    // an ExeFS path names its file in the 8 bytes after the kind, "icon"
+    // for the SMDH a title checks the agreed EULA version against,
+    // "banner", "logo", ".code"
+    if kind == SELF_NCCH_EXEFS && path_type == PATH_BINARY && path_size >= 12 {
+        let mut name = [0u8; 8];
+        system.memory.read_bytes(path_ptr + 4, &mut name);
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let name = String::from_utf8_lossy(&name[..end]).into_owned();
+        let title = system.title.as_ref()?;
+        let Some(data) = title.exefs_file(&name).map(<[u8]>::to_vec) else {
+            log::warn!("fs: SelfNCCH ExeFS has no {name:?}");
+            return None;
+        };
+        return Some(system.services.fs.add_file(OpenFile {
+            path: format!("exefs:/{name}"),
+            backing: FileBacking::Memory(Arc::new(data)),
+        }));
+    }
+
     open_ncch_kind(system, kind)
 }
 
@@ -1044,21 +1146,21 @@ fn open_system_archive(system: &mut System, path: NcchArchivePath) -> Option<u32
         return None;
     };
 
-    let data = system_archive_data(path, system.config.data_dir.as_deref());
+    let data = system_archive_data(path, &system.config);
     log::debug!("fs: opened the system's {name} ({} bytes)", data.len());
     Some(system.services.fs.add_file(OpenFile {
         path: format!("nand:/{name}"),
-        backing: FileBacking::Memory(data),
+        backing: FileBacking::Memory(Arc::new(data)),
     }))
 }
 
 /// stand in contents for a shared data archive
-fn system_archive_data(path: NcchArchivePath, data_dir: Option<&std::path::Path>) -> Vec<u8> {
+fn system_archive_data(path: NcchArchivePath, config: &crate::Config) -> Vec<u8> {
     use crate::services::system_archives;
     match (path.high_program_id, path.low_program_id) {
         (SHARED_DATA_ARCHIVE, SYSTEM_FILE_REGION_MANIFEST) => system_archives::region_manifest(),
         (SYSTEM_DATA_ARCHIVE, SYSTEM_FILE_BAD_WORD_LIST) => system_archives::bad_word_list(),
-        (SHARED_DATA_ARCHIVE, SYSTEM_FILE_MII_DATA) => system_archives::mii_data(data_dir),
+        (SHARED_DATA_ARCHIVE, SYSTEM_FILE_MII_DATA) => system_archives::mii_data(config.data_dir.as_deref(), config.mii_resource.as_deref()),
         _ => Vec::new(),
     }
 }
@@ -1073,14 +1175,14 @@ fn open_ncch_kind(system: &mut System, kind: u32) -> Option<u32> {
                 Some(update) => (romfs_backing(&update.title)?, "patch:/"),
                 None => (romfs_backing(title)?, "romfs:/"),
             };
-            log::debug!("fs: opened {path}, {} MiB", backing.size() / (1024 * 1024));
+            log::debug!("fs: opened {path}, {} MiB", backing.size().unwrap_or(0) / (1024 * 1024));
             Some(system.services.fs.add_file(OpenFile { path: path.into(), backing }))
         }
         SELF_NCCH_CODE | SELF_NCCH_EXEFS => {
             let data = title.exefs_file(".code")?.to_vec();
             Some(system.services.fs.add_file(OpenFile {
                 path: "exefs:/.code".into(),
-                backing: FileBacking::Memory(data),
+                backing: FileBacking::Memory(Arc::new(data)),
             }))
         }
         other => {
@@ -1138,9 +1240,9 @@ fn read_delay(length: u32) -> u64 {
     (u64::from(length) * 94 + 582_778).max(663_124)
 }
 
-fn read_file(system: &mut System, file_id: u32, offset: u64, size: u32, dest: u32) -> u32 {
+fn read_file(system: &mut System, file_id: u32, offset: u64, size: u32, dest: u32) -> Result<u32, ResultCode> {
     let Some(file) = system.services.fs.files.get(&file_id).cloned() else {
-        return 0;
+        return Ok(0);
     };
 
     match file.backing {
@@ -1150,39 +1252,44 @@ fn read_file(system: &mut System, file_id: u32, offset: u64, size: u32, dest: u3
             size: total,
         } => {
             if offset >= total {
-                return 0;
+                return Ok(0);
             }
             let count = (size as u64).min(total - offset) as usize;
             let start = (base + offset) as usize;
             let Some(slice) = image.data().get(start..start + count) else {
                 log::warn!("fs: read past the end of the ROM image");
-                return 0;
+                return Ok(0);
             };
             // copy thru a temp so the borrow of title doesn't overlap the mutable borrow of memory (borrowck things)
             let data = slice.to_vec();
             system.write_from_service(dest, &data);
-            count as u32
+            Ok(count as u32)
         }
         FileBacking::Host(path) => {
             let mut data = vec![0u8; size as usize];
-            let count = host_archive::read_at(&path, offset, &mut data);
+            let count = host_archive::read_at(&path, offset, &mut data)?;
             system.write_from_service(dest, &data[..count]);
-            count as u32
+            Ok(count as u32)
         }
         FileBacking::Memory(data) => {
             if offset >= data.len() as u64 {
-                return 0;
+                return Ok(0);
             }
             let start = offset as usize;
             let count = (size as usize).min(data.len() - start);
             system.write_from_service(dest, &data[start..start + count]);
-            count as u32
+            Ok(count as u32)
         }
         FileBacking::Layered(layered, image) => {
             let mut data = vec![0u8; (size as u64).min(layered.len().saturating_sub(offset)) as usize];
-            let count = layered.read(image.data(), offset, &mut data);
+            // a mod's file that can't be read (gone with the card it was on) fails the read,
+            // the game does not get zeros for it
+            let count = layered.read(image.data(), offset, &mut data).map_err(|error| {
+                log::error!("fs: reading {} at 0x{offset:X} failed: {error}", file.path);
+                errors::FS_NOT_IMPLEMENTED
+            })?;
             system.write_from_service(dest, &data[..count]);
-            count as u32
+            Ok(count as u32)
         }
     }
 }
@@ -1212,3 +1319,161 @@ fn decode_path(system: &mut System, path_type: u32, path_size: u32, path_ptr: u3
 
 /// kept so the descriptor helper stays in scope for the mapped buffer replies above, they build their descriptors by hand
 pub const _MAPPED_BUFFER_RW: u32 = Descriptor::static_buffer(0, 0);
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::services::handle_request;
+    use crate::services::tests::system_with_thread;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zakuro-fs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// guest memory the tests' data goes through, in the thread's TLS page past its command buffer.
+    fn guest_buffer(system: &System) -> u32 {
+        system.kernel.thread(system.kernel.current_thread.unwrap()).tls + 0x200
+    }
+
+    fn open_host_file(system: &mut System, path: &Path) -> u32 {
+        system.services.fs.add_file(OpenFile { path: "/save".into(), backing: FileBacking::Host(path.to_owned()) })
+    }
+
+    /// the result code and the count a write of data at offset 0 replies with.
+    fn write(system: &mut System, buffer: &CommandBuffer, file: u32, data: &[u8], flags: u32) -> (u32, u32) {
+        let source = guest_buffer(system);
+        system.memory.write_bytes(source, data);
+        buffer.set(&mut system.memory, 0, Header::new(0x0803, 4, 2).0);
+        buffer.set(&mut system.memory, 1, 0);
+        buffer.set(&mut system.memory, 2, 0);
+        buffer.set(&mut system.memory, 3, data.len() as u32);
+        buffer.set(&mut system.memory, 4, flags);
+        buffer.set(&mut system.memory, 5, ((data.len() as u32) << 4) | 0xA);
+        buffer.set(&mut system.memory, 6, source);
+        handle_request(system, Target::service("FSFile".into(), file));
+        (buffer.get(&mut system.memory, 1), buffer.get(&mut system.memory, 2))
+    }
+
+    /// the result code and the count a read of size bytes at offset 0 replies with.
+    fn read(system: &mut System, buffer: &CommandBuffer, file: u32, size: u32) -> (u32, u32) {
+        let dest = guest_buffer(system);
+        buffer.set(&mut system.memory, 0, Header::new(0x0802, 3, 2).0);
+        buffer.set(&mut system.memory, 1, 0);
+        buffer.set(&mut system.memory, 2, 0);
+        buffer.set(&mut system.memory, 3, size);
+        buffer.set(&mut system.memory, 4, (size << 4) | 0xC);
+        buffer.set(&mut system.memory, 5, dest);
+        handle_request(system, Target::service("FSFile".into(), file));
+        (buffer.get(&mut system.memory, 1), buffer.get(&mut system.memory, 2))
+    }
+
+    fn flush(system: &mut System, buffer: &CommandBuffer, file: u32) -> u32 {
+        buffer.set(&mut system.memory, 0, Header::new(0x0809, 0, 0).0);
+        handle_request(system, Target::service("FSFile".into(), file));
+        buffer.get(&mut system.memory, 1)
+    }
+
+    #[test]
+    fn closing_one_file_session_keeps_its_linked_save_open() {
+        let (mut system, buffer) = system_with_thread();
+        let dir = scratch("link");
+        let path = dir.join("save");
+        std::fs::write(&path, b"old").unwrap();
+        let original = open_host_file(&mut system, &path);
+
+        buffer.set(&mut system.memory, 0, Header::new(0x080C, 0, 0).0);
+        handle_request(&mut system, Target::service("FSFile".into(), original));
+        assert_eq!(buffer.get(&mut system.memory, 1), 0);
+        let handle = buffer.get(&mut system.memory, 3);
+        let object = system.kernel.handles.resolve(handle).unwrap();
+        let Some(KObject::ClientSession(session)) = system.kernel.objects.get(object) else {
+            panic!("OpenLinkFile did not return a file session");
+        };
+        assert_eq!(session.service, "FSFile");
+        let linked = session.subhandle;
+
+        buffer.set(&mut system.memory, 0, Header::new(0x0808, 0, 0).0);
+        handle_request(&mut system, Target::service("FSFile".into(), original));
+        assert_eq!(buffer.get(&mut system.memory, 1), 0);
+
+        let written = write(&mut system, &buffer, linked, b"new", WRITE_FLUSH);
+        let saved = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(written, (0, 3));
+        assert_eq!(saved, b"new");
+
+        buffer.set(&mut system.memory, 0, Header::new(0x0808, 0, 0).0);
+        handle_request(&mut system, Target::service("FSFile".into(), linked));
+        assert!(!system.services.fs.files.contains_key(&linked));
+    }
+
+    /// the host failing a save write (here the file turned into a folder, which no host can
+    /// open to write, as it fails a full card) is the guest's failed write, with nothing
+    /// written: before, it replied success with a count of 0 and the title went on.
+    #[test]
+    fn a_save_write_the_host_fails_is_a_failed_write() {
+        let (mut system, buffer) = system_with_thread();
+        let dir = scratch("write");
+        let path = dir.join("save");
+        std::fs::write(&path, b"").unwrap();
+        let file = open_host_file(&mut system, &path);
+
+        assert_eq!(write(&mut system, &buffer, file, b"kept", WRITE_FLUSH), (0, 4));
+        assert_eq!(std::fs::read(&path).unwrap(), b"kept");
+        assert_eq!(flush(&mut system, &buffer, file), 0);
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let (code, written) = write(&mut system, &buffer, file, b"lost", 0);
+        assert_eq!((code, written), (errors::FS_NOT_IMPLEMENTED.0, 0));
+        assert_ne!(flush(&mut system, &buffer, file), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// a save read the host fails is a failed read, not a short one the title takes as its
+    /// save ending there.
+    #[test]
+    fn a_save_read_the_host_fails_is_a_failed_read() {
+        let (mut system, buffer) = system_with_thread();
+        let dir = scratch("read");
+        let path = dir.join("save");
+        std::fs::write(&path, b"data").unwrap();
+        let file = open_host_file(&mut system, &path);
+        assert_eq!(read(&mut system, &buffer, file, 8), (0, 4));
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(read(&mut system, &buffer, file, 8), (errors::FS_NOT_IMPLEMENTED.0, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// committing save data syncs the archive and says so, and says when it cannot.
+    #[test]
+    fn commit_reports_whether_the_save_reached_the_storage() {
+        let (mut system, buffer) = system_with_thread();
+        let dir = scratch("commit");
+        let host = HostArchive::save_data(&dir, 1);
+        host.format(FormatInfo::default()).unwrap();
+        host.create_directory("/sub").unwrap();
+        host.create_file("/sub/save", 4).unwrap();
+        let archive = system.services.fs.add_archive(OpenArchive { id: ARCHIVE_SAVEDATA, ncch_path: None, host: Some(host.clone()) });
+        let commit = |system: &mut System| {
+            buffer.set(&mut system.memory, 0, Header::new(0x080D, 5, 4).0);
+            buffer.set(&mut system.memory, 1, archive as u32);
+            buffer.set(&mut system.memory, 2, (archive >> 32) as u32);
+            buffer.set(&mut system.memory, 3, ARCHIVE_ACTION_COMMIT_SAVE_DATA);
+            handle_request(system, Target::service("fs:USER".into(), 0));
+            buffer.get(&mut system.memory, 1)
+        };
+        assert_eq!(commit(&mut system), 0);
+
+        std::fs::remove_dir_all(dir.join("savedata")).unwrap();
+        assert_eq!(commit(&mut system), errors::FS_NOT_IMPLEMENTED.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -1,6 +1,9 @@
 //! NCCH containers (.cxi executables and .cfa archives) and their extended
 //! header
 
+use sha2::{Digest, Sha256};
+
+use crate::exefs::{self, ExeFs};
 use crate::ncsd::MEDIA_UNIT;
 use crate::reader::Reader;
 use crate::FsError;
@@ -88,6 +91,46 @@ impl NcchHeader {
         self.flags[7] & 0x04 != 0
     }
 
+    /// true when the partition can be read as it is (data is the partition, from its header on):
+    /// flagged NoCrypto; crypto method 0, the original key or a dump decrypted with its flags left
+    /// as they were, which an unreadable ExeFS shows later; or a newer method with NoCrypto clear,
+    /// as some decryptors leave a plaintext dump, when every hash stored over what that method
+    /// encrypts matches.
+    pub fn is_readable(&self, data: &[u8]) -> bool {
+        self.is_decrypted() || self.crypto_method() == 0 || self.stored_hashes_match(data)
+    }
+
+    /// the exheader's and the ExeFS superblock's hashes in the header, .code's in the ExeFS
+    /// header (method 1 and up encrypt .code with the newer key) and the RomFS superblock's
+    /// (all of the RomFS is under the newer key). encrypted data matches none of them.
+    fn stored_hashes_match(&self, data: &[u8]) -> bool {
+        let region = |offset: u64, size: u64| {
+            let start = usize::try_from(offset).ok()?;
+            data.get(start..start.checked_add(usize::try_from(size).ok()?)?)
+        };
+        let matches = |bytes: Option<&[u8]>, stored_at: usize| match (bytes, data.get(stored_at..stored_at + 0x20)) {
+            (Some(bytes), Some(stored)) => Sha256::digest(bytes).as_slice() == stored,
+            _ => false,
+        };
+        if !matches(region(Self::SIZE as u64, ExHeader::HASHED_SIZE as u64), 0x160)
+            || self.exefs_hash_size == 0
+            || !matches(region(self.exefs_offset, self.exefs_hash_size), 0x1C0)
+        {
+            return false;
+        }
+        let Some(header) = region(self.exefs_offset, exefs::HEADER_SIZE).and_then(|header| ExeFs::parse(header).ok()) else {
+            return false;
+        };
+        let Some(code) = header.find(".code") else {
+            return false;
+        };
+        let code_bytes = region(self.exefs_offset + exefs::HEADER_SIZE + code.offset, code.size);
+        if !code_bytes.is_some_and(|bytes| Sha256::digest(bytes).as_slice() == code.hash) {
+            return false;
+        }
+        !self.has_romfs() || (self.romfs_hash_size != 0 && matches(region(self.romfs_offset, self.romfs_hash_size), 0x1E0))
+    }
+
     pub fn uses_fixed_key(&self) -> bool {
         self.flags[7] & 0x01 != 0
     }
@@ -141,18 +184,19 @@ impl MemoryType {
 
 /// Old3DS system mode, it decides the FCRAM split between the app and the system, ORAS ships as Prod (64 MiB for the game)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
 pub enum SystemMode {
     /// 64 MiB app / 32 MiB system / 32 MiB base
     #[default]
-    Prod,
-    /// 96 MiB app
-    Dev1,
-    /// 80 MiB app
-    Dev2,
-    /// 72 MiB app
-    Dev3,
-    /// 32 MiB app
-    Dev4,
+    Prod = 0,
+    /// 96 MiB application
+    Dev1 = 2,
+    /// 80 MiB application
+    Dev2 = 3,
+    /// 72 MiB application
+    Dev3 = 4,
+    /// 32 MiB application
+    Dev4 = 5,
 }
 
 impl SystemMode {
@@ -307,9 +351,9 @@ impl ExHeader {
             ideal_processor: flag0 & 0x3,
             affinity_mask: (flag0 >> 2) & 0x3,
             system_mode: SystemMode::from_raw((flag0 >> 4) & 0xF),
-            n3ds_system_mode: (flag1 >> 4) & 0xF,
-            n3ds_cpu_speed: (flag2 >> 1) & 0x1,
-            enable_l2_cache: flag2 & 0x1 != 0,
+            n3ds_system_mode: flag2 & 0xF,
+            n3ds_cpu_speed: (flag1 >> 1) & 0x1,
+            enable_l2_cache: flag1 & 0x1 != 0,
             resource_limit_category: aci.u8(0x16F)?,
             service_access,
             memory_type,
@@ -325,11 +369,45 @@ impl ExHeader {
         let end = self.data.address + self.data.num_pages * 0x1000 + self.bss_size;
         end.saturating_sub(self.text.address)
     }
+
+    /// Extended modes apply only on a New3DS; legacy/unknown modes retain the title's old limit.
+    pub fn application_memory(&self, new3ds: bool) -> u32 {
+        if new3ds {
+            match self.n3ds_system_mode {
+                1 | 3 => return 124 * 1024 * 1024,
+                2 => return 178 * 1024 * 1024,
+                _ => {}
+            }
+        }
+        self.system_mode.application_memory()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_memory_and_clock_flags_are_independent() {
+        let mut data = vec![0u8; 0x800];
+        data[0x20C] = 3;
+        data[0x20E] = 0x34;
+        for (mode, mib) in [(0, 80), (1, 124), (2, 178), (3, 124), (15, 80)] {
+            data[0x20D] = mode;
+            let header = ExHeader::parse(&data).unwrap();
+            assert_eq!(header.n3ds_system_mode, mode);
+            assert_eq!(header.n3ds_cpu_speed, 1);
+            assert!(header.enable_l2_cache);
+            assert_eq!(header.application_memory(true), mib * 1024 * 1024);
+            assert_eq!(header.application_memory(false), 80 * 1024 * 1024);
+        }
+        data[0x20C] = 0;
+        data[0x20D] = 2;
+        let header = ExHeader::parse(&data).unwrap();
+        assert_eq!(header.n3ds_cpu_speed, 0);
+        assert!(!header.enable_l2_cache);
+        assert_eq!(header.application_memory(true), 178 * 1024 * 1024);
+    }
 
     /// a syscall mask descriptor names one of eight tables of 24 calls,
     /// the last ones past the calls the console has, a dump can carry them anyway

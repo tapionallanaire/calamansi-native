@@ -37,6 +37,9 @@ pub struct Options<'a> {
     pub mods: Mods<'a>,
     /// the C compiler, whatever CC names or the first one around
     pub compiler: Option<compile::Compiler>,
+    /// how the code reaches memory, what this system can give it when none,
+    /// which a build for another system has to say.
+    pub memory: Option<abi::Memory>,
     /// compile below normal priority and leave a core free, for when you're playing meanwhile
     pub background: bool,
 }
@@ -138,7 +141,9 @@ pub fn generate(
 
 /// recompiles the title at rom into a lib and returns where it went, installed when the options give no dir
 pub fn build(rom: &Path, options: &Options, events: &(dyn Fn(Event) + Sync)) -> Result<PathBuf, String> {
-    let compiler = compile::check(options.compiler.as_ref())?;
+    let mut compiler = compile::check(options.compiler.as_ref())?;
+    let memory = options.memory.unwrap_or_else(abi::Memory::here);
+    compiler.leading.extend(memory.compiler_flags().iter().map(|flag| flag.to_string()));
     let stopped = || options.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed));
     let pick = |title: &Title| options.dir.map(Path::to_owned).unwrap_or_else(|| cache_dir(title.program_id()));
     let generated = generate(rom, pick, options.overrides, options.mods, events)?;
@@ -148,7 +153,7 @@ pub fn build(rom: &Path, options: &Options, events: &(dyn Fn(Event) + Sync)) -> 
     let program_id = generated.title.program_id();
     let library = generated.dir.join(abi::library_name(program_id));
     let start = Instant::now();
-    let progress = |done, total| {
+    let progress = |done, total, _: Option<&str>| {
         events(Event::Compiled { done, total });
         !stopped()
     };

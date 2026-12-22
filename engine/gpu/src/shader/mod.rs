@@ -5,9 +5,9 @@ mod batch;
 #[cfg(feature = "vulkan")]
 pub(crate) mod glsl;
 #[cfg(feature = "jit")]
-mod jit;
+pub(crate) mod jit;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use isa::{Instruction, OpCode, OperandDescriptor};
 
@@ -40,9 +40,9 @@ pub const TEMP_START: Vec4 = [0.0, 0.0, 0.0, 1.0];
 /// shader state that sticks around between vertices
 #[derive(Clone)]
 pub struct ShaderUnit {
-    pub program: Box<[u32; PROGRAM_SIZE]>,
-    pub descriptors: Box<[u32; DESCRIPTOR_SIZE]>,
-    pub float_uniforms: Box<[Vec4; FLOAT_UNIFORMS]>,
+    pub program: Shared<[u32; PROGRAM_SIZE]>,
+    pub descriptors: Shared<[u32; DESCRIPTOR_SIZE]>,
+    pub float_uniforms: Shared<[Vec4; FLOAT_UNIFORMS]>,
     pub int_uniforms: [[u8; 4]; 4],
     pub bool_uniforms: u16,
     pub entry_point: u32,
@@ -56,10 +56,41 @@ pub struct ShaderUnit {
     float_uniform_staging: [u32; 4],
     /// the program decoded, none since it or its descriptors changed
     decoded: Option<Arc<Program>>,
-    /// programs decoded b4, by fingerprint, titles upload the program again each time they switch shaders, often the same few
-    decoded_before: zakuro_common::hash::IntMap<u64, Arc<Program>>,
-    /// the runs of words the unit's fingerprint last went over, and their hashes
+    /// programs decoded before, by fingerprint. titles upload the program
+    /// again each time they switch shaders, often the same few. shared with
+    /// the unit's clones, the walk ahead of a command list's among them
+    /// (Gpu::scout), so a program either decodes is decoded once; a
+    /// fingerprint names the same program for each.
+    decoded_before: Arc<Mutex<zakuro_common::hash::IntMap<u64, Arc<Program>>>>,
+    /// the runs of words the unit's fingerprint last went over, and their
+    /// hashes.
     hashed: Option<Box<Hashed>>,
+}
+
+/// words of a shader unit that the copies taken for draws (for_draw) share
+/// until the unit writes them, which copies them then. the program alone is
+/// 16 KiB, and Echoes' battle hands about 90 draws a frame to other threads.
+#[derive(Clone)]
+pub struct Shared<T: Clone>(Arc<T>);
+
+impl<T: Clone> Shared<T> {
+    fn new(value: T) -> Self {
+        Shared(Arc::new(value))
+    }
+}
+
+impl<T: Clone> std::ops::Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        Arc::make_mut(&mut self.0)
+    }
 }
 
 #[derive(Clone)]
@@ -93,9 +124,9 @@ impl Default for ShaderUnit {
 impl ShaderUnit {
     pub fn new() -> ShaderUnit {
         ShaderUnit {
-            program: Box::new([0; PROGRAM_SIZE]),
-            descriptors: Box::new([0; DESCRIPTOR_SIZE]),
-            float_uniforms: Box::new([ZERO; FLOAT_UNIFORMS]),
+            program: Shared::new([0; PROGRAM_SIZE]),
+            descriptors: Shared::new([0; DESCRIPTOR_SIZE]),
+            float_uniforms: Shared::new([ZERO; FLOAT_UNIFORMS]),
             int_uniforms: [[0; 4]; 4],
             bool_uniforms: 0,
             entry_point: 0,
@@ -160,6 +191,23 @@ impl ShaderUnit {
         }
     }
 
+    /// program words in a row, as upload_program takes them one at a time:
+    /// compared first, and written through a single copy of the program
+    /// where a draw's copy shares it, rather than a check on it a word.
+    pub fn upload_program_words(&mut self, words: &[u32]) {
+        let start = self.program_write_offset;
+        if start >= PROGRAM_SIZE {
+            return;
+        }
+        let words = &words[..words.len().min(PROGRAM_SIZE - start)];
+        let range = start..start + words.len();
+        if self.program[range.clone()] != *words {
+            self.program[range].copy_from_slice(words);
+            self.decoded = None;
+        }
+        self.program_write_offset += words.len();
+    }
+
     pub fn upload_descriptor(&mut self, word: u32) {
         if self.descriptor_write_offset < DESCRIPTOR_SIZE {
             if self.descriptors[self.descriptor_write_offset] != word {
@@ -176,14 +224,16 @@ impl ShaderUnit {
             return;
         }
         let fingerprint = self.fingerprint_again();
-        let program = match self.decoded_before.get(&fingerprint) {
-            Some(program) => program.clone(),
+        let kept = self.decoded_before.lock().unwrap().get(&fingerprint).cloned();
+        let program = match kept {
+            Some(program) => program,
             None => {
                 let program = Arc::new(Program::decode_as(self, fingerprint));
-                if self.decoded_before.len() >= DECODED_KEPT {
-                    self.decoded_before.clear();
+                let mut decoded_before = self.decoded_before.lock().unwrap();
+                if decoded_before.len() >= DECODED_KEPT {
+                    decoded_before.clear();
                 }
-                self.decoded_before.insert(fingerprint, program.clone());
+                decoded_before.insert(fingerprint, program.clone());
                 program
             }
         };
@@ -338,7 +388,9 @@ impl ShaderUnit {
                 if wide { 32 } else { 24 },
             );
         }
-        if self.float_uniform_index < FLOAT_UNIFORMS {
+        // compared first: a write while a draw's copy shares the uniforms
+        // copies them, and titles upload many of them again unchanged
+        if self.float_uniforms.get(self.float_uniform_index).is_some_and(|now| now.map(f32::to_bits) != value.map(f32::to_bits)) {
             self.float_uniforms[self.float_uniform_index] = value;
         }
         self.float_uniform_index += 1;
@@ -347,7 +399,7 @@ impl ShaderUnit {
     /// the upload cursors, the staged words and the programs decoded, to tell two units apart in tests
     #[cfg(test)]
     pub(crate) fn cursors(&self) -> (usize, usize, bool, [u32; 4], Option<u64>, Vec<u64>) {
-        let mut decoded_before: Vec<u64> = self.decoded_before.keys().copied().collect();
+        let mut decoded_before: Vec<u64> = self.decoded_before.lock().unwrap().keys().copied().collect();
         decoded_before.sort_unstable();
         (
             self.float_uniform_index,
@@ -520,6 +572,15 @@ pub struct Program {
 }
 
 impl Program {
+    /// the program of saved words, zero past their end, as the unit it
+    /// came from had them, so it has the same fingerprint.
+    pub(crate) fn from_saved(program: &[u32], descriptors: &[u32]) -> Program {
+        let mut unit = ShaderUnit::new();
+        unit.program[..program.len().min(PROGRAM_SIZE)].copy_from_slice(&program[..program.len().min(PROGRAM_SIZE)]);
+        unit.descriptors[..descriptors.len().min(DESCRIPTOR_SIZE)].copy_from_slice(&descriptors[..descriptors.len().min(DESCRIPTOR_SIZE)]);
+        Program::decode(&unit)
+    }
+
     fn decode(unit: &ShaderUnit) -> Program {
         Program::decode_as(unit, unit.fingerprint())
     }
@@ -652,8 +713,19 @@ impl ShaderUnit {
     }
 }
 
-/// runs the vertex shader over lots of vertices, a batch of them at a time, giving what running it on each would give
+/// runs the vertex shader over many vertices, a batch of them at a time,
+/// giving what running it on each would give.
+#[cfg(test)]
 pub fn run_vertices(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]]) -> Vec<[Vec4; OUTPUT_REGISTERS]> {
+    let mut outputs = Vec::new();
+    run_vertices_into(unit, inputs, &mut outputs);
+    outputs
+}
+
+/// run_vertices into outputs, emptied first, which a caller keeps from one
+/// draw to the next: a draw's outputs are hundreds of KiB, which the
+/// allocator maps and zeroes afresh each time.
+pub fn run_vertices_into(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]], outputs: &mut Vec<[Vec4; OUTPUT_REGISTERS]>) {
     let decoded;
     let program = match &unit.decoded {
         Some(program) => program.as_ref(),
@@ -664,17 +736,18 @@ pub fn run_vertices(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]]) -> Ve
     };
     // tracing NaNs is the interpreter's job
     let trace_nan = log::log_enabled!(target: "zakuro_gpu::shader::nan", log::Level::Trace);
-    let mut outputs = vec![[ZERO; OUTPUT_REGISTERS]; inputs.len()];
+    outputs.clear();
+    outputs.resize(inputs.len(), [ZERO; OUTPUT_REGISTERS]);
     let (mut blocks, mut forks) = (Vec::with_capacity(16), Vec::new());
     // the program compiled, the batches it gives back get shaded the way below
     #[cfg(feature = "jit")]
     if let Some(compiled) = unit.decoded.as_ref().filter(|_| !trace_nan).and_then(|program| jit::compiled(unit, program)) {
         let mut uniforms = None;
-        jit::run_vertices(&compiled, unit, program, inputs, &mut outputs, |inputs, outputs| {
+        jit::run_vertices(&compiled, unit, program, inputs, outputs, |inputs, outputs| {
             let uniforms = uniforms.get_or_insert_with(|| batch::Uniforms::new(unit));
             batch::run(unit, uniforms, program, inputs, outputs, &mut blocks, &mut forks);
         });
-        return outputs;
+        return;
     }
     let mut state = ShaderState::new();
     let uniforms = batch::Uniforms::new(unit);
@@ -689,7 +762,6 @@ pub fn run_vertices(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]]) -> Ve
             *output = state.output;
         }
     }
-    outputs
 }
 
 /// runs the shader over one vertex
@@ -700,9 +772,40 @@ pub fn run(unit: &ShaderUnit, state: &mut ShaderState) {
     }
 }
 
-/// runs a geometry shader over lots of primitives' inputs, a batch of them at a time,
-/// giving each one's triangles in order, what running it on each would give
-pub fn run_geometry_many(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]]) -> Vec<Vec<batch::Triangle>> {
+/// runs a geometry shader over many primitives' inputs, a batch of them
+/// at a time, giving their triangles one primitive after another, what
+/// running it on each in turn would give.
+pub fn run_geometry_many(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]]) -> Vec<batch::Triangle> {
+    // most primitives emit a quad or so
+    let mut triangles = Vec::with_capacity(inputs.len() * 2);
+    run_geometry_into(unit, inputs, &mut triangles);
+    triangles
+}
+
+/// runs the geometry shader over the primitives' inputs as run_geometry_many
+/// does, handing each triangle emitted to then in order. the triangles go
+/// through a list each thread keeps: at 768 bytes a triangle, a list made
+/// for each draw was mapped and unmapped by the allocator every time.
+pub fn run_geometry_with(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]], then: impl FnMut(&[[Vec4; OUTPUT_REGISTERS]; 3])) {
+    /// the most triangles a thread keeps room for, 3 MiB.
+    const KEPT: usize = 4096;
+    thread_local! {
+        static TRIANGLES: std::cell::RefCell<Vec<batch::Triangle>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    // taken rather than borrowed, so that a run on this thread inside then
+    // makes a list of its own instead of finding this one borrowed
+    let mut triangles = TRIANGLES.with_borrow_mut(std::mem::take);
+    triangles.clear();
+    run_geometry_into(unit, inputs, &mut triangles);
+    triangles.iter().for_each(then);
+    triangles.clear();
+    if triangles.capacity() <= KEPT {
+        TRIANGLES.with_borrow_mut(|kept| *kept = triangles);
+    }
+}
+
+/// run_geometry_many's work, its triangles onto the end of triangles.
+fn run_geometry_into(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]], triangles: &mut Vec<batch::Triangle>) {
     let decoded;
     let program = match &unit.decoded {
         Some(program) => program.as_ref(),
@@ -712,20 +815,20 @@ pub fn run_geometry_many(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]]) 
         }
     };
     let trace_nan = log::log_enabled!(target: "zakuro_gpu::shader::nan", log::Level::Trace);
-    let mut triangles = Vec::with_capacity(inputs.len());
     let (mut blocks, mut forks) = (Vec::with_capacity(16), Vec::new());
     #[cfg(feature = "jit")]
     if let Some(compiled) = unit.decoded.as_ref().filter(|_| !trace_nan).and_then(|program| jit::compiled(unit, program)) {
-        let mut uniforms = None;
-        jit::run_geometry(&compiled, unit, program, inputs, &mut triangles, |inputs, triangles| {
-            let uniforms = uniforms.get_or_insert_with(|| batch::Uniforms::new(unit));
-            let mut emitters = batch::Emitters::new();
-            batch::run_geometry(unit, uniforms, program, inputs, &mut emitters, &mut blocks, &mut forks);
-            triangles.extend(emitters.triangles.into_iter().take(inputs.len()));
+        let mut fallback: Option<(batch::Uniforms, batch::Emitters)> = None;
+        jit::run_geometry(&compiled, unit, program, inputs, triangles, |inputs, triangles| {
+            let (uniforms, emitters) = fallback.get_or_insert_with(|| (batch::Uniforms::new(unit), batch::Emitters::new()));
+            emitters.reset();
+            batch::run_geometry(unit, uniforms, program, inputs, emitters, &mut blocks, &mut forks);
+            emitters.take(inputs.len(), triangles);
         });
-        return triangles;
+        return;
     }
     let uniforms = batch::Uniforms::new(unit);
+    let mut emitters = batch::Emitters::new();
     for inputs in inputs.chunks(batch::LANES) {
         if trace_nan {
             for input in inputs {
@@ -733,15 +836,14 @@ pub fn run_geometry_many(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]]) 
                 state.input = *input;
                 let mut emitter = Emitter::default();
                 execute(unit, program, &mut state, Some(&mut emitter));
-                triangles.push(emitter.triangles);
+                triangles.extend(emitter.triangles);
             }
             continue;
         }
-        let mut emitters = batch::Emitters::new();
+        emitters.reset();
         batch::run_geometry(unit, &uniforms, program, inputs, &mut emitters, &mut blocks, &mut forks);
-        triangles.extend(emitters.triangles.into_iter().take(inputs.len()));
+        emitters.take(inputs.len(), triangles);
     }
-    triangles
 }
 
 /// runs a geometry shader over one primitive's worth of input, collecting what it emits
@@ -1221,8 +1323,27 @@ mod tests {
         outputs
     }
 
-    /// the unit's program compiles at each tier (it has to wherever there's a compiler) and shades the inputs like
-    /// one vertex at a time does
+    #[test]
+    fn a_batch_without_divergence_needs_no_output_copy() {
+        let mut unit = unit_with(&[0x13 << 26, 0x22 << 26], &[IDENTITY]);
+        unit.prepare();
+        let program = unit.decoded.as_ref().expect("prepared");
+        let uniforms = batch::Uniforms::new(&unit);
+        let (mut blocks, mut forks) = (Vec::new(), Vec::new());
+        let mut random = Random(1);
+        for count in 1..=batch::LANES {
+            let inputs: Vec<[Vec4; INPUT_REGISTERS]> = (0..count)
+                .map(|_| std::array::from_fn(|_| std::array::from_fn(|_| random.float())))
+                .collect();
+            let mut outputs = vec![[ZERO; OUTPUT_REGISTERS]; count];
+            batch::run(&unit, &uniforms, program, &inputs, &mut outputs, &mut blocks, &mut forks);
+            assert!(same(&outputs, &one_by_one(&unit, &inputs)));
+            assert_eq!(forks.capacity(), 0);
+        }
+    }
+
+    /// the unit's program compiles at each tier, as it has to wherever there
+    /// is a compiler, and shades the inputs as one vertex at a time does.
     #[cfg_attr(not(feature = "jit"), allow(unused_variables))]
     fn assert_compiled(unit: &ShaderUnit, inputs: &[[Vec4; INPUT_REGISTERS]], single: &[[Vec4; OUTPUT_REGISTERS]]) {
         #[cfg(feature = "jit")]

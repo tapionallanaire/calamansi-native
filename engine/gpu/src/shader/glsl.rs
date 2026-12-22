@@ -4,12 +4,20 @@
 //! where each input sits and where each output goes),
 //! only what changes from draw to draw (the uniforms and the viewport) gets read as it runs
 //!
-//! a program w/o flow instructions becomes straight code
-//! one w/ them becomes runs of instructions between the addrs execution can come in at,
-//! w/ shade.vert's block stack between them, so calls, ifs, loops, jumps and breaks act exactly like interpreted,
-//! weird ones too
+//! a program whose flow nests, ifs and their else blocks, loops, calls and
+//! jumps ahead inside the block they are in, becomes structured code: ifs,
+//! bounded for loops, breaks, and calls as functions, or inlined where a
+//! subroutine is called once or breaks out of a loop of its caller's. no
+//! block stack, no dispatcher. drivers such as Qualcomm's turn down the
+//! dispatcher's big loop round a switch. a program that does not nest, or
+//! may run into shade.vert's limit on instructions, becomes runs of
+//! instructions between the addresses execution can come in at, with
+//! shade.vert's block stack between them, so calls, ifs, loops, jumps and
+//! breaks behave exactly as interpreted, odd ones too. either way a
+//! translation longer than LARGEST is not made, and the program is shaded
+//! on the CPU.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -39,6 +47,14 @@ const BLOCK_LIMIT: usize = 16;
 /// the states (where execution is and the blocks open) the translation follows a program thru b4 it leaves it to the interpreter
 const STATES: usize = 1 << 16;
 
+/// the bytes of GLSL past which a translation is not used. Qualcomm's
+/// driver took an 11 KB translation and turned down every one of 38 KB and
+/// more, all of those dispatchers, so this keeps well under those.
+pub(crate) const LARGEST: usize = 32 * 1024;
+
+/// how many times a loop runs at most, its count a byte plus one.
+const MOST_ITERATIONS: u64 = 256;
+
 impl ShaderUnit {
     /// the program from its entry point translated, like translate does
     #[cfg(test)]
@@ -57,12 +73,21 @@ impl ShaderUnit {
 /// its outputs going where semantics says, the output register times four plus the component for each,
 /// or MISSING or ZERO like hardware.rs has them
 pub(crate) fn translate(program: &Program, entry_point: u32, semantics: &[u32; SEMANTICS]) -> Result<String, String> {
-    let translator = Translator::new(program, entry_point)?;
-    let length: usize = translator.runs.values().map(|run| run.length() as usize).sum();
-    if length > LONGEST {
-        return Err(format!("{length} reachable instructions, more than {LONGEST}"));
+    let source = match structure(&program.ops, entry_point) {
+        Ok(structure) => Translator::structured(program, entry_point).shader(semantics, Some(&structure)),
+        Err(_) => {
+            let translator = Translator::new(program, entry_point)?;
+            let length: usize = translator.runs.values().map(|run| run.length() as usize).sum();
+            if length > LONGEST {
+                return Err(format!("{length} reachable instructions, more than {LONGEST}"));
+            }
+            translator.shader(semantics, None)
+        }
+    };
+    if source.len() > LARGEST {
+        return Err(format!("{} bytes of GLSL, more than {LARGEST}", source.len()));
     }
-    Ok(translator.shader(semantics))
+    Ok(source)
 }
 
 /// a vertex shader in GLSL to SPIR-V for vkCreateShaderModule, or why not
@@ -121,13 +146,22 @@ struct Translator<'a> {
     /// the input registers stage_shading packs, those any word reads
     packed: u16,
     entry: u32,
-    /// the runs execution can reach, by their first address
+    /// the runs execution can reach, by their first address, for the
+    /// dispatch.
     runs: BTreeMap<u32, Run>,
     /// the input registers the reachable code reads
     read: u16,
+    /// the temporaries and the output registers the code touches.
+    temps: u16,
+    outputs: u16,
 }
 
 impl<'a> Translator<'a> {
+    /// a translator printing a structure, which needs no runs.
+    fn structured(program: &'a Program, entry: u32) -> Translator<'a> {
+        Translator { ops: &program.ops[..], packed: program.inputs, entry, runs: BTreeMap::new(), read: 0, temps: 0, outputs: 0 }
+    }
+
     fn new(program: &'a Program, entry: u32) -> Result<Translator<'a>, String> {
         let ops = &program.ops[..];
         // split where any word could send execution, find what's reachable,
@@ -143,7 +177,7 @@ impl<'a> Translator<'a> {
             })
             .collect();
         let runs = reachable(ops, &starts(ops, entry, flows), entry)?;
-        Ok(Translator { ops, packed: program.inputs, entry, runs, read: 0 })
+        Ok(Translator { ops, packed: program.inputs, entry, runs, read: 0, temps: 0, outputs: 0 })
     }
 
     /// is anything reachable a flow instruction, that needs the block stack, otherwise the program runs straight to its end
@@ -151,37 +185,83 @@ impl<'a> Translator<'a> {
         self.runs.values().any(|run| matches!(run.exit, Exit::Flow(_)))
     }
 
-    fn shader(mut self, semantics: &[u32; SEMANTICS]) -> String {
-        let flows = self.flows();
-        let mut run = String::new();
-        if flows {
-            self.dispatch(&mut run);
-        } else {
-            self.straight(&mut run);
+    /// the shader, printing the structure given, or else the runs, through
+    /// the dispatch where they have flow.
+    fn shader(mut self, semantics: &[u32; SEMANTICS], structure: Option<&Structure>) -> String {
+        let dispatches = structure.is_none() && self.flows();
+        let (mut run, mut functions) = (String::new(), String::new());
+        let mut finishes = false;
+        match structure {
+            Some(structure) => {
+                // the subroutines worth a function of their own, inner ones
+                // first, as GLSL wants them declared before they are called
+                for (index, subroutine) in structure.subroutines.iter().enumerate() {
+                    if !subroutine.inlined() {
+                        let _ = writeln!(functions, "void call{index}() {{");
+                        self.nodes(&mut functions, structure, &subroutine.body, 1, true, 0);
+                        functions.push_str("}\n\n");
+                        finishes |= subroutine.ends;
+                    }
+                }
+                self.nodes(&mut run, structure, &structure.main, 1, false, 0);
+            }
+            None if dispatches => self.dispatch(&mut run),
+            None => self.straight(&mut run),
+        }
+        // what the outputs the semantics name are read from
+        for &slot in semantics {
+            if slot < 64 {
+                self.outputs |= 1 << (slot >> 2);
+            }
         }
 
-        let mut out = String::with_capacity(run.len() + 8192);
+        let mut out = String::with_capacity(run.len() + functions.len() + 8192);
         out.push_str(HEADER);
-        if flows {
+        // the registers, globals the subroutines' functions share
+        let declare = |out: &mut String, prefix: char, used: u16| {
+            let names: Vec<String> = (0..16).filter(|r| used & (1 << r) != 0).map(|r| format!("{prefix}{r}")).collect();
+            if !names.is_empty() {
+                let _ = writeln!(out, "vec4 {};", names.join(", "));
+            }
+        };
+        declare(&mut out, 'v', self.read);
+        declare(&mut out, 't', self.temps);
+        declare(&mut out, 'o', self.outputs);
+        if finishes {
+            out.push_str("bool finished;\n");
+        }
+        if let Some(structure) = structure.filter(|structure| structure.flags > 0) {
+            let flags: Vec<String> = (0..structure.flags).map(|flag| format!("g{flag}")).collect();
+            let _ = writeln!(out, "bool {};", flags.join(", "));
+        }
+        out.push('\n');
+        if dispatches {
             out.push_str(BLOCKS);
         }
+        out.push_str(&functions);
         out.push_str("void run() {\n");
-        // the inputs the code reads, each worked out once from the arrays like the draw's attributes say
-        for register in (0..16).filter(|register| self.read & (1 << register) != 0) {
-            let _ = writeln!(out, "    vec4 v{register} = input_register({register}u);");
-        }
         out.push_str(&run);
         out.push_str("}\n\n");
 
         out.push_str("void main() {\n");
-        out.push_str("    for (int i = 0; i < 16; i++) {\n");
-        out.push_str("        temps[i] = vec4(0.0, 0.0, 0.0, 1.0);\n");
-        out.push_str("        outputs[i] = vec4(0.0);\n");
-        out.push_str("    }\n");
+        // the inputs the code reads, each worked out once from the arrays
+        // the way the draw's attributes say
+        for register in (0..16).filter(|register| self.read & (1 << register) != 0) {
+            let _ = writeln!(out, "    v{register} = input_register({register}u);");
+        }
+        for register in (0..16).filter(|register| self.temps & (1 << register) != 0) {
+            let _ = writeln!(out, "    t{register} = vec4(0.0, 0.0, 0.0, 1.0);");
+        }
+        for register in (0..16).filter(|register| self.outputs & (1 << register) != 0) {
+            let _ = writeln!(out, "    o{register} = vec4(0.0);");
+        }
         out.push_str("    address = ivec3(0);\n");
         out.push_str("    condition = bvec2(false);\n");
-        if flows {
+        if dispatches {
             out.push_str("    blocks = 0;\n");
+        }
+        if finishes {
+            out.push_str("    finished = false;\n");
         }
         out.push_str("    run();\n");
         let component = |which: usize, missing: &str| semantic(semantics[which], missing);
@@ -200,7 +280,142 @@ impl<'a> Translator<'a> {
         out
     }
 
-    /// a program w/o flow, its runs one after another from the entry
+    /// statements, at a depth of indentation, in a subroutine's function or
+    /// in run, inside as many loops of that function as given, and how
+    /// they leave. none are written past where execution cannot go on,
+    /// naga turns down a call there.
+    fn nodes(&mut self, out: &mut String, structure: &Structure, nodes: &[Node], depth: usize, function: bool, loops: usize) -> Leaves {
+        let indent = "    ".repeat(depth);
+        for node in nodes {
+            let exit = match node {
+                &Node::Op(at) => {
+                    self.instruction(out, at, &indent);
+                    Leaves::Falls
+                }
+                Node::If(at, then, otherwise) => {
+                    let taken = taken(&self.ops[*at as usize]);
+                    match (then.is_empty(), otherwise.is_empty()) {
+                        (true, true) => Leaves::Falls,
+                        (false, true) => {
+                            let _ = writeln!(out, "{indent}if ({taken}) {{");
+                            self.nodes(out, structure, then, depth + 1, function, loops);
+                            let _ = writeln!(out, "{indent}}}");
+                            Leaves::Falls
+                        }
+                        (true, false) => {
+                            let _ = writeln!(out, "{indent}if (!({taken})) {{");
+                            self.nodes(out, structure, otherwise, depth + 1, function, loops);
+                            let _ = writeln!(out, "{indent}}}");
+                            Leaves::Falls
+                        }
+                        (false, false) => {
+                            let _ = writeln!(out, "{indent}if ({taken}) {{");
+                            let then = self.nodes(out, structure, then, depth + 1, function, loops);
+                            let _ = writeln!(out, "{indent}}} else {{");
+                            let otherwise = self.nodes(out, structure, otherwise, depth + 1, function, loops);
+                            let _ = writeln!(out, "{indent}}}");
+                            then.either(otherwise)
+                        }
+                    }
+                }
+                Node::Skip(at, body) => {
+                    if !body.is_empty() {
+                        let _ = writeln!(out, "{indent}if (!({})) {{", taken(&self.ops[*at as usize]));
+                        self.nodes(out, structure, body, depth + 1, function, loops);
+                        let _ = writeln!(out, "{indent}}}");
+                    }
+                    Leaves::Falls
+                }
+                Node::Loop(at, body) => {
+                    // the count plus one times round, the counter stepped
+                    // after each time round that is not broken out of
+                    let integer = format!("integers[{}]", self.ops[*at as usize].instruction.integer_index());
+                    let _ = writeln!(out, "{indent}address.z = {integer}.y;");
+                    let _ = writeln!(out, "{indent}for (uint i{loops} = uint({integer}.x) + 1u; i{loops} > 0u; i{loops}--) {{");
+                    let body = self.nodes(out, structure, body, depth + 1, function, loops + 1);
+                    if body == Leaves::Falls {
+                        let _ = writeln!(out, "{indent}    address.z += {integer}.z;");
+                    }
+                    let _ = writeln!(out, "{indent}}}");
+                    // a break goes on past the loop
+                    match body {
+                        Leaves::Returns => Leaves::Returns,
+                        _ => Leaves::Falls,
+                    }
+                }
+                &Node::Call(at, index) => {
+                    let taken = taken(&self.ops[at as usize]);
+                    let subroutine = &structure.subroutines[index];
+                    let (open, inner) = match taken.as_str() {
+                        "true" => (false, depth),
+                        _ => (true, depth + 1),
+                    };
+                    if open {
+                        let _ = writeln!(out, "{indent}if ({taken}) {{");
+                    }
+                    let exit = if subroutine.inlined() {
+                        self.nodes(out, structure, &subroutine.body, inner, function, loops)
+                    } else {
+                        let inner_indent = "    ".repeat(inner);
+                        let _ = writeln!(out, "{inner_indent}call{index}();");
+                        if subroutine.ends {
+                            let _ = writeln!(out, "{inner_indent}if (finished) {{");
+                            let _ = writeln!(out, "{inner_indent}    return;");
+                            let _ = writeln!(out, "{inner_indent}}}");
+                        }
+                        Leaves::Falls
+                    };
+                    if open {
+                        let _ = writeln!(out, "{indent}}}");
+                        Leaves::Falls
+                    } else {
+                        exit
+                    }
+                }
+                &Node::Break(at) => {
+                    let op = &self.ops[at as usize];
+                    if op.opcode == OpCode::Break {
+                        let _ = writeln!(out, "{indent}break;");
+                        Leaves::Breaks
+                    } else {
+                        let _ = writeln!(out, "{indent}if ({}) {{", taken(op));
+                        let _ = writeln!(out, "{indent}    break;");
+                        let _ = writeln!(out, "{indent}}}");
+                        Leaves::Falls
+                    }
+                }
+                Node::End => {
+                    if function {
+                        let _ = writeln!(out, "{indent}finished = true;");
+                    }
+                    let _ = writeln!(out, "{indent}return;");
+                    Leaves::Returns
+                }
+                &Node::Goto(at, flag) => {
+                    let _ = writeln!(out, "{indent}if ({}) {{", taken(&self.ops[at as usize]));
+                    let _ = writeln!(out, "{indent}    g{flag} = true;");
+                    let _ = writeln!(out, "{indent}}}");
+                    Leaves::Falls
+                }
+                &Node::Reset(flag) => {
+                    let _ = writeln!(out, "{indent}g{flag} = false;");
+                    Leaves::Falls
+                }
+                Node::Guard(flag, body) => {
+                    let _ = writeln!(out, "{indent}if (!g{flag}) {{");
+                    self.nodes(out, structure, body, depth + 1, function, loops);
+                    let _ = writeln!(out, "{indent}}}");
+                    Leaves::Falls
+                }
+            };
+            if exit != Leaves::Falls {
+                return exit;
+            }
+        }
+        Leaves::Falls
+    }
+
+    /// a program without flow, its runs one after another from the entry.
     fn straight(&mut self, out: &mut String) {
         let mut at = self.entry;
         while let Some(run) = self.runs.get(&at) {
@@ -326,7 +541,9 @@ impl<'a> Translator<'a> {
         }
     }
 
-    /// an arithmetic instruction, like shade.vert's arithmetic and multiply_add do it, all its sources read b4 anything gets written
+    /// an arithmetic instruction, as shade.vert's arithmetic and
+    /// multiply_add do it, on a line, all its sources read before anything
+    /// is written, each source written out once.
     fn instruction(&mut self, out: &mut String, at: u32, indent: &str) {
         use OpCode::*;
         let op = self.ops[at as usize];
@@ -346,73 +563,76 @@ impl<'a> Translator<'a> {
         if !effect {
             return;
         }
-        let _ = writeln!(out, "{indent}{{");
-        for (name, source) in ["a", "b", "c"].iter().zip(&op.sources[..sources]) {
-            let value = self.operand(source);
-            let _ = writeln!(out, "{indent}    vec4 {name} = {value};");
-        }
+        let [a, b, c] = [0, 1, 2].map(|i| if i < sources { self.operand(&op.sources[i]) } else { String::new() });
+        // one component of the first or the second source
+        let mut x = |which: usize, component: usize| self.component(&op.sources[which], component);
         let result = match op.opcode {
-            Add => "a + b".to_owned(),
-            Dp3 => "vec4(dot3(a, b))".to_owned(),
-            Dp4 => "vec4(dot4(a, b))".to_owned(),
-            // the first source's w taken as one
-            Dph | DphI => "vec4(dot3(a, b) + b.w)".to_owned(),
-            Dst | DstI => "vec4(1.0, multiply(a.y, b.y), a.z, b.w)".to_owned(),
-            Ex2 => "vec4(exp2(a.x))".to_owned(),
-            Lg2 => "vec4(log2(a.x))".to_owned(),
+            Add => format!("{a} + {b}"),
+            Dp3 => format!("vec4(dot3({a}, {b}))"),
+            Dp4 => format!("vec4(dot4({a}, {b}))"),
+            Dph | DphI => format!("vec4(dph({a}, {b}))"),
+            Dst | DstI => format!("dst4({a}, {b})"),
+            Ex2 => format!("vec4(exp2({}))", x(0, 0)),
+            Lg2 => format!("vec4(log2({}))", x(0, 0)),
             LitP => {
-                let _ = writeln!(out, "{indent}    condition = bvec2(a.x >= 0.0, a.w >= 0.0);");
-                "vec4(max(a.x, 0.0), clamp(a.y, -127.9961, 127.9961), 0.0, max(a.w, 0.0))".to_owned()
+                let _ = writeln!(out, "{indent}condition = bvec2({} >= 0.0, {} >= 0.0);", x(0, 0), x(0, 3));
+                format!("lit4({a})")
             }
-            Mul => "multiply4(a, b)".to_owned(),
-            Sge | SgeI => "vec4(greaterThanEqual(a, b))".to_owned(),
-            Slt | SltI => "vec4(lessThan(a, b))".to_owned(),
-            Flr => "floor(a)".to_owned(),
-            // NaN acting like on hardware, max(0, NaN) is NaN but max(NaN, 0) is 0
-            Max => "vec4(a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y, a.z > b.z ? a.z : b.z, a.w > b.w ? a.w : b.w)"
-                .to_owned(),
-            Min => "vec4(a.x < b.x ? a.x : b.x, a.y < b.y ? a.y : b.y, a.z < b.z ? a.z : b.z, a.w < b.w ? a.w : b.w)"
-                .to_owned(),
-            Rcp => "vec4(1.0 / a.x)".to_owned(),
-            Rsq => "vec4(1.0 / sqrt(a.x))".to_owned(),
-            Mov => "a".to_owned(),
-            Mad | MadI => "multiply4(a, b) + c".to_owned(),
+            Mul => format!("multiply4({a}, {b})"),
+            Sge | SgeI => format!("vec4(greaterThanEqual({a}, {b}))"),
+            Slt | SltI => format!("vec4(lessThan({a}, {b}))"),
+            Flr => format!("floor({a})"),
+            Max => format!("max4({a}, {b})"),
+            Min => format!("min4({a}, {b})"),
+            Rcp => format!("vec4(1.0 / {})", x(0, 0)),
+            Rsq => format!("vec4(1.0 / sqrt({}))", x(0, 0)),
+            Mov => a,
+            Mad | MadI => format!("multiply4({a}, {b}) + {c}"),
             Mova => {
                 if op.mask & 0b1000 != 0 {
-                    let _ = writeln!(out, "{indent}    address.x = to_int(a.x);");
+                    let _ = writeln!(out, "{indent}address.x = to_int({});", x(0, 0));
                 }
                 if op.mask & 0b0100 != 0 {
-                    let _ = writeln!(out, "{indent}    address.y = to_int(a.y);");
+                    let _ = writeln!(out, "{indent}address.y = to_int({});", x(0, 1));
                 }
-                let _ = writeln!(out, "{indent}}}");
                 return;
             }
             Cmp => {
-                let [x, y] = op.instruction.compare_modes();
-                let (x, y) = (compare(x, "a.x", "b.x"), compare(y, "a.y", "b.y"));
-                let _ = writeln!(out, "{indent}    condition = bvec2({x}, {y});");
-                let _ = writeln!(out, "{indent}}}");
+                let [mode_x, mode_y] = op.instruction.compare_modes();
+                let compared_x = compare(mode_x, &x(0, 0), &x(1, 0));
+                let compared_y = compare(mode_y, &x(0, 1), &x(1, 1));
+                let _ = writeln!(out, "{indent}condition = bvec2({compared_x}, {compared_y});");
                 return;
             }
             _ => unreachable!("every opcode with sources has a result"),
         };
-        let destination = register(op.destination);
-        if mask.len() == 4 {
-            let _ = writeln!(out, "{indent}    {destination} = {result};");
-        } else if !mask.is_empty() {
-            // a component at a time, the others keep their values
-            let _ = writeln!(out, "{indent}    vec4 result = {result};");
-            for component in mask.chars() {
-                let _ = writeln!(out, "{indent}    {destination}.{component} = result.{component};");
-            }
+        if mask.is_empty() {
+            return;
         }
-        let _ = writeln!(out, "{indent}}}");
+        let destination = self.register(op.destination);
+        if mask.len() == 4 {
+            let _ = writeln!(out, "{indent}{destination} = {result};");
+        } else {
+            // only the masked components, the others keep their values
+            let _ = writeln!(out, "{indent}{destination}.{mask} = ({result}).{mask};");
+        }
     }
 
-    /// a source's value w/ its swizzle and negation, like shade.vert's source and operand read it
-    fn operand(&mut self, operand: &Operand) -> String {
+    /// an output or temporary register a destination names.
+    fn register(&mut self, destination: u32) -> String {
+        if destination < 0x10 {
+            self.outputs |= 1 << destination;
+            format!("o{destination}")
+        } else {
+            self.temps |= 1 << (destination - 0x10);
+            format!("t{}", destination - 0x10)
+        }
+    }
+
+    /// the register a source reads, before its swizzle and negation.
+    fn source(&mut self, operand: &Operand) -> String {
         let register = operand.register;
-        let value = if register < 0x10 {
+        if register < 0x10 {
             if self.packed & (1 << register) == 0 {
                 // nothing packed for it, shade.vert reads zero
                 "vec4(0.0)".to_owned()
@@ -421,14 +641,21 @@ impl<'a> Translator<'a> {
                 format!("v{register}")
             }
         } else if register < 0x20 {
-            format!("temps[{}]", register - 0x10)
+            self.temps |= 1 << (register - 0x10);
+            format!("t{}", register - 0x10)
         } else {
             let uniform = register - 0x20;
             match operand.index {
                 0 => format!("floats[{uniform}]"),
                 index => format!("uniform_at({uniform} + address.{})", ["x", "y", "z"][(index as usize - 1).min(2)]),
             }
-        };
+        }
+    }
+
+    /// a source's value with its swizzle and negation, as shade.vert's
+    /// source and operand read it.
+    fn operand(&mut self, operand: &Operand) -> String {
+        let value = self.source(operand);
         let swizzled = if operand.swizzle == [0, 1, 2, 3] {
             value
         } else {
@@ -440,6 +667,14 @@ impl<'a> Translator<'a> {
         } else {
             swizzled
         }
+    }
+
+    /// one component of a source's value, its swizzle and negation applied.
+    fn component(&mut self, operand: &Operand, component: usize) -> String {
+        let value = self.source(operand);
+        let picked = b"xyzw"[operand.swizzle[component] as usize & 3] as char;
+        let sign = if operand.negate { "-" } else { "" };
+        format!("{sign}{value}.{picked}")
     }
 }
 
@@ -596,7 +831,358 @@ fn broken(mut open: Vec<Open>, next: u32) -> (u32, Vec<Open>) {
     (next, open)
 }
 
-/// is a flow instruction taken, like shade.vert's flow_condition works it out, its fields folded in
+/// a statement of a program whose flow nests, by the address of the
+/// instruction it comes from.
+#[derive(Debug, Clone)]
+enum Node {
+    /// an instruction that is not flow, maybe one that does nothing.
+    Op(u32),
+    /// an if, its body when taken and its else block when not.
+    If(u32, Vec<Node>, Vec<Node>),
+    /// a jump ahead, inside the block it is in, and what it jumps over.
+    Skip(u32, Vec<Node>),
+    /// a loop and its body.
+    Loop(u32, Vec<Node>),
+    /// a call, of the subroutine of that index.
+    Call(u32, usize),
+    /// a break, out of the innermost loop and whatever is open inside it.
+    Break(u32),
+    /// an end, or execution running past the program.
+    End,
+    /// a jump out of the skipped statements it is in, setting its flag.
+    Goto(u32, usize),
+    /// a flag cleared, before the statements a jump setting it is in.
+    Reset(usize),
+    /// statements a jump setting the flag goes past.
+    Guard(usize, Vec<Node>),
+}
+
+/// how statements leave, going on to what follows them, breaking out of a
+/// loop or returning.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Leaves {
+    Falls,
+    Breaks,
+    Returns,
+}
+
+impl Leaves {
+    /// how one of two ways leaves, either one going on being enough.
+    fn either(self, other: Leaves) -> Leaves {
+        match (self, other) {
+            (Leaves::Falls, _) | (_, Leaves::Falls) => Leaves::Falls,
+            (Leaves::Breaks, _) | (_, Leaves::Breaks) => Leaves::Breaks,
+            _ => Leaves::Returns,
+        }
+    }
+}
+
+/// a range of instructions some call runs, as statements.
+#[derive(Debug)]
+struct Subroutine {
+    body: Vec<Node>,
+    /// whether it breaks out of a loop its caller is in, so is inlined.
+    escapes: bool,
+    /// whether it can end the program.
+    ends: bool,
+    /// how many calls in the statements name it.
+    uses: usize,
+}
+
+impl Subroutine {
+    /// whether calls of it are written out in place, rather than as a call
+    /// of its function.
+    fn inlined(&self) -> bool {
+        self.escapes || self.uses == 1
+    }
+}
+
+/// a program whose flow nests, as statements from its entry point and the
+/// subroutines they call, those inside others first.
+#[derive(Debug)]
+struct Structure {
+    main: Vec<Node>,
+    subroutines: Vec<Subroutine>,
+    /// how many flags jumps out of skipped statements set.
+    flags: usize,
+}
+
+/// a program from an entry point as statements, or why it does not nest:
+/// an if, jump or loop reaching past the block it is in or back, a
+/// subroutine calling itself, a break with no loop to break out of, more
+/// blocks open at once than shade.vert keeps, or a way through it longer
+/// than shade.vert runs, whose stopping only the dispatch follows.
+fn structure(ops: &[Op], entry: u32) -> Result<Structure, String> {
+    let mut structurer = Structurer { ops, subroutines: Vec::new(), by_range: HashMap::new(), active: Vec::new(), length: 0, flags: 0 };
+    let mut escapes = false;
+    let (main, _) = structurer.region(entry, None, false, 0, &mut escapes)?;
+    if escapes {
+        return Err("a break with no loop open".to_owned());
+    }
+    let structurer_flags = structurer.flags;
+    let mut subroutines = structurer.subroutines;
+    // whether each subroutine can end the program, how many blocks it
+    // opens and how long it runs, those it calls coming before it
+    let (mut depths, mut lengths) = (Vec::new(), Vec::new());
+    for index in 0..subroutines.len() {
+        let ends = can_end(&subroutines, &subroutines[index].body);
+        subroutines[index].ends = ends;
+        depths.push(depth(&depths, &subroutines[index].body));
+        lengths.push(executed(&lengths, &subroutines[index].body));
+    }
+    let deepest = depth(&depths, &main);
+    if deepest > BLOCK_LIMIT {
+        return Err(format!("{deepest} blocks open at once"));
+    }
+    let longest = executed(&lengths, &main);
+    if longest >= u64::from(BUDGET) {
+        return Err(format!("as many as {longest} instructions run"));
+    }
+    Ok(Structure { main, subroutines, flags: structurer_flags })
+}
+
+struct Structurer<'a> {
+    ops: &'a [Op],
+    subroutines: Vec<Subroutine>,
+    /// the subroutines by the range of instructions they run.
+    by_range: HashMap<(u32, u32), usize>,
+    /// the subroutines being worked out, which calling again is recursion.
+    active: Vec<(u32, u32)>,
+    /// the instructions in the statements so far.
+    length: usize,
+    /// the flags jumps out of skipped statements set so far.
+    flags: usize,
+}
+
+/// a guard opened for a jump out of skipped statements to target, the
+/// statements after it, up to where it goes, run only while its flag is
+/// clear. one opened inside another goes no further than it.
+fn open(nodes: &mut Vec<Node>, guards: &mut Vec<(u32, usize, Vec<Node>)>, target: u32, flag: usize) -> Result<(), String> {
+    if guards.last().is_some_and(|&(outer, ..)| target > outer) {
+        return Err(format!("jumps to {target} and before it cross"));
+    }
+    guards.push((target, flag, std::mem::take(nodes)));
+    Ok(())
+}
+
+/// the innermost guard closed, the statements since it opened under it.
+fn close(nodes: &mut Vec<Node>, guards: &mut Vec<(u32, usize, Vec<Node>)>) {
+    let (_, flag, before) = guards.pop().expect("a guard is open");
+    let guarded = std::mem::replace(nodes, before);
+    if !guarded.is_empty() {
+        nodes.push(Node::Guard(flag, guarded));
+    }
+}
+
+impl Structurer<'_> {
+    /// the statements from start up to the end of the block they are in,
+    /// none for the whole program, inside as many loops of the subroutine
+    /// as given. a break out of a loop of a caller's says so in escapes.
+    /// in statements a jump skips, which are no block, a jump can go on
+    /// past their end, which a flag the statements up to where it goes
+    /// test follows; those jumps are given back, by where they go and
+    /// their flag.
+    fn region(
+        &mut self,
+        start: u32,
+        end: Option<u32>,
+        skipped: bool,
+        loops: usize,
+        escapes: &mut bool,
+    ) -> Result<(Vec<Node>, Vec<(u32, usize)>), String> {
+        let mut nodes = Vec::new();
+        // jumps ahead taken out of statements inside, innermost last, with
+        // the statements before the ones they guard
+        let mut guards: Vec<(u32, usize, Vec<Node>)> = Vec::new();
+        let mut pc = start;
+        let mut leaving = Vec::new();
+        loop {
+            while let Some(&(target, ..)) = guards.last() {
+                if target != pc {
+                    break;
+                }
+                close(&mut nodes, &mut guards);
+            }
+            // a block ends before the program does, as shade.vert has it
+            if Some(pc) == end {
+                break;
+            }
+            if pc as usize >= PROGRAM_SIZE {
+                nodes.push(Node::End);
+                break;
+            }
+            self.length += 1;
+            if self.length > LONGEST {
+                return Err(format!("more than {LONGEST} instructions"));
+            }
+            // what the statements here can reach to, the block's end or
+            // where a jump out of statements inside goes
+            let limit = guards.last().map(|&(target, ..)| target).or(end);
+            let within = |to: u32| limit.is_none_or(|limit| to <= limit);
+            let op = &self.ops[pc as usize];
+            let (destination, count) = op.instruction.flow_target();
+            let next = pc + 1;
+            match op.opcode {
+                OpCode::End => {
+                    nodes.push(Node::End);
+                    break;
+                }
+                OpCode::IfU | OpCode::IfC => {
+                    let after = destination + count;
+                    if destination < next || !within(after) {
+                        return Err(format!("the if at {pc} does not nest"));
+                    }
+                    let (then, _) = self.region(next, Some(destination), false, loops, escapes)?;
+                    let (otherwise, _) = self.region(destination, Some(after), false, loops, escapes)?;
+                    nodes.push(Node::If(pc, then, otherwise));
+                    pc = after;
+                }
+                OpCode::JmpC | OpCode::JmpU if destination > pc && within(destination) => {
+                    let (body, jumps) = self.region(next, Some(destination), true, loops, escapes)?;
+                    // the jumps out of the skipped statements, outermost
+                    // first, their flags cleared before them where they land
+                    let mut jumps = jumps;
+                    jumps.sort_by(|a, b| b.0.cmp(&a.0));
+                    for &(target, flag) in &jumps {
+                        if end.is_none_or(|end| target <= end) {
+                            nodes.push(Node::Reset(flag));
+                        } else if !skipped {
+                            return Err(format!("a jump to {target} leaves a block"));
+                        }
+                    }
+                    nodes.push(Node::Skip(pc, body));
+                    for (target, flag) in jumps {
+                        open(&mut nodes, &mut guards, target, flag)?;
+                    }
+                    pc = destination;
+                }
+                OpCode::JmpC | OpCode::JmpU => {
+                    // on past the statements a jump skips, which no block
+                    // ends inside
+                    if !skipped || destination <= pc || end.is_some_and(|end| destination <= end) {
+                        return Err(format!("the jump at {pc} does not nest"));
+                    }
+                    let flag = self.flags;
+                    self.flags += 1;
+                    nodes.push(Node::Goto(pc, flag));
+                    open(&mut nodes, &mut guards, destination, flag)?;
+                    pc = next;
+                }
+                OpCode::Loop => {
+                    let after = destination + 1;
+                    if after < next || !within(after) {
+                        return Err(format!("the loop at {pc} does not nest"));
+                    }
+                    // its breaks stay inside it
+                    let (body, _) = self.region(next, Some(after), false, loops + 1, &mut false)?;
+                    nodes.push(Node::Loop(pc, body));
+                    pc = after;
+                }
+                OpCode::Call | OpCode::CallC | OpCode::CallU => {
+                    let index = self.subroutine(destination, destination + count)?;
+                    if self.subroutines[index].escapes && loops == 0 {
+                        *escapes = true;
+                    }
+                    nodes.push(Node::Call(pc, index));
+                    pc = next;
+                }
+                OpCode::Break | OpCode::BreakC => {
+                    if loops == 0 {
+                        *escapes = true;
+                    }
+                    nodes.push(Node::Break(pc));
+                    // what follows a break runs only if something jumps to
+                    // it, which a jump ahead does inside its own statements
+                    if op.opcode == OpCode::Break {
+                        break;
+                    }
+                    pc = next;
+                }
+                _ => {
+                    nodes.push(Node::Op(pc));
+                    pc = next;
+                }
+            }
+        }
+        // the jumps on past the end go back to the statements outside, any
+        // others guard statements nothing reaches
+        while let Some(&(target, flag, _)) = guards.last() {
+            if end.is_some_and(|end| target > end) {
+                leaving.push((target, flag));
+            }
+            close(&mut nodes, &mut guards);
+        }
+        Ok((nodes, leaving))
+    }
+
+    /// the subroutine running from start up to end, worked out the first
+    /// time it is called.
+    fn subroutine(&mut self, start: u32, end: u32) -> Result<usize, String> {
+        if let Some(&index) = self.by_range.get(&(start, end)) {
+            self.subroutines[index].uses += 1;
+            return Ok(index);
+        }
+        if self.active.contains(&(start, end)) {
+            return Err(format!("the subroutine at {start} calls itself"));
+        }
+        self.active.push((start, end));
+        let mut escapes = false;
+        let (body, _) = self.region(start, Some(end), false, 0, &mut escapes)?;
+        self.active.pop();
+        self.subroutines.push(Subroutine { body, escapes, ends: false, uses: 1 });
+        let index = self.subroutines.len() - 1;
+        self.by_range.insert((start, end), index);
+        Ok(index)
+    }
+}
+
+/// whether statements can end the program, the subroutines they call
+/// already known to or not.
+fn can_end(subroutines: &[Subroutine], nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::End => true,
+        Node::If(_, then, otherwise) => can_end(subroutines, then) || can_end(subroutines, otherwise),
+        Node::Skip(_, body) | Node::Loop(_, body) | Node::Guard(_, body) => can_end(subroutines, body),
+        &Node::Call(_, index) => subroutines[index].ends,
+        Node::Op(_) | Node::Break(_) | Node::Goto(..) | Node::Reset(_) => false,
+    })
+}
+
+/// the most blocks statements open at once, as shade.vert's stack holds
+/// them, given each subroutine's.
+fn depth(subroutines: &[usize], nodes: &[Node]) -> usize {
+    nodes
+        .iter()
+        .map(|node| match node {
+            Node::If(_, then, otherwise) => 1 + depth(subroutines, then).max(depth(subroutines, otherwise)),
+            Node::Loop(_, body) => 1 + depth(subroutines, body),
+            Node::Skip(_, body) | Node::Guard(_, body) => depth(subroutines, body),
+            &Node::Call(_, index) => 1 + subroutines[index],
+            Node::Op(_) | Node::Break(_) | Node::End | Node::Goto(..) | Node::Reset(_) => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// the most instructions statements can run, as shade.vert counts them,
+/// given each subroutine's.
+fn executed(subroutines: &[u64], nodes: &[Node]) -> u64 {
+    nodes
+        .iter()
+        .map(|node| match node {
+            Node::Op(_) | Node::Break(_) | Node::End | Node::Goto(..) => 1,
+            Node::Reset(_) => 0,
+            Node::Guard(_, body) => executed(subroutines, body),
+            Node::If(_, then, otherwise) => 1u64.saturating_add(executed(subroutines, then).max(executed(subroutines, otherwise))),
+            Node::Skip(_, body) => 1u64.saturating_add(executed(subroutines, body)),
+            Node::Loop(_, body) => 1u64.saturating_add(MOST_ITERATIONS.saturating_mul(executed(subroutines, body))),
+            &Node::Call(_, index) => 1u64.saturating_add(subroutines[index]),
+        })
+        .fold(0u64, u64::saturating_add)
+}
+
+/// whether a flow instruction is taken, as shade.vert's flow_condition
+/// works it out, its fields folded in.
 fn taken(op: &Op) -> String {
     let instruction = op.instruction;
     let set = format!("((bools & {}u) != 0u)", 1u32 << instruction.bool_index());
@@ -643,24 +1229,16 @@ fn mask(mask: u32) -> String {
         .collect()
 }
 
-/// an output or temporary register a destination names
-fn register(destination: u32) -> String {
-    if destination < 0x10 {
-        format!("outputs[{destination}]")
-    } else {
-        format!("temps[{}]", destination - 0x10)
-    }
-}
-
-/// a semantic component's value like shade.vert's semantic reads it, the default for one no register carries,
-/// zero for one past the enabled registers
+/// a semantic component's value, as shade.vert's semantic reads it, the
+/// default for one no register carries, zero for one past the enabled
+/// registers.
 fn semantic(slot: u32, missing: &str) -> String {
     if slot == u32::MAX {
         missing.to_owned()
     } else if slot >= 64 {
         "0.0".to_owned()
     } else {
-        format!("outputs[{}].{}", slot >> 2, ['x', 'y', 'z', 'w'][(slot & 3) as usize])
+        format!("o{}.{}", slot >> 2, ['x', 'y', 'z', 'w'][(slot & 3) as usize])
     }
 }
 
@@ -691,8 +1269,6 @@ layout(std430, set = 0, binding = 7) readonly buffer Inputs {
     uint vertex_bytes[];
 };
 
-vec4 temps[16];
-vec4 outputs[16];
 ivec3 address;
 bvec2 condition;
 
@@ -715,6 +1291,28 @@ float dot3(vec4 a, vec4 b) {
 
 float dot4(vec4 a, vec4 b) {
     return dot3(a, b) + multiply(a.w, b.w);
+}
+
+// the first source's w taken as one
+float dph(vec4 a, vec4 b) {
+    return dot3(a, b) + b.w;
+}
+
+vec4 dst4(vec4 a, vec4 b) {
+    return vec4(1.0, multiply(a.y, b.y), a.z, b.w);
+}
+
+vec4 lit4(vec4 a) {
+    return vec4(max(a.x, 0.0), clamp(a.y, -127.9961, 127.9961), 0.0, max(a.w, 0.0));
+}
+
+// NaN behaving as on hardware, max(0, NaN) is NaN but max(NaN, 0) is 0
+vec4 max4(vec4 a, vec4 b) {
+    return vec4(a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y, a.z > b.z ? a.z : b.z, a.w > b.w ? a.w : b.w);
+}
+
+vec4 min4(vec4 a, vec4 b) {
+    return vec4(a.x < b.x ? a.x : b.x, a.y < b.y ? a.y : b.y, a.z < b.z ? a.z : b.z, a.w < b.w ? a.w : b.w);
 }
 
 vec4 uniform_at(int index) {
@@ -979,7 +1577,82 @@ mod tests {
         assert!(compiled > 150, "only {compiled} of 250 programs translated");
     }
 
-    /// execution falling into the words after a program (they run to the end of the program memory) leaves the program to the interpreter
+    /// the programs a saved programs file (jit.rs's format) holds, as
+    /// (fingerprint, entry, program words, descriptor words).
+    fn saved_programs(bytes: &[u8]) -> Vec<(u64, u32, Vec<u32>, Vec<u32>)> {
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let mut found = Vec::new();
+        if bytes.len() < 12 || &bytes[..4] != b"ZKVP" {
+            return found;
+        }
+        let mut at = 12;
+        for _ in 0..word(8) {
+            let fingerprint = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            let (entry, program, descriptors) = (word(at + 8), word(at + 12) as usize, word(at + 16) as usize);
+            at += 20;
+            let words: Vec<u32> = (0..program + descriptors).map(|i| word(at + 4 * i)).collect();
+            at += 4 * (program + descriptors);
+            found.push((fingerprint, entry, words[..program].to_vec(), words[program..].to_vec()));
+        }
+        found
+    }
+
+    /// the sizes of the translations of the programs a saved programs file
+    /// holds, ZAKURO_PROGRAMS naming it, written to ZAKURO_GLSL_DUMP when
+    /// set. run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn sizes_of_saved_programs() {
+        let Some(path) = std::env::var_os("ZAKURO_PROGRAMS") else { return };
+        let dump = std::env::var_os("ZAKURO_GLSL_DUMP").map(std::path::PathBuf::from);
+        let semantics: [u32; SEMANTICS] = std::array::from_fn(|i| i as u32);
+        for (fingerprint, entry, words, descriptors) in saved_programs(&std::fs::read(path).unwrap()) {
+            let program = Program::from_saved(&words, &descriptors);
+            if let Err(error) = structure(&program.ops, entry) {
+                println!("{fingerprint:016X} from {entry:4}: dispatched, {error}");
+            }
+            match translate(&program, entry, &semantics) {
+                Ok(glsl) => {
+                    let compiled = compile(&glsl).map(|spirv| spirv.len() * 4);
+                    println!(
+                        "{fingerprint:016X} from {entry:4}: {:6} bytes {:5} lines, SPIR-V {:?}",
+                        glsl.len(),
+                        glsl.lines().count(),
+                        compiled
+                    );
+                    if let Some(dump) = &dump {
+                        std::fs::create_dir_all(dump).unwrap();
+                        std::fs::write(dump.join(format!("{fingerprint:016X}-{entry}.vert")), &glsl).unwrap();
+                    }
+                }
+                Err(error) => println!("{fingerprint:016X} from {entry:4}: not translated, {error}"),
+            }
+        }
+    }
+
+    /// the programs a saved programs file holds, ZAKURO_PROGRAMS naming it,
+    /// structured, giving what the interpreter gives. run with --ignored.
+    #[test]
+    #[ignore]
+    fn saved_programs_agree_with_the_interpreter() {
+        let Some(path) = std::env::var_os("ZAKURO_PROGRAMS") else { return };
+        let mut random = Random(32);
+        for (fingerprint, entry, words, descriptors) in saved_programs(&std::fs::read(path).unwrap()) {
+            for _ in 0..8 {
+                let mut unit = ShaderUnit::new();
+                unit.program[..words.len()].copy_from_slice(&words);
+                unit.descriptors[..descriptors.len()].copy_from_slice(&descriptors);
+                unit.entry_point = entry;
+                uniforms(&mut unit, &mut random);
+                unit.prepare();
+                println!("{fingerprint:016X} {entry}");
+                agrees(&unit, &mut random);
+            }
+        }
+    }
+
+    /// execution falling into the words after a program, which run to the
+    /// end of the program memory, leaves the program to the interpreter.
     #[test]
     fn programs_running_into_the_rest_of_memory_stay_interpreted() {
         let mut random = Random(14);
@@ -1003,6 +1676,370 @@ mod tests {
         }
         let unit = unit(&program, 0, &mut random);
         let glsl = compiles(&unit, &semantics(&mut random));
-        assert!(glsl.contains("pc = 4096u;"), "{glsl}");
+        // the call returns there, so its flow nests
+        assert!(!glsl.contains("switch"), "{glsl}");
+        agrees(&unit, &mut random);
+    }
+
+    /// how statements left, as evaluate follows them.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Went {
+        On,
+        Broke,
+        Ended,
+    }
+
+    /// runs statements on a vertex the way the GLSL printed from them
+    /// does, each instruction done by the interpreter's own arithmetic, so
+    /// the structure can be held up against the interpreter.
+    fn evaluate(
+        unit: &ShaderUnit,
+        program: &Program,
+        structure: &Structure,
+        nodes: &[Node],
+        state: &mut super::super::ShaderState,
+        flags: &mut Vec<bool>,
+    ) -> Went {
+        use super::super::{arithmetic, flow_condition, multiply_add};
+        for node in nodes {
+            let taken = |at: u32, state: &super::super::ShaderState| flow_condition(unit, state, program.ops[at as usize].instruction);
+            let went = match node {
+                &Node::Op(at) => {
+                    let op = &program.ops[at as usize];
+                    match op.opcode {
+                        OpCode::Nop | OpCode::SetEmit | OpCode::Emit => {}
+                        OpCode::Mad | OpCode::MadI => multiply_add(unit, state, op),
+                        _ => arithmetic(unit, state, op),
+                    }
+                    Went::On
+                }
+                Node::If(at, then, otherwise) => {
+                    let body = if taken(*at, state) { then } else { otherwise };
+                    evaluate(unit, program, structure, body, state, flags)
+                }
+                Node::Skip(at, body) => match taken(*at, state) {
+                    true => Went::On,
+                    false => evaluate(unit, program, structure, body, state, flags),
+                },
+                Node::Loop(at, body) => {
+                    let integers = unit.int_uniforms[program.ops[*at as usize].instruction.integer_index() as usize & 3];
+                    state.address[2] = integers[1] as i32;
+                    let mut went = Went::On;
+                    for _ in 0..=integers[0] {
+                        match evaluate(unit, program, structure, body, state, flags) {
+                            Went::On => state.address[2] = state.address[2].wrapping_add(integers[2] as i8 as i32),
+                            Went::Broke => break,
+                            Went::Ended => {
+                                went = Went::Ended;
+                                break;
+                            }
+                        }
+                    }
+                    went
+                }
+                &Node::Call(at, index) => match taken(at, state) {
+                    true => evaluate(unit, program, structure, &structure.subroutines[index].body, state, flags),
+                    false => Went::On,
+                },
+                &Node::Break(at) => match program.ops[at as usize].opcode == OpCode::Break || taken(at, state) {
+                    true => Went::Broke,
+                    false => Went::On,
+                },
+                Node::End => Went::Ended,
+                &Node::Goto(at, flag) => {
+                    if taken(at, state) {
+                        flags[flag] = true;
+                    }
+                    Went::On
+                }
+                &Node::Reset(flag) => {
+                    flags[flag] = false;
+                    Went::On
+                }
+                Node::Guard(flag, body) => match flags[*flag] {
+                    true => Went::On,
+                    false => evaluate(unit, program, structure, body, state, flags),
+                },
+            };
+            if went != Went::On {
+                return went;
+            }
+        }
+        Went::On
+    }
+
+    /// a float for an input or a uniform, now and then one of the values
+    /// arithmetic treats specially.
+    fn value(random: &mut Random) -> f32 {
+        match random.below(24) {
+            0 => 0.0,
+            1 => -0.0,
+            2 => f32::INFINITY,
+            3 => f32::NAN,
+            _ => (random.next() as f32 / (1u64 << 31) as f32) * 8.0 - 4.0,
+        }
+    }
+
+    /// uniforms of every kind for a unit, loops of one to four times round.
+    fn uniforms(unit: &mut ShaderUnit, random: &mut Random) {
+        for uniform in unit.float_uniforms.iter_mut() {
+            *uniform = std::array::from_fn(|_| value(random));
+        }
+        for integers in &mut unit.int_uniforms {
+            *integers = [random.below(4) as u8, random.below(8) as u8, (random.below(5) as i8 - 2) as u8, 0];
+        }
+        unit.bool_uniforms = random.next() as u16;
+    }
+
+    /// the unit's program, structured, giving each of a few vertices what
+    /// the interpreter gives it, bit for bit.
+    fn agrees(unit: &ShaderUnit, random: &mut Random) {
+        let program = unit.prepared().unwrap();
+        let structure = structure(&program.ops, unit.entry_point).unwrap();
+        for _ in 0..6 {
+            let input: [super::super::Vec4; 16] = std::array::from_fn(|_| std::array::from_fn(|_| value(random)));
+            let mut interpreted = super::super::ShaderState::new();
+            interpreted.input = input;
+            super::super::run(unit, &mut interpreted);
+            let mut structured = super::super::ShaderState::new();
+            structured.input = input;
+            evaluate(unit, &program, &structure, &structure.main, &mut structured, &mut vec![false; structure.flags]);
+            let bits = |state: &super::super::ShaderState| state.output.map(|register| register.map(f32::to_bits));
+            assert_eq!(bits(&structured), bits(&interpreted), "{structure:#?}\n{:08X?}", &unit.program[..64]);
+        }
+    }
+
+    /// a program whose flow nests, made up at random: ifs with and without
+    /// else blocks, loops, jumps ahead, breaks, ends inside blocks, and
+    /// calls of subroutines placed after the end, some called from several
+    /// places and some breaking out of their callers' loops.
+    struct Nested<'a> {
+        random: &'a mut Random,
+        words: Vec<u32>,
+        /// the calls whose subroutine is not placed yet, by the word and
+        /// the subroutine's number.
+        calls: Vec<(usize, usize)>,
+        /// each subroutine's, whether it is called inside a loop.
+        subroutines: Vec<bool>,
+        /// the subroutine being made, which calls only those after it, so
+        /// none calls itself.
+        making: Option<usize>,
+        /// the jumps ahead open, each with the jumps out of statements
+        /// inside it to where it goes.
+        skips: Vec<Vec<usize>>,
+    }
+
+    impl Nested<'_> {
+        fn condition(&mut self) -> u32 {
+            self.random.below(1 << 4) << 22
+        }
+
+        /// statements, jumpable of the innermost jumps ahead open reachable
+        /// with no block in between.
+        fn statements(&mut self, depth: u32, in_loop: bool, looped: bool, jumpable: usize) {
+            for _ in 0..1 + self.random.below(5) {
+                if self.words.len() > 160 {
+                    return;
+                }
+                let at = self.words.len();
+                match if depth >= 4 { 0 } else { self.random.below(16) } {
+                    // a jump out of the statements jumps ahead skip, to
+                    // where one of them goes
+                    3..=5 if jumpable > 0 => {
+                        let level = self.skips.len() - 1 - self.random.below(jumpable as u32) as usize;
+                        self.skips[level].push(at);
+                        let opcode = if self.random.below(2) == 0 { 0x2C } else { 0x2D };
+                        let word = (opcode << 26) | self.condition() | self.random.below(2);
+                        self.words.push(word);
+                    }
+                    0..=5 => {
+                        let word = arithmetic(self.random);
+                        self.words.push(word);
+                    }
+                    6 => {
+                        // a comparison, for the conditions to differ
+                        let word = (0x2E << 26)
+                            | (self.random.below(6) << 24)
+                            | (self.random.below(6) << 21)
+                            | (self.random.below(0x80) << 12)
+                            | (self.random.below(0x20) << 7)
+                            | self.random.below(128);
+                        self.words.push(word);
+                    }
+                    7 | 8 => {
+                        self.words.push(0);
+                        self.statements(depth + 1, in_loop, looped, 0);
+                        let destination = self.words.len() as u32;
+                        if self.random.below(2) == 0 {
+                            self.statements(depth + 1, in_loop, looped, 0);
+                        }
+                        let count = self.words.len() as u32 - destination;
+                        let opcode = if self.random.below(2) == 0 { 0x27 } else { 0x28 };
+                        self.words[at] = (opcode << 26) | self.condition() | (destination << 10) | count;
+                    }
+                    9 if !looped => {
+                        self.words.push(0);
+                        if self.random.below(4) != 0 {
+                            self.statements(depth + 1, true, true, 0);
+                        }
+                        let last = self.words.len() as u32 - 1;
+                        self.words[at] = (0x29 << 26) | (self.random.below(4) << 22) | (last << 10);
+                    }
+                    10 | 15 => {
+                        self.words.push(0);
+                        self.skips.push(Vec::new());
+                        self.statements(depth + 1, in_loop, looped, jumpable + 1);
+                        let destination = self.words.len() as u32;
+                        let opcode = if self.random.below(2) == 0 { 0x2C } else { 0x2D };
+                        self.words[at] = (opcode << 26) | self.condition() | (destination << 10) | self.random.below(2);
+                        for jump in self.skips.pop().unwrap() {
+                            self.words[jump] |= destination << 10;
+                        }
+                    }
+                    11 | 12 => {
+                        // a subroutine called before from as deep in loops,
+                        // or a new one
+                        let pick = self.random.below(4) as usize;
+                        let reused = (0..self.subroutines.len()).filter(|&i| self.subroutines[i] == in_loop && self.making.is_none_or(|making| i > making)).nth(pick);
+                        let number = reused.unwrap_or_else(|| {
+                            self.subroutines.push(in_loop);
+                            self.subroutines.len() - 1
+                        });
+                        self.calls.push((at, number));
+                        let opcode = [0x24, 0x25, 0x26][self.random.below(3) as usize];
+                        let condition = if opcode == 0x24 { 0 } else { self.condition() };
+                        self.words.push((opcode << 26) | condition);
+                    }
+                    13 if in_loop => {
+                        let word = if self.random.below(3) == 0 { 0x20 << 26 } else { (0x23 << 26) | self.condition() };
+                        self.words.push(word);
+                    }
+                    14 if depth > 0 => self.words.push(0x22 << 26),
+                    _ => {
+                        let word = arithmetic(self.random);
+                        self.words.push(word);
+                    }
+                }
+            }
+        }
+
+        /// the program, its subroutines after its end.
+        fn program(random: &mut Random) -> Vec<u32> {
+            let mut nested = Nested { random, words: Vec::new(), calls: Vec::new(), subroutines: Vec::new(), making: None, skips: Vec::new() };
+            nested.statements(0, false, false, 0);
+            nested.words.push(0x22 << 26);
+            let mut placed: Vec<Option<(u32, u32)>> = Vec::new();
+            while let Some(&(_, number)) = nested.calls.iter().find(|&&(_, number)| placed.get(number).is_none_or(Option::is_none)) {
+                let start = nested.words.len() as u32;
+                let in_loop = nested.subroutines[number];
+                nested.making = Some(number);
+                // a subroutine runs no loop of its own, its caller may be
+                // in one
+                nested.statements(1, in_loop, true, 0);
+                let end = nested.words.len() as u32;
+                placed.resize(placed.len().max(number + 1), None);
+                placed[number] = Some((start, end - start));
+            }
+            for &(at, number) in &nested.calls {
+                let (start, count) = placed[number].unwrap();
+                nested.words[at] |= (start << 10) | count;
+            }
+            nested.words
+        }
+    }
+
+    /// programs whose flow nests are structured, compile with no dispatch,
+    /// and give what the interpreter gives.
+    #[test]
+    fn nested_programs_are_structured_and_agree_with_the_interpreter() {
+        let mut random = Random(21);
+        let (mut functions, mut loops, mut escapes, mut guards, mut long) = (0, 0, 0, 0, 0);
+        for _ in 0..300 {
+            let program = Nested::program(&mut random);
+            let mut unit = unit(&program, 0, &mut random);
+            uniforms(&mut unit, &mut random);
+            // subroutines called over and over in a loop can make a way
+            // through longer than shade.vert runs, which the dispatch takes
+            let structured = structure(&unit.prepared().unwrap().ops, 0);
+            if structured.as_ref().is_err_and(|error| error.contains("instructions run")) {
+                long += 1;
+                continue;
+            }
+            assert!(structured.is_ok(), "{structured:?} {:08X?}", &program);
+            let glsl = compiles(&unit, &semantics(&mut random));
+            assert!(!glsl.contains("switch"), "{glsl}");
+            functions += usize::from(glsl.contains("void call"));
+            loops += usize::from(glsl.contains("for (uint"));
+            let structure = structure(&unit.prepared().unwrap().ops, 0).unwrap();
+            escapes += usize::from(structure.subroutines.iter().any(|subroutine| subroutine.escapes));
+            guards += usize::from(structure.flags > 0);
+            agrees(&unit, &mut random);
+        }
+        // the cases worth having came up
+        assert!(
+            functions > 20 && loops > 40 && escapes > 5 && guards > 10 && long < 10,
+            "{functions} with functions, {loops} with loops, {escapes} breaking out of a subroutine, {guards} jumping out of skipped statements, {long} too long"
+        );
+    }
+
+    /// of the programs with flow anywhere, those that are structured give
+    /// what the interpreter gives.
+    #[test]
+    fn structured_programs_with_odd_flow_agree_with_the_interpreter() {
+        let mut random = Random(22);
+        let mut structured = 0;
+        for _ in 0..400 {
+            let length = 4 + random.below(40);
+            let mut program = Vec::new();
+            for at in 0..length {
+                program.push(if random.below(4) == 0 { flow(&mut random, at, length) } else { arithmetic(&mut random) });
+            }
+            program.push(0x22 << 26);
+            let entry = random.below(4);
+            let mut unit = unit(&program, entry, &mut random);
+            uniforms(&mut unit, &mut random);
+            if structure(&unit.prepared().unwrap().ops, unit.entry_point).is_ok() {
+                agrees(&unit, &mut random);
+                structured += 1;
+            }
+        }
+        assert!(structured > 60, "only {structured} of 400 programs structured");
+    }
+
+    /// a jump back, which makes a loop of its own, is left to the dispatch.
+    #[test]
+    fn flow_that_does_not_nest_is_dispatched() {
+        let mut random = Random(23);
+        let program = [arithmetic(&mut random) & !(0x3F << 26), (0x2C << 26) | (1 << 22), 0x22 << 26];
+        let unit = unit(&program, 0, &mut random);
+        assert!(structure(&unit.prepared().unwrap().ops, 0).is_err());
+        assert!(compiles(&unit, &semantics(&mut random)).contains("switch"));
+    }
+
+    /// a loop long enough that shade.vert could stop in it is dispatched,
+    /// which follows the stopping.
+    #[test]
+    fn loops_that_could_run_past_the_limit_are_dispatched() {
+        let mut random = Random(24);
+        // nops, which count but print nothing, and an add
+        let mut program = vec![(0x29 << 26) | (300 << 10)];
+        program.extend((0..299).map(|_| 0x21 << 26));
+        program.push(arithmetic(&mut random) & !(0x3F << 26));
+        program.push(0x22 << 26);
+        let unit = unit(&program, 0, &mut random);
+        assert!(structure(&unit.prepared().unwrap().ops, 0).is_err());
+        assert!(compiles(&unit, &semantics(&mut random)).contains("switch"));
+    }
+
+    /// a translation longer than LARGEST is not made, the program is shaded
+    /// on the CPU.
+    #[test]
+    fn translations_past_the_largest_are_not_made() {
+        let mut random = Random(25);
+        let mut program: Vec<u32> = (0..1000).map(|_| (0x18 << 26) | (arithmetic(&mut random) & 0x03FF_FFFF)).collect();
+        program.push(0x22 << 26);
+        let unit = unit(&program, 0, &mut random);
+        let error = unit.translate(&semantics(&mut random)).unwrap_err();
+        assert!(error.contains("bytes of GLSL"), "{error}");
     }
 }

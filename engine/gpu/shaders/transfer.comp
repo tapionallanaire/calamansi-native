@@ -1,11 +1,16 @@
 #version 450
 
-// a display transfer between two surfaces, like the CPU does it
-// both images hold rows bottom first, so a buffer's row y is image row height minus 1 minus y,
-// and the input can start some rows into its surface
-// each pixel gets quantized to the input format, averaged over its block, then quantized to the output format,
-// since memory would hold the pixels in those formats
-layout(local_size_x = 8, local_size_y = 8) in;
+// a display transfer between two surfaces, the way the CPU does it. both
+// images hold rows bottom first, so a buffer's row y is image row
+// height - 1 - y, and the input can start some rows into its surface. each
+// pixel is quantized to the input format, averaged over its block, then
+// quantized to the output format, since memory would hold the pixels in
+// those formats.
+//   glslc -fshader-stage=compute transfer.comp -o transfer.comp.spv
+// groups of 32 by 4, as TRANSFER_GROUP in hardware.rs dispatches them: groups 8 by 8 took
+// Mesa's Turnip on the Adreno 722 half as long again on Echoes' battle; any group at least
+// 32 pixels across and 2 rows down ran as fast.
+layout(local_size_x = 32, local_size_y = 4) in;
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 layout(set = 0, binding = 1, rgba8) uniform writeonly image2D target;
@@ -22,6 +27,9 @@ layout(push_constant) uniform Transfer {
     // the surface row the input starts at, and the surface's height
     int source_row;
     int source_height;
+    // the input's image is at the output's scale shifted right by this, a buffer drawn at
+    // half the scale (see halve_for_draw in hardware.rs) read nearest
+    int source_shift;
     // drawn scaled, the scale when the output's texels are to come out as the console's (see main), else 0
     int footprint;
 } transfer;
@@ -46,7 +54,10 @@ uvec4 quantize(uvec4 c, int format) {
     }
 }
 
-shared vec4 tile_cache[6][6];
+// the console texels a group's pixels are filtered from, which at a scale n are at most
+// ceil((size - 1) / n) + 2 each way, the most at 2
+const ivec2 GROUP = ivec2(gl_WorkGroupSize.xy);
+shared vec4 tile_cache[GROUP.y / 2 + 2][GROUP.x / 2 + 2];
 
 // an output texel of the console's, the average of the whole block of input it covers, at that scale
 vec4 console_texel(ivec2 texel) {
@@ -64,7 +75,7 @@ vec4 console_texel(ivec2 texel) {
             }
             int row = transfer.source_height - 1 - (transfer.source_row + y);
             if (row >= 0 && row < transfer.source_height) {
-                sum += quantize(uvec4(round(texelFetch(source, ivec2(x, row), 0) * 255.0)), transfer.input_format);
+                sum += quantize(uvec4(round(texelFetch(source, ivec2(x, row) >> transfer.source_shift, 0) * 255.0)), transfer.input_format);
             }
             count += 1u;
         }
@@ -76,13 +87,13 @@ void main() {
     ivec2 at = ivec2(gl_GlobalInvocationID.xy);
     // a texture made smaller to be blurred (a bloom) holds the console's texels, filtered across the scaled ones,
     // averaging only its own few pixels it'd keep all the detail drawn scaled, and the blur would show copies instead.
-    // cache the unique console texels per 8x8 workgroup in shared memory so each console texel is computed once instead of n*n times.
+    // cache the unique console texels per workgroup in shared memory so each console texel is computed once instead of n*n times.
     if (transfer.footprint > 1) {
         int n = transfer.footprint;
         ivec2 texels = transfer.size / n;
-        ivec2 wg_at = ivec2(gl_WorkGroupID.xy) * 8;
+        ivec2 wg_at = ivec2(gl_WorkGroupID.xy) * GROUP;
         ivec2 base = ivec2(floor((vec2(wg_at) + 0.5) / float(n) - 0.5));
-        ivec2 last = ivec2(floor((vec2(wg_at + 7) + 0.5) / float(n) - 0.5)) + 1;
+        ivec2 last = ivec2(floor((vec2(wg_at + GROUP - 1) + 0.5) / float(n) - 0.5)) + 1;
         ivec2 span = last - base + 1;
         ivec2 lid = ivec2(gl_LocalInvocationID.xy);
         if (lid.x < span.x && lid.y < span.y) {
@@ -116,7 +127,7 @@ void main() {
             }
             int row = transfer.source_height - 1 - (transfer.source_row + y);
             if (row >= 0 && row < transfer.source_height) {
-                vec4 texel = texelFetch(source, ivec2(x, row), 0);
+                vec4 texel = texelFetch(source, ivec2(x, row) >> transfer.source_shift, 0);
                 sum += quantize(uvec4(round(texel * 255.0)), transfer.input_format);
             }
         }

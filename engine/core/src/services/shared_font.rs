@@ -34,6 +34,12 @@ const CHARACTER_WIDTH: u8 = 21;
 /// the host's font at this many pixels an em, w/ its baseline on this row of the cell, leaving room below for descenders
 const EM: f32 = 22.0;
 const HOST_BASELINE: u8 = 20;
+/// the console's strokes for kana and kanji are heavier than a regular weight
+/// of the host's fonts, which Pokémon X showed beside its own kana as thin
+/// kanji. Every host font has the one weight at hand, so the strokes of the
+/// characters from this code point up are thickened by about this many pixels.
+const EMBOLDEN_FROM: u16 = 0x2E80;
+const EMBOLDEN_STRENGTH: f32 = 0.5;
 
 /// one char, its image in its cell and how wide it is
 #[derive(Clone)]
@@ -99,9 +105,7 @@ fn write(base: u32, face: &Face) -> Vec<u8> {
 
     // the status word a title polls b4 touching anything else, the region's font, the standard one,
     // and how big the font is (some titles read that to tell the font from a resource of their own)
-    put32(&mut out, 0x00, 2);
-    put32(&mut out, 0x04, 1);
-    put32(&mut out, 0x08, total - FONT_OFFSET);
+    write_status(&mut out, total);
 
     // the file header, CFNU instead of CFNT like the console keeps the font, its ptrs already absolute
     // the SDK takes it as is instead of turning offsets into ptrs a second time
@@ -192,6 +196,98 @@ fn write(base: u32, face: &Face) -> Vec<u8> {
     out
 }
 
+/// the block's status words, ahead of the font at FONT_OFFSET.
+fn write_status(out: &mut [u8], total: u32) {
+    put32(out, 0x00, 2);
+    put32(out, 0x04, 1);
+    put32(out, 0x08, total - FONT_OFFSET);
+}
+
+/// the standard font's file in the console's shared font archive, LZ11 packed.
+const ARCHIVE_FONT: &str = "cbf_std.bcfnt.lz";
+/// a BCFNT file's header: magic, byte order, header size, version, file size, section count.
+const BCFNT_MAGIC: &[u8; 4] = b"CFNT";
+/// more sections than a font has, and as many links as relocate follows.
+const MAX_SECTIONS: u32 = 256;
+
+/// the font block of a file the player took from their console, the way the file is kept: the
+/// shared font's archive (an NCCH with the font LZ11-packed in its RomFS, which is how an emulator's
+/// system files keep it), the packed or unpacked font file, or a block dumped from memory. none when
+/// the file is no font of the console's; an error when it is one that can't be used.
+pub fn block_from_file(data: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    if zakuro_fs::NcchHeader::detect(data) {
+        let packed = zakuro_fs::data_archive::romfs_file(data, ARCHIVE_FONT).map_err(|error| format!("The system archive can't be read: {error}."))?;
+        let Some(packed) = packed else { return Ok(None) };
+        let font = zakuro_fs::data_archive::lz11_decompress(&packed).map_err(|error| format!("The font in the archive can't be unpacked: {error}."))?;
+        return block_from_font(&font).map(Some);
+    }
+    // a game dump starts with a signature, whose first byte can be LZ11's too
+    if data.first() == Some(&0x11) && data.get(0x100..0x104) != Some(b"NCSD") {
+        let font = zakuro_fs::data_archive::lz11_decompress(data).map_err(|error| format!("The font can't be unpacked: {error}."))?;
+        return block_from_font(&font).map(Some);
+    }
+    if data.starts_with(BCFNT_MAGIC) {
+        return block_from_font(data).map(Some);
+    }
+    // a block as the console holds it, which a title is handed as it is
+    Ok((data.len() <= BLOCK_LIMIT as usize && matches!(data.get(FONT_OFFSET as usize..FONT_OFFSET as usize + 4), Some(b"CFNU" | b"CFNT"))).then(|| data.to_vec()))
+}
+
+/// the block for a BCFNT file: the status words and the font after them, marked CFNU as the console
+/// keeps it, its pointers (file offsets in the file) laid out for a block mapped at 0, which
+/// relocate moves to where the title maps it.
+fn block_from_font(font: &[u8]) -> Result<Vec<u8>, String> {
+    let read32 = |at: usize| font.get(at..at + 4).map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()));
+    let read16 = |at: usize| font.get(at..at + 2).map(|bytes| u16::from_le_bytes(bytes.try_into().unwrap()));
+    let (Some(header_size), Some(sections)) = (read16(6), read32(16)) else { return Err("The font file is cut short.".into()) };
+    if !font.starts_with(BCFNT_MAGIC) || read16(4) != Some(0xFEFF) || font.len() > (BLOCK_LIMIT - FONT_OFFSET) as usize {
+        return Err(format!("This is not a 3DS font file (it is {} bytes, from \"{}\").", font.len(), font.iter().take(4).map(|&b| if b.is_ascii_graphic() { b as char } else { '?' }).collect::<String>()));
+    }
+    let total = FONT_OFFSET + font.len() as u32;
+    let mut out = vec![0u8; total as usize];
+    out[FONT_OFFSET as usize..].copy_from_slice(font);
+    write_status(&mut out, total);
+    write_magic(&mut out, FONT_OFFSET, b"CFNU");
+
+    // each section's pointers: FINF's three to the others, TGLP's to its sheets, and the links
+    // that chain CWDH and CMAP sections
+    let (mut at, mut found_finf, mut found_tglp) = (header_size as u32, false, false);
+    if sections > MAX_SECTIONS {
+        return Err(format!("The font file says it has {sections} sections."));
+    }
+    for _ in 0..sections {
+        let (Some(magic), Some(size)) = (font.get(at as usize..at as usize + 4), read32(at as usize + 4)) else {
+            return Err("A section of the font file is cut short.".into());
+        };
+        let pointers: &[u32] = match magic {
+            b"FINF" => { found_finf = true; &[16, 20, 24] }
+            b"TGLP" => { found_tglp = true; &[28] }
+            b"CWDH" => &[12],
+            b"CMAP" => &[16],
+            _ => &[],
+        };
+        for &field in pointers {
+            let place = FONT_OFFSET + at + field;
+            let pointer = read32((at + field) as usize).ok_or("A section of the font file is cut short.")?;
+            if pointer as usize >= font.len() {
+                return Err("A section of the font file points outside it.".into());
+            }
+            if pointer != 0 {
+                put32(&mut out, place, pointer + FONT_OFFSET);
+            }
+        }
+        if size == 0 {
+            break;
+        }
+        // within the file: the next round's read checks where it lands
+        at = at.checked_add(size).ok_or("A section of the font file is too long.")?;
+    }
+    if !found_finf || !found_tglp {
+        return Err("The font file has no FINF or TGLP section.".into());
+    }
+    Ok(out)
+}
+
 /// how a CMAP gives a char's glyph
 enum Map {
     /// chars from begin to end, the glyphs from first on in order
@@ -251,7 +347,7 @@ fn draw_glyph(sheet: &mut [u8], cell: u16, glyph: &Glyph) {
 fn bitmap_face() -> Face {
     use crate::services::glyphs::GLYPHS;
 
-    let glyphs = GLYPHS
+    let mut glyphs: Vec<Glyph> = GLYPHS
         .iter()
         .enumerate()
         .map(|(index, rows)| {
@@ -269,7 +365,145 @@ fn bitmap_face() -> Face {
             Glyph { code: 0x20 + index as u16, alpha, left: 0, width: CELL_WIDTH, advance: CHARACTER_WIDTH }
         })
         .collect();
+    add_symbols(&mut glyphs, CHARACTER_WIDTH);
     Face { glyphs, baseline: CELL_HEIGHT - GLYPH_SCALE as u8, advance: CHARACTER_WIDTH }
+}
+
+/// the console font's own symbols that titles write in their text, at the
+/// private-use code points 3dbrew's "System Font" table gives them. no host
+/// font has them, so without these a title prints its unknown character:
+/// Rhythm Heaven Megamix showed "Press ? to hit." for "Press (A) to hit.".
+/// the set is what that title's text uses. the shapes are our own.
+const SYMBOLS: [(u16, Symbol); 13] = [
+    (0xE000, Symbol::Round(b'A')),
+    (0xE001, Symbol::Round(b'B')),
+    (0xE002, Symbol::Round(b'X')),
+    (0xE003, Symbol::Round(b'Y')),
+    (0xE004, Symbol::Shoulder(b'L')),
+    (0xE005, Symbol::Shoulder(b'R')),
+    (0xE006, Symbol::Pad(None)),
+    // the Wii Remote's A button
+    (0xE042, Symbol::Round(b'A')),
+    (0xE073, Symbol::Home),
+    (0xE079, Symbol::Pad(Some(Arm::Up))),
+    (0xE07A, Symbol::Pad(Some(Arm::Down))),
+    (0xE07B, Symbol::Pad(Some(Arm::Left))),
+    (0xE07C, Symbol::Pad(Some(Arm::Right))),
+];
+
+#[derive(Clone, Copy)]
+enum Symbol {
+    /// a face button: its letter cut out of a disc.
+    Round(u8),
+    /// a shoulder button: its letter cut out of a rounded bar.
+    Shoulder(u8),
+    /// the +Control Pad, with the arm pressed drawn solid and the rest light.
+    Pad(Option<Arm>),
+    /// the HOME button: a house.
+    Home,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Arm {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// the square every symbol is drawn in, in cell pixels: from about the top
+/// of a capital to the baseline, in both faces.
+const SYMBOL_LEFT: f32 = 1.5;
+const SYMBOL_TOP: f32 = 2.0;
+const SYMBOL_SIZE: f32 = 19.0;
+/// how big a cut-out letter's bitmap pixels are, and how strong the arms of
+/// the +Control Pad that are not pressed are drawn.
+const LETTER_SCALE: f32 = 1.6;
+const PAD_REST: f32 = 0.35;
+/// samples a pixel is split into a side, for smooth edges.
+const SUBSAMPLES: usize = 4;
+
+/// adds the console's symbols to a face's glyphs, kept in order of their
+/// characters as the maps need, each moving the pen on as far as advance.
+fn add_symbols(glyphs: &mut Vec<Glyph>, advance: u8) {
+    glyphs.extend(SYMBOLS.iter().map(|&(code, symbol)| symbol_glyph(code, symbol, advance)));
+    glyphs.sort_unstable_by_key(|glyph| glyph.code);
+}
+
+fn symbol_glyph(code: u16, symbol: Symbol, advance: u8) -> Glyph {
+    let (width, height) = (CELL_WIDTH as usize, CELL_HEIGHT as usize);
+    let mut alpha = vec![0u8; width * height].into_boxed_slice();
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0.0;
+            for sy in 0..SUBSAMPLES {
+                for sx in 0..SUBSAMPLES {
+                    // the point, in units of the symbol's square
+                    let u = (x as f32 + (sx as f32 + 0.5) / SUBSAMPLES as f32 - SYMBOL_LEFT) / SYMBOL_SIZE;
+                    let v = (y as f32 + (sy as f32 + 0.5) / SUBSAMPLES as f32 - SYMBOL_TOP) / SYMBOL_SIZE;
+                    sum += symbol_coverage(symbol, u, v);
+                }
+            }
+            alpha[y * width + x] = (sum / (SUBSAMPLES * SUBSAMPLES) as f32 * 15.0).round() as u8;
+        }
+    }
+    let drawn = (SYMBOL_LEFT + SYMBOL_SIZE).ceil() as u8;
+    Glyph { code, alpha, left: 0, width: drawn, advance: advance.max(drawn) }
+}
+
+/// how strongly a symbol covers the point (u, v) of its square, 0 to 1.
+fn symbol_coverage(symbol: Symbol, u: f32, v: f32) -> f32 {
+    let (x, y) = (u - 0.5, v - 0.5);
+    let inside = |hit: bool| if hit { 1.0 } else { 0.0 };
+    match symbol {
+        Symbol::Round(letter) => inside(x * x + y * y <= 0.25 && !letter_covers(letter, x, y)),
+        Symbol::Shoulder(letter) => inside(in_rounded_box(x, y, 0.5, 0.36, 0.18) && !letter_covers(letter, x, y)),
+        Symbol::Pad(pressed) => {
+            let arm = if y.abs() <= x.abs() { if x < 0.0 { Arm::Left } else { Arm::Right } } else if y < 0.0 { Arm::Up } else { Arm::Down };
+            let on_pad = in_rounded_box(x, y, 0.5, 0.17, 0.05) || in_rounded_box(x, y, 0.17, 0.5, 0.05);
+            match (on_pad, pressed) {
+                (false, _) => 0.0,
+                (true, Some(pressed)) if pressed != arm => PAD_REST,
+                (true, _) => 1.0,
+            }
+        }
+        Symbol::Home => {
+            // a roof over a body with a door cut out
+            let roof = y >= -0.46 && y <= -0.04 && x.abs() <= (y + 0.46) * 1.15;
+            let body = x.abs() <= 0.33 && (-0.04..=0.42).contains(&y);
+            let door = x.abs() <= 0.08 && y >= 0.16;
+            inside((roof || body) && !door)
+        }
+    }
+}
+
+/// whether a point, from the centre of a box of half-width w and half-height
+/// h whose corners are rounded by r, is inside it.
+fn in_rounded_box(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
+    let (dx, dy) = ((x.abs() - (w - r)).max(0.0), (y.abs() - (h - r)).max(0.0));
+    x.abs() <= w && y.abs() <= h && dx * dx + dy * dy <= r * r
+}
+
+/// whether the bitmap font's letter, centred on the symbol, covers the point
+/// at (x, y) from the symbol's centre.
+fn letter_covers(letter: u8, x: f32, y: f32) -> bool {
+    use crate::services::glyphs::GLYPHS;
+
+    let rows = &GLYPHS[usize::from(letter - b' ')];
+    let lit = |column: usize, row: usize| rows[row] >> (7 - column) & 1 != 0;
+    let columns: Vec<usize> = (0..8).filter(|&column| (0..8).any(|row| lit(column, row))).collect();
+    let lines: Vec<usize> = (0..8).filter(|&row| (0..8).any(|column| lit(column, row))).collect();
+    let (Some(&first_column), Some(&last_column), Some(&first_row), Some(&last_row)) =
+        (columns.first(), columns.last(), lines.first(), lines.last())
+    else {
+        return false;
+    };
+    // the letter's pixels are LETTER_SCALE cell pixels, a symbol's square
+    // SYMBOL_SIZE of them
+    let pixel = LETTER_SCALE / SYMBOL_SIZE;
+    let column = x / pixel + (first_column + last_column + 1) as f32 / 2.0;
+    let row = y / pixel + (first_row + last_row + 1) as f32 / 2.0;
+    (0.0..8.0).contains(&column) && (0.0..8.0).contains(&row) && lit(column as usize, row as usize)
 }
 
 /// the chars the console's font has, near enough
@@ -295,6 +529,24 @@ fn characters() -> Vec<char> {
     characters
 }
 
+/// thickens a cell's strokes: each pixel takes up the strongest of its four
+/// neighbours, scaled by EMBOLDEN_STRENGTH, on top of its own coverage.
+fn embolden(alpha: &mut [u8], width: usize) {
+    let source = alpha.to_vec();
+    let height = source.len() / width;
+    for y in 0..height {
+        for x in 0..width {
+            let at = |dx: isize, dy: isize| -> u8 {
+                let (nx, ny) = (x as isize + dx, y as isize + dy);
+                if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize { 0 } else { source[ny as usize * width + nx as usize] }
+            };
+            let neighbour = at(-1, 0).max(at(1, 0)).max(at(0, -1)).max(at(0, 1));
+            let own = source[y * width + x];
+            alpha[y * width + x] = (own as f32 + neighbour as f32 * EMBOLDEN_STRENGTH).round().min(15.0) as u8;
+        }
+    }
+}
+
 /// the host's Japanese font made into glyphs the first time a title asks for the shared font, none when the host has no such font
 fn host_face() -> Option<&'static Face> {
     static FACE: std::sync::OnceLock<Option<Face>> = std::sync::OnceLock::new();
@@ -316,7 +568,7 @@ fn rasterize(data: &[u8]) -> Option<Face> {
     let per_unit = EM / font.units_per_em()?;
     let scale = PxScale::from(font.height_unscaled() * per_unit);
     let (width, height) = (CELL_WIDTH as usize, CELL_HEIGHT as usize);
-    let glyphs: Vec<Glyph> = characters()
+    let mut glyphs: Vec<Glyph> = characters()
         .par_iter()
         .filter_map(|&character| {
             let id = font.glyph_id(character);
@@ -326,18 +578,26 @@ fn rasterize(data: &[u8]) -> Option<Face> {
             }
             let advance = (font.h_advance_unscaled(id) * per_unit).round().clamp(0.0, 255.0) as u8;
             let mut alpha = vec![0u8; width * height].into_boxed_slice();
+            let bold = character as u16 >= EMBOLDEN_FROM;
+            // a bold glyph is drawn a column in, so its strokes can grow to the left as well
+            let pad = usize::from(bold);
             let (mut left, mut drawn) = (0, 0);
             if let Some(outline) = font.outline_glyph(id.with_scale_and_position(scale, point(0.0, HOST_BASELINE as f32))) {
                 let bounds = outline.px_bounds();
                 left = bounds.min.x.clamp(-128.0, 127.0) as i8;
                 drawn = (bounds.max.x - bounds.min.x).clamp(0.0, CELL_WIDTH as f32) as u8;
                 outline.draw(|x, y, coverage| {
-                    let (x, y) = (x as usize, bounds.min.y as i32 + y as i32);
+                    let (x, y) = (x as usize + pad, bounds.min.y as i32 + y as i32);
                     if x < width && (0..height as i32).contains(&y) {
                         let pixel = &mut alpha[y as usize * width + x];
                         *pixel = (*pixel).max((coverage * 15.0).round().clamp(0.0, 15.0) as u8);
                     }
                 });
+            }
+            if bold {
+                embolden(&mut alpha, width);
+                left -= pad as i8;
+                drawn = (drawn + 2 * pad as u8).min(CELL_WIDTH);
             }
             Some(Glyph { code: character as u16, alpha, left, width: drawn, advance })
         })
@@ -347,6 +607,7 @@ fn rasterize(data: &[u8]) -> Option<Face> {
         return None;
     }
     let advance = (font.h_advance_unscaled(font.glyph_id('\u{3042}')) * per_unit).round().clamp(0.0, 255.0) as u8;
+    add_symbols(&mut glyphs, advance);
     Some(Face { glyphs, baseline: HOST_BASELINE, advance })
 }
 
@@ -371,18 +632,19 @@ fn font_candidates() -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// where Android keeps its CJK and system fonts
+/// where Android keeps its fonts, Noto's CJK ones first (their first face is the Japanese one)
+/// w/o any of them the stand-in falls back to the bitmap font, which is blocky beside the console's own
 #[cfg(target_os = "android")]
 fn font_candidates() -> Vec<std::path::PathBuf> {
     [
-        "/system/fonts/NotoSansCJK-Regular.ttc",
-        "/system/fonts/NotoSansCJK-Medium.ttc",
-        "/system/fonts/DroidSansJapanese.ttf",
-        "/system/fonts/Roboto-Regular.ttf",
-        "/system/fonts/RobotoStatic-Regular.ttf",
+        "NotoSansCJK-Regular.ttc",
+        "NotoSansCJK-Medium.ttc",
+        "NotoSansCJKjp-Regular.otf",
+        "NotoSansJP-Regular.otf",
+        "DroidSansJapanese.ttf",
     ]
     .iter()
-    .map(std::path::PathBuf::from)
+    .map(|name| std::path::Path::new("/system/fonts").join(name))
     .collect()
 }
 
@@ -535,6 +797,45 @@ mod tests {
         None
     }
 
+    /// a one pixel stroke gains about EMBOLDEN_STRENGTH of a pixel on each side, a solid area and
+    /// an empty cell stay as they are, and nothing goes past the 4-bit maximum.
+    #[test]
+    fn embolden_thickens_strokes_only() {
+        let width = 5;
+        let mut stroke = vec![0u8; width * 3];
+        for row in 0..3 {
+            stroke[row * width + 2] = 15;
+        }
+        embolden(&mut stroke, width);
+        let middle = &stroke[width..2 * width];
+        assert_eq!(middle, [0, 8, 15, 8, 0], "the stroke's neighbours take half a pixel");
+
+        let mut solid = vec![15u8; width * 3];
+        embolden(&mut solid, width);
+        assert!(solid.iter().all(|&alpha| alpha == 15));
+        let mut empty = vec![0u8; width * 3];
+        embolden(&mut empty, width);
+        assert!(empty.iter().all(|&alpha| alpha == 0));
+    }
+
+    /// with a host font, a kanji has ink and its image takes in the column the strokes grew
+    /// into at its left, which a title draws from the glyph's left and width.
+    #[test]
+    fn the_host_font_gives_bold_kanji_room_to_grow() {
+        let Some(face) = host_face() else {
+            eprintln!("no font for Japanese on this host");
+            return;
+        };
+        let kanji = face.glyphs.iter().find(|glyph| glyph.code == '語' as u16).unwrap();
+        let ink: u32 = kanji.alpha.iter().map(|&alpha| u32::from(alpha)).sum();
+        assert!(ink > 1500, "語 has {ink} ink");
+        let width = CELL_WIDTH as usize;
+        let first_column = (0..width).find(|&column| (0..CELL_HEIGHT as usize).any(|row| kanji.alpha[row * width + column] != 0)).unwrap();
+        // the image starts at column 1 plus the growth; the glyph's left is where column 0 falls
+        assert!(first_column <= 1, "the strokes start in column {first_column}");
+        assert!(i32::from(kanji.left) <= 0 && kanji.width >= 18, "left {}, width {}", kanji.left, kanji.width);
+    }
+
     /// the 4 bit alpha of a pixel of a glyph's cell
     fn pixel(font: &[u8], glyph: u16, x: u16, y: u16) -> u8 {
         let tglp = read32(font, FINF + 16) - BASE - SECTION_BODY;
@@ -545,6 +846,78 @@ mod tests {
         let texel = morton_index(((cell % COLUMNS) * CELL_STRIDE_X + 1 + x) as u32, ((cell / COLUMNS) * CELL_STRIDE_Y + 1 + y) as u32, SHEET_WIDTH as u32);
         let byte = font[(sheet_at + sheet * sheet_size + texel / 2) as usize];
         if texel.is_multiple_of(2) { byte & 0xF } else { byte >> 4 }
+    }
+
+    /// the font file the console's archive holds for a block laid out at 0: the block without its
+    /// status words, as CFNT, its pointers file offsets.
+    fn font_file_of(block: &[u8]) -> Vec<u8> {
+        let mut file = block[FONT_OFFSET as usize..].to_vec();
+        file[..4].copy_from_slice(BCFNT_MAGIC);
+        let sections = read32(&file, 16);
+        let mut at = read16(&file, 6) as u32;
+        for _ in 0..sections {
+            let fields: &[u32] = match &file[at as usize..at as usize + 4] {
+                b"FINF" => &[16, 20, 24],
+                b"TGLP" => &[28],
+                b"CWDH" => &[12],
+                b"CMAP" => &[16],
+                _ => &[],
+            };
+            for &field in fields {
+                let pointer = read32(&file, at + field);
+                if pointer != 0 {
+                    put32(&mut file, at + field, pointer - FONT_OFFSET);
+                }
+            }
+            at += read32(&file, at + 4);
+        }
+        file
+    }
+
+    /// a font file, in each way a player's files hold it, becomes the block a title is handed, the
+    /// one this stand-in is written as: so the maps, widths and sheets a title walks are the
+    /// font's own.
+    #[test]
+    fn a_font_file_becomes_the_block_a_title_reads() {
+        let mut codes: Vec<u16> = (0x20..=0x7E).collect();
+        codes.extend(0x3041..=0x3096);
+        codes.extend([0x4E00, 0x6F22, 0x9F8D]);
+        let block = write(0, &face_of(&codes));
+        let file = font_file_of(&block);
+        assert!(file.len() < block.len() && &file[..4] == b"CFNT");
+
+        assert_eq!(block_from_file(&file).unwrap().as_deref(), Some(&block[..]), "the bare font");
+        let packed = crate::services::system_archives::lz11_store(&file);
+        assert_eq!(block_from_file(&packed).unwrap().as_deref(), Some(&block[..]), "the packed font");
+        let archive = zakuro_fs::testing::ncch(0x0004_009B_0001_4002, None, &[("cbf_std.bcfnt.lz", &packed)]);
+        assert_eq!(block_from_file(&archive).unwrap().as_deref(), Some(&block[..]), "the archive");
+        assert_eq!(block_from_file(&block).unwrap().as_deref(), Some(&block[..]), "a block as it is");
+    }
+
+    /// what is not the standard font is left alone or refused with its reason, never made into one.
+    #[test]
+    fn what_is_no_font_is_not_taken_for_one() {
+        let other = zakuro_fs::testing::ncch(0x0004_009B_0001_0202, None, &[("CFL_Res.dat", b"mii")]);
+        assert_eq!(block_from_file(&other).unwrap(), None, "an archive without the font");
+        assert_eq!(block_from_file(b"some other file").unwrap(), None);
+        let mut cut = font_file_of(&write(0, &bitmap_face()));
+        cut.truncate(0x30);
+        assert!(block_from_file(&cut).is_err(), "a font cut short");
+        let mut no_sections = font_file_of(&write(0, &bitmap_face()));
+        no_sections[16..20].copy_from_slice(&0u32.to_le_bytes());
+        assert!(block_from_file(&no_sections).unwrap_err().contains("FINF"));
+        let mut too_many = font_file_of(&write(0, &bitmap_face()));
+        too_many[16..20].copy_from_slice(&(MAX_SECTIONS + 1).to_le_bytes());
+        assert!(block_from_file(&too_many).unwrap_err().contains("257 sections"));
+        // FINF comes first, its pointers 16 bytes in
+        let mut outside = font_file_of(&write(0, &bitmap_face()));
+        let finf = u16::from_le_bytes([outside[6], outside[7]]) as usize;
+        outside[finf + 16..finf + 20].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        assert!(block_from_file(&outside).unwrap_err().contains("outside"));
+        let mut dump = vec![0u8; 0x200];
+        dump[0] = 0x11;
+        dump[0x100..0x104].copy_from_slice(b"NCSD");
+        assert_eq!(block_from_file(&dump).unwrap(), None, "a game dump whose signature starts as LZ11 does");
     }
 
     /// a face of the given chars, each w/ one pixel lit where its char says, and its code for a width
@@ -568,7 +941,8 @@ mod tests {
 
         assert_eq!(read32(&font, 0), 2, "the status word should say loaded");
         assert_eq!(&font[0x80..0x84], b"CFNU");
-        assert_eq!(read32(&font, FONT_OFFSET + 16), 4, "four sections");
+        // FINF, TGLP, CWDH, and two CMAPs: ASCII in a run, the symbols listed
+        assert_eq!(read32(&font, FONT_OFFSET + 16), 5, "five sections");
         assert_eq!(
             read32(&font, FONT_OFFSET + 12) as usize,
             font.len() - FONT_OFFSET as usize,
@@ -655,5 +1029,35 @@ mod tests {
             assert!(lit > 4, "{character} has {lit} pixels drawn");
         }
         assert!(glyph_of(&font, ' ' as u16).is_some());
+    }
+
+    /// the console's button symbols find glyphs of their own with something
+    /// drawn, in the bitmap face and the host's alike, not the '?' a title
+    /// draws for what the font lacks, and no two symbols look the same.
+    #[test]
+    fn the_button_symbols_have_glyphs() {
+        let host = host_face();
+        if host.is_none() {
+            eprintln!("no font for Japanese on this host, only the bitmap face checked");
+        }
+        let bitmap = bitmap_face();
+        for face in std::iter::once(&bitmap).chain(host) {
+            let font = write(BASE, face);
+            let image = |glyph: u16| -> Vec<u8> { (0..CELL_HEIGHT as u16).flat_map(|y| (0..CELL_WIDTH as u16).map(move |x| (x, y))).map(|(x, y)| pixel(&font, glyph, x, y)).collect() };
+            let unknown = image(glyph_of(&font, u16::from(b'?')).unwrap());
+            let mut seen: Vec<(u16, Vec<u8>)> = Vec::new();
+            for (code, _) in SYMBOLS {
+                let glyph = glyph_of(&font, code).unwrap_or_else(|| panic!("no glyph for {code:04X}"));
+                let drawn = image(glyph);
+                let lit = drawn.iter().filter(|&&alpha| alpha != 0).count();
+                assert!(lit > 60, "{code:04X} has {lit} pixels drawn");
+                assert_ne!(drawn, unknown, "{code:04X} looks like '?'");
+                // the Wii Remote's A button is drawn as the 3DS's
+                if let Some((other, _)) = seen.iter().find(|(other, image)| *image == drawn && !matches!((*other, code), (0xE000, 0xE042))) {
+                    panic!("{code:04X} looks like {other:04X}");
+                }
+                seen.push((code, drawn));
+            }
+        }
     }
 }

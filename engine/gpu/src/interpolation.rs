@@ -1,7 +1,7 @@
 //! frame interpolation, a picture in between each two of a title's own, for titles that draw one every other refresh
 //! the draws of a frame get matched w/ the frame b4's by what they draw and how near their places are,
-//! and each one that moved gets drawn a second time w/ the float uniforms of its shaders halfway between its own
-//! and its match's
+//! and each one that moved gets drawn a second time w/ its CPU outputs blended halfway to its match's,
+//! or w/ the float uniforms of its shaders halfway when blending isn't safe
 //! that draw goes into twins of the buffers it draws into (see the hardware renderer),
 //! and the twin of a screen's buffer is the picture in between
 //! a draw's matrices are mostly what changes,
@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use crate::raster::{BlendScratch, Prepared, ShadedDraw};
 use crate::registers::*;
 use crate::shader::{ShaderUnit, Vec4, FLOAT_UNIFORMS};
 
@@ -49,6 +50,20 @@ struct Drawn {
     moves: Vec<Uniforms>,
     restless: Vec<u8>,
     taken: Vec<bool>,
+    samples: Vec<Option<ShadedDraw>>,
+}
+
+/// the last draw's place and its match, which need not have the same place.
+struct DrawSlot {
+    key: u64,
+    place: usize,
+    found: Option<usize>,
+    /// whether the twin may be made from blended outputs: no component placing the vertices was held as the frame
+    /// has it.
+    blend: bool,
+    /// whether all of them blend, or only where they are (clip, quaternion, view) while colour and the textures'
+    /// coordinates stay as the frame has them, because a component only those read was held.
+    whole: bool,
 }
 
 /// the draw of the frame b4, among those drawn the same way and not taken yet,
@@ -91,11 +106,22 @@ pub(crate) struct Interpolation {
     now: HashMap<u64, Drawn>,
     /// uniforms in between given back, for the next ones instead of allocating
     spare: Option<Box<Uniforms>>,
+    slot: Option<DrawSlot>,
+    blend: BlendScratch,
     /// the uniforms each program places its vertices w/, by its fingerprint, its entry point,
     /// the outputs that place them and those of the textures' coords (see ShaderUnit::uniforms_feeding),
     /// the ones it may read for the coords too second
     /// only those move in between, a texture's offset into a sprite sheet or a flag stay as the frame has them
     placing: HashMap<(u64, u32, u16, u16), (u128, u128)>,
+    /// how this frame's pictures in between placed each mesh's passes (see mesh, draw, prepare_twin): BLENDED,
+    /// SHADED and REAL bits.
+    mesh_paths: HashMap<u64, u8>,
+    /// this frame's draws so far of each mesh into each colour buffer, to tell a mesh's instances apart, and the
+    /// draw's, see instance.
+    instances: HashMap<(u64, u32), u32>,
+    instance: u64,
+    /// the meshes whose passes are all shaded, and for how many frames more, see prepare_twin.
+    mixed_meshes: HashMap<u64, u8>,
     /// this frame's counts, see Matches
     draws: u32,
     matched: u32,
@@ -132,13 +158,41 @@ impl Interpolation {
     /// the draw's own are kept for the next frame's to match, a draw thru a geometry shader is left as is
     /// give the uniforms back once drawn w/
     pub(crate) fn draw(&mut self, registers: &[u32], vertex: &ShaderUnit, geometry: Option<&ShaderUnit>, between: bool) -> Option<Box<Uniforms>> {
+        let uniforms = self.draw_matched(registers, vertex, geometry, between);
+        let mesh = mesh(registers);
+        let nth = self.instances.entry((mesh, registers[REG_COLOR_BUFFER_ADDRESS])).or_default();
+        self.instance = instance(mesh, *nth);
+        *nth += 1;
+        if !between {
+            return uniforms;
+        }
+        let paths = self.mesh_paths.entry(self.instance).or_default();
+        // the passes of a mesh go as its first did: one the picture in between has as the frame does (it stayed,
+        // jumped or is new) leaves the later ones as the frame has them too, see prepare_twin
+        match uniforms {
+            None => {
+                *paths |= REAL;
+                None
+            }
+            Some(uniforms) if *paths & REAL != 0 => {
+                crate::TWIN_MISMATCH[10].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.spare = Some(uniforms);
+                None
+            }
+            uniforms => uniforms,
+        }
+    }
+
+    fn draw_matched(&mut self, registers: &[u32], vertex: &ShaderUnit, geometry: Option<&ShaderUnit>, between: bool) -> Option<Box<Uniforms>> {
         self.draws += 1;
         let key = key(registers, vertex, geometry);
         let drawn = self.now.entry(key).or_default();
         drawn.uniforms.push(*vertex.float_uniforms);
         drawn.moves.push([[0.0; 4]; FLOAT_UNIFORMS]);
         drawn.restless.push(0);
+        drawn.samples.push(None);
         let place = drawn.uniforms.len() - 1;
+        self.slot = Some(DrawSlot { key, place, found: None, blend: false, whole: false });
         if !between {
             return None;
         }
@@ -185,6 +239,7 @@ impl Interpolation {
             shared(uniform) && moving.contains(&true) && !(0..4).any(|i| moving[i] && jumps(before[i], now[i], moved_before[i]))
         });
         let mut torn = false;
+        let (mut held, mut held_other) = (false, false);
         let uniforms = between.iter_mut().zip(before.iter()).zip(now.iter()).zip(moved_before.iter());
         for (uniform, (((out, before), now), moved_before)) in uniforms.enumerate() {
             let moving: [bool; 4] = std::array::from_fn(|i| moves(uniform, before[i], now[i]));
@@ -201,9 +256,15 @@ impl Interpolation {
                 // when nothing else there moves it's a flag or a wrap, as the frame has it
                 if !block_moves {
                     *out = *now;
+                    held |= before != now;
                     continue;
                 }
                 torn = true;
+            }
+            let changed_held = (0..4).any(|i| !moving[i] && before[i] != now[i]);
+            match placed(uniform) {
+                true => held |= changed_held,
+                false => held_other |= changed_held,
             }
             *out = std::array::from_fn(|i| if moving[i] { before[i] + (now[i] - before[i]) * 0.5 } else { now[i] });
             lerped |= moving.contains(&true);
@@ -230,7 +291,69 @@ impl Interpolation {
             return None;
         }
         self.moved += 1;
+        self.slot = Some(DrawSlot { key, place, found: Some(found), blend: !held, whole: !held_other });
         Some(between)
+    }
+
+    /// keeps only the real draw's CPU outputs, including draws that stayed
+    /// still or had no match, for the next frame.
+    pub(crate) fn record(&mut self, sample: Option<ShadedDraw>) {
+        if let Some(slot) = &self.slot {
+            self.now.get_mut(&slot.key).unwrap().samples[slot.place] = sample;
+        }
+    }
+
+    /// the matched outputs halfway between, unless the uniform path kept
+    /// a changed component at its current value or either sample is absent.
+    ///
+    /// a mesh drawn in several passes needs every pass of its picture in between placed the same way: blended and
+    /// shaded outputs differ by a rounding, and a pass tested against the depth another wrote fails in specks
+    /// (ORAS draws its Pokemon into a buffer of their own, then onto the screen tested less-or-equal against
+    /// that depth, and one pass of a part could blend while the other was shaded). a pass after one shaded is
+    /// shaded too; one before it can't be, so a mesh whose passes went both ways in a frame has all of them
+    /// shaded from the next on, for MIXED_FRAMES frames after its passes last went both ways (counted in frames
+    /// without a picture in between too, or it would be found mixed again, and drawn wrong once, after every
+    /// rest). kept for as long as it is drawn instead, it cost stock drivers ~2 pictures/s in battle; shading
+    /// every pass of any mesh that had one shaded the frame before, ~5. a mesh is told apart by instance: the
+    /// n-th draw of it into one buffer goes with the n-th into another.
+    pub(crate) fn prepare_twin(&mut self, registers: &[u32]) -> Option<Prepared> {
+        let mesh = self.instance;
+        let paths = self.mesh_paths.entry(mesh).or_default();
+        if self.mixed_meshes.contains_key(&mesh) || *paths & SHADED != 0 {
+            crate::TWIN_MISMATCH[10].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            *paths |= SHADED;
+            return None;
+        }
+        let prepared = self.blend_twin(registers);
+        *self.mesh_paths.entry(mesh).or_default() |= if prepared.is_some() { BLENDED } else { SHADED };
+        prepared
+    }
+
+    fn blend_twin(&mut self, registers: &[u32]) -> Option<Prepared> {
+        let why = |reason: usize| crate::TWIN_WHY[reason].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let slot = self.slot.as_ref()?;
+        if !slot.blend {
+            why(0);
+            return None;
+        }
+        let Some(before) = self.before.get(&slot.key).and_then(|drawn| drawn.samples.get(slot.found?)?.as_ref()) else {
+            why(1);
+            return None;
+        };
+        let Some(now) = self.now.get(&slot.key).and_then(|drawn| drawn.samples.get(slot.place)?.as_ref()) else {
+            why(2);
+            return None;
+        };
+        let blended = crate::raster::blend_shaded(registers, before, now, slot.whole, &mut self.blend);
+        if blended.is_none() {
+            why(3);
+        }
+        blended
+    }
+
+    /// takes back the temporary vertices after drawing the twin.
+    pub(crate) fn recycle_twin(&mut self, prepared: Prepared) {
+        self.blend.recycle(prepared);
     }
 
     /// takes back the uniforms draw gave
@@ -252,12 +375,49 @@ impl Interpolation {
             drawn.uniforms.clear();
             drawn.moves.clear();
             drawn.restless.clear();
+            for sample in drawn.samples.drain(..).flatten() {
+                sample.recycle(&mut self.blend);
+            }
             kept
         });
+        self.slot = None;
         self.now = older;
+        self.instances.clear();
+        let mut mixed = std::mem::take(&mut self.mixed_meshes);
+        for (mesh, paths) in self.mesh_paths.drain() {
+            if paths & (BLENDED | SHADED) == BLENDED | SHADED {
+                mixed.insert(mesh, MIXED_FRAMES);
+            }
+        }
+        mixed.retain(|_, frames| {
+            *frames -= 1;
+            *frames > 0
+        });
+        self.mixed_meshes = mixed;
         (self.draws, self.matched, self.moved, self.jumped, self.jumping) = (0, 0, 0, 0, 0);
         matches
     }
+}
+
+/// how a mesh's passes were placed in between this frame, see Interpolation::mesh_paths.
+const BLENDED: u8 = 1;
+const SHADED: u8 = 2;
+/// frames a mesh found mixed has all its passes shaded, see Interpolation::prepare_twin.
+const MIXED_FRAMES: u8 = 60;
+const REAL: u8 = 4;
+
+/// a mesh's n-th draw into a buffer this frame, see Interpolation::instances.
+fn instance(mesh: u64, nth: u32) -> u64 {
+    (mesh.rotate_left(7) ^ nth as u64).wrapping_mul(0x517C_C1B7_2722_0A95)
+}
+
+/// the vertices a draw places: where its vertices and indices are and how many, the same for every pass of a mesh
+/// whatever programs, attribute layouts and buffers the passes use.
+fn mesh(registers: &[u32]) -> u64 {
+    let mix = |hash: u64, word: u64| (hash.rotate_left(5) ^ word).wrapping_mul(0x517C_C1B7_2722_0A95);
+    [REG_ATTRIBUTE_BASE, REG_ATTRIBUTE_LOADER, REG_INDEX_ARRAY, REG_VERTEX_COUNT, REG_VERTEX_OFFSET]
+        .into_iter()
+        .fold(0x9E37_79B9_7F4A_7C15, |hash, register| mix(hash, registers[register] as u64))
 }
 
 /// what a draw draws, the same from frame to frame for a model drawn the same way, its programs,
@@ -302,6 +462,50 @@ mod tests {
         unit
     }
 
+    /// a mesh whose passes were placed both ways in a frame has all of them shaded from the next on, while it is
+    /// drawn; one placed one way only, or another mesh, is left alone.
+    #[test]
+    fn a_mesh_placed_both_ways_is_shaded_in_every_pass() {
+        let mut interpolation = Interpolation::default();
+        let (one, other) = (registers(3), registers(6));
+        let (a, b) = (instance(mesh(&one), 0), instance(mesh(&other), 0));
+        interpolation.mesh_paths.insert(a, BLENDED | SHADED);
+        interpolation.mesh_paths.insert(b, SHADED);
+        interpolation.frame_done();
+        assert!(interpolation.mixed_meshes.contains_key(&a));
+        assert!(!interpolation.mixed_meshes.contains_key(&b), "one way only");
+        assert!(interpolation.draw(&one, &unit(0.0), None, false).is_none());
+        assert!(interpolation.prepare_twin(&one).is_none());
+        assert_eq!(interpolation.mesh_paths[&a], SHADED);
+        for _ in 2..MIXED_FRAMES {
+            interpolation.frame_done();
+        }
+        assert!(interpolation.mixed_meshes.contains_key(&a), "kept for a while");
+        interpolation.frame_done();
+        assert!(!interpolation.mixed_meshes.contains_key(&a), "then dropped");
+    }
+
+    /// a pass after one the picture in between has as the frame does is left as the frame has it too, and one
+    /// after a shaded pass is shaded without sticking for the next frame.
+    #[test]
+    fn later_passes_of_a_mesh_follow_the_first() {
+        let mut interpolation = Interpolation::default();
+        assert!(interpolation.draw(&registers(3), &unit(0.0), None, true).is_none(), "nothing before");
+        assert!(interpolation.draw(&registers(3), &unit(4.0), None, true).is_none());
+        interpolation.frame_done();
+        interpolation.mesh_paths.insert(instance(mesh(&registers(3)), 0), REAL);
+        assert!(interpolation.draw(&registers(3), &unit(0.5), None, true).is_none(), "moved, but its first pass did not");
+        // a second instance of the mesh in the same buffer is its own
+        assert!(interpolation.draw(&registers(3), &unit(4.5), None, true).is_some(), "another instance moves");
+        let six = instance(mesh(&registers(6)), 0);
+        interpolation.mesh_paths.insert(six, SHADED);
+        assert!(interpolation.draw(&registers(6), &unit(0.0), None, false).is_none());
+        assert!(interpolation.prepare_twin(&registers(6)).is_none());
+        assert_eq!(interpolation.mesh_paths[&six], SHADED);
+        interpolation.frame_done();
+        assert!(interpolation.mixed_meshes.is_empty());
+    }
+
     /// a draw that moved between two frames gets drawn in between halfway,
     /// one that stayed or is new isn't drawn again, and draws of the same model match in the order they come
     #[test]
@@ -315,6 +519,8 @@ mod tests {
         assert!(!first.smooth());
 
         let between = interpolation.draw(&registers(3), &unit(0.5), None, true).expect("moved");
+        assert!(interpolation.slot.as_ref().unwrap().blend);
+        assert!(interpolation.prepare_twin(&registers(3)).is_none(), "no CPU samples");
         assert_eq!(between[0], [1.0, 0.0, 0.0, 0.25]);
         assert_eq!(between[1], [0.0, 1.0, 0.0, 2.0]);
         interpolation.give_back(between);
@@ -361,6 +567,7 @@ mod tests {
         let between = interpolation.draw(&registers, &at(0.2, -5.0), None, true).expect("its place moved");
         assert!((between[0][3] - 0.15).abs() < 1e-6);
         assert_eq!(between[20][0], -5.0, "the shared one as the frame has it");
+        assert!(!interpolation.slot.as_ref().unwrap().blend, "a shared jump needs the shader path");
         interpolation.give_back(between);
         assert_eq!(interpolation.frame_done().jumped, 0);
         assert!(interpolation.draw(&registers, &at(0.2, 6.0), None, true).is_none(), "only the shared one changed, and jumped");
@@ -462,9 +669,11 @@ mod tests {
         interpolation.draw(&registers(3), &unit(3.7), None, true);
         interpolation.frame_done();
         let right = interpolation.draw(&registers(3), &unit(3.8), None, true).expect("the right eye");
+        assert_eq!(interpolation.slot.as_ref().unwrap().found, Some(1));
         assert!((right[0][3] - 3.75).abs() < 1e-6);
         interpolation.give_back(right);
         let left = interpolation.draw(&registers(3), &unit(-3.6), None, true).expect("the left eye");
+        assert_eq!(interpolation.slot.as_ref().unwrap().found, Some(0));
         assert!((left[0][3] + 3.65).abs() < 1e-6);
         interpolation.give_back(left);
         assert_eq!(interpolation.frame_done(), Matches { draws: 2, matched: 2, moved: 2, jumped: 0, jumping: 0 });
@@ -527,6 +736,8 @@ mod tests {
         let between = interpolation.draw(&registers, &at(0.4, 0.5), None, true).expect("moved");
         assert_eq!(between[0], [1.0, 0.0, 0.0, 0.2]);
         assert_eq!(between[1], [0.5, 0.0, 0.0, 0.0], "the next sprite, not half of each");
+        let slot = interpolation.slot.as_ref().unwrap();
+        assert!(slot.blend && !slot.whole, "a changed coordinate held current keeps the frame's coordinates");
         interpolation.give_back(between);
         interpolation.frame_done();
         assert!(interpolation.draw(&registers, &at(0.4, 0.75), None, true).is_none(), "only the sprite changed");
@@ -563,5 +774,13 @@ mod tests {
         interpolation.frame_done();
         let between = interpolation.draw(&registers, &at(0.4), None, true).expect("a move");
         assert!((between[20][3] - 0.35).abs() < 1e-6);
+        assert!(interpolation.slot.as_ref().unwrap().blend);
+        interpolation.give_back(between);
+        interpolation.frame_done();
+        let mut stepped = at(0.45);
+        stepped.float_uniforms[20][0] = 1.25;
+        let between = interpolation.draw(&registers, &stepped, None, true).expect("a move and a step in one uniform");
+        assert_eq!(between[20][0], 1.25);
+        assert!(!interpolation.slot.as_ref().unwrap().blend, "the changed stepped component stayed current");
     }
 }

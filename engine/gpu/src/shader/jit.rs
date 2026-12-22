@@ -148,6 +148,15 @@ impl Emitted {
             triangles: std::array::from_fn(|_| Vec::new()),
         }
     }
+
+    /// as new for the next batch, the triangle lists emptied and kept, so a
+    /// draw's batches allocate them once.
+    fn reset(&mut self) {
+        self.slot = [0; LANES];
+        self.completes = [false; LANES];
+        self.slots = [[[[0.0; 4]; OUTPUT_REGISTERS]; 3]; LANES];
+        self.triangles.iter_mut().for_each(Vec::clear);
+    }
 }
 
 // the ops too rare to be worth compiling, done the interpreter's way on the rows in scratch
@@ -268,6 +277,7 @@ impl Compiled {
 
 /// is compiling on, ZAKURO_SHADER_JIT=0 turns it off
 fn enabled() -> bool {
+    if let Some(options) = crate::backend::renderer_options() { return options.cpu_shader_jit; }
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("ZAKURO_SHADER_JIT").map_or(true, |value| value != "0"))
 }
@@ -318,37 +328,123 @@ pub(super) fn compiled(unit: &ShaderUnit, program: &Arc<Program>) -> Option<Arc<
     }
     kept.insert(key, Slot::Compiling);
     drop(kept);
-    let program = program.clone();
-    let spawned = std::thread::Builder::new().name("shader jit".to_owned()).spawn(move || {
-        let found = compile_logged(&program, key.1, Tier::Quick);
-        codes().insert(key, Slot::Done(found));
-    });
-    if let Err(error) = spawned {
-        log::warn!("could not start compiling a shader, {error}");
-        codes().insert(key, Slot::Done(None));
-    }
+    // remembered for the next launch once it compiles, when warming is on
+    let record = saving().then(|| Saved::of(unit, key));
+    queue().push(Job { source: Source::Ready(program.clone()), key, record, warm: false, tier: Tier::Quick, quick: None });
     None
 }
 
-/// compiles a program in full on a thread of its own, its quick code shading meanwhile,
-/// and puts it in the quick code's place unless that's gone since
+/// compiles a program in full behind the game's own quick compiles, its
+/// quick code shading meanwhile, and puts it in the quick code's place,
+/// unless that has gone since.
 fn upgrade(program: Arc<Program>, key: (u64, u32), quick: Arc<Compiled>) {
-    let spawned = std::thread::Builder::new().name("shader jit".to_owned()).spawn(move || {
-        let Some(full) = compile_logged(&program, key.1, Tier::Full) else { return };
-        let mut kept = codes();
-        // a program that gave up while it compiled stays given up
-        let given_up = quick.given_up.load(Ordering::Relaxed);
-        if !given_up && matches!(kept.get(&key), Some(Slot::Done(Some(current))) if Arc::ptr_eq(current, &quick)) {
-            kept.insert(key, Slot::Done(Some(full)));
-        }
-    });
-    if let Err(error) = spawned {
-        log::warn!("could not start compiling a shader in full, {error}");
+    queue().push(Job { source: Source::Ready(program), key, record: None, warm: false, tier: Tier::Full, quick: Some(quick) });
+}
+
+/// a program to compile.
+struct Job {
+    source: Source,
+    key: (u64, u32),
+    /// what to save of it once compiled, for the game's own.
+    record: Option<Saved>,
+    /// from the programs saved, not the game's.
+    warm: bool,
+    tier: Tier,
+    /// the quick code a full compile replaces, see upgrade.
+    quick: Option<Arc<Compiled>>,
+}
+
+/// a program decoded, or the words of one saved that are decoded when its
+/// turn comes, so that thousands of them queued do not all sit decoded.
+enum Source {
+    Ready(Arc<Program>),
+    Saved(Saved),
+}
+
+/// the game's programs first, then its hot ones again in full, then those
+/// warmed up from earlier launches. only one of the workers takes the last
+/// two, so that another is always free for the game.
+struct Queue {
+    jobs: Mutex<[std::collections::VecDeque<Job>; 3]>,
+    ready: std::sync::Condvar,
+}
+
+impl Queue {
+    fn new() -> Queue {
+        Queue { jobs: Mutex::new(Default::default()), ready: std::sync::Condvar::new() }
     }
+
+    fn push(&self, job: Job) {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let line = if job.warm { 2 } else if job.quick.is_some() { 1 } else { 0 };
+        jobs[line].push_back(job);
+        drop(jobs);
+        self.ready.notify_all();
+    }
+
+    /// the next job, the game's before any other, waiting for one.
+    fn take(&self, warms: bool) -> Job {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let lines = if warms { 3 } else { 1 };
+            if let Some(job) = jobs[..lines].iter_mut().find_map(std::collections::VecDeque::pop_front) {
+                return job;
+            }
+            jobs = self.ready.wait(jobs).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// a few threads compiling queued programs in turn. a thread for each
+/// program put a dozen compilers (7-70 ms each) on a handheld's few fast
+/// cores at once when a battle starts, starving the emulation thread.
+fn queue() -> &'static Arc<Queue> {
+    const WORKERS: usize = 2;
+    static QUEUE: OnceLock<Arc<Queue>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let queue = Arc::new(Queue::new());
+        for worker in 0..WORKERS {
+            let queue = queue.clone();
+            let spawned = std::thread::Builder::new().name("shader jit".to_owned()).spawn(move || loop {
+                // the lock is held only to take the next program, not while compiling it
+                let Job { source, key, record, warm, tier, quick } = queue.take(worker == 0);
+                let program = match source {
+                    Source::Ready(program) => program,
+                    Source::Saved(saved) => Arc::new(Program::from_saved(&saved.program, &saved.descriptors)),
+                };
+                let found = compile_logged(&program, key.1, tier);
+                if let (Some(record), Some(_)) = (record, &found) {
+                    record_saved(record);
+                }
+                match quick {
+                    // a full compile takes the quick code's place, unless that
+                    // went, or gave up while it compiled, which it stays
+                    Some(quick) => {
+                        let mut kept = codes();
+                        let given_up = quick.given_up.load(Ordering::Relaxed);
+                        if found.is_some() && !given_up && matches!(kept.get(&key), Some(Slot::Done(Some(current))) if Arc::ptr_eq(current, &quick)) {
+                            kept.insert(key, Slot::Done(found));
+                        }
+                    }
+                    None => {
+                        codes().insert(key, Slot::Done(found));
+                    }
+                }
+                if warm {
+                    warmed_one();
+                }
+            });
+            if let Err(error) = spawned {
+                log::warn!("could not start a shader compiler, {error}");
+            }
+        }
+        queue
+    })
 }
 
 /// compiles the program for an entry point, saying why not when it can't
 fn compile_logged(program: &Program, entry: u32, tier: Tier) -> Option<Arc<Compiled>> {
+    crate::PROGRAMS_COMPILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let start = std::time::Instant::now();
     let found = match compile(program, entry, tier) {
         Ok(compiled) => Some(Arc::new(compiled)),
@@ -391,27 +487,29 @@ pub(super) fn run_vertices(
     compiled.counted(runs, returned);
 }
 
-/// runs the geometry shader over the primitives' inputs LANES at a time, giving each one's triangles,
-/// the batches the program gives back going to fallback
+/// runs the geometry shader over the primitives' inputs, LANES at a time,
+/// their triangles onto the end of triangles in order, the batches the
+/// program gives back going to fallback.
 pub(super) fn run_geometry(
     compiled: &Compiled,
     unit: &ShaderUnit,
     program: &Program,
     inputs: &[[Vec4; INPUT_REGISTERS]],
-    triangles: &mut Vec<Vec<Triangle>>,
-    mut fallback: impl FnMut(&[[Vec4; INPUT_REGISTERS]], &mut Vec<Vec<Triangle>>),
+    triangles: &mut Vec<Triangle>,
+    mut fallback: impl FnMut(&[[Vec4; INPUT_REGISTERS]], &mut Vec<Triangle>),
 ) {
     let mut context = Context::new(unit);
+    let mut emitted = Emitted::new(program.outputs);
     let (mut runs, mut returned) = (0, 0);
     for inputs in inputs.chunks(LANES) {
         context.fill(program.inputs, inputs);
-        let mut emitted = Emitted::new(program.outputs);
+        emitted.reset();
         context.emitted = &mut emitted;
         runs += 1;
         let ran = compiled.run(&mut context);
         context.emitted = std::ptr::null_mut();
         if ran {
-            triangles.extend(emitted.triangles.into_iter().take(inputs.len()));
+            emitted.triangles[..inputs.len()].iter_mut().for_each(|lane| triangles.append(lane));
         } else {
             returned += 1;
             fallback(inputs, triangles);
@@ -1549,6 +1647,295 @@ fn branch(op: &Op, pc: u32, taken: bool, frames: &[Frame]) -> State {
         _ => pc + 1,
     };
     (next, frames)
+}
+
+/// what a program is saved by, the words of its unit without the zeros that
+/// end them, which make the same fingerprint when put back.
+#[derive(Clone, Debug, PartialEq)]
+struct Saved {
+    key: (u64, u32),
+    program: Vec<u32>,
+    descriptors: Vec<u32>,
+}
+
+impl Saved {
+    fn of(unit: &ShaderUnit, key: (u64, u32)) -> Saved {
+        let trimmed = |words: &[u32]| words[..words.iter().rposition(|&word| word != 0).map_or(0, |last| last + 1)].to_vec();
+        Saved { key, program: trimmed(&unit.program[..]), descriptors: trimmed(&unit.descriptors[..]) }
+    }
+
+    fn size(&self) -> usize {
+        20 + 4 * (self.program.len() + self.descriptors.len())
+    }
+}
+
+/// the programs file starts with this and a version, then the number of
+/// programs, then each as its fingerprint, entry point, the lengths of its
+/// words and its descriptors and those, all little endian.
+const MAGIC: &[u8; 4] = b"ZKVP";
+const VERSION: u32 = 1;
+const MAX_SAVED: usize = 4096;
+const MAX_FILE: usize = 16 << 20;
+
+fn encode(entries: &[Saved]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&VERSION.to_le_bytes());
+    bytes.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for entry in entries {
+        bytes.extend_from_slice(&entry.key.0.to_le_bytes());
+        bytes.extend_from_slice(&entry.key.1.to_le_bytes());
+        bytes.extend_from_slice(&(entry.program.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(entry.descriptors.len() as u32).to_le_bytes());
+        for word in entry.program.iter().chain(&entry.descriptors) {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+/// the programs a file keeps, none where it is not of this format, and
+/// those only that still make the fingerprint they are kept by.
+fn decode(bytes: &[u8]) -> Vec<Saved> {
+    fn word(bytes: &[u8]) -> u32 {
+        u32::from_le_bytes(bytes.try_into().unwrap())
+    }
+    let mut at = 0usize;
+    let mut take = |count: usize| -> Option<&[u8]> {
+        let found = bytes.get(at..at.checked_add(count)?)?;
+        at += count;
+        Some(found)
+    };
+    let mut found = Vec::new();
+    // a truncated file keeps the programs read before its end
+    let _ = (|| -> Option<()> {
+        if take(4)? != MAGIC || word(take(4)?) != VERSION {
+            return None;
+        }
+        let count = word(take(4)?) as usize;
+        for _ in 0..count.min(MAX_SAVED) {
+            let fingerprint = u64::from_le_bytes(take(8)?.try_into().unwrap());
+            let entry = word(take(4)?);
+            let (program, descriptors) = (word(take(4)?) as usize, word(take(4)?) as usize);
+            if program > PROGRAM_SIZE || descriptors > super::DESCRIPTOR_SIZE {
+                return None;
+            }
+            let words = take(4 * (program + descriptors))?.chunks_exact(4).map(word).collect::<Vec<u32>>();
+            let (program, descriptors) = words.split_at(program);
+            if Program::from_saved(program, descriptors).fingerprint == fingerprint {
+                found.push(Saved { key: (fingerprint, entry), program: program.to_vec(), descriptors: descriptors.to_vec() });
+            }
+        }
+        Some(())
+    })();
+    found
+}
+
+#[derive(Default)]
+struct Memory {
+    path: Option<std::path::PathBuf>,
+    entries: Vec<Saved>,
+    bytes: usize,
+    dirty: bool,
+}
+
+fn memory() -> std::sync::MutexGuard<'static, Memory> {
+    static MEMORY: OnceLock<Mutex<Memory>> = OnceLock::new();
+    MEMORY.get_or_init(|| Mutex::new(Memory::default())).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// whether programs are being remembered for the next launch.
+fn saving() -> bool {
+    memory().path.is_some()
+}
+
+/// a compiled program to keep, if it is not kept yet and there is room.
+fn record_saved(saved: Saved) {
+    let mut memory = memory();
+    if memory.path.is_none()
+        || memory.entries.len() >= MAX_SAVED
+        || memory.bytes + saved.size() > MAX_FILE
+        || memory.entries.iter().any(|kept| kept.key == saved.key)
+    {
+        return;
+    }
+    memory.bytes += saved.size();
+    memory.entries.push(saved);
+    memory.dirty = true;
+}
+
+/// writes the programs kept when new ones came, through a temporary file so
+/// that a launch cut short leaves the last whole one.
+fn save_if_dirty() {
+    let (path, bytes) = {
+        let mut memory = memory();
+        let Some(path) = memory.path.clone().filter(|_| memory.dirty) else { return };
+        memory.dirty = false;
+        (path, encode(&memory.entries))
+    };
+    let temporary = path.with_extension("tmp");
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&temporary, &bytes))
+        .and_then(|()| std::fs::rename(&temporary, &path));
+    if let Err(error) = written {
+        log::warn!("could not save the shader programs to {}, {error}", path.display());
+    }
+}
+
+static WARM_START: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn warmed_one() {
+    if crate::WARM_LEFT[0].fetch_sub(1, Ordering::Relaxed) == 1 {
+        let started = WARM_START.lock().unwrap_or_else(|e| e.into_inner()).take();
+        log::info!("warmed up the shader programs of the last launch in {:?}", started.map(|at| at.elapsed()).unwrap_or_default());
+    }
+}
+
+/// starts a title: remembers the programs it compiles in the file at
+/// path, which is read now to compile what it keeps in the background
+/// behind the game's own. none where warming is off, then nothing is read
+/// or written.
+pub(crate) fn start_title(path: Option<std::path::PathBuf>) {
+    let on = crate::backend::renderer_options().is_none_or(|options| options.warm_vertex_programs);
+    let path = path.filter(|_| on && enabled());
+    *memory() = Memory { path: path.clone(), ..Memory::default() };
+    let Some(path) = path else { return };
+    // until the thread below has read the file, one program stands for the unknown count
+    crate::WARM_LEFT[0].store(1, Ordering::Relaxed);
+    static SAVER: OnceLock<()> = OnceLock::new();
+    SAVER.get_or_init(|| {
+        let spawned = std::thread::Builder::new().name("shader programs".to_owned()).spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            save_if_dirty();
+        });
+        if let Err(error) = spawned {
+            log::warn!("could not start saving the shader programs, {error}");
+        }
+    });
+    let spawned = std::thread::Builder::new().name("shader warm-up".to_owned()).spawn(move || {
+        let bytes = match std::fs::metadata(&path) {
+            Ok(meta) if meta.len() as usize <= MAX_FILE => std::fs::read(&path).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let found = decode(&bytes);
+        let mut jobs = Vec::new();
+        {
+            let mut kept = codes();
+            for saved in &found {
+                if kept.len() >= KEPT / 2 {
+                    break;
+                }
+                if kept.contains_key(&saved.key) {
+                    continue;
+                }
+                kept.insert(saved.key, Slot::Compiling);
+                // in full at once, off the game's way, so that it needs no second compile
+                jobs.push(Job { source: Source::Saved(saved.clone()), key: saved.key, record: None, warm: true, tier: Tier::Full, quick: None });
+            }
+        }
+        {
+            let mut memory = memory();
+            // the file is of this title only while the path is still its
+            if memory.path.as_ref() == Some(&path) {
+                memory.bytes = found.iter().map(Saved::size).sum();
+                memory.entries = found;
+            }
+        }
+        log::info!("queued {} shader programs of the last launch to warm up", jobs.len());
+        if jobs.is_empty() {
+            crate::WARM_LEFT[0].store(0, Ordering::Relaxed);
+            return;
+        }
+        *WARM_START.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        crate::WARM_QUEUED[0].store(jobs.len(), Ordering::Relaxed);
+        crate::WARM_LEFT[0].store(jobs.len(), Ordering::Relaxed);
+        let queue = queue();
+        for job in jobs {
+            queue.push(job);
+        }
+    });
+    if let Err(error) = spawned {
+        log::warn!("could not start warming up the shader programs, {error}");
+        crate::WARM_LEFT[0].store(0, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+
+    fn unit() -> ShaderUnit {
+        let mut unit = ShaderUnit::new();
+        for (i, word) in [0x4C00_0000u32, 0x1234_5678, 0x0000_0021, 0x8800_0000].iter().enumerate() {
+            unit.program[i] = *word;
+        }
+        unit.descriptors[0] = 0x0000_0AF1;
+        unit.descriptors[3] = 0x77;
+        unit.entry_point = 2;
+        unit
+    }
+
+    #[test]
+    fn saved_programs_round_trip_to_the_same_key() {
+        let unit = unit();
+        let program = Program::decode(&unit);
+        let saved = Saved::of(&unit, (program.fingerprint, unit.entry_point));
+        assert_eq!(saved.program.len(), 4);
+        let found = decode(&encode(std::slice::from_ref(&saved)));
+        assert_eq!(found, vec![saved.clone()]);
+        let rebuilt = Program::from_saved(&found[0].program, &found[0].descriptors);
+        assert_eq!((rebuilt.fingerprint, unit.entry_point), saved.key);
+    }
+
+    #[test]
+    fn a_bad_file_gives_nothing_and_a_cut_one_what_came_before() {
+        let unit = unit();
+        let key = (Program::decode(&unit).fingerprint, 2);
+        let good = encode(&[Saved::of(&unit, key), Saved::of(&unit, key)]);
+        assert!(decode(&[]).is_empty());
+        assert!(decode(b"junkjunkjunkjunkjunk").is_empty());
+        assert_eq!(decode(&good[..good.len() - 3]).len(), 1);
+        let mut flipped = good.clone();
+        flipped[32] ^= 0xFF; // a word of the first program
+        assert_eq!(decode(&flipped).len(), 1);
+        let mut huge = good.clone();
+        huge[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode(&huge).is_empty());
+        for cut in 0..good.len() {
+            decode(&good[..cut]);
+        }
+    }
+
+    #[test]
+    fn the_games_programs_are_taken_before_full_and_warm_ones() {
+        let queue = Queue::new();
+        let mut unit = ShaderUnit::new();
+        unit.program[0] = 0x22 << 26;
+        let program = Arc::new(Program::decode(&unit));
+        let quick = Arc::new(compile(&program, 0, Tier::Quick).expect("compiled"));
+        let job = |fingerprint, warm, full: bool| Job {
+            source: Source::Ready(program.clone()),
+            key: (fingerprint, 0),
+            record: None,
+            warm,
+            tier: if full || warm { Tier::Full } else { Tier::Quick },
+            quick: full.then(|| quick.clone()),
+        };
+        queue.push(job(1, true, false));
+        queue.push(job(2, false, true));
+        queue.push(job(3, false, false));
+        queue.push(job(4, true, false));
+        queue.push(job(5, false, false));
+        let order: Vec<u64> = (0..5).map(|_| queue.take(true).key.0).collect();
+        assert_eq!(order, [3, 5, 2, 1, 4]);
+        queue.push(job(6, true, false));
+        queue.push(job(7, false, true));
+        queue.push(job(8, false, false));
+        assert_eq!(queue.take(false).key.0, 8);
+        assert_eq!(queue.take(true).key.0, 7);
+    }
 }
 
 #[cfg(test)]

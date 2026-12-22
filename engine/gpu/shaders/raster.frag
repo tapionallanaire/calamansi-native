@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 
 // the PICA200's fragment stages for one draw, the texture units, fragment lighting and the six combiners, then the alpha test
 // they follow the software rasterizer, which follows the hardware
@@ -50,6 +51,20 @@ layout(constant_id = 28) const uint DEPTH_MODE = 0u;
 // it keeps lighting and the procedural texture's switch, lots of code it skips when they're off
 // it masks the rest like hardware.rs masks the constants, so both draw the same
 layout(constant_id = 29) const uint DYNAMIC = 0u;
+// fragment lighting's shape (B05), when LIGHTING has bit 1 ("shaped"): bits 2-4 the light count
+// less one, 5 configuration 8, 6 and 7 fresnel into the primary / secondary alpha, 8 clamp
+// highlights, 9 and 10 the half / view vector read, 11 bump mapping on, 12 the shadow on,
+// then whether any light is 13 distance attenuated, 14 a spotlight, 15 geometric, 16
+// shadowed, 17 two sided, 18 every light is directional, and 20-26 which of the seven lookups are on. LIGHT_LOOKUPS holds
+// each lookup's input in 3 bits and its abs above, 4 bits a lookup. they are the values the
+// draw's uniforms hold, so the shader draws the same; the light loop and the lookups' switch
+// then compile away. unshaped (the generic pipeline, keys from before), all comes from the
+// uniforms
+layout(constant_id = 30) const uint LIGHT_LOOKUPS = 0u;
+const bool SHAPED = (LIGHTING & 2u) != 0u;
+const bool ALL_DIRECTIONAL = (LIGHTING & 0x40002u) == 0x40002u;
+// bump mapping may be on: unshaped, or shaped with it on (0/1 arithmetic, see READS_LIGHTING)
+const uint BUMP_ON = 1u - ((LIGHTING >> 1u) & 1u) * (1u - ((LIGHTING >> 11u) & 1u));
 
 layout(set = 0, binding = 0) uniform sampler2D texture0;
 layout(set = 0, binding = 1) uniform sampler2D texture1;
@@ -75,7 +90,9 @@ layout(std140, set = 0, binding = 3) uniform Draw {
     uvec4 tev[12];
     // the buffer update and buffer color registers, the alpha test and the texture unit config
     uvec4 misc;
-    // per unit the config word and the border color
+    // per unit the config word, the border color, the u scale of a texture drawn into a squeezed buffer
+    // (float bits, 0 for none), and, when the unit samples a whole buffer straight from its surface,
+    // the texture's height over the surface's (float bits, 1.0 when they're as tall, 0 when it samples a copy)
     uvec4 units[3];
     // x, 1 a w buffer, 2 depth from the fragment's z, y, lighting is on, z and w, the depth map's scale and offset
     uvec4 flags;
@@ -129,31 +146,57 @@ vec4 unpack_color(uint value) {
     return unpackUnorm4x8(value);
 }
 
-// a texture unit's sample, w/ v = 0 at the bottom row like the PICA has it and the border color outside the
-// texture where the unit clamps to it
+// a point sample of a flipped image at the texel the PICA picks for v: it
+// rounds v down to a texel counted from the bottom row, then flips that.
+// flipped first, a v on a texel's edge would round into the texel above
+// (Etrian Odyssey V's map overlay samples its icon atlas at v = 1 for the
+// transparent bottom row). the coordinate moves to that texel's middle, at
+// the level of detail the unmoved one gives
+vec4 point_sample(sampler2D image, vec2 at, float v) {
+    float rows = float(textureSize(image, 0).y);
+    vec2 moved = vec2(at.x, (rows - floor(v * rows) - 0.5) / rows);
+    return textureGrad(image, moved, dFdx(at), dFdy(at));
+}
+
+// a texture unit's sample, with v = 0 at the bottom row as the PICA has it
+// and the border color outside the texture where the unit clamps to it
 vec4 sample_unit(uint unit, vec2 uv) {
     uint config = units[unit].x;
     uint wrap_t = (config >> 8) & 7u;
     uint wrap_s = (config >> 12) & 7u;
-    // precise like the combiners, the driver may still interpolate the coord itself a hair apart from one shader to another
-    // units[unit].z != 0 holds (tex_height, surface_height) to sample a bottom-up color surface directly
-    precise float raw_t = 1.0 - uv.y;
-    precise vec2 st = vec2(uv.x, raw_t);
-    if (units[unit].z != 0u) {
-        st.y = 1.0 - raw_t * (float(units[unit].z) / float(units[unit].w));
+    // precise as the combiners are. the coordinate itself the driver may
+    // still interpolate a hair apart from one shader to another
+    precise vec2 flipped = vec2(uv.x, 1.0 - uv.y);
+    precise vec2 st = flipped;
+    // a unit sampling a whole buffer the GPU drew straight from its surface
+    // (units[unit].w, see Hardware::direct_source), whose rows run bottom
+    // first, reads it unflipped; wrapping commutes with the flip. a texture
+    // taller than its surface has the surface's rows at its top, and at a
+    // share of 1 the coordinate comes through exact
+    if (units[unit].w != 0u) {
+        float share = uintBitsToFloat(units[unit].w);
+        st.y = (1.0 - share) + uv.y * share;
     }
-    // sampled b4 the border gets decided for each fragment,
-    // so a texture pack's picture picks which of its sizes to draw w/ from all of a fragment's neighbors
+    // sampled before the border is decided on for each fragment, so that a
+    // texture pack's picture picks which of its sizes to draw with from all
+    // of a fragment's neighbours
     vec4 sampled;
+    // a texture drawn into the left half of its buffer, squeezed across, reads at the u
+    // scale the unit's third word holds, 0 for none
+    vec2 at = units[unit].z != 0u ? vec2(st.x * uintBitsToFloat(units[unit].z), st.y) : st;
+    // point sampled both magnified and minified (bits 1 and 2), from a flipped image
+    bool point = units[unit].w == 0u && (config & 6u) == 0u;
     if (unit == 0u) {
-        sampled = texture(texture0, st);
+        sampled = point ? point_sample(texture0, at, uv.y) : texture(texture0, at);
     } else if (unit == 1u) {
-        sampled = texture(texture1, st);
+        sampled = point ? point_sample(texture1, at, uv.y) : texture(texture1, at);
     } else {
-        sampled = texture(texture2, st);
+        sampled = point ? point_sample(texture2, at, uv.y) : texture(texture2, at);
     }
-    bool border_s = (wrap_s & 3u) == 1u && (st.x < 0.0 || st.x >= 1.0);
-    bool border_t = (wrap_t & 3u) == 1u && (raw_t < 0.0 || raw_t >= 1.0);
+    bool border_s = (wrap_s & 3u) == 1u && (flipped.x < 0.0 || flipped.x >= 1.0);
+    // a point sample's v = 1 rounds past the top row, as point_sample has it
+    bool outside_t = point ? uv.y < 0.0 || uv.y >= 1.0 : flipped.y < 0.0 || flipped.y >= 1.0;
+    bool border_t = (wrap_t & 3u) == 1u && outside_t;
     return border_s || border_t ? unpack_color(units[unit].y) : sampled;
 }
 
@@ -187,7 +230,10 @@ float proctex_random(uint x, uint y) {
     v += 10u + u;
     v &= 0xFu;
     v ^= mixes[u];
-    return -1.0 + float(v) * 2.0 / 15.0;
+    // precise spelled out: older glslang does not carry it in from the callers
+    precise float scaled = float(v) * 2.0 / 15.0;
+    precise float noise = -1.0 + scaled;
+    return noise;
 }
 
 float proctex_shift(float other, uint mode, uint clamping) {
@@ -299,28 +345,42 @@ vec4 pick_texture(uint idx, vec4 t0, vec4 t1, vec4 t2, vec4 t3) {
     return t3;
 }
 
-float eval_light_lookup(
-    uint i, uint table, uvec4 l, uint config, bool two_sided,
+// whether lookup i is on, its input and whether it takes the absolute value, from the
+// pipeline's shape or the draw's uniforms
+bool lookup_on(uint i) {
+    return SHAPED ? ((LIGHTING >> (20u + i)) & 1u) != 0u : lookups[i].x != 0u;
+}
+uint lookup_input(uint i) {
+    return SHAPED ? (LIGHT_LOOKUPS >> (4u * i)) & 7u : lookups[i].y;
+}
+bool lookup_abs(uint i) {
+    return SHAPED ? ((LIGHT_LOOKUPS >> (4u * i + 3u)) & 1u) != 0u : lookups[i].z != 0u;
+}
+
+// a lookup's value for a light. precise spelled out here and on what the light loop hands it:
+// older glslang does not carry it in from the callers
+precise float eval_light_lookup(
+    uint i, uint table, bool config8, bool two_sided,
     vec3 normal, vec3 tangent, vec3 norm_view, vec3 light_vector, vec3 half_unit, vec3 spot_dir
 ) {
-    float result = 0.0;
-    switch (l.y) {
+    precise float result = 0.0;
+    switch (lookup_input(i)) {
         case 0u: result = dot(normal, half_unit); break;
         case 1u: result = dot(norm_view, half_unit); break;
         case 2u: result = dot(normal, norm_view); break;
         case 3u: result = dot(light_vector, normal); break;
         case 4u: result = dot(light_vector, spot_dir); break;
         case 5u:
-            if (config == 8u) {
-                float along = dot(normal, half_unit);
+            if (config8) {
+                precise float along = dot(normal, half_unit);
                 result = dot(half_unit - normal * along, tangent);
             }
             break;
         default: break;
     }
     uint entry;
-    float delta;
-    if (l.z != 0u) {
+    precise float delta;
+    if (lookup_abs(i)) {
         result = two_sided ? abs(result) : max(result, 0.0);
         float e = clamp(floor(result * 256.0), 0.0, 255.0);
         entry = uint(e);
@@ -331,30 +391,19 @@ float eval_light_lookup(
         entry = uint(int(e)) & 0xFFu;
         delta = result * 128.0 - e;
     }
-    return uintBitsToFloat(l.w) * lookup(table, entry, delta);
+    return uintBitsToFloat(lookups[i].w) * lookup(table, entry, delta);
 }
 
 // what fragment lighting leaves in the primary and secondary colors
 void shade(vec4 t0, vec4 t1, vec4 t2, vec4 t3, out vec4 diffuse_out, out vec4 specular_out) {
-    const bool L_SPEC = DYNAMIC == 0u;
-    const uint SPEC_COUNT = L_SPEC ? ((LIGHTING >> 1) & 0xFu) : 8u;
-    const uint SPEC_BUMP = (LIGHTING >> 12) & 3u;
-    const bool SPEC_SHADOW = (LIGHTING & (1u << 14)) != 0u;
-    const bool SPEC_ANISO = (LIGHTING & (1u << 15)) != 0u;
-    const bool SPEC_HALF = (LIGHTING & (1u << 16)) != 0u;
-    const bool SPEC_VIEW = (LIGHTING & (1u << 17)) != 0u;
-    const bool SPEC_POINT = (LIGHTING & (1u << 18)) != 0u;
-    const bool SPEC_DIST = (LIGHTING & (1u << 19)) != 0u;
-    const bool SPEC_GEO = (LIGHTING & (1u << 20)) != 0u;
-    const bool SPEC_SPOT = (LIGHTING & (1u << 21)) != 0u;
-
-    uint config = light_config.x;
+    bool config8 = SHAPED ? (LIGHTING & 32u) != 0u : light_config.x == 8u;
     float length_q = length(in_quaternion);
     vec4 q = length_q > 0.0 ? in_quaternion / length_q : vec4(0.0, 0.0, 0.0, 1.0);
 
     uint shadow_word = light_config.w;
+    bool shadow_on = SHAPED ? (LIGHTING & 0x1000u) != 0u : (shadow_word & 1u) != 0u;
     vec4 shadow = vec4(1.0);
-    if ((!L_SPEC || SPEC_SHADOW) && (shadow_word & 1u) != 0u) {
+    if (shadow_on) {
         shadow = pick_texture((shadow_word >> 4) & 3u, t0, t1, t2, t3);
         if ((shadow_word & 0x100u) != 0u) {
             shadow = vec4(1.0) - shadow;
@@ -363,88 +412,87 @@ void shade(vec4 t0, vec4 t1, vec4 t2, vec4 t3, out vec4 diffuse_out, out vec4 sp
 
     vec3 surface_normal = vec3(0.0, 0.0, 1.0);
     vec3 surface_tangent = vec3(1.0, 0.0, 0.0);
-    if (!L_SPEC || SPEC_BUMP != 0u) {
-        uint bump = light_config.z;
-        uint bump_mode = L_SPEC ? SPEC_BUMP : (bump & 3u);
-        if (bump_mode == 1u) {
-            surface_normal = pick_texture((bump >> 4) & 3u, t0, t1, t2, t3).xyz * 2.0 - 1.0;
-            if ((bump & 0x100u) != 0u) {
-                surface_normal.z = sqrt(max(1.0 - dot(surface_normal.xy, surface_normal.xy), 0.0));
-            }
-        } else if (bump_mode == 2u) {
-            surface_tangent = pick_texture((bump >> 4) & 3u, t0, t1, t2, t3).xyz * 2.0 - 1.0;
+    uint bump = light_config.z;
+    uint bump_mode = BUMP_ON != 0u ? bump & 3u : 0u;
+    if (bump_mode == 1u) {
+        surface_normal = pick_texture((bump >> 4) & 3u, t0, t1, t2, t3).xyz * 2.0 - 1.0;
+        if ((bump & 0x100u) != 0u) {
+            surface_normal.z = sqrt(max(1.0 - dot(surface_normal.xy, surface_normal.xy), 0.0));
         }
+    } else if (bump_mode == 2u) {
+        surface_tangent = pick_texture((bump >> 4) & 3u, t0, t1, t2, t3).xyz * 2.0 - 1.0;
     }
-    vec3 normal = rotate(q, surface_normal);
-    vec3 tangent = (!L_SPEC ? (config == 8u) : SPEC_ANISO) ? rotate(q, surface_tangent) : surface_tangent;
-    bool needs_half = L_SPEC ? SPEC_HALF : ((light_flags.w & 1u) != 0u);
-    bool needs_view = L_SPEC ? SPEC_VIEW : ((light_flags.w & 2u) != 0u);
+    precise vec3 normal = rotate(q, surface_normal);
+    precise vec3 tangent = config8 ? rotate(q, surface_tangent) : surface_tangent;
+    bool needs_half = SHAPED ? (LIGHTING & 0x200u) != 0u : (light_flags.w & 1u) != 0u;
+    bool needs_view = SHAPED ? (LIGHTING & 0x400u) != 0u : (light_flags.w & 2u) != 0u;
+    bool fresnel_primary = SHAPED ? (LIGHTING & 0x40u) != 0u : light_flags.x != 0u;
+    bool fresnel_secondary = SHAPED ? (LIGHTING & 0x80u) != 0u : light_flags.y != 0u;
+    bool clamp_highlights = SHAPED ? (LIGHTING & 0x100u) != 0u : light_flags.z != 0u;
+    // the light flags any light has: directional always, the rest as the shape says
+    uint any_flags = SHAPED ? 1u | ((LIGHTING >> 17u) & 1u) * 2u | ((LIGHTING >> 15u) & 1u) * 12u
+        | ((LIGHTING >> 13u) & 1u) * 16u | ((LIGHTING >> 14u) & 1u) * 32u | ((LIGHTING >> 16u) & 1u) * 64u : 0xFFFFFFFFu;
     vec3 view = in_view.xyz;
-    vec3 norm_view = needs_view ? normalize(view) : vec3(0.0);
+    precise vec3 norm_view = needs_view ? normalize(view) : vec3(0.0);
 
     precise vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
     precise vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
-    uint count = L_SPEC ? SPEC_COUNT : light_config.y;
-    for (uint slot = 0u; slot < SPEC_COUNT; slot++) {
-        if (!L_SPEC && slot >= count) {
-            break;
-        }
-        uint lflags = lights[slot].flags.x;
+    uint count = SHAPED ? ((LIGHTING >> 2u) & 7u) + 1u : light_config.y;
+    [[unroll]] for (uint slot = 0u; slot < count; slot++) {
+        uint lflags = lights[slot].flags.x & any_flags;
         uint number = lights[slot].flags.y;
         bool two_sided = (lflags & 2u) != 0u;
-        vec3 light_vector = (!L_SPEC || SPEC_POINT)
-            ? ((lflags & 1u) != 0u ? lights[slot].direction.xyz : normalize(lights[slot].position.xyz + view))
-            : lights[slot].direction.xyz;
-        vec3 half_vector = vec3(0.0);
-        vec3 half_unit = vec3(0.0);
+        precise vec3 light_vector = ALL_DIRECTIONAL || (lflags & 1u) != 0u ? lights[slot].direction.xyz : normalize(lights[slot].position.xyz + view);
+        precise vec3 half_vector = vec3(0.0);
+        precise vec3 half_unit = vec3(0.0);
         if (needs_half) {
             half_vector = norm_view + light_vector;
             half_unit = normalize(half_vector);
         }
 
         float distance = 1.0;
-        if ((!L_SPEC || SPEC_DIST) && (lflags & 16u) != 0u) {
+        if ((lflags & 16u) != 0u) {
             vec3 offset = -view - lights[slot].position.xyz;
             float place = clamp(lights[slot].distance.y * length(offset) + lights[slot].distance.x, 0.0, 1.0);
             float entry = clamp(floor(place * 256.0), 0.0, 255.0);
             distance = lookup(DISTANCE + number, uint(entry), place * 256.0 - entry);
         }
 
-        vec3 spot_dir = (!L_SPEC || SPEC_SPOT) ? lights[slot].spot.xyz : vec3(0.0);
-        float v0 = ((!L_SPEC || (LIGHTING & (1u << 5)) != 0u) && lookups[0].x != 0u)
-            ? eval_light_lookup(0u, DISTRIBUTION0, lookups[0], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
-        float v1 = ((!L_SPEC || (LIGHTING & (1u << 6)) != 0u) && lookups[1].x != 0u)
-            ? eval_light_lookup(1u, DISTRIBUTION1, lookups[1], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
-        float v2 = ((!L_SPEC || (LIGHTING & (1u << 7)) != 0u) && lookups[2].x != 0u)
-            ? eval_light_lookup(2u, FRESNEL, lookups[2], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
-        float v3 = ((!L_SPEC || (LIGHTING & (1u << 8)) != 0u) && lookups[3].x != 0u)
-            ? eval_light_lookup(3u, REFLECT_RED, lookups[3], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
-        float v4 = ((!L_SPEC || (LIGHTING & (1u << 9)) != 0u) && lookups[4].x != 0u)
-            ? eval_light_lookup(4u, REFLECT_GREEN, lookups[4], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
-        float v5 = ((!L_SPEC || (LIGHTING & (1u << 10)) != 0u) && lookups[5].x != 0u)
-            ? eval_light_lookup(5u, REFLECT_BLUE, lookups[5], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
-        float v6 = ((!L_SPEC || SPEC_SPOT) && lookups[6].x != 0u && (lflags & 32u) != 0u)
-            ? eval_light_lookup(6u, SPOTLIGHT + number, lookups[6], config, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        // written out, not looped over an array, so no driver has to index one
+        vec3 spot_dir = lights[slot].spot.xyz;
+        float distribution0 = lookup_on(0u)
+            ? eval_light_lookup(0u, DISTRIBUTION0, config8, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float distribution1 = lookup_on(1u)
+            ? eval_light_lookup(1u, DISTRIBUTION1, config8, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float fresnel = lookup_on(2u)
+            ? eval_light_lookup(2u, FRESNEL, config8, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float red = lookup_on(3u)
+            ? eval_light_lookup(3u, REFLECT_RED, config8, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
+        float green = lookup_on(4u)
+            ? eval_light_lookup(4u, REFLECT_GREEN, config8, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : red;
+        float blue = lookup_on(5u)
+            ? eval_light_lookup(5u, REFLECT_BLUE, config8, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : red;
+        float spot = lookup_on(6u) && (lflags & 32u) != 0u
+            ? eval_light_lookup(6u, SPOTLIGHT + number, config8, two_sided, normal, tangent, norm_view, light_vector, half_unit, spot_dir) : 1.0;
 
-        float spot = v6;
-        vec3 reflect_color = vec3(v3, ((!L_SPEC || (LIGHTING & (1u << 9)) != 0u) && lookups[4].x != 0u) ? v4 : v3, ((!L_SPEC || (LIGHTING & (1u << 10)) != 0u) && lookups[5].x != 0u) ? v5 : v3);
-        vec3 specular0 = lights[slot].specular0.rgb * v0;
-        vec3 specular1 = v1 * reflect_color * lights[slot].specular1.rgb;
+        vec3 reflect_color = vec3(red, green, blue);
+        vec3 specular0 = lights[slot].specular0.rgb * distribution0;
+        vec3 specular1 = distribution1 * reflect_color * lights[slot].specular1.rgb;
 
         // only the last light applies fresnel
-        if ((!L_SPEC || (LIGHTING & (1u << 7)) != 0u) && slot == count - 1u && lookups[2].x != 0u) {
-            if (light_flags.x != 0u) {
-                diffuse_sum.a = v2;
+        if (slot == count - 1u && lookup_on(2u)) {
+            if (fresnel_primary) {
+                diffuse_sum.a = fresnel;
             }
-            if (light_flags.y != 0u) {
-                specular_sum.a = v2;
+            if (fresnel_secondary) {
+                specular_sum.a = fresnel;
             }
         }
 
         float facing = dot(light_vector, normal);
         facing = two_sided ? abs(facing) : max(facing, 0.0);
-        float highlights = light_flags.z != 0u && facing == 0.0 ? 0.0 : 1.0;
-        if ((!L_SPEC || SPEC_GEO) && (lflags & 12u) != 0u) {
+        float highlights = clamp_highlights && facing == 0.0 ? 0.0 : 1.0;
+        if ((lflags & 12u) != 0u) {
             float length2 = dot(half_vector, half_vector);
             float factor = length2 == 0.0 ? 0.0 : min(facing / length2, 1.0);
             if ((lflags & 4u) != 0u) {
@@ -455,7 +503,7 @@ void shade(vec4 t0, vec4 t1, vec4 t2, vec4 t3, out vec4 diffuse_out, out vec4 sp
             }
         }
 
-        bool shadowed = (!L_SPEC || SPEC_SHADOW) && (lflags & 64u) != 0u && (shadow_word & 1u) != 0u;
+        bool shadowed = (lflags & 64u) != 0u && shadow_on;
         vec3 shadow_primary = shadowed && (shadow_word & 0x200u) != 0u ? shadow.rgb : vec3(1.0);
         vec3 shadow_secondary = shadowed && (shadow_word & 0x400u) != 0u ? shadow.rgb : vec3(1.0);
         vec3 diffuse = (lights[slot].diffuse.rgb * facing + lights[slot].ambient.rgb) * distance * spot;
@@ -464,11 +512,11 @@ void shade(vec4 t0, vec4 t1, vec4 t2, vec4 t3, out vec4 diffuse_out, out vec4 sp
         specular_sum.rgb += specular * shadow_secondary;
     }
 
-    if ((!L_SPEC || SPEC_SHADOW) && (shadow_word & 0x800u) != 0u) {
-        if (light_flags.x != 0u) {
+    if (shadow_on && (shadow_word & 0x800u) != 0u) {
+        if (fresnel_primary) {
             diffuse_sum.a *= shadow.a;
         }
-        if (light_flags.y != 0u) {
+        if (fresnel_secondary) {
             specular_sum.a *= shadow.a;
         }
     }
@@ -601,12 +649,18 @@ void combine_stage(
         && (combiner & 0x000F000Fu) == 0u && scale == 0u;
     if (!passes) {
         vec4 constant = unpack_color(tev[stage * 2u].w);
-        vec4 rgb_in[3];
-        vec4 alpha_in[3];
-        for (uint i = 0u; i < 3u; i++) {
-            rgb_in[i] = source_value((source >> (i * 4u)) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant);
-            alpha_in[i] = source_value((source >> (16u + i * 4u)) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant);
-        }
+        // written out, not looped: with the registers constant the driver folds each source
+        // to one value only when no loop index stands between them
+        vec4 rgb_in[3] = vec4[3](
+            source_value((source >> 0u) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant),
+            source_value((source >> 4u) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant),
+            source_value((source >> 8u) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant)
+        );
+        vec4 alpha_in[3] = vec4[3](
+            source_value((source >> 16u) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant),
+            source_value((source >> 20u) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant),
+            source_value((source >> 24u) & 0xFu, primary, fragment_primary, fragment_secondary, textures, previous, held, constant)
+        );
         uint color_op = operation(combiner);
         uint alpha_op = operation(combiner >> 16);
         vec3 rgb = combine_rgb(
@@ -638,6 +692,43 @@ void combine_stage(
     }
 }
 
+
+// what each pipeline's constants say about its combiners, worked out as it compiles (B05).
+// a source of 1 or 2 is fragment lighting; one past 6 other than E (the constant) is the
+// previous stage's result or the buffer. only the inputs an operation reads count: replace
+// reads the first, lerp (4), multiply-add (8) and add-multiply (9 and past) all three, the
+// rest two. spelled as 0/1 uints with & and |, as the shader compiler's optimizer
+// mishandles the ! it makes of && and || in these
+#define IS(s, v) uint((s) == (v))
+#define LIT(s) (IS(s, 1u) | IS(s, 2u))
+#define READS1(op) uint(((op) & 0xFu) != 0u)
+#define READS2(op) (IS((op) & 0xFu, 4u) | uint(((op) & 0xFu) >= 8u))
+#define SOURCE_AT(S, shift) (((S) >> (shift)) & 0xFu)
+#define STAGE_READS_LIGHTING(S, C) ( \
+    LIT(SOURCE_AT(S, 0u)) | (READS1(C) & LIT(SOURCE_AT(S, 4u))) | (READS2(C) & LIT(SOURCE_AT(S, 8u))) | \
+    LIT(SOURCE_AT(S, 16u)) | (READS1((C) >> 16u) & LIT(SOURCE_AT(S, 20u))) | (READS2((C) >> 16u) & LIT(SOURCE_AT(S, 24u))))
+// the generic pipeline reads its combiners as it runs, so it always lights
+const bool READS_LIGHTING = (uint(DYNAMIC != 0u)
+    | STAGE_READS_LIGHTING(SOURCE0, COMBINER0) | STAGE_READS_LIGHTING(SOURCE1, COMBINER1)
+    | STAGE_READS_LIGHTING(SOURCE2, COMBINER2) | STAGE_READS_LIGHTING(SOURCE3, COMBINER3)
+    | STAGE_READS_LIGHTING(SOURCE4, COMBINER4) | STAGE_READS_LIGHTING(SOURCE5, COMBINER5)) != 0u;
+// an alpha input that needs nothing but the textures, the vertex color, the constant and
+// earlier alphas: not lighting, and no color channel of the previous result or the buffer
+#define UNCHAINED(s) (uint((s) <= 6u) | IS(s, 0xEu))
+#define ALPHA_INPUT_UNLIT(S, O, i) ((1u - LIT(SOURCE_AT(S, 16u + 4u * (i)))) & \
+    (UNCHAINED(SOURCE_AT(S, 16u + 4u * (i))) | uint((((O) >> (12u + 4u * (i))) & 7u) < 2u)))
+// for the inputs the alpha operation reads, and no DOT3_RGBA, which writes a color into it
+#define STAGE_ALPHA_UNLIT(S, O, C) (ALPHA_INPUT_UNLIT(S, O, 0u) & \
+    ((1u - READS1((C) >> 16u)) | ALPHA_INPUT_UNLIT(S, O, 1u)) & \
+    ((1u - READS2((C) >> 16u)) | ALPHA_INPUT_UNLIT(S, O, 2u)) & uint(((C) & 0xFu) != 7u))
+// the alpha test can then come before lighting and the color combiners: a fragment it
+// throws away pays for neither. the alpha it tests is worked out by the same operations
+// the color's alpha is, so it is the same value, and the test after them is left out
+const bool EARLY_ALPHA_TEST = (uint(DYNAMIC == 0u) & uint((ALPHA_TEST & 1u) != 0u)
+    & STAGE_ALPHA_UNLIT(SOURCE0, OPERAND0, COMBINER0) & STAGE_ALPHA_UNLIT(SOURCE1, OPERAND1, COMBINER1)
+    & STAGE_ALPHA_UNLIT(SOURCE2, OPERAND2, COMBINER2) & STAGE_ALPHA_UNLIT(SOURCE3, OPERAND3, COMBINER3)
+    & STAGE_ALPHA_UNLIT(SOURCE4, OPERAND4, COMBINER4) & STAGE_ALPHA_UNLIT(SOURCE5, OPERAND5, COMBINER5)) != 0u;
+
 #ifdef WRITES_DEPTH
 // what the GPU shaded maps z/w itself, which the clipper got exactly, precise like the combiners
 // built like that only for a w buffer and for a depth map the viewport can't hold,
@@ -659,48 +750,6 @@ float fragment_depth() {
     return gl_FragCoord.z;
 }
 #endif
-
-float early_alpha_arg(uint asrc, uint aoper, vec4 primary, vec4 textures[4], float e_prev, float e_held, vec4 constant) {
-    if (asrc == 0xDu) {
-        return (aoper == 1u) ? (1.0 - e_held) : e_held;
-    }
-    if (asrc == 0xFu || (asrc > 0x6u && asrc < 0xDu)) {
-        return (aoper == 1u) ? (1.0 - e_prev) : e_prev;
-    }
-    vec4 v = (asrc == 0x0u) ? primary
-        : (asrc == 0x3u) ? textures[0]
-        : (asrc == 0x4u) ? textures[1]
-        : (asrc == 0x5u) ? textures[2]
-        : (asrc == 0x6u) ? textures[3]
-        : constant;
-    return alpha_operand(v, aoper);
-}
-
-void early_alpha_stage(
-    uint stage, uvec4 r,
-    vec4 primary, vec4 textures[4],
-    inout float e_prev, inout float e_held, inout float e_next
-) {
-    uint src = r.x;
-    uint op = r.y;
-    uint comb = r.z;
-    uint sc = r.w;
-    bool passes = (src & 0x000F000Fu) == 0x000F000Fu && (op & 0x700Fu) == 0u
-        && (comb & 0x000F000Fu) == 0u && sc == 0u;
-    if (!passes) {
-        vec4 constant = unpack_color(tev[stage * 2u].w);
-        float a0 = early_alpha_arg((src >> 16u) & 0xFu, (op >> 12u) & 0x7u, primary, textures, e_prev, e_held, constant);
-        float a1 = early_alpha_arg((src >> 20u) & 0xFu, (op >> 16u) & 0x7u, primary, textures, e_prev, e_held, constant);
-        float a2 = early_alpha_arg((src >> 24u) & 0xFu, (op >> 20u) & 0x7u, primary, textures, e_prev, e_held, constant);
-        float a = combine_alpha(operation(comb >> 16u), a0, a1, a2);
-        precise float scaled_a = clamp(a * scale_factor(sc >> 16u), 0.0, 1.0);
-        e_prev = scaled_a;
-    }
-    e_held = e_next;
-    if (stage < 4u && (UPDATE & (0x1000u << stage)) != 0u) {
-        e_next = e_prev;
-    }
-}
 
 void main() {
     vec4 primary = clamp(in_color, 0.0, 1.0);
@@ -725,30 +774,31 @@ void main() {
         textures[3] = procedural(set == 0u ? in_texcoords01.xy : (set == 1u ? in_texcoords01.zw : in_texcoord2));
     }
 
-    // Early alpha-test discard before fragment lighting (ALPHA_TEST bit 7 set by host when
-    // alpha test + lighting are active and no TEV stage's alpha depends on lighting/DOT3_RGBA/prev.rgb).
-    bool early_alpha_done = false;
-    if (DYNAMIC == 0u && (ALPHA_TEST & 0x80u) != 0u) {
-        float e_prev = primary.a;
-        float e_held = 0.0;
-        float e_next = unpack_color(misc.y).a;
-        early_alpha_stage(0u, uvec4(SOURCE0, OPERAND0, COMBINER0, SCALE0), primary, textures, e_prev, e_held, e_next);
-        early_alpha_stage(1u, uvec4(SOURCE1, OPERAND1, COMBINER1, SCALE1), primary, textures, e_prev, e_held, e_next);
-        early_alpha_stage(2u, uvec4(SOURCE2, OPERAND2, COMBINER2, SCALE2), primary, textures, e_prev, e_held, e_next);
-        early_alpha_stage(3u, uvec4(SOURCE3, OPERAND3, COMBINER3, SCALE3), primary, textures, e_prev, e_held, e_next);
-        early_alpha_stage(4u, uvec4(SOURCE4, OPERAND4, COMBINER4, SCALE4), primary, textures, e_prev, e_held, e_next);
-        early_alpha_stage(5u, uvec4(SOURCE5, OPERAND5, COMBINER5, SCALE5), primary, textures, e_prev, e_held, e_next);
-        precise float early_a = floor(e_prev * 255.0);
-        if (!compare((ALPHA_TEST >> 4u) & 7u, early_a, float((misc.z >> 8u) & 0xFFu))) {
-            discard;
-        }
-        early_alpha_done = true;
-    }
-
-    // w/o fragment lighting the primary fragment color is the vertex color and there's no specular term
+    // w/o fragment lighting, or w/ nothing reading it, the primary fragment color is the vertex color and there's no specular term
     vec4 fragment_primary = primary;
     vec4 fragment_secondary = vec4(0.0, 0.0, 0.0, 1.0);
-    if (LIGHTING != 0u) {
+    uint update = DYNAMIC != 0u ? misc.x & 0xFF00u : UPDATE;
+    uint alpha_test = DYNAMIC != 0u ? misc.z & 0x71u : ALPHA_TEST;
+
+    if (EARLY_ALPHA_TEST) {
+        // the combiners for the alpha alone, lighting standing in unlit, which the alpha
+        // does not read; the color they work out goes unused
+        vec4 alpha_previous = primary;
+        vec4 alpha_held = vec4(0.0);
+        vec4 alpha_next = unpack_color(misc.y);
+        combine_stage(0u, uvec4(SOURCE0, OPERAND0, COMBINER0, SCALE0), update, primary, primary, fragment_secondary, textures, alpha_previous, alpha_held, alpha_next);
+        combine_stage(1u, uvec4(SOURCE1, OPERAND1, COMBINER1, SCALE1), update, primary, primary, fragment_secondary, textures, alpha_previous, alpha_held, alpha_next);
+        combine_stage(2u, uvec4(SOURCE2, OPERAND2, COMBINER2, SCALE2), update, primary, primary, fragment_secondary, textures, alpha_previous, alpha_held, alpha_next);
+        combine_stage(3u, uvec4(SOURCE3, OPERAND3, COMBINER3, SCALE3), update, primary, primary, fragment_secondary, textures, alpha_previous, alpha_held, alpha_next);
+        combine_stage(4u, uvec4(SOURCE4, OPERAND4, COMBINER4, SCALE4), update, primary, primary, fragment_secondary, textures, alpha_previous, alpha_held, alpha_next);
+        combine_stage(5u, uvec4(SOURCE5, OPERAND5, COMBINER5, SCALE5), update, primary, primary, fragment_secondary, textures, alpha_previous, alpha_held, alpha_next);
+        precise float early_alpha = floor(alpha_previous.a * 255.0);
+        if (!compare((alpha_test >> 4) & 7u, early_alpha, float((misc.z >> 8) & 0xFFu))) {
+            discard;
+        }
+    }
+
+    if (LIGHTING != 0u && READS_LIGHTING) {
         shade(textures[0], textures[1], textures[2], textures[3], fragment_primary, fragment_secondary);
     }
 
@@ -756,7 +806,6 @@ void main() {
     // the buffer lags a stage behind, the first stage reads zero, the second the configured buffer color
     vec4 held = vec4(0.0);
     vec4 next_buffer = unpack_color(misc.y);
-    uint update = DYNAMIC != 0u ? misc.x & 0xFF00u : UPDATE;
     combine_stage(0u, stage_registers(0u, uvec4(SOURCE0, OPERAND0, COMBINER0, SCALE0)), update, primary, fragment_primary, fragment_secondary, textures, previous, held, next_buffer);
     combine_stage(1u, stage_registers(1u, uvec4(SOURCE1, OPERAND1, COMBINER1, SCALE1)), update, primary, fragment_primary, fragment_secondary, textures, previous, held, next_buffer);
     combine_stage(2u, stage_registers(2u, uvec4(SOURCE2, OPERAND2, COMBINER2, SCALE2)), update, primary, fragment_primary, fragment_secondary, textures, previous, held, next_buffer);
@@ -769,8 +818,9 @@ void main() {
     // or where the driver knows the operands it works 1 minus a times 255 out as 255 minus 255a,
     // which rounds to the other side of a byte
     precise vec4 color = floor(previous * 255.0);
-    uint alpha_test = DYNAMIC != 0u ? misc.z & 0x71u : ALPHA_TEST;
-    if (!early_alpha_done && (alpha_test & 1u) != 0u && !compare((alpha_test >> 4) & 7u, color.a, float((misc.z >> 8) & 0xFFu))) {
+    if (EARLY_ALPHA_TEST) {
+        // tested before lighting, with the same alpha
+    } else if ((alpha_test & 1u) != 0u && !compare((alpha_test >> 4) & 7u, color.a, float((misc.z >> 8) & 0xFFu))) {
         discard;
     }
     // the fog, by the fragment's depth thru its table, the table's factor of the color and the rest of the fog's, the alpha test came b4

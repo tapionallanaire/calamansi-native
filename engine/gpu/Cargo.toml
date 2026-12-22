@@ -8,6 +8,8 @@ license.workspace = true
 default = ["jit"]
 opengl = ["dep:glow"]
 vulkan = ["dep:ash", "dep:ash-window", "dep:naga"]
+# OpenGL ES 3.1 beside Vulkan, for GPUs whose Vulkan is slow or missing (raster/gles.rs, from Pocket Native)
+gles = ["vulkan", "dep:glow", "dep:glutin_egl_sys", "dep:libloading", "dep:libc", "dep:rustc-hash"]
 # the shaders the CPU runs compiled to the host's code instead of interpreted
 jit = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native"]
 
@@ -26,6 +28,10 @@ serde_json = "1"
 cityhasher = "0.1"
 
 glow = { version = "0.16", optional = true }
+glutin_egl_sys = { version = "0.7", optional = true }
+libloading = { version = "0.8", optional = true }
+libc = { version = "0.2", optional = true }
+rustc-hash = { version = "1.1", optional = true }
 ash = { version = "0.38", optional = true, default-features = false, features = ["loaded", "std"] }
 ash-window = { version = "0.13", optional = true }
 # turns translated vertex shaders into SPIR-V, `wgsl-in` only so 30.0.1 builds, its `glsl-in` needs code it gates on `wgsl-in`

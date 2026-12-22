@@ -4,12 +4,15 @@ use std::collections::HashMap;
 
 use glow::HasContext;
 
-use super::{place, Overlay, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
+use super::{place, Overlay, Panel, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
 
 const VERTEX_SHADER: &str = r#"#version 330 core
 // a single oversized triangle covers the viewport with no vertex buffer.
 out vec2 uv;
 uniform int orientation;
+// the part of the screen drawn, corner and size as shares of it: (0, 0, 1, 1)
+// for all of it, less for a panel
+uniform vec4 area;
 void main() {
     vec2 position = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
     uv = vec2(position.x, 1.0 - position.y);
@@ -20,6 +23,7 @@ void main() {
     } else if (orientation == 270) {
         uv = vec2(1.0 - uv.y, uv.x);
     }
+    uv = area.xy + uv * area.zw;
     gl_Position = vec4(position * 2.0 - 1.0, 0.0, 1.0);
 }
 "#;
@@ -33,7 +37,7 @@ uniform sampler2D screen;
 // how a screen drawn bigger than its pixels is filtered: 0 smooth, 1
 // pixels, 2 sharp, as in the Vulkan presenter's shader.
 uniform int mode;
-vec3 shown(sampler2D image) {
+vec4 shown(sampler2D image) {
     vec2 size = vec2(textureSize(image, 0));
     vec2 covered = fwidth(uv) * size;
     if (max(covered.x, covered.y) <= 1.001) {
@@ -47,14 +51,14 @@ vec3 shown(sampler2D image) {
             vec2 blend = clamp((fract(centred) - 0.5) * scale + 0.5, 0.0, 1.0);
             at = (floor(centred) + 0.5 + blend) / size;
         }
-        return texture(image, at).rgb;
+        return texture(image, at);
     }
     ivec2 taps = ivec2(clamp(ceil(covered), 1.0, 4.0));
-    vec3 sum = vec3(0.0);
+    vec4 sum = vec4(0.0);
     for (int y = 0; y < taps.y; y++) {
         for (int x = 0; x < taps.x; x++) {
             vec2 offset = ((vec2(x, y) + 0.5) / vec2(taps) - 0.5) * covered / size;
-            sum += texture(image, uv + offset).rgb;
+            sum += texture(image, uv + offset);
         }
     }
     return sum / float(taps.x * taps.y);
@@ -63,7 +67,17 @@ vec3 shown(sampler2D image) {
 
 const SCREEN_MAIN: &str = r#"
 void main() {
-    color = vec4(shown(screen), 1.0);
+    color = vec4(shown(screen).rgb, 1.0);
+}
+"#;
+
+// a panel, a piece of a screen with its alpha, premultiplied, for blending
+const PANEL_MAIN: &str = r#"
+// above 0, the piece is a veil instead: black of this alpha, which dims what
+// lies under it
+uniform float veil;
+void main() {
+    color = veil > 0.0 ? vec4(0.0, 0.0, 0.0, veil) : shown(screen);
 }
 "#;
 
@@ -76,8 +90,8 @@ uniform int stereo;
 uniform int swap;
 uniform float height;
 void main() {
-    vec3 left = shown(screen);
-    vec3 right = shown(right_eye);
+    vec3 left = shown(screen).rgb;
+    vec3 right = shown(right_eye).rgb;
     if (swap != 0) {
         vec3 other = left;
         left = right;
@@ -132,6 +146,8 @@ pub struct GlPresenter {
     program: glow::Program,
     /// what draws the top screen's two pictures in one, for 3D
     stereo_program: glow::Program,
+    /// what draws a panel, blended by its premultiplied alpha.
+    panel_program: glow::Program,
     vertex_array: glow::VertexArray,
     overlay: GlOverlay,
     /// index 0 is the top screen, 1 the bottom, 2 the top one's picture for the right eye
@@ -145,6 +161,8 @@ pub struct GlPresenter {
     filter: ScreenFilter,
     integer: bool,
     stereo: Stereo,
+    /// pieces of the bottom screen drawn over the top one.
+    panels: Vec<Panel>,
 }
 
 impl GlPresenter {
@@ -165,6 +183,7 @@ impl GlPresenter {
 
         let program = unsafe { link_program(&gl, VERTEX_SHADER, &format!("{SAMPLE}{SCREEN_MAIN}"))? };
         let stereo_program = unsafe { link_program(&gl, VERTEX_SHADER, &format!("{SAMPLE}{STEREO_MAIN}"))? };
+        let panel_program = unsafe { link_program(&gl, VERTEX_SHADER, &format!("{SAMPLE}{PANEL_MAIN}"))? };
         let vertex_array = unsafe { gl.create_vertex_array() }
             .map_err(PresentError::Backend)?;
 
@@ -203,6 +222,7 @@ impl GlPresenter {
             gl,
             program,
             stereo_program,
+            panel_program,
             vertex_array,
             overlay,
             textures: [textures[0], textures[1], textures[2]],
@@ -214,6 +234,7 @@ impl GlPresenter {
             filter: ScreenFilter::default(),
             integer: false,
             stereo: Stereo::default(),
+            panels: Vec::new(),
         })
     }
 
@@ -264,6 +285,10 @@ impl GlPresenter {
             if let Some(location) = gl.get_uniform_location(program, "orientation") {
                 gl.uniform_1_i32(Some(&location), self.orientation.clockwise_angle());
             }
+            // the whole screen unless a panel asks for part of it
+            if let Some(location) = gl.get_uniform_location(program, "area") {
+                gl.uniform_4_f32(Some(&location), 0.0, 0.0, 1.0, 1.0);
+            }
         }
     }
 
@@ -274,13 +299,32 @@ impl GlPresenter {
     }
 
     fn draw_screen(&self, index: usize, viewport: Viewport) {
+        self.draw_part(self.program, index, viewport, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    /// part of a screen with program, left, top, right, bottom as shares of it, filling viewport.
+    fn draw_part(&self, program: glow::Program, index: usize, viewport: Viewport, [left, top, right, bottom]: [f32; 4]) {
         let gl = &self.gl;
-        self.use_program(self.program);
+        self.use_program(program);
         self.set_viewport(viewport);
         unsafe {
+            if let Some(location) = gl.get_uniform_location(program, "area") {
+                gl.uniform_4_f32(Some(&location), left, top, right - left, bottom - top);
+            }
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.textures[index]));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
+        }
+    }
+
+    /// how dark the panel program's next piece is as a veil, 0 for the piece itself.
+    fn set_veil(&self, veil: f32) {
+        let gl = &self.gl;
+        unsafe {
+            gl.use_program(Some(self.panel_program));
+            if let Some(location) = gl.get_uniform_location(self.panel_program, "veil") {
+                gl.uniform_1_f32(Some(&location), veil);
+            }
         }
     }
 
@@ -350,6 +394,24 @@ impl Presenter for GlPresenter {
                 Shown::Both if !top.is_empty() => self.draw_both(viewport),
                 _ => {}
             }
+            // the panels over each top screen drawn, upright only
+            if shown != Shown::Bottom && self.orientation == ScreenOrientation::North && !bottom.is_empty() {
+                // laid over the top screen by their premultiplied alpha
+                unsafe {
+                    self.gl.enable(glow::BLEND);
+                    self.gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+                }
+                // a top screen the bottom one floats over is dimmed first
+                if self.arrangement.floats_bottom() {
+                    self.set_veil(super::FLOAT_VEIL);
+                    self.draw_part(self.panel_program, 1, viewport, [0.0, 0.0, 1.0, 1.0]);
+                    self.set_veil(0.0);
+                }
+                for panel in &self.panels {
+                    self.draw_part(self.panel_program, 1, panel.viewport(viewport), panel.source_rect());
+                }
+                unsafe { self.gl.disable(glow::BLEND) };
+            }
         }
 
         unsafe {
@@ -365,6 +427,11 @@ impl Presenter for GlPresenter {
 
     fn set_layout(&mut self, arrangement: ScreenLayout) {
         self.arrangement = arrangement;
+    }
+
+    fn set_panels(&mut self, panels: &[Panel]) {
+        self.panels.clear();
+        self.panels.extend_from_slice(panels);
     }
 
     fn set_orientation(&mut self, orientation: ScreenOrientation) {
@@ -390,6 +457,7 @@ impl Drop for GlPresenter {
         unsafe {
             self.gl.delete_program(self.program);
             self.gl.delete_program(self.stereo_program);
+            self.gl.delete_program(self.panel_program);
             self.gl.delete_vertex_array(self.vertex_array);
             self.gl.delete_program(self.overlay.program);
             self.gl.delete_vertex_array(self.overlay.vertex_array);

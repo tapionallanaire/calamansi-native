@@ -2,6 +2,7 @@
 //! RomFS and the BLZ compression the CTR SDK applies to .code
 
 pub mod cia;
+pub mod data_archive;
 pub mod dlp;
 pub mod exefs;
 pub mod layered;
@@ -12,6 +13,7 @@ pub mod patch;
 mod reader;
 pub mod romfs;
 pub mod romfs_build;
+pub mod smdh;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
@@ -68,8 +70,14 @@ pub enum FsError {
     #[error("malformed BLZ stream: {0}")]
     BadLz77(&'static str),
 
+    #[error("malformed LZ11 stream: {0}")]
+    BadLz11(&'static str),
+
     #[error("malformed RomFS: {0}")]
     BadRomFs(&'static str),
+
+    #[error("malformed RomFS: {problem} (entry 0x{offset:X})")]
+    BadRomFsEntry { problem: &'static str, offset: u32 },
 
     #[error("path not found in RomFS: {0}")]
     PathNotFound(String),
@@ -79,6 +87,27 @@ pub enum FsError {
 
     #[error("the patch is for another version of the file")]
     PatchMismatch,
+
+    /// a mod that can't be laid over the game whole, which refuses the
+    /// launch, as Luma3DS does, rather than running half of it.
+    #[error("the mod file {} can't be used ({why}). Turn that mod off or replace it.", file.display())]
+    ModFile { file: PathBuf, why: String },
+}
+
+impl FsError {
+    /// the mod file file, which can't be used for why.
+    pub fn bad_mod(file: &Path, why: impl Into<String>) -> FsError {
+        FsError::ModFile { file: file.to_path_buf(), why: why.into() }
+    }
+
+    /// this error, said of the mod file it came from. one that already names
+    /// its mod file stays as it is.
+    pub fn in_mod(self, file: &Path) -> FsError {
+        match self {
+            FsError::ModFile { .. } => self,
+            why => FsError::bad_mod(file, why.to_string()),
+        }
+    }
 }
 
 /// a memory mapped ROM file, games are up to 4 GiB so nothing gets read eagerly
@@ -97,7 +126,13 @@ impl RomImage {
     pub fn open(path: impl AsRef<Path>) -> Result<RomImage, FsError> {
         let path = path.as_ref().to_path_buf();
         let file = std::fs::File::open(&path)?;
-        // safe bc the ROM is a regular file we only ever read
+        RomImage::from_file(file, path)
+    }
+
+    /// an open file, for one that can't be opened by its path (a document
+    /// Android's file picker gave), path is only what it is called.
+    pub fn from_file(file: std::fs::File, path: PathBuf) -> Result<RomImage, FsError> {
+        // SAFETY: the ROM is a regular file we only ever read.
         let map = unsafe { Mmap::map(&file)? };
         Ok(RomImage { path, map })
     }
@@ -173,7 +208,11 @@ pub struct Dlc {
 
 impl Dlc {
     pub fn load(path: impl AsRef<Path>) -> Result<Dlc, FsError> {
-        let image = Arc::new(RomImage::open(path)?);
+        Dlc::from_rom(RomImage::open(path)?)
+    }
+
+    pub fn from_rom(image: RomImage) -> Result<Dlc, FsError> {
+        let image = Arc::new(image);
         if !Cia::detect(image.data()) {
             return Err(FsError::BadCia("DLC comes as a CIA"));
         }
@@ -197,7 +236,7 @@ impl Dlc {
         let offset = self.contents.iter().find(|content| content.index == index)?.offset?;
         let data = self.image.data();
         let ncch = NcchHeader::parse(data.get(offset as usize..)?).ok()?;
-        if !ncch.has_romfs() || (!ncch.is_decrypted() && ncch.crypto_method() != 0) {
+        if !ncch.has_romfs() || !ncch.is_readable(data.get(offset as usize..)?) {
             return None;
         }
         let romfs = RomFs::parse(data, offset + ncch.romfs_offset).ok()?;
@@ -207,7 +246,11 @@ impl Dlc {
 
 impl Title {
     pub fn load(path: impl AsRef<Path>) -> Result<Title, FsError> {
-        let image = Arc::new(RomImage::open(path)?);
+        Title::from_rom(RomImage::open(path)?)
+    }
+
+    pub fn from_rom(image: RomImage) -> Result<Title, FsError> {
+        let image = Arc::new(image);
         let data = image.data();
 
         let ncch_offset = if Ncsd::detect(data) {
@@ -233,18 +276,54 @@ impl Title {
     /// the title whose NCCH is at ncch_offset in image
     fn from_image(image: Arc<RomImage>, ncch_offset: u64) -> Result<Title, FsError> {
         let data = image.data();
-        let ncch_data = data.get(ncch_offset as usize..).ok_or(FsError::NoExecutablePartition)?;
+        let start = usize::try_from(ncch_offset).map_err(|_| FsError::NoExecutablePartition)?;
+        let ncch_data = data.get(start..).ok_or(FsError::NoExecutablePartition)?;
         let ncch = NcchHeader::parse(ncch_data)?;
 
-        if !ncch.is_decrypted() && ncch.crypto_method() != 0 {
+        if !ncch.is_readable(ncch_data) {
             return Err(FsError::Encrypted(ncch.crypto_method()));
         }
+        if !ncch.is_decrypted() && ncch.crypto_method() != 0 {
+            log::info!("the partition says crypto method {:#04X} without NoCrypto, but its stored hashes match: read as plaintext", ncch.crypto_method());
+        }
 
-        let exheader_raw = &ncch_data[NcchHeader::SIZE..NcchHeader::SIZE + ExHeader::HASHED_SIZE];
+        let ncch_data = if ncch.content_size != 0 {
+            let end = usize::try_from(ncch.content_size)
+                .map_err(|_| FsError::Truncated { offset: usize::MAX, len: ncch_data.len() })?;
+            ncch_data.get(..end)
+                .ok_or(FsError::Truncated { offset: end, len: ncch_data.len() })?
+        } else {
+            ncch_data
+        };
+
+        let exheader_end = NcchHeader::SIZE + ExHeader::HASHED_SIZE;
+        let exheader_raw = ncch_data.get(NcchHeader::SIZE..exheader_end)
+            .ok_or(FsError::Truncated { offset: exheader_end, len: ncch_data.len() })?;
         let exheader = ExHeader::parse(exheader_raw)?;
 
-        let exefs_offset = ncch_offset + ncch.exefs_offset;
-        let exefs = ExeFs::parse(&data[exefs_offset as usize..])?;
+        let exefs_start = usize::try_from(ncch.exefs_offset).ok()
+            .filter(|&offset| offset <= ncch_data.len())
+            .ok_or(FsError::Truncated { offset: usize::MAX, len: ncch_data.len() })?;
+        let exefs_data = &ncch_data[exefs_start..];
+        let exefs_data = if ncch.exefs_size != 0 {
+            let end = usize::try_from(ncch.exefs_size)
+                .map_err(|_| FsError::Truncated { offset: usize::MAX, len: exefs_data.len() })?;
+            exefs_data.get(..end)
+                .ok_or(FsError::Truncated { offset: end, len: exefs_data.len() })?
+        } else {
+            exefs_data
+        };
+        let exefs = ExeFs::parse(exefs_data)?;
+        for entry in &exefs.entries {
+            let end = exefs::HEADER_SIZE.checked_add(entry.offset)
+                .and_then(|offset| offset.checked_add(entry.size))
+                .and_then(|end| usize::try_from(end).ok())
+                .ok_or(FsError::Truncated { offset: usize::MAX, len: exefs_data.len() })?;
+            if end > exefs_data.len() {
+                return Err(FsError::Truncated { offset: end, len: exefs_data.len() });
+            }
+        }
+        let exefs_offset = (start + exefs_start) as u64;
 
         // a game reads its data from the RomFS, w/o one it stops on its first file
         let romfs = if ncch.has_romfs() {
@@ -296,12 +375,13 @@ impl Title {
         &self.image.data()[start..start + ExHeader::HASHED_SIZE]
     }
 
-    /// lays the mod in dir over the RomFS, returns what it changed if it changed anything
-    pub fn lay_mods(&mut self, dir: &Path) -> Result<Option<layered::Changes>, FsError> {
+    /// lays the mod in dir over the RomFS. what it changed, when it changed
+    /// anything. its file patches go in patches, applied or not.
+    pub fn lay_mods(&mut self, dir: &Path, patches: &mut layered::Patches) -> Result<Option<layered::Changes>, FsError> {
         let Some(romfs) = &self.romfs else {
             return Ok(None);
         };
-        let layered = layered::Layered::new(romfs, self.image.data(), dir)?;
+        let layered = layered::Layered::new(romfs, self.image.data(), dir, patches)?;
         let changes = layered.as_ref().map(|layered| layered.changes);
         self.layered = layered.map(std::sync::Arc::new);
         Ok(changes)
@@ -321,8 +401,8 @@ impl Title {
             return Some(file);
         }
         let entry = self.exefs.find(name)?;
-        let start = (self.exefs_offset + exefs::HEADER_SIZE + entry.offset) as usize;
-        let end = start.checked_add(entry.size as usize)?;
+        let start = usize::try_from(self.exefs_offset.checked_add(exefs::HEADER_SIZE)?.checked_add(entry.offset)?).ok()?;
+        let end = start.checked_add(usize::try_from(entry.size).ok()?)?;
         self.image.data().get(start..end)
     }
 
@@ -351,6 +431,26 @@ impl Title {
         self.image.data().get(start..start.checked_add(len)?)
     }
 
+    /// the whole RomFS file at path as the game reads it: the update's where it has one, else
+    /// the title's own, each with its mods over it. none where no RomFS has it or a mod's file
+    /// can't be read.
+    pub fn romfs_file(&self, path: &str) -> Option<Vec<u8>> {
+        self.update().and_then(|update| update.title.own_romfs_file(path)).or_else(|| self.own_romfs_file(path))
+    }
+
+    /// the file at path in this title's RomFS, through its mods when it has any.
+    fn own_romfs_file(&self, path: &str) -> Option<Vec<u8>> {
+        let Some(layered) = &self.layered else {
+            let file = self.romfs.as_ref()?.lookup(path).ok()?;
+            return self.read_romfs(&file, 0, file.data_size as usize).map(<[u8]>::to_vec);
+        };
+        let romfs = RomFs::parse_level3(layered.metadata(), 0).ok()?;
+        let file = romfs.lookup(path).ok()?;
+        let mut bytes = vec![0; file.data_size as usize];
+        let read = layered.read(self.image.data(), romfs.file_data_offset(&file), &mut bytes).ok()?;
+        (read == bytes.len()).then_some(bytes)
+    }
+
     pub fn program_id(&self) -> u64 {
         self.ncch.program_id
     }
@@ -373,11 +473,79 @@ mod addon_tests {
     const UPDATE: u64 = 0x0004_000E_00AB_CD00;
     const DLC: u64 = 0x0004_008C_00AB_CD00;
 
+    /// a decryptor that leaves a newer crypto method set and NoCrypto clear still writes
+    /// plaintext: such a partition loads when every stored hash matches, and stays refused
+    /// when .code or the RomFS doesn't match, as when they are encrypted.
+    #[test]
+    fn a_plaintext_partition_flagged_with_a_newer_crypto_method_loads_when_its_hashes_match() {
+        use sha2::{Digest, Sha256};
+        let mut plain = ncch(GAME, Some(&[1; 8]), &[("a.bin", b"plain")]);
+        plain[0x18B] = 1; // crypto method 1
+        plain[0x18F] = 0; // NoCrypto clear
+        plain[0x1A4..0x1A8].copy_from_slice(&2u32.to_le_bytes()); // ExeFS: header and .code
+        plain[0x1A8..0x1AC].copy_from_slice(&1u32.to_le_bytes()); // ExeFS superblock
+        plain[0x1B8..0x1BC].copy_from_slice(&1u32.to_le_bytes()); // RomFS superblock
+        let romfs = u32::from_le_bytes(plain[0x1B0..0x1B4].try_into().unwrap()) as usize * 0x200;
+        let mut store = |at: usize, from: usize, len: usize| {
+            let hash = Sha256::digest(&plain[from..from + len]);
+            plain[at..at + 0x20].copy_from_slice(&hash);
+        };
+        store(0x7E0, 0x800, 8); // .code, the ExeFS's first file, its hash last in the header
+        store(0x160, 0x200, 0x400);
+        store(0x1C0, 0x600, 0x200);
+        store(0x1E0, romfs, 0x200);
+
+        let path = write("plaintext", "flagged.cxi", &plain);
+        assert_eq!(Title::load(&path).unwrap().program_id(), GAME);
+        for (name, at) in [("code", 0x800), ("romfs", romfs + 0x10)] {
+            let mut encrypted = plain.clone();
+            encrypted[at] ^= 0xFF;
+            let path = write("plaintext", &format!("{name}-encrypted.cxi"), &encrypted);
+            assert!(matches!(Title::load(&path), Err(FsError::Encrypted(1))), "{name}");
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn truncated_executable_regions_return_errors_without_panicking() {
+        let valid = ncch(GAME, Some(&[1; 8]), &[]);
+        for len in [0x200, 0x5ff, 0x600, 0x7ff, 0x807] {
+            let path = write("bounds", &format!("truncated-{len}.cxi"), &valid[..len]);
+            assert!(matches!(Title::load(&path), Err(FsError::Truncated { .. })), "length {len:#x}");
+            std::fs::remove_file(path).unwrap();
+        }
+        for (field, value) in [(0x1a0, u32::MAX), (0x1a4, 1), (0x104, 1), (0x104, u32::MAX), (0x608, u32::MAX), (0x60c, u32::MAX)] {
+            let mut bytes = valid.clone();
+            bytes[field..field + 4].copy_from_slice(&value.to_le_bytes());
+            let path = write("bounds", &format!("invalid-{field}-{value}.cxi"), &bytes);
+            assert!(matches!(Title::load(&path), Err(FsError::Truncated { .. })), "field {field:#x} = {value:#x}");
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn decrypted_ncch_executable_accepts_exact_region_boundaries() {
+        let mut bytes = ncch(GAME, Some(&[1; 8]), &[]);
+        let units = (bytes.len() / 0x200) as u32;
+        bytes[0x104..0x108].copy_from_slice(&units.to_le_bytes());
+        bytes[0x1a4..0x1a8].copy_from_slice(&2u32.to_le_bytes());
+        let path = write("bounds", "valid.cxi", &bytes);
+        let mut title = Title::load(&path).unwrap();
+        assert_eq!(title.code().unwrap(), [1; 8]);
+        assert_eq!(title.exheader_bytes().len(), ExHeader::HASHED_SIZE);
+        let entry = &mut title.exefs.entries[0];
+        entry.offset = u64::MAX;
+        assert!(title.exefs_file(".code").is_none());
+        drop(title);
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// a game runs its update's code and exheader, and has the update's
     /// RomFS besides its own
     #[test]
     fn a_game_runs_its_updates_code() {
-        let game = write("update", "game.cxi", &ncch(GAME, Some(&[1; 8]), &[("a.bin", b"game")]));
+        let game = write("update", "game.cxi", &ncch(GAME, Some(&[1; 8]), &[("a.bin", b"game"), ("b.bin", b"base")]));
         let update = write("update", "update.cia", &cia(UPDATE, 0x0410, &[(0, Some(&ncch(UPDATE, Some(&[2; 12]), &[("a.bin", b"update")])))]));
         let mut title = Title::load(&game).unwrap();
         let loaded = Update::load(&update).unwrap();
@@ -389,6 +557,18 @@ mod addon_tests {
         let update_romfs = title.update().unwrap().title.romfs.as_ref().unwrap();
         assert!(update_romfs.lookup("a.bin").is_ok());
         assert!(title.romfs.as_ref().unwrap().lookup("a.bin").is_ok());
+        // a file the update has is read from it, any other from the game
+        assert_eq!(title.romfs_file("a.bin").as_deref(), Some(&b"update"[..]));
+        assert_eq!(title.romfs_file("b.bin").as_deref(), Some(&b"base"[..]));
+        assert_eq!(title.romfs_file("c.bin"), None);
+        // a mod over the game's RomFS is read through, as the game reads it
+        let mods = std::env::temp_dir().join(format!("zakuro-{}-update-mod", std::process::id()));
+        std::fs::create_dir_all(mods.join("romfs")).unwrap();
+        std::fs::write(mods.join("romfs/b.bin"), b"modded").unwrap();
+        title.lay_mods(&mods, &mut layered::Patches::default()).unwrap();
+        assert_eq!(title.romfs_file("b.bin").as_deref(), Some(&b"modded"[..]));
+        assert_eq!(title.romfs_file("a.bin").as_deref(), Some(&b"update"[..]));
+        std::fs::remove_dir_all(mods).unwrap();
         assert!(Update::load(&game).is_err(), "a game is not an update");
         std::fs::remove_file(game).unwrap();
         std::fs::remove_file(update).unwrap();

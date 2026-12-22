@@ -1,0 +1,125 @@
+#version 450
+
+// a title's 3D scene, where it would have laid its glow over it, with a light bloom of the
+// GPU's own and a tone curve, before its 2D goes over it. the bloom is drawn small, a quarter
+// of the scene's own size across and down whatever the scale, so it costs the same at 4x as
+// at 1x: stage 0 shrinks the scene into the glow image, each pixel the mean of the scene's
+// under it, only their light above a threshold, every one read so that no highlight a
+// pixel wide is missed at any scale; stages
+// 1 and 2 blur it across and then down through the spread image; stage 3 adds it back over
+// the scene, read between its pixels, then the tone. the tone: the scene screened over
+// itself, 1 - (1 - c)^2, lifts the dark and middle tones, twice near black, leaves white
+// white and spreads no light past an edge; then a gain and a contrast about middle grey, and
+// the colours pushed from or towards grey. the picture holds the scene scaled.
+//   glslc tone.comp -o tone.comp.spv
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba8) uniform image2D picture;
+layout(set = 0, binding = 1, rgba16f) uniform image2D glow;
+layout(set = 0, binding = 2, rgba16f) uniform image2D spread;
+
+layout(push_constant) uniform Tone {
+    // the pixels changed, from the picture's bottom row, and the glow image's size
+    ivec2 size;
+    ivec2 small;
+    // 0 shrink, 1 blur across, 2 blur down, 3 add and tone
+    int stage;
+    // how much of the lift, 0 to 1, then the gain, the contrast and the saturation, 1
+    // leaving each as it is
+    float lift;
+    float gain;
+    float contrast;
+    float saturation;
+    // how much of the glow is added back, 0 for none, and the brightness below which
+    // nothing glows, 0 to 1
+    float bloom;
+    float threshold;
+} tone;
+
+// stage 0's partial sums, one for each invocation of a group
+shared vec3 partial[64];
+
+// a blur of 9 taps either way, its weights a Gaussian of sigma 2.5 pixels of the glow image
+const float WEIGHTS[5] = float[](0.1716, 0.1584, 0.1246, 0.0836, 0.0477);
+
+// a pixel of what stage 1 blurs across, the glow image, or of what stage 2 blurs down
+vec3 tap(ivec2 at) {
+    return tone.stage == 1 ? imageLoad(glow, at).rgb : imageLoad(spread, at).rgb;
+}
+
+vec3 blurred(ivec2 at, ivec2 step) {
+    vec3 sum = tap(at) * WEIGHTS[0];
+    for (int i = 1; i < 5; i++) {
+        sum += (tap(clamp(at - step * i, ivec2(0), tone.small - 1)) + tap(clamp(at + step * i, ivec2(0), tone.small - 1))) * WEIGHTS[i];
+    }
+    return sum;
+}
+
+void main() {
+    if (tone.stage == 0) {
+        // a group for each pixel of the glow image, its invocations reading every pixel of
+        // the scene under it 8 apart, side by side, then adding up what each found. each
+        // invocation walking a block of its own made neighbours read 4 * scale pixels apart,
+        // which took Mesa's Turnip on the Adreno 722 several times as long on the scene's
+        // compressed (UBWC) image as on an uncompressed one
+        ivec2 at = ivec2(gl_WorkGroupID.xy);
+        ivec2 lane = ivec2(gl_LocalInvocationID.xy);
+        ivec2 low = at * tone.size / tone.small;
+        ivec2 high = max(min((at + 1) * tone.size / tone.small, tone.size), low + 1);
+        vec3 sum = vec3(0.0);
+        for (int y = low.y + lane.y; y < high.y; y += 8) {
+            for (int x = low.x + lane.x; x < high.x; x += 8) {
+                vec4 c = imageLoad(picture, ivec2(x, y));
+                float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+                float bright = clamp((luma - tone.threshold) / max(1.0 - tone.threshold, 0.001), 0.0, 1.0);
+                sum += c.rgb * bright;
+            }
+        }
+        uint index = gl_LocalInvocationIndex;
+        partial[index] = sum;
+        // stage is the same for the whole dispatch, so every invocation meets each barrier
+        barrier();
+        for (uint half_count = 32u; half_count > 0u; half_count >>= 1) {
+            if (index < half_count) {
+                partial[index] += partial[index + half_count];
+            }
+            barrier();
+        }
+        if (index == 0u) {
+            imageStore(glow, at, vec4(partial[0] / float((high.x - low.x) * (high.y - low.y)), 1.0));
+        }
+        return;
+    }
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (tone.stage == 1 || tone.stage == 2) {
+        if (at.x >= tone.small.x || at.y >= tone.small.y) {
+            return;
+        }
+        if (tone.stage == 1) {
+            imageStore(spread, at, vec4(blurred(at, ivec2(1, 0)), 1.0));
+        } else {
+            imageStore(glow, at, vec4(blurred(at, ivec2(0, 1)), 1.0));
+        }
+        return;
+    }
+    if (at.x >= tone.size.x || at.y >= tone.size.y) {
+        return;
+    }
+    vec4 c = imageLoad(picture, at);
+    vec3 rgb = c.rgb;
+    if (tone.bloom > 0.0) {
+        // the glow image read between its pixels, at this pixel's place in it
+        vec2 place = clamp((vec2(at) + 0.5) / vec2(tone.size) * vec2(tone.small) - 0.5, vec2(0.0), vec2(tone.small - 1));
+        ivec2 low = ivec2(floor(place));
+        ivec2 high = min(low + 1, tone.small - 1);
+        vec2 f = place - vec2(low);
+        vec3 bottom = mix(imageLoad(glow, low).rgb, imageLoad(glow, ivec2(high.x, low.y)).rgb, f.x);
+        vec3 top = mix(imageLoad(glow, ivec2(low.x, high.y)).rgb, imageLoad(glow, high).rgb, f.x);
+        rgb += mix(bottom, top, f.y) * tone.bloom;
+    }
+    rgb = mix(rgb, 1.0 - (1.0 - rgb) * (1.0 - rgb), tone.lift);
+    rgb = (rgb * tone.gain - 0.5) * tone.contrast + 0.5;
+    float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
+    rgb = clamp(mix(vec3(luma), rgb, tone.saturation), 0.0, 1.0);
+    imageStore(picture, at, vec4(rgb, c.a));
+}

@@ -76,6 +76,10 @@ pub fn init_shared_page(page: &mut [u8], model: ConsoleModel, slider_3d: f32, cl
     set_slider_3d(page, slider_3d);
     // battery on the adapter, full and done charging
     page[0x85] = 1 | 5 << 2;
+    // set once the system has the page ready. some titles sleep in a loop
+    // until bit 0 is set before they read the running hardware at 0x04;
+    // Luigi's Mansion: Dark Moon waits on it forever at startup without it
+    page[0x86] = 1;
     page[0xC0] = 0; // no headset
 }
 
@@ -148,6 +152,21 @@ mod tests {
         // 150 frames, ~2.5 s
         let elapsed = last - boot;
         assert!((2500..=2510).contains(&elapsed), "{elapsed} ms");
+    }
+
+    /// the flag titles wait on before they read the running hardware is set
+    /// from the start, for either model and wherever the slider is, and
+    /// moving the slider leaves it set.
+    #[test]
+    fn the_shared_page_says_it_is_ready() {
+        for model in [ConsoleModel::Old3ds, ConsoleModel::New3ds] {
+            let mut page = vec![0u8; SHARED_PAGE_SIZE as usize];
+            init_shared_page(&mut page, model, 0.0, 3_900_000_000_000);
+            assert_eq!(page[0x86] & 1, 1, "{model:?}");
+            assert_eq!(page[0x04], 1, "{model:?} running hardware");
+            set_slider_3d(&mut page, 1.0);
+            assert_eq!(page[0x86] & 1, 1, "{model:?} after the slider moved");
+        }
     }
 
     /// the clock starts at local time, what the console shows

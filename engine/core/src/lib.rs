@@ -15,6 +15,7 @@ pub mod microphone;
 pub mod mods;
 pub mod replay;
 pub mod room;
+pub mod recompile_changes;
 pub mod recompiled;
 pub mod services;
 pub mod state;
@@ -44,6 +45,8 @@ pub struct Config {
     pub slider_3d: f32,
     /// a lib 3dsrecomp built for the title, or a dir holding one named after its title id
     pub recompiled: Option<std::path::PathBuf>,
+    /// Refuse startup when an explicitly requested native library cannot be used.
+    pub require_recompiled: bool,
     /// recompiled code linked into the program, beats a lib
     pub linked: Option<recompiled::Linked>,
     /// w/ no lib given, run whatever `3dsrecomp build` installed for the title, if anything
@@ -52,6 +55,9 @@ pub struct Config {
     pub data_dir: Option<std::path::PathBuf>,
     /// draw on the host GPU thru Vulkan when there's one that can
     pub hardware_renderer: bool,
+    /// with hardware_renderer, through OpenGL ES rather than Vulkan, for GPUs
+    /// whose Vulkan is slow or missing.
+    pub gles: bool,
     /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
     pub texture_packs: bool,
     /// the title's update CIA, whose code and data it runs
@@ -62,6 +68,8 @@ pub struct Config {
     pub enhancements: std::collections::BTreeMap<u64, Vec<String>>,
     /// resolution multiplier for the host GPU
     pub resolution: u32,
+    /// the bottom screen drawn at half that, see zakuro_gpu::bottom_scale.
+    pub half_res_bottom: bool,
     /// the Vulkan presenter's device, to draw on and show the screens straight from when it can
     pub device: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
     /// console clock start in millis since 1900, host time when none, a fixed one makes runs repeat exactly
@@ -71,6 +79,21 @@ pub struct Config {
     pub interpolate: bool,
     /// the owner's name, up to 10 chars, titles show it and local wireless tells others
     pub username: String,
+    /// the console owner's birthday, month and day.
+    pub birthday: (u8, u8),
+    /// the Miis the player imported, which the console has besides its own.
+    pub miis: services::mii_selector::ImportedMiis,
+    /// the Mii models and textures dumped from the player's console
+    /// (CFL_Res.dat), when it isn't in the data directory.
+    pub mii_resource: Option<std::path::PathBuf>,
+    /// the shared font taken from the player's console, in any form
+    /// shared_font::block_from_file reads, when it isn't in the data directory.
+    pub shared_font: Option<std::path::PathBuf>,
+    /// the country the console is set to, by its id, see cfg::country. none
+    /// follows the region.
+    pub country: Option<u8>,
+    /// the sound output the console is set to, cfg::SOUND_STEREO and so on.
+    pub sound_output: u8,
     /// the number telling this console apart over local wireless, config block 0x00090000
     pub console_id: u64,
     /// the game's Download Play child decrypted, a host sends it to guests, the card's copy is encrypted
@@ -79,6 +102,9 @@ pub struct Config {
     pub wireless_reboot: Option<[u8; 16]>,
     /// the interpreter skips to the next event past loops that change nothing, see idle
     pub skip_idle_loops: bool,
+    /// a request to a service puts its thread to sleep even when no other
+    /// thread is ready to run, as before. off, the reply is there at once.
+    pub request_wait_idle: bool,
 }
 
 impl Default for Config {
@@ -90,23 +116,33 @@ impl Default for Config {
             language: services::cfg::LANGUAGE_ENGLISH,
             slider_3d: 0.0,
             recompiled: None,
+            require_recompiled: false,
             linked: None,
             find_recompiled: false,
             data_dir: None,
             hardware_renderer: false,
+            gles: false,
             texture_packs: true,
             update: None,
             dlc: Vec::new(),
             enhancements: std::collections::BTreeMap::new(),
             resolution: 1,
+            half_res_bottom: false,
             device: None,
             clock: None,
             interpolate: false,
-            username: "Zakuro".into(),
+            username: "3comp".into(),
+            miis: Default::default(),
+            mii_resource: None,
+            shared_font: None,
+            birthday: (1, 1),
+            country: None,
+            sound_output: services::cfg::SOUND_STEREO,
             console_id: 0x5A4B_0000_0000_0001,
             dlp_child: None,
             wireless_reboot: None,
             skip_idle_loops: true,
+            request_wait_idle: false,
         }
     }
 }
@@ -138,6 +174,22 @@ struct Pacing {
     between: bool,
     /// refreshes that showed in between pictures so far
     shown: u64,
+    /// new pictures at the title's every other refresh the draws did not
+    /// match smoothly, and new pictures at any other gap.
+    rough: u64,
+    off_beat: u64,
+    /// the top screen's picture last put up, and whether it was the one in
+    /// between.
+    put_up: Option<(zakuro_gpu::ScreenRef, bool)>,
+}
+
+/// whether `now` differs from the picture put up before it, remembering it.
+fn is_new<T: PartialEq>(last: &mut Option<T>, now: T) -> bool {
+    let new = last.as_ref() != Some(&now);
+    if new {
+        *last = Some(now);
+    }
+    new
 }
 
 pub struct System {
@@ -152,9 +204,20 @@ pub struct System {
     pub dlc: Vec<zakuro_fs::Dlc>,
     /// the title's cheats, from its file in the data folder
     pub cheats: Vec<cheats::Cheat>,
+    /// enhancements of this build that leave out the title's glow, and the copy of its scene
+    /// where the scene is brightened in its place, see enhancements::tones. the one turned on
+    /// counts, whenever it is.
+    pub tones: Vec<(String, zakuro_gpu::ToneCopy)>,
     pub config: Config,
+    /// each screen's last picture read from memory and that grown to the GPU's
+    /// scale: a screen the CPU draws (a menu below) mostly keeps its picture,
+    /// and growing it again every frame costs scale² as many pixels.
+    grown: [Option<(Vec<u8>, Screen)>; 3],
 
     pub exited: bool,
+    /// how many times a state has been put in place of the console, counted as soon as the first
+    /// of it is: a refused load leaves it, one that fails part way does not.
+    pub states_loaded: u64,
     pub broke: bool,
     /// everything the title wrote w/ svcOutputDebugString
     pub debug_output: String,
@@ -165,6 +228,9 @@ pub struct System {
     showing: [Option<zakuro_gpu::ScreenRef>; 3],
     /// frame interpolation's refresh count
     pacing: Pacing,
+    /// whether frame interpolation may draw the next frame's picture in between, which a frontend turns off for a
+    /// while when the work of a refresh runs over its time, so the game keeps its speed rather than its smoothness.
+    pub twins_allowed: bool,
     /// the dynamic module loader's state
     pub cro: cro::CroManager,
     /// what the cameras see, from the frontend
@@ -237,6 +303,15 @@ pub enum StepOutcome {
     Faulted,
 }
 
+/// top-screen pictures the game has handed over, a swap each: a 30 fps game
+/// sets one every second refresh, so this is its own frame rate.
+// ponytail: a global counter, one emulated console per process
+pub static GAME_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// distinct pictures the left eye's top screen put up, the pictures in between
+/// included: a game at 30 fps shows 60 with frame interpolation.
+pub static DISTINCT_PICTURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl System {
     pub fn new(config: Config) -> System {
         let boot_clock = config.clock.unwrap_or_else(memory::config::host_clock);
@@ -250,6 +325,7 @@ impl System {
         System {
             cpu: Cpu::new(),
             memory: Memory::new(config.new3ds, app_bytes),
+            grown: [None, None, None],
             kernel: Kernel::new(0, memory::MemoryRegion::Application, linear_heap_base(0)),
             services,
             gpu: Gpu::new(),
@@ -257,8 +333,10 @@ impl System {
             title: None,
             dlc: Vec::new(),
             cheats: Vec::new(),
+            tones: Vec::new(),
             config,
             exited: false,
+            states_loaded: 0,
             broke: false,
             debug_output: String::new(),
             unimplemented_svcs: BTreeSet::new(),
@@ -266,6 +344,7 @@ impl System {
             lcd_force_black: false,
             showing: [None, None, None],
             pacing: Pacing::default(),
+            twins_allowed: true,
             cro: cro::CroManager::default(),
             camera: None,
             microphone: None,
@@ -329,6 +408,7 @@ impl System {
         self.idle_interrupted(false);
         services::hid::update(self, input);
         cheats::run(self);
+        self.update_tone();
         // run up to the boundary step() would end the frame at and end it here once,
         // not again when the next frame's first step sees it passed
         let deadline = self.next_frame_boundary;
@@ -932,6 +1012,7 @@ impl System {
     fn end_frame(&mut self) {
         self.idle_interrupted(false);
         self.frames += 1;
+        self.memory.frame_ended();
         if self.frames.is_multiple_of(hints::SAVE_EVERY) {
             if let Some(hints) = &mut self.hints {
                 hints.save();
@@ -961,6 +1042,7 @@ impl System {
         // both LCDs finish scanning out, in that order
         services::gsp::signal_interrupt(self, services::gsp::InterruptId::Pdc0);
         services::gsp::signal_interrupt(self, services::gsp::InterruptId::Pdc1);
+        self.gpu.refresh_done();
 
     }
 
@@ -990,8 +1072,11 @@ impl System {
         pacing.matches = matches;
         pacing.between = gap == 2 && matches.is_some_and(|matches| matches.smooth());
         pacing.shown += pacing.between as u64;
-        // the next frame gets in betweens too while the title sticks to every other refresh
-        self.gpu.set_twins(gap == 2);
+        pacing.rough += (gap == 2 && !pacing.between) as u64;
+        pacing.off_beat += (gap != 2) as u64;
+        // the next frame is drawn in between too while the title keeps to
+        // every other refresh
+        self.gpu.set_twins(gap == 2 && self.twins_allowed);
     }
 
     /// draws an in between picture for every two of the title's from now on (when it draws every other refresh, see pace), or stops
@@ -1001,9 +1086,34 @@ impl System {
         self.gpu.set_interpolation(on)
     }
 
+    /// draws the 3D at scale times the console's resolution from now on, the
+    /// bottom screen at half of it where half_bottom says, with the title
+    /// running on (Gpu::restart_hardware_renderer). says the renderer's name,
+    /// or why the scale didn't change; config holds the scale it draws at.
+    pub fn set_resolution(&mut self, scale: u32, half_bottom: bool) -> Result<String, String> {
+        let linear_base = self.kernel.linear_base;
+        let title = self.title.as_ref().map(|title| title.program_id());
+        let mut memory = GuestMemory { memory: &mut self.memory, linear_base, writes: 0 };
+        let result = self.gpu.restart_hardware_renderer(&mut memory, scale, half_bottom, self.config.device.clone(), title);
+        self.config.resolution = self.gpu.scale();
+        self.config.half_res_bottom = half_bottom;
+        // what was about to be shown is the old renderer's, and the pace of
+        // the pictures in between starts again, as after a saved state's load
+        self.showing = [None, None, None];
+        self.pacing = Pacing::default();
+        result
+    }
+
     /// how the last frame's draws matched the one b4, for frame interpolation
     pub fn interpolation_matches(&self) -> Option<zakuro_gpu::Matches> {
         self.pacing.matches
+    }
+
+    /// the refreshes that showed pictures in between, new pictures at the
+    /// every other refresh that were not smooth, and new pictures at any
+    /// other gap, since interpolation went on.
+    pub fn interpolation_counts(&self) -> (u64, u64, u64) {
+        (self.pacing.shown, self.pacing.rough, self.pacing.off_beat)
     }
 
     /// do the screens show in between pictures this refresh
@@ -1067,11 +1177,15 @@ impl System {
         stride: u32,
         format: u32,
     ) {
+        if screen == 0 {
+            GAME_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.gpu
             .set_framebuffer(screen, active, left, right, stride, format);
     }
 
     pub fn submit_command_list(&mut self, paddr: u32, size: u32) {
+        let _timed = zakuro_gpu::timed(0);
         let linear_base = self.kernel.linear_base;
         let mut guest = GuestMemory {
             writes: 0,
@@ -1193,7 +1307,13 @@ impl System {
         if scale == 1 {
             return (std::sync::Arc::new(native), width, height);
         }
-        (std::sync::Arc::new(grow(&native, width, scale)), width * scale, height * scale)
+        let slot = &mut self.grown[if right { 2 } else { screen as usize }];
+        if let Some((_, grown)) = slot.as_ref().filter(|(last, grown)| *last == native && grown.1 == width * scale) {
+            return grown.clone();
+        }
+        let grown: Screen = (std::sync::Arc::new(grow(&native, width, scale)), width * scale, height * scale);
+        *slot = Some((native, grown.clone()));
+        grown
     }
 
     /// does the title draw the top screen in 3D, a picture per eye
@@ -1208,6 +1328,16 @@ impl System {
     pub fn set_slider_3d(&mut self, value: f32) {
         self.config.slider_3d = value;
         memory::config::set_slider_3d(self.memory.phys.shared_page_mut(), value);
+    }
+
+    /// has the GPU brighten the scene in place of the title's glow while an enhancement leaving
+    /// it out is on, see enhancements::tones.
+    fn update_tone(&mut self) {
+        if self.tones.is_empty() {
+            return;
+        }
+        let on = self.tones.iter().find(|(name, _)| self.cheats.iter().any(|cheat| cheat.enabled && cheat.name == *name)).map(|&(_, tone)| tone);
+        self.gpu.set_tone(on);
     }
 
     /// where a screen's picture lives on the host GPU, for a presenter sharing its device to draw straight from
@@ -1230,13 +1360,14 @@ impl System {
             return None;
         }
         let now = self.screen_ref(screen, right)?;
-        // frame interpolation's in between picture, where the screen has one
-        if self.pacing.between {
-            if let Some(between) = self.gpu.between_image(now) {
-                return Some(between);
-            }
+        // frame interpolation's picture in between, where the screen has one
+        let between = if self.pacing.between { self.gpu.between_image(now) } else { None };
+        let used_between = between.is_some();
+        let image = between.or_else(|| self.gpu.screen_image(now))?;
+        if screen == zakuro_common::Screen::Top && !right && is_new(&mut self.pacing.put_up, (now, used_between)) {
+            DISTINCT_PICTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        self.gpu.screen_image(now)
+        Some(image)
     }
 
     /// a screen's picture as the GPU showing the screens has it, or the in between of it and the previous (see pace), for saving
@@ -1262,6 +1393,9 @@ impl System {
         // what the screen had a present ago goes up now, always that one, so each picture stays up as long as the title kept it
         let show = self.showing[index].replace(now).unwrap_or(now);
         let (image, scale) = self.gpu.scaled_picture(show).or_else(|| self.gpu.scaled_picture(now))?;
+        if index == 0 && is_new(&mut self.pacing.put_up, (now, false)) {
+            DISTINCT_PICTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         Some((image, width * scale, height * scale))
     }
 
@@ -1522,6 +1656,19 @@ mod tests {
     use kernel::object::KObject;
     use kernel::thread::ThreadStatus;
     use zakuro_cpu::Bus;
+
+    #[test]
+    fn distinct_pictures_follow_the_picture_and_its_between() {
+        let count = |shown: &[(u32, bool)]| {
+            let mut last = None;
+            shown.iter().filter(|now| is_new(&mut last, **now)).count()
+        };
+        assert_eq!(count(&[(1, false), (1, false)]), 1);
+        // the picture in between, then the title's own, of one id
+        assert_eq!(count(&[(1, true), (1, false)]), 2);
+        // a between asked for but none drawn shows the own picture both times
+        assert_eq!(count(&[(1, false), (1, false), (2, false)]), 2);
+    }
 
     fn mutex_state(system: &System, handle: u32) -> (Option<ThreadId>, u32) {
         let object = system.kernel.handles.resolve(handle).expect("a mutex handle");
@@ -1973,28 +2120,16 @@ mod tests {
     /// waits and releases the code below answered itself
     static HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-    /// the word at address where the page tables reach it directly, like recomp_held_at reads it
+    /// the word at address, through the context's read view, as
+    /// recomp_held_at reads it.
     unsafe fn word_at(ctx: *mut recomp_abi::Context, address: u32) -> Option<u32> {
-        unsafe {
-            let page = *(*ctx).read_pages.add(address as usize >> 12);
-            let offset = (address & 0xFFF) as usize;
-            (!page.is_null() && offset <= 0xFFC).then(|| u32::from_le_bytes(std::array::from_fn(|i| *page.add(offset + i))))
-        }
+        unsafe { Some((*ctx).read_view.add(address as usize).cast::<u32>().read_unaligned()) }
     }
 
-    /// writes the word at address like code does, thru the context's page for it or the host callback
+    /// writes the word at address as code does, through the context's
+    /// write view.
     unsafe fn set_word(ctx: *mut recomp_abi::Context, address: u32, value: u32) {
-        unsafe {
-            let page = *(*ctx).write_pages.add(address as usize >> 12);
-            let offset = (address & 0xFFF) as usize;
-            if !page.is_null() && offset <= 0xFFC {
-                for (i, byte) in value.to_le_bytes().into_iter().enumerate() {
-                    *page.add(offset + i) = byte;
-                }
-            } else {
-                ((*(*ctx).host).write32)(ctx, address, value);
-            }
-        }
+        unsafe { (*ctx).write_view.add(address as usize).cast::<u32>().write_unaligned(value) }
     }
 
     /// flags of a minus b like cmp and subs set them, plus whether a < b signed (what lt takes)
@@ -2694,6 +2829,74 @@ mod tests {
         }
         let due = asked + kernel::svc::REQUEST_TICKS;
         assert!((due..due + PREEMPT_INTERVAL).contains(&system.cpu.cycles), "replied at {}, due at {due}", system.cpu.cycles);
+    }
+
+    /// a request to a service, svcSendSyncRequest to the srv: port, on the
+    /// thread, whose reply is in its command buffer.
+    fn ask_srv(system: &mut System, id: ThreadId) {
+        let port = system.kernel.objects.insert(KObject::ClientPort("srv:".into()));
+        let handle = system.kernel.handles.create(&mut system.kernel.objects, port, "srv:");
+        let buffer = system.kernel.thread(id).tls + 0x80;
+        system.memory.write32(buffer, 0x0001_0002);
+        system.memory.write32(buffer + 4, 0x20);
+        system.cpu.regs[0] = handle;
+        kernel::svc::dispatch(system, 0x32);
+        assert_eq!((system.cpu.regs[0], system.memory.read32(buffer + 4)), (0, 0), "answered");
+    }
+
+    /// a request with no other thread ready to run is answered at once, the
+    /// thread running on: an idle core would wait for the GPU.
+    #[test]
+    fn a_request_with_no_thread_below_keeps_running() {
+        let mut system = System::new(Config::default());
+        let id = one_spinning_thread(&mut system);
+        ask_srv(&mut system, id);
+        assert_eq!(system.kernel.thread(id).status, ThreadStatus::Running, "running on");
+    }
+
+    /// request_wait_idle brings the wait back, idle or not.
+    #[test]
+    fn a_request_waits_when_request_wait_idle_is_on() {
+        let mut system = System::new(Config { request_wait_idle: true, ..Config::default() });
+        let id = one_spinning_thread(&mut system);
+        ask_srv(&mut system, id);
+        assert_eq!(system.kernel.thread(id).status, ThreadStatus::Sleeping, "waiting for the reply");
+    }
+
+    /// a signal still finds its waiter, and a closed timer leaves the list
+    /// with its slot's next object not listed twice, among a great many
+    /// threads that ended.
+    #[test]
+    fn a_signal_wakes_its_waiter_among_many_ended_threads() {
+        let mut system = System::new(Config::default());
+        let id = one_spinning_thread(&mut system);
+        let ended: Vec<ThreadId> = (0..2000).map(|_| system.kernel.create_thread("gone", 0x0010_0000, 0x0010_0F00, 0, 0x30, 0)).collect();
+        for gone in ended {
+            system.kernel.end_thread(gone);
+        }
+        system.cpu.regs[1] = 0;
+        kernel::svc::dispatch(&mut system, 0x17);
+        let event = system.cpu.regs[1];
+        wait_on(&mut system, event);
+        assert_eq!(system.kernel.thread(id).status, ThreadStatus::WaitSync);
+        let object = system.kernel.resolve(event).unwrap();
+        system.kernel.signal_event(object);
+        runs_again(&mut system, id);
+
+        // a timer made, closed, and its slot taken by another timer
+        for _ in 0..3 {
+            system.cpu.regs[1] = 0;
+            kernel::svc::dispatch(&mut system, 0x1A);
+            let timer = system.cpu.regs[1];
+            system.cpu.regs[0] = timer;
+            kernel::svc::dispatch(&mut system, 0x23);
+        }
+        system.kernel.schedule(&mut system.cpu, 1);
+        let mut listed = system.kernel.timers.clone();
+        listed.sort_by_key(|object| object.0);
+        listed.dedup();
+        assert_eq!(listed.len(), system.kernel.timers.len(), "none twice");
+        assert!(system.kernel.timers.len() <= 1, "closed ones gone");
     }
 
     /// a timer fires at its tick not the next frame, and its waiter wakes then

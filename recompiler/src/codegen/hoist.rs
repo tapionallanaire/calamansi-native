@@ -1,7 +1,8 @@
-//! one page table look for all the loads and stores a stretch of code makes off the same reg plus a const, not one each
-//! a stretch runs from a label (or the host's last turn) to the next of either
-//! along it nothing takes a page from the code, accesses the host handles only give pages back (docs/interface.md)
-//! so a look's span stays good while the reg keeps its value, each access then just tests that the look found its page
+//! one pointer into a view for the loads and stores a stretch of code makes
+//! off the same register plus a constant, rather than one for each. a
+//! stretch runs from a label, or from the host's last turn, to the next of
+//! either, and the pointer stays good while the register holds the same
+//! value, a view being where it is for good, see docs/interface.md.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,11 +42,12 @@ pub(crate) struct Plan {
     pub covered: BTreeMap<(u32, usize), Covered>,
 }
 
-/// max bytes a span covers, keeps it from crossing pages except rarely, a func's frame and struct fields fit
+/// the most bytes a span takes in, which keeps one at the top of the
+/// address space inside the view's extra page. a function's frame and the fields of a structure fit.
 const MOST: i64 = 512;
 
-/// words in an instr's C that hand control to the host or other code
-/// they can do anything to the page tables and locals get reloaded after
+/// the words in the C of an instruction that hand control to the host or to
+/// other code, after which the locals are read again.
 const TURNS: &[&str] =
     &["CALL(", "CALL_RETURNING(", "SVC(", "SVC_TICK(", "SVC_WAIT(", "SVC_RELEASE(", "INTERPRET(", "RETURN", "JUMP_TO(", "VFP_VECTOR(", "OUT_OF_BUDGET", "SYNC_"];
 

@@ -18,6 +18,11 @@ pub const SIGNAL_WAKEUP_BY_EXIT: u32 = 10;
 pub(crate) const APPLICATION: u32 = 0x300;
 /// the id a title asks IsRegistered about for whatever library applet it may have running
 const ANY_LIBRARY_APPLET: u32 = 0x400;
+/// the ids titles start library applets by.
+const LIBRARY_APPLETS_FIRST: u32 = 0x401;
+const LIBRARY_APPLETS_LAST: u32 = 0x4FF;
+/// 0xC8A0CC04, InvalidAppletSlot: there is no library applet to cancel.
+const ERROR_NO_LIBRARY_APPLET: u32 = 0xC8A0_CC04;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Parameter {
@@ -69,16 +74,21 @@ fn shared_font(system: &mut System) -> Option<(u32, u32)> {
         .iter()
         .map(std::path::PathBuf::from)
         .chain(SHARED_FONT_PATHS.iter().filter_map(|path| Some(data_dir.as_ref()?.join(path))))
+        .chain(system.config.shared_font.clone())
         .find_map(|path| std::fs::read(path).ok());
 
-    let data = match dump {
-        Some(mut data) if data.len() > 0x84 && matches!(&data[0x80..0x84], b"CFNU" | b"CFNT") => {
+    let data = match dump.map(|file| crate::services::shared_font::block_from_file(&file)) {
+        Some(Ok(Some(mut data))) => {
             // a console dump may have been taken b4 the system finished loading it, make sure it reads as loaded
             data[0..4].copy_from_slice(&FONT_STATUS_LOADED.to_le_bytes());
             data
         }
-        Some(_) => {
-            log::warn!("the shared font dump does not contain a CFNT structure, ignoring it");
+        Some(Ok(None)) => {
+            log::warn!("the shared font file is not a font of the console's, ignoring it");
+            return None;
+        }
+        Some(Err(problem)) => {
+            log::warn!("the shared font file can't be used, ignoring it: {problem}");
             return None;
         }
         None => {
@@ -218,10 +228,17 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
         // IsRegistered(app id) => true, so a title believes the applet it asked about exists
         // any library applet is only there while the title prepares or runs one
         // a title told one's there cancels it and waits for it to close, Yo-kai Watch 2 does that at boot
+        // a library applet asked about by its own id likewise, Mario Tennis
+        // Open prepares the Mii selector only when told it isn't there yet
         0x0009 => {
             let applet = buffer.get(&mut system.memory, 1);
             let apt = &system.services.apt;
-            let registered = applet != ANY_LIBRARY_APPLET || apt.library_applet.is_some() || apt.keyboard.is_some();
+            let registered = match applet {
+                ANY_LIBRARY_APPLET => apt.library_applet.is_some() || apt.keyboard.is_some(),
+                super::keyboard::APPLET_ID if apt.keyboard.is_some() => true,
+                LIBRARY_APPLETS_FIRST..=LIBRARY_APPLETS_LAST => apt.library_applet == Some(applet),
+                _ => true,
+            };
             buffer.reply(&mut system.memory, 0x0009, &[registered as u32]);
             true
         }
@@ -306,9 +323,11 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
             buffer.reply(&mut system.memory, command, &[]);
             true
         }
-        // StartLibraryApplet(applet id, size, handle, buffer)
-        // the keyboard stays open till the frontend answers for it, the Mii selector picks the console's Mii
-        // any other applet closes right away and hands back a blank result the size of what it got, like Citra's applets
+        // StartLibraryApplet(applet id, size, handle, buffer). the keyboard
+        // stays open until the frontend answers for it, the Mii selector
+        // picks the owner's Mii and any other applet closes as soon as it
+        // starts and hands back a blank result the size of what it was
+        // given, which is what Citra's applets do.
         0x001E => {
             let applet = buffer.get(&mut system.memory, 1);
             let size = buffer.get(&mut system.memory, 2);
@@ -322,8 +341,8 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
                 return true;
             }
             let result = if super::mii_selector::APPLET_IDS.contains(&applet) {
-                log::info!("apt: the Mii selector picks the console's Mii");
-                super::mii_selector::result()
+                log::info!("apt: the Mii selector picks the owner's Mii");
+                super::mii_selector::result(&system.config.username, &system.config.miis)
             } else {
                 log::info!(
                     "apt: library applet 0x{applet:03X} started with {} bytes, closing it right away",
@@ -343,6 +362,33 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
                 },
             );
             buffer.reply(&mut system.memory, command, &[]);
+            true
+        }
+        // CancelLibraryApplet(app exiting). the applet is told to cancel and
+        // closes, waking its caller the way an applet closing on its own
+        // does: Azahar's applets close with WakeupByExit, and Bravely Second
+        // takes that and WakeupByCancel alike. Bravely Second has the
+        // keyboard prepared while its menu is open, cancels it as the menu
+        // closes and waits for that wake-up.
+        0x003B => {
+            if let Some(applet) = system.services.apt.library_applet.take() {
+                // prepared and never started, it has no result to hand back
+                send_parameter(
+                    system,
+                    Parameter {
+                        sender: applet,
+                        destination: APPLICATION,
+                        signal: SIGNAL_WAKEUP_BY_EXIT,
+                        buffer: Vec::new(),
+                        object: None,
+                    },
+                );
+                buffer.reply(&mut system.memory, command, &[]);
+            } else if super::keyboard::cancel(system) {
+                buffer.reply(&mut system.memory, command, &[]);
+            } else {
+                buffer.reply_error(&mut system.memory, command, ERROR_NO_LIBRARY_APPLET);
+            }
             true
         }
         // PrepareToStartApplication, StartApplication and the rest of the launch machinery, nothing to do w/ only one title running

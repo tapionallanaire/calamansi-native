@@ -14,3 +14,4 @@ log.workspace = true
 thiserror.workspace = true
 memmap2.workspace = true
 crc32fast = "1"
+sha2 = "0.10"

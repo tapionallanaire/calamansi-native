@@ -110,6 +110,74 @@ fn sample_uncompressed(
     }
 }
 
+/// a whole non-ETC texture as RGBA8 rows, the same texels sample_texel gives
+/// (also for data cut short), the format matched once and the tiles walked in
+/// memory order. none for sizes not made of 8x8 tiles, and for ETC1 and unknown
+/// formats, which are left to the others.
+pub fn decode_texture(data: &[u8], format: TextureFormat, width: u32, height: u32) -> Option<Vec<[u8; 4]>> {
+    use TextureFormat::*;
+    if width % 8 != 0 || height % 8 != 0 || width == 0 || height == 0 {
+        return None;
+    }
+    match format {
+        Rgba8 => Some(decode_tiles::<4>(data, width, height, |b| decode_bytes(Rgba8, b))),
+        Rgb8 => Some(decode_tiles::<3>(data, width, height, |b| [b[2], b[1], b[0], 0xFF])),
+        Rgba5551 | Rgb565 | Rgba4 | La8 | Hilo8 => Some(decode_tiles::<2>(data, width, height, |b| decode_bytes(format, b))),
+        L8 | A8 | La4 => Some(decode_tiles::<1>(data, width, height, |b| decode_bytes(format, b))),
+        L4 | A4 => {
+            let (w, h) = (width as usize, height as usize);
+            let mut out = vec![[0u8; 4]; w * h];
+            let positions = tile_positions();
+            for n in 0..w * h {
+                let Some(&byte) = data.get(n / 2) else { break };
+                let nibble = if n % 2 == 0 { byte & 0xF } else { byte >> 4 };
+                out[tile_index(n, w, &positions)] = decode_nibble(format, nibble);
+            }
+            Some(out)
+        }
+        Etc1 | Etc1A4 | Unknown(_) => None,
+    }
+}
+
+/// x + 8 * y inside an 8x8 tile, for each position in memory order.
+fn tile_positions() -> [usize; 64] {
+    let mut positions = [0usize; 64];
+    for y in 0..8 {
+        for x in 0..8 {
+            positions[morton_offset(x, y, 8, 1) as usize] = (x + 8 * y) as usize;
+        }
+    }
+    positions
+}
+
+/// the row-major index of the n-th texel in memory order.
+fn tile_index(n: usize, width: usize, positions: &[usize; 64]) -> usize {
+    let (tile, local) = (n / 64, positions[n % 64]);
+    let (tiles_per_row, x, y) = (width / 8, local % 8, local / 8);
+    (tile / tiles_per_row * 8 + y) * width + tile % tiles_per_row * 8 + x
+}
+
+/// the texels of BYTES-wide formats, texels cut off by short data left clear.
+fn decode_tiles<const BYTES: usize>(data: &[u8], width: u32, height: u32, decode: impl Fn(&[u8]) -> [u8; 4] + Sync) -> Vec<[u8; 4]> {
+    let (w, h) = (width as usize, height as usize);
+    let mut out = vec![[0u8; 4]; w * h];
+    let positions = tile_positions();
+    // a row of 8x8 tiles is the next w * 8 texels in memory and its own 8 rows of out
+    let tile_row = |row: usize, texels: &mut [[u8; 4]]| {
+        let start = (row * w * 8 * BYTES).min(data.len());
+        for (n, b) in data[start..].chunks_exact(BYTES).take(w * 8).enumerate() {
+            texels[tile_index(n, w, &positions)] = decode(b);
+        }
+    };
+    if w * h >= PARALLEL_DECODE_TEXELS {
+        use rayon::prelude::*;
+        out.par_chunks_mut(w * 8).enumerate().for_each(|(row, texels)| tile_row(row, texels));
+    } else {
+        out.chunks_mut(w * 8).enumerate().for_each(|(row, texels)| tile_row(row, texels));
+    }
+    out
+}
+
 fn decode_bytes(format: TextureFormat, b: &[u8]) -> [u8; 4] {
     match format {
         // textures store components in the same reversed byte order the framebuffer formats do
@@ -209,7 +277,95 @@ fn sample_etc1(data: &[u8], format: TextureFormat, width: u32, x: u32, y: u32) -
     [rgb[0], rgb[1], rgb[2], alpha]
 }
 
-/// decodes one pixel of a plain 8 byte ETC1 block
+/// a whole ETC1 or ETC1A4 texture as RGBA8 rows, each 4x4 block decoded once,
+/// the same texels sample_texel gives. none for sizes not made of 8x8 tiles,
+/// which are left to it.
+pub fn decode_etc1_texture(data: &[u8], format: TextureFormat, width: u32, height: u32) -> Option<Vec<[u8; 4]>> {
+    if width % 8 != 0 || height % 8 != 0 || width == 0 || height == 0 {
+        return None;
+    }
+    let (w, alpha) = (width as usize, format == TextureFormat::Etc1A4);
+    let block_size = if alpha { 16 } else { 8 };
+    let mut out = vec![[0u8; 4]; w * height as usize];
+    // a row of 8x8 tiles writes only its own 8 rows of texels, so the rows decode apart; blocks
+    // the data is too short for stay nothing, as sample_texel has it
+    let tile_row = |row: usize, texels: &mut [[u8; 4]]| {
+        for tile_x in 0..w / 8 {
+            for sub_block in 0..4 {
+                let index = (row * (w / 8) + tile_x) * 4 + sub_block;
+                let Some(block) = data.get(index * block_size..(index + 1) * block_size) else { return };
+                let (x0, y0) = (tile_x * 8 + sub_block % 2 * 4, sub_block / 2 * 4);
+                decode_etc1_block_into(block, alpha, texels, w, x0, y0);
+            }
+        }
+    };
+    // a big texture's rows on rayon's threads: a battle's first frame decodes several at once
+    if w * height as usize >= PARALLEL_DECODE_TEXELS {
+        use rayon::prelude::*;
+        out.par_chunks_mut(w * 8).enumerate().for_each(|(row, texels)| tile_row(row, texels));
+    } else {
+        out.chunks_mut(w * 8).enumerate().for_each(|(row, texels)| tile_row(row, texels));
+    }
+    Some(out)
+}
+
+/// textures from this many texels decode their tile rows in parallel.
+const PARALLEL_DECODE_TEXELS: usize = 128 * 128;
+
+/// one ETC1 (8 bytes) or ETC1A4 (8 bytes of alpha, then 8 of color) block into texels, a
+/// tile row w texels wide, at x0, y0 in it.
+fn decode_etc1_block_into(block: &[u8], alpha: bool, texels: &mut [[u8; 4]], w: usize, x0: usize, y0: usize) {
+    let (alphas, color) = if alpha { (Some(&block[0..8]), &block[8..16]) } else { (None, &block[0..8]) };
+    let alphas = alphas.map(|a| u64::from_le_bytes(a.try_into().unwrap()));
+    let word = u64::from_le_bytes(color.try_into().unwrap());
+    let (low, high) = ((word & 0xFFFF_FFFF) as u32, (word >> 32) as u32);
+    let bases = etc1_bases(high);
+    let flip = high & 1 != 0;
+    let tables = [((high >> 5) & 0x7) as usize, ((high >> 2) & 0x7) as usize];
+    for x in 0..4u32 {
+        for y in 0..4u32 {
+            let half = usize::from(!if flip { y < 2 } else { x < 2 });
+            let pixel_index = x * 4 + y;
+            let modifier = (((low >> (pixel_index + 16)) & 1) << 1 | ((low >> pixel_index) & 1)) as usize;
+            let delta = ETC1_MODIFIERS[tables[half]][modifier];
+            let base = bases[half];
+            let a = alphas.map_or(0xFF, |a| expand4(((a >> (pixel_index * 4)) & 0xF) as u8));
+            texels[(y0 + y as usize) * w + x0 + x as usize] = [
+                (base[0] as i32 + delta).clamp(0, 255) as u8,
+                (base[1] as i32 + delta).clamp(0, 255) as u8,
+                (base[2] as i32 + delta).clamp(0, 255) as u8,
+                a,
+            ];
+        }
+    }
+}
+
+/// the two base colors of an ETC1 block's halves, from its high word.
+fn etc1_bases(high: u32) -> [[u8; 3]; 2] {
+    if high & 2 != 0 {
+        let r0 = ((high >> 27) & 0x1F) as i32;
+        let g0 = ((high >> 19) & 0x1F) as i32;
+        let b0 = ((high >> 11) & 0x1F) as i32;
+        let dr = sign_extend_3((high >> 24) & 0x7);
+        let dg = sign_extend_3((high >> 16) & 0x7);
+        let db = sign_extend_3((high >> 8) & 0x7);
+        [
+            [expand5(r0 as u8), expand5(g0 as u8), expand5(b0 as u8)],
+            [
+                expand5((r0 + dr).clamp(0, 31) as u8),
+                expand5((g0 + dg).clamp(0, 31) as u8),
+                expand5((b0 + db).clamp(0, 31) as u8),
+            ],
+        ]
+    } else {
+        [
+            [expand4(((high >> 28) & 0xF) as u8), expand4(((high >> 20) & 0xF) as u8), expand4(((high >> 12) & 0xF) as u8)],
+            [expand4(((high >> 24) & 0xF) as u8), expand4(((high >> 16) & 0xF) as u8), expand4(((high >> 8) & 0xF) as u8)],
+        ]
+    }
+}
+
+/// decodes one pixel of a plain 8-byte ETC1 block.
 fn decode_etc1_block(block: &[u8], x: u32, y: u32) -> [u8; 3] {
     // little endian, bc why the hell would it match the spec
     let word = u64::from_le_bytes(block.try_into().unwrap());
@@ -323,7 +479,71 @@ mod tests {
         assert_eq!(decoded, [0x44, 0x33, 0x22, 0x11]);
     }
 
-    /// alpha alone comes with black color, luminance alone with full alpha
+    /// the block-wise decode gives the very texels the per-texel one does,
+    /// also for data cut short.
+    #[test]
+    fn etc1_block_decode_matches_per_texel() {
+        let mut seed = 0x1234_5678_9ABC_DEF1u64;
+        let mut random = |count: usize| -> Vec<u8> {
+            (0..count)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed >> 24) as u8
+                })
+                .collect()
+        };
+        // the second size is big enough to decode on several threads
+        for ((width, height), format) in [(64u32, 32u32), (256, 128)].into_iter().flat_map(|size| [(size, TextureFormat::Etc1), (size, TextureFormat::Etc1A4)]) {
+            let full = (width * height * format.bits_per_pixel() / 8) as usize;
+            for size in [full, full - 24] {
+                let data = random(size);
+                let fast = decode_etc1_texture(&data, format, width, height).expect("tiled size");
+                for y in 0..height {
+                    for x in 0..width {
+                        assert_eq!(fast[(y * width + x) as usize], sample_texel(&data, format, width, x, y), "{format:?} {x},{y} of {size}");
+                    }
+                }
+            }
+        }
+        assert!(decode_etc1_texture(&[0; 64], TextureFormat::Etc1, 12, 8).is_none());
+    }
+
+    /// the whole-texture decode gives the very texels the per-texel one does,
+    /// also for data cut short.
+    #[test]
+    fn texture_decode_matches_per_texel() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = |count: usize| -> Vec<u8> {
+            (0..count)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed >> 24) as u8
+                })
+                .collect()
+        };
+        // the second size is big enough to decode on several threads
+        for ((width, height), raw) in [(64u32, 32u32), (256, 128)].into_iter().flat_map(|size| (0..12).map(move |raw| (size, raw))) {
+            let format = TextureFormat::from_raw(raw);
+            let full = (width * height * format.bits_per_pixel() / 8) as usize;
+            for size in [full, full - 13, full / 2, 0] {
+                let data = random(size);
+                let fast = decode_texture(&data, format, width, height).expect("tiled size");
+                for y in 0..height {
+                    for x in 0..width {
+                        assert_eq!(fast[(y * width + x) as usize], sample_texel(&data, format, width, x, y), "{format:?} {x},{y} of {size}");
+                    }
+                }
+            }
+        }
+        assert!(decode_texture(&[0; 64], TextureFormat::Rgba8, 12, 8).is_none());
+        assert!(decode_texture(&[0; 64], TextureFormat::Etc1, 8, 8).is_none());
+    }
+
+    /// alpha alone comes with black color, luminance alone with full alpha.
     #[test]
     fn a4_and_l4_expand_to_full_range() {
         assert_eq!(decode_nibble(TextureFormat::A4, 0xF), [0, 0, 0, 0xFF]);

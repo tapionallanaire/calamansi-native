@@ -7,14 +7,16 @@ use std::sync::Arc;
 use ash::vk;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
+use super::framegen::{self, FrameGen, FrameGenOptions};
 use super::vulkan_overlay::OverlayPainter;
-use super::{place, GpuScreen, Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
+use super::{part_of, place_configured, GpuScreen, Panel, Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
 use crate::raster::hardware::{can_render, render_device};
 use crate::SharedDevice;
 
 const VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/present.vert.spv");
 const FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/present.frag.spv");
 const STEREO_FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/present_stereo.frag.spv");
+const PANEL_FRAGMENT_SPIRV: &[u8] = include_bytes!("../../shaders/present_panel.frag.spv");
 
 /// byte offset of the vertex shader's push constants
 const VERT_CONSTANTS_OFFSET: u32 = 0;
@@ -27,9 +29,65 @@ const FRAG_CONSTANTS_OFFSET: u32 = 16;
 /// and for 3D how the eyes show plus the right eye's place in its image
 const CONSTANTS: u32 = 36;
 const STEREO_CONSTANTS: u32 = 80;
+/// a panel's: the screen's, then its veil.
+const PANEL_CONSTANTS: u32 = CONSTANTS + 4;
 
 /// how many frames may be recorded b4 waiting on the oldest
 const FRAMES_IN_FLIGHT: usize = 2;
+
+/// where presents spend the host's time, for the benchmark line: nanoseconds waiting for the
+/// frame's fence, in acquire, in queue submit and in queue present, then how many presents.
+pub static PRESENT_NS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// the present timings since the last call, in ms per present, and how many presents.
+pub fn take_present_stats() -> ([f64; 4], u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let count = PRESENT_NS[4].swap(0, Relaxed);
+    let per = |i: usize| PRESENT_NS[i].swap(0, Relaxed) as f64 / 1e6 / count.max(1) as f64;
+    ([per(0), per(1), per(2), per(3)], count)
+}
+
+fn note_present(part: usize, since: std::time::Instant) {
+    PRESENT_NS[part].fetch_add(since.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn presentation_transform(capabilities: &vk::SurfaceCapabilitiesKHR) -> vk::SurfaceTransformFlagsKHR {
+    // We draw in window coordinates, so the compositor must handle panel rotation.
+    // shortcut: this can cost a composition pass; use pre-rotation only with matching geometry.
+    if capabilities.supported_transforms.contains(vk::SurfaceTransformFlagsKHR::IDENTITY) {
+        vk::SurfaceTransformFlagsKHR::IDENTITY
+    } else {
+        capabilities.current_transform
+    }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    #[test]
+    fn window_coordinates_leave_panel_rotation_to_compositor() {
+        for rotation in [
+            vk::SurfaceTransformFlagsKHR::IDENTITY,
+            vk::SurfaceTransformFlagsKHR::ROTATE_90,
+            vk::SurfaceTransformFlagsKHR::ROTATE_180,
+            vk::SurfaceTransformFlagsKHR::ROTATE_270,
+        ] {
+            let capabilities = vk::SurfaceCapabilitiesKHR::default()
+                .supported_transforms(vk::SurfaceTransformFlagsKHR::IDENTITY | rotation)
+                .current_transform(rotation);
+            assert!(presentation_transform(&capabilities) == vk::SurfaceTransformFlagsKHR::IDENTITY);
+        }
+    }
+
+    #[test]
+    fn does_not_request_an_unsupported_transform() {
+        let capabilities = vk::SurfaceCapabilitiesKHR::default()
+            .supported_transforms(vk::SurfaceTransformFlagsKHR::INHERIT)
+            .current_transform(vk::SurfaceTransformFlagsKHR::INHERIT);
+        assert!(presentation_transform(&capabilities) == vk::SurfaceTransformFlagsKHR::INHERIT);
+    }
+}
 
 /// a whole image, as the area of it a screen takes and the bounds its samples stay inside, for the fragment shader
 const WHOLE: [f32; 8] = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0];
@@ -138,6 +196,9 @@ pub struct VulkanPresenter {
     stereo_pipeline_layout: vk::PipelineLayout,
     stereo_pipeline: vk::Pipeline,
     stereo_sets: Vec<vk::DescriptorSet>,
+    /// what draws a panel, a piece of a screen blended by its premultiplied alpha.
+    panel_pipeline_layout: vk::PipelineLayout,
+    panel_pipeline: vk::Pipeline,
     sampler: vk::Sampler,
     /// a set per frame in flight and screen, pointed at the renderer's images when screens get drawn straight from them
     gpu_sets: Vec<[vk::DescriptorSet; 3]>,
@@ -145,6 +206,16 @@ pub struct VulkanPresenter {
     shared: Option<Arc<SharedDevice>>,
     /// does a present wait for the display, like FIFO does
     waits: bool,
+    /// FIFO wanted: the display's vsync, not a timer, paces the frames.
+    vsync: bool,
+    /// under FIFO, the fewest images the surface allows rather than one more, so fewer
+    /// finished frames wait for the display.
+    short_queue: bool,
+    /// swapchain images beyond the usual count (development switch).
+    extra_images: u32,
+    /// the transform differs from the panel's on purpose (see presentation_transform),
+    /// which Android reports as suboptimal on every present: that alone is no reason to rebuild.
+    rotated: bool,
 
     command_pool: vk::CommandPool,
     command_buffers: Vec<vk::CommandBuffer>,
@@ -165,12 +236,24 @@ pub struct VulkanPresenter {
     filter: ScreenFilter,
     integer: bool,
     stereo: Stereo,
+    stretch: bool,
+    swap_screens: bool,
+    /// the bottom screen at the window's bottom edge (`dock_bottom`)
+    dock_bottom: bool,
+    /// the screens at a portrait window's top edge (`dock_top`)
+    dock_top: bool,
+    /// pieces of the bottom screen drawn over the top one.
+    panels: Vec<Panel>,
     /// set when the swapchain no longer matches the window
     stale: bool,
     /// optional second display swapchain (e.g. AYN Thor bottom screen)
     second: Option<SecondOutput>,
-    /// swap top and bottom screens across the two displays
-    swap_screens: bool,
+    /// swap top and bottom screens across the two displays, swap_screens swaps their places on one
+    swap_displays: bool,
+    /// frame generation wanted for now, and the graph once the first picture gave its size.
+    frame_generation: Option<FrameGenOptions>,
+    framegen: Option<FrameGen>,
+    framegen_failed: bool,
 }
 
 impl VulkanPresenter {
@@ -183,42 +266,17 @@ impl VulkanPresenter {
         Self::new(&handle, size)
     }
 
-    /// replace the primary Android `ANativeWindow*` without tearing down the shared Vulkan device
+    /// replace the primary Android `ANativeWindow*` without tearing down the shared Vulkan device (null only detaches)
     pub fn replace_android_window(
         &mut self,
         window: *mut std::ffi::c_void,
         size: (u32, u32),
     ) -> Result<(), PresentError> {
-        unsafe { self.device.device_wait_idle() }.map_err(vk_fail("waiting for idle"))?;
-        self.destroy_swapchain_resources();
-        if self.swapchain != vk::SwapchainKHR::null() {
-            unsafe { self.swapchain_device.destroy_swapchain(self.swapchain, None) };
-            self.swapchain = vk::SwapchainKHR::null();
-        }
-        if self.surface != vk::SurfaceKHR::null() {
-            unsafe { self.surface_instance.destroy_surface(self.surface, None) };
-            self.surface = vk::SurfaceKHR::null();
-        }
+        self.detach_surface();
         if window.is_null() || size.0 == 0 || size.1 == 0 {
-            self.extent = vk::Extent2D { width: 0, height: 0 };
-            self.window = (0, 0);
             return Ok(());
         }
-        let handle = AndroidWindowRef(window);
-        let display = handle.display_handle().map_err(|e| fail(format!("no display handle: {e}")))?;
-        let win_h = handle.window_handle().map_err(|e| fail(format!("no window handle: {e}")))?;
-        let surface = unsafe {
-            ash_window::create_surface(
-                &self._entry,
-                &self.instance,
-                display.as_raw(),
-                win_h.as_raw(),
-                None,
-            )
-        }
-        .map_err(vk_fail("recreating primary android surface"))?;
-        self.surface = surface;
-        self.window = size;
+        self.attach_surface(&AndroidWindowRef(window), size)?;
         self.build_swapchain()
     }
 
@@ -268,6 +326,7 @@ impl VulkanPresenter {
             self.descriptor_layout,
             FRAGMENT_SPIRV,
             CONSTANTS,
+            false,
         )?;
         let mut image_available = Vec::with_capacity(FRAMES_IN_FLIGHT);
         let mut render_finished = Vec::with_capacity(FRAMES_IN_FLIGHT);
@@ -303,8 +362,9 @@ impl VulkanPresenter {
         Ok(())
     }
 
+    /// which display shows which screen, while there are two
     pub fn set_swap_screens(&mut self, swap: bool) {
-        self.swap_screens = swap;
+        self.swap_displays = swap;
     }
 
     pub fn has_second_display(&self) -> bool {
@@ -348,11 +408,6 @@ impl VulkanPresenter {
         } else {
             vk::CompositeAlphaFlagsKHR::INHERIT
         };
-        let pre_transform = if capabilities.supported_transforms.contains(vk::SurfaceTransformFlagsKHR::IDENTITY) {
-            vk::SurfaceTransformFlagsKHR::IDENTITY
-        } else {
-            capabilities.current_transform
-        };
         let old = sec.swapchain;
         let info = vk::SwapchainCreateInfoKHR::default()
             .surface(sec.surface)
@@ -363,7 +418,7 @@ impl VulkanPresenter {
             .image_array_layers(1)
             .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
-            .pre_transform(pre_transform)
+            .pre_transform(presentation_transform(&capabilities))
             .composite_alpha(composite_alpha)
             .present_mode(present_mode)
             .clipped(true)
@@ -445,13 +500,52 @@ impl VulkanPresenter {
             self.surface_instance.destroy_surface(sec.surface, None);
         }
     }
+
+    pub fn set_geometry(&mut self, stretch: bool, swap_screens: bool, dock_bottom: bool, dock_top: bool) {
+        self.stretch = stretch;
+        self.swap_screens = swap_screens;
+        self.dock_bottom = dock_bottom;
+        self.dock_top = dock_top;
+    }
+
     pub fn new(
         window: &(impl HasDisplayHandle + HasWindowHandle),
         size: (u32, u32),
     ) -> Result<VulkanPresenter, PresentError> {
         let entry = crate::instance::entry()
             .map_err(|e| fail(format!("no Vulkan loader: {e}")))?;
+        Self::with_entry(window, size, entry)
+    }
 
+    /// The caller must retain any external library backing the entry until
+    /// every presenter and renderer made from it has been destroyed.
+    pub fn with_entry(
+        window: &(impl HasDisplayHandle + HasWindowHandle),
+        size: (u32, u32),
+        entry: ash::Entry,
+    ) -> Result<VulkanPresenter, PresentError> {
+        Self::make(window, size, entry, None)
+    }
+
+    /// A presenter for another window on the device (and instance) another
+    /// presenter already shares with the renderer, so it shows the renderer's
+    /// images straight from the GPU too, rather than copies read back to the
+    /// host. Fails when that device's queue family cannot present to this window.
+    pub fn with_shared(
+        window: &(impl HasDisplayHandle + HasWindowHandle),
+        size: (u32, u32),
+        shared: Arc<SharedDevice>,
+    ) -> Result<VulkanPresenter, PresentError> {
+        let entry = shared._entry.clone();
+        Self::make(window, size, entry, Some(shared))
+    }
+
+    fn make(
+        window: &(impl HasDisplayHandle + HasWindowHandle),
+        size: (u32, u32),
+        entry: ash::Entry,
+        joining: Option<Arc<SharedDevice>>,
+    ) -> Result<VulkanPresenter, PresentError> {
         let display = window
             .display_handle()
             .map_err(|e| fail(format!("no display handle: {e}")))?;
@@ -470,8 +564,11 @@ impl VulkanPresenter {
             .map_err(vk_fail("querying surface extensions"))?
             .to_vec();
 
-        let instance = crate::instance::new(&entry, &application, &extensions)
-            .map_err(vk_fail("creating the instance"))?;
+        let instance = match &joining {
+            Some(shared) => shared.instance.clone(),
+            None => crate::instance::new(&entry, &application, &extensions)
+                .map_err(vk_fail("creating the instance"))?,
+        };
 
         let surface_instance = ash::khr::surface::Instance::new(&entry, &instance);
         let surface = unsafe {
@@ -485,8 +582,22 @@ impl VulkanPresenter {
         }
         .map_err(vk_fail("creating the surface"))?;
 
-        let (physical_device, queue_family) =
-            pick_device(&instance, &surface_instance, surface)?;
+        let (physical_device, queue_family) = match &joining {
+            Some(shared) => {
+                // SAFETY: the surface was just made on this instance
+                let supported = unsafe {
+                    surface_instance.get_physical_device_surface_support(shared.physical, shared.family, surface)
+                }
+                .unwrap_or(false);
+                if !supported {
+                    // SAFETY: nothing was made from the surface yet
+                    unsafe { surface_instance.destroy_surface(surface, None) };
+                    return Err(fail("the renderer's queue cannot present to this window".to_owned()));
+                }
+                (shared.physical, shared.family)
+            }
+            None => pick_device(&instance, &surface_instance, surface)?,
+        };
 
         let properties = unsafe { instance.get_physical_device_properties(physical_device) };
         let name = unsafe { CStr::from_ptr(properties.device_name.as_ptr()) };
@@ -499,7 +610,9 @@ impl VulkanPresenter {
         // ZAKURO_COPY_SCREENS keeps the copies
         let copy = std::env::var_os("ZAKURO_COPY_SCREENS").is_some();
         let swapchain_extension = [ash::khr::swapchain::NAME.as_ptr()];
-        let shared = if copy || !can_render(&instance, physical_device, queue_family) {
+        let shared = if joining.is_some() {
+            joining
+        } else if copy || !can_render(&instance, physical_device, queue_family) {
             None
         } else {
             render_device(&entry, &instance, physical_device, queue_family, &swapchain_extension)
@@ -527,7 +640,10 @@ impl VulkanPresenter {
         };
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
         let sharing = if shared.is_some() { ", the renderer's device too" } else { "" };
-        log::info!("Vulkan on {}{sharing}", name.to_string_lossy());
+        // driver and API versions name the driver build in a bug report (Qualcomm and Mali pack theirs as Vulkan versions)
+        let version = |v: u32| format!("{}.{}.{}", vk::api_version_major(v), vk::api_version_minor(v), vk::api_version_patch(v));
+        log::info!("Vulkan on {}{sharing}, driver {} (0x{:08X}), API {}, vendor 0x{:04X} device 0x{:04X}", name.to_string_lossy(),
+            version(properties.driver_version), properties.driver_version, version(properties.api_version), properties.vendor_id, properties.device_id);
 
         let swapchain_device = ash::khr::swapchain::Device::new(&instance, &device);
         let surface_format = choose_format(&surface_instance, physical_device, surface)?;
@@ -535,10 +651,12 @@ impl VulkanPresenter {
 
         let descriptor_layout = create_descriptor_layout(&device, 1)?;
         let (pipeline_layout, pipeline) =
-            create_pipeline(&device, render_pass, descriptor_layout, FRAGMENT_SPIRV, CONSTANTS)?;
+            create_pipeline(&device, render_pass, descriptor_layout, FRAGMENT_SPIRV, CONSTANTS, false)?;
         let stereo_layout = create_descriptor_layout(&device, 2)?;
         let (stereo_pipeline_layout, stereo_pipeline) =
-            create_pipeline(&device, render_pass, stereo_layout, STEREO_FRAGMENT_SPIRV, STEREO_CONSTANTS)?;
+            create_pipeline(&device, render_pass, stereo_layout, STEREO_FRAGMENT_SPIRV, STEREO_CONSTANTS, false)?;
+        let (panel_pipeline_layout, panel_pipeline) =
+            create_pipeline(&device, render_pass, descriptor_layout, PANEL_FRAGMENT_SPIRV, PANEL_CONSTANTS, true)?;
         let srgb = matches!(surface_format.format, vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB);
         let overlay = OverlayPainter::new(&device, render_pass, FRAMES_IN_FLIGHT, srgb)?;
 
@@ -699,11 +817,17 @@ impl VulkanPresenter {
             stereo_layout,
             stereo_pipeline_layout,
             stereo_pipeline,
+            panel_pipeline_layout,
+            panel_pipeline,
             stereo_sets,
             sampler,
             gpu_sets,
             shared: ManuallyDrop::into_inner(shared),
             waits: true,
+            vsync: false,
+            short_queue: false,
+            extra_images: 0,
+            rotated: false,
             command_pool,
             command_buffers,
             image_available,
@@ -719,9 +843,17 @@ impl VulkanPresenter {
             filter: ScreenFilter::default(),
             integer: false,
             stereo: Stereo::default(),
+            stretch: false,
+            swap_screens: false,
+            dock_bottom: false,
+            dock_top: false,
+            panels: Vec::new(),
             stale: false,
             second: None,
-            swap_screens: false,
+            swap_displays: false,
+            frame_generation: None,
+            framegen: None,
+            framegen_failed: false,
         };
 
         presenter.build_swapchain()?;
@@ -735,8 +867,12 @@ impl VulkanPresenter {
         }
         .map_err(vk_fail("querying surface capabilities"))?;
 
-        // a current extent of u32::MAX means the surface takes its size from the swapchain, not the other way round
-        let extent = if capabilities.current_extent.width == u32::MAX {
+        // a current extent of u32::MAX means the surface takes its size from
+        // the swapchain rather than the other way round. Android still reports
+        // the size the last swapchain had when the window has just turned, and
+        // nothing says so later (a rotated window ignores suboptimal), so there
+        // the window's own size is taken.
+        let extent = if capabilities.current_extent.width == u32::MAX || cfg!(target_os = "android") {
             vk::Extent2D {
                 width: self.window.0.clamp(
                     capabilities.min_image_extent.width,
@@ -757,7 +893,7 @@ impl VulkanPresenter {
             return Ok(());
         }
 
-        let mut image_count = capabilities.min_image_count + 1;
+        let mut image_count = capabilities.min_image_count + u32::from(!(self.vsync && self.short_queue)) + self.extra_images;
         if capabilities.max_image_count > 0 && image_count > capabilities.max_image_count {
             image_count = capabilities.max_image_count;
         }
@@ -775,11 +911,12 @@ impl VulkanPresenter {
             Ok("fifo") => vec![vk::PresentModeKHR::FIFO],
             Ok("immediate") => vec![vk::PresentModeKHR::IMMEDIATE],
             Ok("mailbox") => vec![vk::PresentModeKHR::MAILBOX],
+            _ if self.vsync => vec![vk::PresentModeKHR::FIFO],
             _ => vec![vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO],
         };
         let present_mode = wanted.into_iter().find(|mode| present_modes.contains(mode)).unwrap_or(vk::PresentModeKHR::FIFO);
         self.waits = present_mode == vk::PresentModeKHR::FIFO;
-        if self.swapchain == vk::SwapchainKHR::null() {
+        {
             let name = |mode: vk::PresentModeKHR| match mode {
                 vk::PresentModeKHR::FIFO => "fifo".to_owned(),
                 vk::PresentModeKHR::MAILBOX => "mailbox".to_owned(),
@@ -788,18 +925,13 @@ impl VulkanPresenter {
                 other => format!("mode {}", other.as_raw()),
             };
             let all: Vec<String> = present_modes.iter().copied().map(name).collect();
-            log::info!("presenting in {} mode, of {}", name(present_mode), all.join(", "));
+            log::info!("presenting in {} mode, of {}, {} images (min {})", name(present_mode), all.join(", "), image_count, capabilities.min_image_count);
         }
 
         let composite_alpha = if capabilities.supported_composite_alpha.contains(vk::CompositeAlphaFlagsKHR::OPAQUE) {
             vk::CompositeAlphaFlagsKHR::OPAQUE
         } else {
             vk::CompositeAlphaFlagsKHR::INHERIT
-        };
-        let pre_transform = if capabilities.supported_transforms.contains(vk::SurfaceTransformFlagsKHR::IDENTITY) {
-            vk::SurfaceTransformFlagsKHR::IDENTITY
-        } else {
-            capabilities.current_transform
         };
         let old = self.swapchain;
         let info = vk::SwapchainCreateInfoKHR::default()
@@ -811,7 +943,11 @@ impl VulkanPresenter {
             .image_array_layers(1)
             .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
-            .pre_transform(pre_transform)
+            .pre_transform({
+                let transform = presentation_transform(&capabilities);
+                self.rotated = transform != capabilities.current_transform;
+                transform
+            })
             .composite_alpha(composite_alpha)
             .present_mode(present_mode)
             .clipped(true)
@@ -920,6 +1056,143 @@ impl VulkanPresenter {
         self.shared.clone()
     }
 
+    /// lets go of the window's surface and swapchain, keeping the device the
+    /// renderer draws on, for a window the platform takes away (an app switch
+    /// on Android). presents show nothing until attach_surface.
+    pub fn detach_surface(&mut self) {
+        unsafe {
+            let _ = self.device.device_wait_idle();
+            self.destroy_swapchain_resources();
+            if self.swapchain != vk::SwapchainKHR::null() {
+                self.swapchain_device.destroy_swapchain(self.swapchain, None);
+                self.swapchain = vk::SwapchainKHR::null();
+            }
+            self.surface_instance.destroy_surface(self.surface, None);
+            self.surface = vk::SurfaceKHR::null();
+        }
+        self.stale = true;
+    }
+
+    /// presents to a new window on the same device, so the renderer's images
+    /// are still shown straight from the GPU. fails, leaving nothing attached,
+    /// when the device cannot present there in the same format.
+    pub fn attach_surface(
+        &mut self,
+        window: &(impl HasDisplayHandle + HasWindowHandle),
+        size: (u32, u32),
+    ) -> Result<(), PresentError> {
+        let display = window.display_handle().map_err(|e| fail(format!("no display handle: {e}")))?;
+        let handle = window.window_handle().map_err(|e| fail(format!("no window handle: {e}")))?;
+        let surface = unsafe {
+            ash_window::create_surface(&self._entry, &self.instance, display.as_raw(), handle.as_raw(), None)
+        }
+        .map_err(vk_fail("creating the surface"))?;
+        let supported = unsafe {
+            self.surface_instance.get_physical_device_surface_support(self.physical_device, self.queue_family, surface)
+        }
+        .unwrap_or(false);
+        // the render pass was made for the first surface's format
+        let format = choose_format(&self.surface_instance, self.physical_device, surface);
+        let same = format.is_ok_and(|f| f.format == self.surface_format.format && f.color_space == self.surface_format.color_space);
+        if !supported || !same {
+            unsafe { self.surface_instance.destroy_surface(surface, None) };
+            return Err(fail("the new window needs a different device or format"));
+        }
+        self.surface = surface;
+        self.window = (size.0.max(1), size.1.max(1));
+        self.stale = true;
+        Ok(())
+    }
+
+    /// presents in FIFO, each frame on its own vsync where the display runs at
+    /// the console's rate, or back in the preferred mode. a change rebuilds the
+    /// swapchain on the next present, so callers may set it every frame.
+    pub fn set_vsync(&mut self, vsync: bool) {
+        if self.vsync != vsync {
+            self.vsync = vsync;
+            self.stale = true;
+        }
+    }
+
+    /// see short_queue; a change rebuilds the swapchain like set_vsync.
+    pub fn set_short_queue(&mut self, short: bool) {
+        if self.short_queue != short {
+            self.short_queue = short;
+            self.stale = true;
+        }
+    }
+
+    /// whether the GPU has not yet finished the last frame presented, and with it everything the
+    /// renderer handed over before it: a GPU that is behind.
+    pub fn behind(&self) -> bool {
+        let last = self.in_flight[(self.frame + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT];
+        // SAFETY: a fence of ours, created signalled and only reset right before its submit
+        !unsafe { self.device.get_fence_status(last) }.unwrap_or(true)
+    }
+
+    /// swapchain images beyond the usual count; a change rebuilds the swapchain like set_vsync.
+    pub fn set_extra_images(&mut self, extra: u32) {
+        if self.extra_images != extra {
+            self.extra_images = extra;
+            self.stale = true;
+        }
+    }
+
+    /// generates pictures between the top screen's own while this is some. callers may set it every frame.
+    pub fn set_frame_generation(&mut self, options: Option<&FrameGenOptions>) {
+        if self.frame_generation.as_ref() != options {
+            self.frame_generation = options.cloned();
+        }
+    }
+
+    /// whether frame generation gave up on this surface; the game goes on without it.
+    pub fn frame_generation_failed(&self) -> bool {
+        self.framegen_failed
+    }
+
+    /// the pictures to present for this refresh, none when this frame goes up as it is.
+    fn generated_pictures(&mut self, top: &ScreenImage<'_>, right: &ScreenImage<'_>) -> Option<Vec<(GpuScreen, bool)>> {
+        let options = self.frame_generation.as_ref()?;
+        let gpu = top.gpu?;
+        if !right.is_empty() || self.framegen_failed || self.shared.is_none() {
+            return None;
+        }
+        // new options, or a picture of a new size: the resolution changed with the game running
+        // (Gpu::restart_hardware_renderer), and a graph only takes the size it was built for
+        if self.framegen.as_ref().is_some_and(|made| !made.follows(options) || !made.fits(&gpu)) {
+            self.framegen = None;
+        }
+        if self.framegen.is_none() {
+            let on = framegen::Device {
+                entry: &self._entry,
+                instance: &self.instance,
+                physical: self.physical_device,
+                device: &self.device,
+                family: self.queue_family,
+                queue: self.queue,
+                memory: &self.memory_properties,
+            };
+            match FrameGen::new(on, options, gpu.rect[2], gpu.rect[3]) {
+                Ok(made) => self.framegen = Some(made),
+                Err(error) => {
+                    log::error!("frame generation is off: {error}");
+                    self.framegen_failed = true;
+                    return None;
+                }
+            }
+        }
+        let made = self.framegen.as_mut()?;
+        match made.tick(gpu) {
+            Ok(pictures) if !pictures.is_empty() => Some(pictures),
+            Ok(_) => None,
+            Err(error) => {
+                log::error!("frame generation stopped: {error}");
+                self.framegen_failed = true;
+                None
+            }
+        }
+    }
+
     /// does a present wait for the display, instead of handing the frame over and moving on
     pub fn waits_for_display(&self) -> bool {
         self.waits
@@ -932,7 +1205,7 @@ impl VulkanPresenter {
             let info = [vk::DescriptorImageInfo::default()
                 .sampler(self.sampler)
                 .image_view(gpu.view)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                .image_layout(gpu.layout)];
             let write = vk::WriteDescriptorSet::default()
                 .dst_set(self.gpu_sets[self.frame][index])
                 .dst_binding(0)
@@ -953,7 +1226,7 @@ impl VulkanPresenter {
     /// points the frame's 3D set at the top screen's two pictures, wherever each gets drawn from
     fn write_stereo_set(&self, sources: &[Source; 3]) {
         let view = |index: usize| match sources[index] {
-            Source::Gpu(gpu) => Some((gpu.view, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)),
+            Source::Gpu(gpu) => Some((gpu.view, gpu.layout)),
             Source::Own => Some((self.screens[index].view, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)),
             Source::Nothing => None,
         };
@@ -1081,15 +1354,15 @@ impl VulkanPresenter {
             // each screen's set and place in its image
             let crop = |index: usize| match sources[index] {
                 Source::Nothing => None,
-                Source::Own => Some((self.screens[index].descriptor, WHOLE)),
+                Source::Own => Some((self.screens[index].descriptor, WHOLE, false)),
                 Source::Gpu(gpu) => {
                     let [x, y, width, height] = gpu.area;
                     let [left, top, right, bottom] = gpu.bounds;
-                    Some((self.gpu_sets[self.frame][index], [x, y, width, height, left, top, right, bottom]))
+                    Some((self.gpu_sets[self.frame][index], [x, y, width, height, left, top, right, bottom], gpu.transposed))
                 }
             };
             let primary_arrangement = if second_target.is_some() {
-                if self.swap_screens {
+                if self.swap_displays {
                     ScreenLayout::BottomOnly
                 } else {
                     ScreenLayout::TopOnly
@@ -1097,19 +1370,27 @@ impl VulkanPresenter {
             } else {
                 self.arrangement
             };
-            let places = place(self.extent.width, self.extent.height, primary_arrangement, self.orientation, self.top_width, self.integer, self.stereo, right);
+            // w/ a display per screen swap_displays says which shows which
+            let swap = self.swap_screens && second_target.is_none();
+            let mut places = place_configured(self.extent.width, self.extent.height, primary_arrangement, self.orientation, self.top_width, self.integer, self.stereo, right, self.stretch, swap);
+            if self.dock_bottom {
+                super::dock_bottom(&mut places, self.extent.height);
+            }
+            if self.dock_top {
+                super::dock_top(&mut places, self.extent.width, self.extent.height);
+            }
             for (viewport, shown) in places {
                 let index = match shown {
                     Shown::Top | Shown::Both => 0,
                     Shown::Bottom => 1,
                     Shown::Right => 2,
                 };
-                let Some((descriptor, area)) = crop(index) else { continue };
+                let Some((descriptor, area, transposed)) = crop(index) else { continue };
                 let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
                 constants.extend_from_slice(&self.filter.mode().to_le_bytes());
                 let (pipeline, layout, set) = if shown == Shown::Both {
                     // then how the eyes show, and the right eye's place
-                    let Some((_, right)) = crop(2) else { continue };
+                    let Some((_, right, _)) = crop(2) else { continue };
                     let stereo = if self.stereo.mode == StereoMode::Anaglyph { 1i32 } else { 2 };
                     for word in [stereo, self.stereo.swap as i32, 0] {
                         constants.extend_from_slice(&word.to_le_bytes());
@@ -1122,9 +1403,37 @@ impl VulkanPresenter {
                 set_viewport(device, command_buffer, viewport, self.extent);
                 device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
                 device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[set], &[]);
-                device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &self.orientation.clockwise_angle().to_le_bytes());
+                let vertex: Vec<u8> = [self.orientation.clockwise_angle() as i32, transposed as i32].iter().flat_map(|c| c.to_le_bytes()).collect();
+                device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &vertex);
                 device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
                 device.cmd_draw(command_buffer, 3, 1, 0, 0);
+                // the panels over each top screen drawn, upright only: their places are the top screen's own.
+                // a top screen the bottom one floats over is dimmed first, by a veil over all of it
+                let veil = if primary_arrangement.floats_bottom() { super::FLOAT_VEIL } else { 0.0 };
+                if shown != Shown::Bottom && self.orientation == ScreenOrientation::North && (!self.panels.is_empty() || veil > 0.0) {
+                    if let Some((descriptor, area, transposed)) = crop(1) {
+                        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, self.panel_pipeline);
+                        device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, self.panel_pipeline_layout, 0, &[descriptor], &[]);
+                        device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &vertex);
+                        if veil > 0.0 {
+                            let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
+                            constants.extend_from_slice(&self.filter.mode().to_le_bytes());
+                            constants.extend_from_slice(&veil.to_le_bytes());
+                            set_viewport(device, command_buffer, viewport, self.extent);
+                            device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
+                            device.cmd_draw(command_buffer, 3, 1, 0, 0);
+                        }
+                        for panel in &self.panels {
+                            let part = part_of(area, transposed, panel.source_rect());
+                            let mut constants: Vec<u8> = part.iter().flat_map(|c| c.to_le_bytes()).collect();
+                            constants.extend_from_slice(&self.filter.mode().to_le_bytes());
+                            constants.extend_from_slice(&0f32.to_le_bytes());
+                            set_viewport(device, command_buffer, panel.viewport(viewport), self.extent);
+                            device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
+                            device.cmd_draw(command_buffer, 3, 1, 0, 0);
+                        }
+                    }
+                }
             }
 
             painter.draw(device, command_buffer, self.frame, overlay, self.extent);
@@ -1144,12 +1453,12 @@ impl VulkanPresenter {
                         .clear_values(&clear),
                     vk::SubpassContents::INLINE,
                 );
-                let sec_arrangement = if self.swap_screens {
+                let sec_arrangement = if self.swap_displays {
                     ScreenLayout::TopOnly
                 } else {
                     ScreenLayout::BottomOnly
                 };
-                let sec_places = place(
+                let sec_places = place_configured(
                     sec.extent.width,
                     sec.extent.height,
                     sec_arrangement,
@@ -1158,6 +1467,8 @@ impl VulkanPresenter {
                     self.integer,
                     Stereo::default(),
                     false,
+                    self.stretch,
+                    false,
                 );
                 for (viewport, shown) in sec_places {
                     let index = match shown {
@@ -1165,13 +1476,14 @@ impl VulkanPresenter {
                         Shown::Bottom => 1,
                         Shown::Right => 2,
                     };
-                    let Some((descriptor, area)) = crop(index) else { continue };
+                    let Some((descriptor, area, transposed)) = crop(index) else { continue };
                     let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
                     constants.extend_from_slice(&self.filter.mode().to_le_bytes());
                     set_viewport(device, command_buffer, viewport, sec.extent);
                     device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, sec.pipeline);
                     device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, sec.pipeline_layout, 0, &[descriptor], &[]);
-                    device.cmd_push_constants(command_buffer, sec.pipeline_layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &self.orientation.clockwise_angle().to_le_bytes());
+                    let vertex: Vec<u8> = [self.orientation.clockwise_angle() as i32, transposed as i32].iter().flat_map(|c| c.to_le_bytes()).collect();
+                    device.cmd_push_constants(command_buffer, sec.pipeline_layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &vertex);
                     device.cmd_push_constants(command_buffer, sec.pipeline_layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
                     device.cmd_draw(command_buffer, 3, 1, 0, 0);
                 }
@@ -1184,18 +1496,19 @@ impl VulkanPresenter {
     }
 }
 
-impl Presenter for VulkanPresenter {
-    fn name(&self) -> &'static str {
-        "vulkan"
-    }
-
-    fn present(
+impl VulkanPresenter {
+    fn present_one(
         &mut self,
         top: ScreenImage<'_>,
         bottom: ScreenImage<'_>,
         right: ScreenImage<'_>,
         overlay: &Overlay,
     ) -> Result<(), PresentError> {
+        if self.surface == vk::SurfaceKHR::null() {
+            // the window is gone (detach_surface), wait for the next one
+            self.defer(overlay);
+            return Ok(());
+        }
         if self.stale {
             // the swapchain no longer matches the window
             // rebuilding it is what lets a minimized window come back, while minimized the surface has no size,
@@ -1217,12 +1530,15 @@ impl Presenter for VulkanPresenter {
 
         let frame = self.frame;
         let fence = self.in_flight[frame];
+        let start = std::time::Instant::now();
         unsafe {
             self.device
                 .wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(vk_fail("waiting for a fence"))?;
         }
+        note_present(0, start);
 
+        let start = std::time::Instant::now();
         let acquired = unsafe {
             self.swapchain_device.acquire_next_image(
                 self.swapchain,
@@ -1231,6 +1547,7 @@ impl Presenter for VulkanPresenter {
                 vk::Fence::null(),
             )
         };
+        note_present(1, start);
         let (image_index, suboptimal) = match acquired {
             Ok(result) => result,
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
@@ -1332,11 +1649,13 @@ impl Presenter for VulkanPresenter {
             .wait_dst_stage_mask(&stages)
             .command_buffers(&buffers)
             .signal_semaphores(&signal);
+        let start = std::time::Instant::now();
         unsafe {
             self.device
                 .queue_submit(self.queue, &[submit], fence)
                 .map_err(vk_fail("submitting"))?;
         }
+        note_present(2, start);
 
         let primary_signal = [self.render_finished[frame]];
         let swapchains = [self.swapchain];
@@ -1345,7 +1664,10 @@ impl Presenter for VulkanPresenter {
             .wait_semaphores(&primary_signal)
             .swapchains(&swapchains)
             .image_indices(&indices);
+        let start = std::time::Instant::now();
         let result = unsafe { self.swapchain_device.queue_present(self.queue, &present) };
+        note_present(3, start);
+        PRESENT_NS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         if let (Some(sec), Some((sec_idx, sec_sub))) = (self.second.as_mut(), second_acquired) {
             let sec_signal = [sec.render_finished[frame]];
@@ -1368,8 +1690,9 @@ impl Presenter for VulkanPresenter {
         self.frame = (self.frame + 1) % FRAMES_IN_FLIGHT;
 
         match result {
-            Ok(false) if !suboptimal => Ok(()),
-            Ok(_) if cfg!(target_os = "android") => Ok(()),
+            // On Android a rebuild over SUBOPTIMAL makes the same swapchain again: the extent is the window's own
+            // and the compositor turns the picture. A window that really changed says OUT_OF_DATE or resizes.
+            Ok(late) if !(late || suboptimal) || self.rotated || cfg!(target_os = "android") => Ok(()),
             Ok(_) => {
                 self.stale = true;
                 Ok(())
@@ -1380,6 +1703,41 @@ impl Presenter for VulkanPresenter {
             }
             Err(error) => Err(vk_fail("presenting")(error)),
         }
+    }
+}
+
+impl Presenter for VulkanPresenter {
+    fn name(&self) -> &'static str {
+        "vulkan"
+    }
+
+    fn present(
+        &mut self,
+        top: ScreenImage<'_>,
+        bottom: ScreenImage<'_>,
+        right: ScreenImage<'_>,
+        overlay: &Overlay,
+    ) -> Result<(), PresentError> {
+        let Some(pictures) = self.generated_pictures(&top, &right) else {
+            return self.present_one(top, bottom, right, overlay);
+        };
+        // ponytail: what is drawn over the screens shows on the first picture only (the right-stick
+        // cursor flickers), keep the overlay for all of them if frame generation ships
+        let nothing_over = Overlay::default();
+        for (index, (gpu, generated)) in pictures.into_iter().enumerate() {
+            let shown = ScreenImage { width: top.width, height: top.height, pixels: &[], gpu: Some(gpu) };
+            let under = ScreenImage { width: bottom.width, height: bottom.height, pixels: bottom.pixels, gpu: bottom.gpu };
+            let none = ScreenImage { width: 0, height: 0, pixels: &[], gpu: None };
+            self.present_one(shown, under, none, if index == 0 { overlay } else { &nothing_over })?;
+            use std::sync::atomic::Ordering::Relaxed;
+            if index > 0 {
+                framegen::EXTRA_PRESENTS.fetch_add(1, Relaxed);
+            }
+            if generated {
+                framegen::GENERATED_SHOWN.fetch_add(1, Relaxed);
+            }
+        }
+        Ok(())
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -1399,6 +1757,11 @@ impl Presenter for VulkanPresenter {
         self.top_width = width;
     }
 
+    fn set_panels(&mut self, panels: &[Panel]) {
+        self.panels.clear();
+        self.panels.extend_from_slice(panels);
+    }
+
     fn set_scaling(&mut self, filter: ScreenFilter, integer: bool) {
         self.filter = filter;
         self.integer = integer;
@@ -1411,6 +1774,7 @@ impl Presenter for VulkanPresenter {
 
 impl Drop for VulkanPresenter {
     fn drop(&mut self) {
+        self.framegen = None;
         unsafe {
             let _ = self.device.device_wait_idle();
             if let Some(sec) = self.second.take() {
@@ -1441,6 +1805,8 @@ impl Drop for VulkanPresenter {
             self.device.destroy_pipeline_layout(self.pipeline_layout, None);
             self.device.destroy_pipeline(self.stereo_pipeline, None);
             self.device.destroy_pipeline_layout(self.stereo_pipeline_layout, None);
+            self.device.destroy_pipeline(self.panel_pipeline, None);
+            self.device.destroy_pipeline_layout(self.panel_pipeline_layout, None);
             self.device.destroy_descriptor_set_layout(self.stereo_layout, None);
             self.device
                 .destroy_descriptor_pool(self.descriptor_pool, None);
@@ -1597,6 +1963,7 @@ fn create_pipeline(
     descriptor_layout: vk::DescriptorSetLayout,
     fragment_spirv: &[u8],
     constants_size: u32,
+    blended: bool,
 ) -> Result<(vk::PipelineLayout, vk::Pipeline), PresentError> {
     let vertex = create_shader_module(device, VERTEX_SPIRV)?;
     let fragment = create_shader_module(device, fragment_spirv)?;
@@ -1606,7 +1973,7 @@ fn create_pipeline(
         vk::PushConstantRange::default()
         .stage_flags(vk::ShaderStageFlags::VERTEX)
         .offset(VERT_CONSTANTS_OFFSET)
-        .size(4),
+        .size(8),
         vk::PushConstantRange::default()
         .stage_flags(vk::ShaderStageFlags::FRAGMENT)
         .offset(FRAG_CONSTANTS_OFFSET)
@@ -1646,8 +2013,16 @@ fn create_pipeline(
         .line_width(1.0);
     let multisample = vk::PipelineMultisampleStateCreateInfo::default()
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    // a panel's colour comes premultiplied by its alpha, laid over what is there
     let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-        .color_write_mask(vk::ColorComponentFlags::RGBA)];
+        .color_write_mask(vk::ColorComponentFlags::RGBA)
+        .blend_enable(blended)
+        .src_color_blend_factor(vk::BlendFactor::ONE)
+        .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+        .color_blend_op(vk::BlendOp::ADD)
+        .src_alpha_blend_factor(vk::BlendFactor::ONE)
+        .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+        .alpha_blend_op(vk::BlendOp::ADD)];
     let blend =
         vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
     let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];

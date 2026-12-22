@@ -1,6 +1,9 @@
-//! save states, the whole console as it was at a moment, to go back to
-//! a file holds a header, then the state of everything but memory as postcard writes it, then each memory, all in LZ4
-//! a state is for the game it was saved from and the Zakuro version that saved it
+//! saved states, the whole console as it was at a moment, to go back to. a
+//! file holds a header, then the state of everything but memory as
+//! postcard writes it, then each memory, then the marks of the images and
+//! layers it read (see Marks; a state from before them ends at the memories),
+//! all of them in LZ4. a state is for the game it was saved from and the
+//! version of Zakuro that saved it.
 
 pub(crate) mod arrays;
 
@@ -8,13 +11,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::cheats::Overwrote;
 use crate::cro::CroManager;
 use crate::kernel::Kernel;
 use crate::memory::MapState;
-use crate::services::fs::SavedFile;
+use crate::services::fs::{FileBacking, OpenFile, SavedFile};
 use crate::services::ServiceState;
 use crate::{GuestMemory, Pacing, System, HISTORY_LENGTH};
 
@@ -87,9 +90,126 @@ fn images(system: &System) -> Images {
     (images, layers)
 }
 
+/// how much of the start of an image its mark hashes: the headers there carry the hashes of
+/// the rest (a card's NCSD and NCCH headers, a CIA's TMD), and hashing a whole dump is too slow.
+const IMAGE_MARK_SPAN: usize = 0x1_0000;
+
+/// whether loading a state compares its marks (Check) or loads it whatever its open files read
+/// now (Trust: the player chose to, after a FilesChanged).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Files {
+    Check,
+    Trust,
+}
+
+/// why a state was not loaded. Nothing changed in either case.
+#[derive(Debug)]
+pub enum LoadError {
+    /// its open files now read other game, update, DLC or mod content than when it was saved
+    FilesChanged(String),
+    /// anything else: not a state, another game or Zakuro, damaged
+    Refused(String),
+}
+
+/// restore's error, FilesChanged only from the marks; the rest converts from the String errors.
+enum Restore {
+    FilesChanged(String),
+    Refused(String),
+}
+
+impl From<String> for Restore {
+    fn from(why: String) -> Restore { Restore::Refused(why) }
+}
+
+impl From<&str> for Restore {
+    fn from(why: &str) -> Restore { Restore::Refused(why.into()) }
+}
+
+/// a mark of each image's and layer's content, in the order a state names them by. A saved open
+/// file names its image by its place: set up again without a DLC, or with another in its place,
+/// the place reads other bytes than were saved, so loading compares the marks first.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+struct Marks {
+    images: Vec<[u8; 20]>,
+    layers: Vec<[u8; 20]>,
+}
+
+impl Marks {
+    fn of((images, layers): (&[Arc<zakuro_fs::RomImage>], &[Arc<zakuro_fs::layered::Layered>])) -> Marks {
+        Marks { images: images.iter().map(|image| image_mark(image)).collect(), layers: layers.iter().map(|layer| layer_mark(layer)).collect() }
+    }
+
+    /// an error naming the first open file that reads an image or layer other than the one it
+    /// read when these marks were taken. The same content set up again elsewhere is the same.
+    fn check(&self, files: &HashMap<u32, OpenFile>, (images, layers): (&[Arc<zakuro_fs::RomImage>], &[Arc<zakuro_fs::layered::Layered>])) -> Result<(), String> {
+        for file in files.values() {
+            let (image, layer) = match &file.backing {
+                FileBacking::RomImage { image, .. } => (image, None),
+                FileBacking::Layered(layer, image) => (image, Some(layer)),
+                FileBacking::Host(_) | FileBacking::Memory(_) => continue,
+            };
+            let place = images.iter().position(|known| Arc::ptr_eq(known, image));
+            if place.and_then(|place| self.images.get(place)) != Some(&image_mark(image)) {
+                return Err(format!(
+                    "it has {} open from a game, update or DLC file other than the one set up now ({})",
+                    file.path,
+                    image.path().display()
+                ));
+            }
+            if let Some(layer) = layer {
+                let place = layers.iter().position(|known| Arc::ptr_eq(known, layer));
+                if place.and_then(|place| self.layers.get(place)) != Some(&layer_mark(layer)) {
+                    return Err(format!("it has {} open with other mods than are set up now", file.path));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn image_mark(image: &zakuro_fs::RomImage) -> [u8; 20] {
+    use sha1::{Digest, Sha1};
+    let data = image.data();
+    let mut hash = Sha1::new();
+    hash.update((data.len() as u64).to_le_bytes());
+    hash.update(&data[..data.len().min(IMAGE_MARK_SPAN)]);
+    hash.finalize().into()
+}
+
+/// a layer's metadata lays out every file it has and its size, the mods' files with them.
+fn layer_mark(layer: &zakuro_fs::layered::Layered) -> [u8; 20] {
+    use sha1::{Digest, Sha1};
+    let mut hash = Sha1::new();
+    hash.update(layer.len().to_le_bytes());
+    hash.update(layer.metadata());
+    hash.finalize().into()
+}
+
 impl System {
     /// the console as it is between frames, as a save state
     pub fn save_state(&mut self) -> Result<Vec<u8>, String> {
+        let state = self.save_core()?;
+        let mut out = Vec::new();
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&(VERSION.len() as u32).to_le_bytes());
+        out.extend_from_slice(VERSION.as_bytes());
+        out.extend_from_slice(&self.kernel.program_id.to_le_bytes());
+        section(&mut out, &state);
+        let phys = &self.memory.phys;
+        for memory in [&phys.fcram, &phys.vram, &phys.dsp_ram, &phys.axi_wram] {
+            section(&mut out, memory);
+        }
+        let (images, layers) = images(self);
+        let marks = postcard::to_allocvec(&Marks::of((&images, &layers))).map_err(|error| format!("the state could not be written, {error}"))?;
+        section(&mut out, &marks);
+        Ok(out)
+    }
+
+    /// everything of a saved state but the four memories (FCRAM, VRAM, DSP RAM, AXI WRAM, which
+    /// stay in self.memory.phys, with what the host's GPU drew written back into them), not
+    /// compressed. For a caller that keeps the memories its own way (Recall Fate keeps the pages
+    /// that changed); load_core takes it back with them.
+    pub fn save_core(&mut self) -> Result<Vec<u8>, String> {
         // what the host GPU drew comes down first, so memory holds all of it
         let linear_base = self.kernel.linear_base;
         self.gpu.write_back_all(&mut GuestMemory { memory: &mut self.memory, linear_base, writes: 0 });
@@ -131,25 +251,26 @@ impl System {
             map: self.memory.save_map(),
             console,
         };
-        let state = postcard::to_allocvec(&saved).map_err(|error| format!("the state could not be written, {error}"))?;
-
-        let mut out = Vec::new();
-        out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&(VERSION.len() as u32).to_le_bytes());
-        out.extend_from_slice(VERSION.as_bytes());
-        out.extend_from_slice(&self.kernel.program_id.to_le_bytes());
-        section(&mut out, &state);
-        let phys = &self.memory.phys;
-        for memory in [&phys.fcram, &phys.vram, &phys.dsp_ram, &phys.axi_wram] {
-            section(&mut out, memory);
-        }
-        Ok(out)
+        postcard::to_allocvec(&saved).map_err(|error| format!("the state could not be written, {error}"))
     }
 
     /// puts the console back like a save state had it, nothing changes when the state isn't one this game and this Zakuro can take
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.idle_interrupted(true);
-        self.spin.forget();
+        self.load_state_with(bytes, Files::Check).map_err(|error| match error {
+            LoadError::FilesChanged(why) | LoadError::Refused(why) => why,
+        })
+    }
+
+    /// load_state, telling apart a state whose only problem is that its open files now read
+    /// other game, update, DLC or mod content (the player may load it anyway, Files::Trust).
+    pub fn load_state_with(&mut self, bytes: &[u8], files: Files) -> Result<(), LoadError> {
+        self.read_state(bytes, files).map_err(|error| match error {
+            Restore::FilesChanged(why) => LoadError::FilesChanged(why),
+            Restore::Refused(why) => LoadError::Refused(why),
+        })
+    }
+
+    fn read_state(&mut self, bytes: &[u8], files: Files) -> Result<(), Restore> {
         let mut reader = Reader(bytes);
         if reader.take(MAGIC.len())? != MAGIC {
             return Err("it is not a saved state".into());
@@ -157,14 +278,40 @@ impl System {
         let length = reader.u32()? as usize;
         let version = String::from_utf8_lossy(reader.take(length)?).into_owned();
         if version != VERSION {
-            return Err(format!("it was saved by Zakuro {version}, and this is {VERSION}"));
+            return Err(format!("it was saved by Zakuro {version}, and this is {VERSION}").into());
         }
         if reader.u64()? != self.kernel.program_id {
             return Err("it was saved from another game".into());
         }
         let state = reader.section()?;
-        let saved: Saved = postcard::from_bytes(&state).map_err(|error| format!("the state could not be read, {error}"))?;
         let memories = [reader.section()?, reader.section()?, reader.section()?, reader.section()?];
+        // a state from before the marks reads its images unchecked, as it always did
+        let marks = if reader.0.is_empty() {
+            None
+        } else {
+            Some(postcard::from_bytes::<Marks>(&reader.section()?).map_err(|error| format!("the state could not be read, {error}"))?)
+        };
+        let marks = match files {
+            Files::Check => marks.as_ref(),
+            Files::Trust => None,
+        };
+        self.restore(&state, [&memories[0], &memories[1], &memories[2], &memories[3]], marks)
+    }
+
+    /// puts the console back from what save_core gave and the four memories as they were then.
+    /// Nothing changes when they do not fit this console.
+    pub fn load_core(&mut self, state: &[u8], memories: [&[u8]; 4]) -> Result<(), String> {
+        self.restore(state, memories, None).map_err(|error| match error {
+            Restore::FilesChanged(why) | Restore::Refused(why) => why,
+        })
+    }
+
+    /// load_core, and with marks, nothing changes either when the state's open files read
+    /// images or layers other than the ones they did.
+    fn restore(&mut self, state: &[u8], memories: [&[u8]; 4], marks: Option<&Marks>) -> Result<(), Restore> {
+        self.idle_interrupted(true);
+        self.spin.forget();
+        let saved: Saved = postcard::from_bytes(state).map_err(|error| format!("the state could not be read, {error}"))?;
         let phys = &self.memory.phys;
         let sizes = [phys.fcram.len(), phys.vram.len(), phys.dsp_ram.len(), phys.axi_wram.len()];
         if memories.iter().zip(sizes).any(|(memory, size)| memory.len() != size) {
@@ -176,8 +323,12 @@ impl System {
             let file = file.open((&images, &layers)).ok_or("an open file of the state reads from no image of the game's")?;
             files.insert(handle, file);
         }
+        if let Some(marks) = marks {
+            marks.check(&files, (&images, &layers)).map_err(Restore::FilesChanged)?;
+        }
 
         // all of it read, the console takes it
+        self.states_loaded += 1;
         let phys = &mut self.memory.phys;
         for (memory, store) in memories.iter().zip([&mut phys.fcram, &mut phys.vram, &mut phys.dsp_ram, &mut phys.axi_wram]) {
             store.copy_from_slice(memory);
@@ -189,6 +340,8 @@ impl System {
         self.services = saved.services;
         self.services.fs.user_dir = user_dir;
         self.services.fs.files = files;
+        // its saves where this run keeps them, not where the state was saved
+        self.services.fs.rebase();
         // the computer's camera on while the state has a camera capturing
         crate::services::cam::capturing(self);
         // and the microphone while it has a title sampling
@@ -201,6 +354,14 @@ impl System {
         }
         self.cro = saved.cro;
         if let Some(library) = &mut self.recompiled {
+            // the executable's code as the state has it: an enhancement or cheat on when it was
+            // saved changed functions there, which the interpreter has to run. its cheats write
+            // the same words again and change nothing, so they would never ask for this check
+            if library.checks_itself() {
+                let started = std::time::Instant::now();
+                let stale = library.check(&mut self.memory);
+                log::info!("the state's code checked in {:.1} ms, {stale} functions run in the interpreter", started.elapsed().as_secs_f64() * 1000.0);
+            }
             for module in &self.cro.modules {
                 library.place(&module.name, module.base, &mut self.memory);
             }
@@ -341,5 +502,68 @@ mod tests {
         assert!(system.load_state(&state).is_err());
         assert!(system.load_state(b"nothing").is_err());
         assert_eq!(system.cpu.regs[0], 5);
+        assert_eq!(system.states_loaded, 0, "nothing was put in place");
+        system.kernel.program_id = system_with_thread().0.kernel.program_id;
+        system.load_state(&state).unwrap();
+        assert_eq!(system.states_loaded, 1);
+    }
+
+    /// loading anyway (Files::Trust) only skips the marks: a state of another game, or not a
+    /// state, is still turned down as Refused and nothing changes; a good state loads.
+    #[test]
+    fn loading_anyway_skips_only_the_marks() {
+        use super::{Files, LoadError};
+        let (mut system, _) = system_with_thread();
+        system.cpu.regs[2] = 4;
+        let state = system.save_state().unwrap();
+        system.cpu.regs[2] = 6;
+        system.load_state_with(&state, Files::Trust).unwrap();
+        assert_eq!(system.cpu.regs[2], 4);
+        assert!(matches!(system.load_state_with(b"nothing", Files::Trust), Err(LoadError::Refused(_))));
+        system.kernel.program_id = 0x0004_0000_0000_1234;
+        system.cpu.regs[2] = 6;
+        assert!(matches!(system.load_state_with(&state, Files::Trust), Err(LoadError::Refused(_))));
+        assert_eq!(system.cpu.regs[2], 6);
+    }
+
+    /// a state from before the marks, which ends at the memories, still loads.
+    #[test]
+    fn a_state_without_marks_still_loads() {
+        let (mut system, _) = system_with_thread();
+        system.cpu.regs[3] = 7;
+        let state = system.save_state().unwrap();
+        let mut marks = Vec::new();
+        super::section(&mut marks, &postcard::to_allocvec(&super::Marks { images: Vec::new(), layers: Vec::new() }).unwrap());
+        let old = state.strip_suffix(&marks[..]).expect("a state ends with its marks");
+        system.cpu.regs[3] = 9;
+        system.load_state(old).unwrap();
+        assert_eq!(system.cpu.regs[3], 7);
+    }
+
+    /// a state with a file open on an image, loaded where another image is in that place (set up
+    /// again with other DLC), is turned down; the same image set up elsewhere is not.
+    #[test]
+    fn a_state_reading_an_image_that_changed_is_turned_down() {
+        use std::sync::Arc;
+        use crate::services::fs::{FileBacking, OpenFile};
+        let dir = std::env::temp_dir().join(format!("zakuro-state-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            Arc::new(zakuro_fs::RomImage::open(dir.join(name)).unwrap())
+        };
+        let (dlc, moved, other) = (image("dlc.cia", b"the DLC"), image("moved.cia", b"the DLC"), image("other.cia", b"other DLC"));
+        let saved = super::Marks::of((&[dlc.clone()], &[]));
+        let open = |image: &Arc<zakuro_fs::RomImage>| {
+            let file = OpenFile { path: "dlc:/0".into(), backing: FileBacking::RomImage { image: image.clone(), offset: 0, size: 4 } };
+            std::collections::HashMap::from([(1, file)])
+        };
+        saved.check(&open(&moved), (&[moved.clone()], &[])).unwrap();
+        let error = saved.check(&open(&other), (&[other.clone()], &[])).unwrap_err();
+        assert!(error.contains("dlc:/0"), "{error}");
+        // nothing open on an image, nothing to check
+        saved.check(&std::collections::HashMap::new(), (&[], &[])).unwrap();
+        drop((dlc, moved, other));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

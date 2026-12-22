@@ -161,6 +161,12 @@ impl HostArchive {
         file.set_len(size).map_err(io_error)
     }
 
+    /// the same archive under another user folder (a saved state's, made where the user folder
+    /// was then, loaded where it is now); None when the root is not under a user folder
+    pub fn rebased(&self, user_dir: &Path) -> Option<HostArchive> {
+        rebase(&self.root, user_dir).map(HostArchive::at)
+    }
+
     pub fn delete_file(&self, path: &str) -> Result<(), ResultCode> {
         let host = self.resolve(path)?;
         if !host.is_file() {
@@ -237,46 +243,105 @@ impl HostArchive {
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }
+
+    /// what the title asks for when it commits its save: every file of the archive, and the
+    /// record of its format, on the storage rather than in the host's cache. An error when any
+    /// of it is not, so the title does not take its save as kept.
+    pub fn commit(&self) -> Result<(), ResultCode> {
+        sync_tree(&self.root)?;
+        // an archive need not have the record (the SD card's, one made without formatting it,
+        // see format_info); one that is there and can't be synced is an error
+        let format = self.format_path();
+        match std::fs::OpenOptions::new().write(true).open(&format) {
+            Ok(file) => file.sync_all().map_err(|error| io_error_at("flushing", &format, error)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io_error_at("opening", &format, error)),
+        }
+    }
 }
 
-/// reads up to buffer.len() bytes at offset, returns how many were there to read
-pub fn read_at(path: &Path, offset: u64, buffer: &mut [u8]) -> usize {
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return 0;
-    };
-    if file.seek(SeekFrom::Start(offset)).is_err() {
-        return 0;
+/// syncs every file under dir, and on Unix the directories too, whose entries a new or
+/// renamed file needs to be found after a power loss (Windows cannot open a directory to
+/// flush it, and NTFS journals its entries itself).
+fn sync_tree(dir: &Path) -> Result<(), ResultCode> {
+    let entries = std::fs::read_dir(dir).map_err(|error| io_error_at("listing", dir, error))?;
+    for entry in entries {
+        let path = entry.map_err(|error| io_error_at("listing", dir, error))?.path();
+        if path.is_dir() {
+            sync_tree(&path)?;
+        } else {
+            sync(&path)?;
+        }
     }
+    #[cfg(unix)]
+    std::fs::File::open(dir)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| io_error_at("flushing", dir, error))?;
+    Ok(())
+}
+
+/// a host path of a writable archive, or a file in one, put under another user folder: what
+/// follows the user folder it was under (the first `user` component that one of the archives'
+/// own folders, savedata, extdata, nand or sdmc, comes right after; a later one is inside an
+/// archive) joined to `user_dir`. None for a path under no user folder.
+pub fn rebase(path: &Path, user_dir: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let parts: Vec<Component> = path.components().collect();
+    let at = (0..parts.len().saturating_sub(1)).find(|&i| {
+        parts[i].as_os_str() == "user"
+            && matches!(parts[i + 1].as_os_str().to_str(), Some("savedata" | "extdata" | "nand" | "sdmc"))
+    })?;
+    let mut rebased = user_dir.to_path_buf();
+    rebased.extend(&parts[at + 1..]);
+    Some(rebased)
+}
+
+/// reads up to buffer.len() bytes at offset, how many were there to read: fewer only where the
+/// file ends. A host error is the guest's error, never a short read it would take as the data.
+pub fn read_at(path: &Path, offset: u64, buffer: &mut [u8]) -> Result<usize, ResultCode> {
+    let mut file = std::fs::File::open(path).map_err(|error| io_error_at("opening", path, error))?;
+    file.seek(SeekFrom::Start(offset)).map_err(|error| io_error_at("seeking in", path, error))?;
     let mut total = 0;
     while total < buffer.len() {
         match file.read(&mut buffer[total..]) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
             Ok(n) => total += n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(io_error_at("reading", path, error)),
         }
     }
-    total
+    Ok(total)
 }
 
-/// writes data at offset, growing the file if needed
-pub fn write_at(path: &Path, offset: u64, data: &[u8]) -> usize {
-    let result = std::fs::OpenOptions::new()
+/// writes data at offset, growing the file if needed, and with flush has it on the storage
+/// before returning. A failure can leave part of data written (storage filling up mid-write):
+/// the guest is told, so it does not go on as though its save were whole.
+pub fn write_at(path: &Path, offset: u64, data: &[u8], flush: bool) -> Result<(), ResultCode> {
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
         .open(path)
-        .and_then(|mut file| {
-            file.seek(SeekFrom::Start(offset))?;
-            file.write_all(data)
-        });
-    match result {
-        Ok(()) => data.len(),
-        Err(error) => {
-            log::error!("fs: writing {path:?} failed: {error}");
-            0
-        }
+        .map_err(|error| io_error_at("opening", path, error))?;
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.write_all(data))
+        .map_err(|error| io_error_at("writing", path, error))?;
+    if flush {
+        file.sync_data().map_err(|error| io_error_at("flushing", path, error))?;
     }
+    Ok(())
 }
 
-pub fn size_of(path: &Path) -> u64 {
-    std::fs::metadata(path).map_or(0, |m| m.len())
+/// has what was written to the file on the storage, not only in the host's cache.
+pub fn sync(path: &Path) -> Result<(), ResultCode> {
+    // write access, which Windows' FlushFileBuffers needs
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| io_error_at("flushing", path, error))
+}
+
+pub fn size_of(path: &Path) -> Result<u64, ResultCode> {
+    std::fs::metadata(path).map(|m| m.len()).map_err(|error| io_error_at("measuring", path, error))
 }
 
 pub fn set_size(path: &Path, size: u64) -> Result<(), ResultCode> {
@@ -287,6 +352,12 @@ pub fn set_size(path: &Path, size: u64) -> Result<(), ResultCode> {
         .map_err(io_error)
 }
 
+/// a host error on path, logged with what was being done, as the guest's error.
+fn io_error_at(action: &str, path: &Path, error: std::io::Error) -> ResultCode {
+    log::error!("fs: {action} {path:?} failed: {error}");
+    errors::FS_NOT_IMPLEMENTED
+}
+
 fn io_error(error: std::io::Error) -> ResultCode {
     log::error!("fs: host filesystem error: {error}");
     errors::FS_NOT_IMPLEMENTED
@@ -295,6 +366,23 @@ fn io_error(error: std::io::Error) -> ResultCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_states_archives_move_to_this_runs_user_folder() {
+        let old = Path::new("/files/imports/d2a7/data/user");
+        let now = Path::new("/files/imports/3ec6/data/user");
+        let save = HostArchive::save_data(old, 0x0004_0000_000A_0500);
+        assert_eq!(save.rebased(now), Some(HostArchive::save_data(now, 0x0004_0000_000A_0500)));
+        let file = old.join("savedata/00040000000A0500/Chapter0");
+        assert_eq!(rebase(&file, now), Some(now.join("savedata/00040000000A0500/Chapter0")));
+        assert_eq!(rebase(&old.join("extdata/shared/0000000000000001"), now), Some(now.join("extdata/shared/0000000000000001")));
+        // a folder named user inside an archive is not the user folder
+        assert_eq!(rebase(&old.join("sdmc/user/savedata/x"), now), Some(now.join("sdmc/user/savedata/x")));
+        // Android's own /data/user/0 is not one
+        let android = Path::new("/data/user/0/io.github.exaltds/files/imports/d2a7/data/user/savedata/X");
+        assert_eq!(rebase(android, now), Some(now.join("savedata/X")));
+        assert_eq!(rebase(Path::new("/somewhere/else"), now), None);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zakuro-archive-{name}-{}", std::process::id()));
@@ -335,16 +423,28 @@ mod tests {
         assert_eq!(archive.create_file("/missing/x", 4), Err(errors::FS_PATH_NOT_FOUND));
 
         let host = archive.open_file("/dir/data.bin", false).unwrap();
-        assert_eq!(write_at(&host, 2, b"abcd"), 4);
-        assert_eq!(size_of(&host), 6);
+        write_at(&host, 2, b"abcd", false).unwrap();
+        assert_eq!(size_of(&host), Ok(6));
         let mut buffer = [0u8; 8];
-        assert_eq!(read_at(&host, 0, &mut buffer), 6);
+        assert_eq!(read_at(&host, 0, &mut buffer), Ok(6));
         assert_eq!(&buffer[..6], b"\0\0abcd");
 
         let listing = archive.list("/dir").unwrap();
         assert_eq!(listing, vec![DirectoryEntry { name: "data.bin".into(), is_directory: false, size: 6 }]);
         assert_eq!(archive.delete_directory("/dir", false), Err(errors::FS_DIRECTORY_NOT_EMPTY));
         archive.delete_directory("/dir", true).unwrap();
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn commit_syncs_an_archive_with_or_without_its_format_record() {
+        let base = scratch("commit");
+        let archive = HostArchive::save_data(&base, 1);
+        archive.format(FormatInfo::default()).unwrap();
+        archive.create_file("/save", 4).unwrap();
+        archive.commit().unwrap();
+        std::fs::remove_file(archive.format_path()).unwrap();
+        archive.commit().unwrap();
         let _ = std::fs::remove_dir_all(base);
     }
 

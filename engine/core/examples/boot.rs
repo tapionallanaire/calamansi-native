@@ -32,9 +32,10 @@ fn main() {
         recompiled: std::env::var("ZAKURO_RECOMPILED").ok().map(Into::into),
         // ZAKURO_FIND_RECOMPILED=1 runs the lib 3dsrecomp installed for it, like the frontend does
         find_recompiled: std::env::var_os("ZAKURO_FIND_RECOMPILED").is_some(),
-        // ZAKURO_RASTERIZER=hardware draws on the host GPU
-        hardware_renderer: std::env::var("ZAKURO_RASTERIZER").is_ok_and(|v| v == "hardware"),
-        // ZAKURO_RESOLUTION=3 draws at 3x the console's resolution
+        // ZAKURO_RASTERIZER=hardware draws through Vulkan, =gles through OpenGL ES
+        hardware_renderer: std::env::var("ZAKURO_RASTERIZER").is_ok_and(|v| v == "hardware" || v == "gles"),
+        gles: std::env::var("ZAKURO_RASTERIZER").is_ok_and(|v| v == "gles"),
+        // ZAKURO_RESOLUTION=3 draws at three times the console's resolution.
         resolution: std::env::var("ZAKURO_RESOLUTION").ok().and_then(|v| v.parse().ok()).unwrap_or(1),
         // ZAKURO_UPDATE=file.cia runs the title w/ its update, ZAKURO_DLC=`a.cia:b.cia` w/ its DLC
         update: std::env::var_os("ZAKURO_UPDATE").map(Into::into),
@@ -116,7 +117,7 @@ fn main() {
     }
 
     // ZAKURO_MIC=noise is what the mic hears (blowing into it say), or ZAKURO_MIC=sound.wav, a 16 bit WAV on loop
-    // ZAKURO_MIC_FRAMES=`900..1200` hears it only between those frames
+    // ZAKURO_MIC_FRAMES=900-1200 hears it only between those frames
     let mic_frame = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     if let Some(source) = std::env::var_os("ZAKURO_MIC") {
         let heard: Option<Box<dyn zakuro_core::microphone::Microphone>> = if source == "noise" {
@@ -215,6 +216,36 @@ fn main() {
         Some((at.parse().ok()?, file.to_owned()))
     });
     let mut frame = first;
+    let mut frame_parts = [0u64; zakuro_gpu::FRAME_PARTS.len()];
+    // ZAKURO_RIGHT_EYE=0 leaves out the title's copies into the right eye's
+    // buffers, as a frontend showing no stereo does
+    if std::env::var("ZAKURO_RIGHT_EYE").is_ok_and(|v| v == "0") {
+        system.gpu.right_eye_shown = false;
+    }
+    // ZAKURO_RIGHT_EYE_DRAWS=1 still draws the right eye's own pictures while
+    // it is not shown, to compare against leaving them out
+    if std::env::var("ZAKURO_RIGHT_EYE_DRAWS").is_ok_and(|v| v == "1") {
+        system.gpu.skip_unshown_right_eye = false;
+    }
+    // ZAKURO_EXPERIMENT=bits turns on zakuro_gpu::EXPERIMENT's A/B switches, as the Android
+    // runtime's debug.zakuro.experiment does
+    if let Some(bits) = std::env::var("ZAKURO_EXPERIMENT").ok().and_then(|bits| bits.parse().ok()) {
+        zakuro_gpu::EXPERIMENT.store(bits, std::sync::atomic::Ordering::Relaxed);
+    }
+    // ZAKURO_WAIT_WARM=1 lets the launch warm-up of the shader programs and pipelines saved
+    // the last time finish before the first frame, as it has long before a battle in the app.
+    // the programs queued to warm up are not compiled for the game meanwhile, which shades
+    // them in the interpreter, so a run started at once measures the warm-up too
+    if std::env::var("ZAKURO_WAIT_WARM").is_ok_and(|v| v == "1") {
+        let started = std::time::Instant::now();
+        let left = || zakuro_gpu::WARM_LEFT.iter().map(|left| left.load(std::sync::atomic::Ordering::Relaxed)).sum::<usize>();
+        while left() > 0 && started.elapsed() < std::time::Duration::from_secs(120) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        println!("warm-up done in {:?}, {} left", started.elapsed(), left());
+    }
+    // the waits counted while loading are not the run's
+    let _ = (zakuro_gpu::take_wait_stats(), zakuro_gpu::take_caller_stats());
     while frame < frames {
         if enhance_off_at == Some(frame) {
             for cheat in system.cheats.iter_mut().filter(|cheat| cheat.builtin && cheat.enabled) {
@@ -313,6 +344,10 @@ fn main() {
         let faults = system.memory.fault_summary().len();
         outcome = system.run_frame();
         executed = frame + 1;
+        // the emulation thread's GPU work by kind, summed for the report
+        for (sum, part) in frame_parts.iter_mut().zip(&zakuro_gpu::FRAME_NS) {
+            *sum += part.swap(0, std::sync::atomic::Ordering::Relaxed);
+        }
         betweens += system.shows_between() as u64;
         // which frame touched a new unmapped page
         if system.memory.fault_summary().len() != faults {
@@ -385,7 +420,25 @@ fn main() {
     }
     println!("\n--- result ---");
     println!("outcome:       {outcome:?} after {executed} frames in {elapsed:.2?}");
-    // ZAKURO_SLOW=25 lists frames over 25 ms, to see when a stutter happens
+    let ran = (executed - first).max(1) as f64;
+    let parts: Vec<String> =
+        zakuro_gpu::FRAME_PARTS.iter().zip(&frame_parts).map(|(name, ns)| format!("{name} {:.2}", *ns as f64 / ran / 1e6)).collect();
+    println!("gpu work:      ms a frame, {}", parts.join(", "));
+    let ahead = zakuro_gpu::TEXTURES_AHEAD.each_ref().map(|count| count.load(std::sync::atomic::Ordering::Relaxed));
+    println!("textures read ahead: {}, drawn {}, written over {}, waited for {}", ahead[0], ahead[1], ahead[2], ahead[3]);
+    // the emulation thread blocked on the GPU: fence waits, readbacks (which hold fence waits of
+    // their own), and the write-backs by what asked for them
+    let (waits, wait_time, reads, read_time) = zakuro_gpu::take_wait_stats();
+    let per = |count: u32, time: std::time::Duration| format!("{:.2} for {:.2} ms", count as f64 / ran, time.as_secs_f64() * 1e3 / ran);
+    let callers: Vec<String> = ["sync", "fill", "rows", "read", "flush", "picture", "room"]
+        .iter()
+        .zip(zakuro_gpu::take_caller_stats())
+        .filter(|(_, (count, _))| *count > 0)
+        .map(|(name, (count, time))| format!("{name} {}", per(count, time)))
+        .collect();
+    println!("gpu waits:     a frame, fences {}, readbacks {}, write-backs [{}]", per(waits, wait_time), per(reads, read_time), callers.join(", "));
+    // ZAKURO_SLOW=25 lists the frames that took longer than 25 ms, to see
+    // when a stutter happens
     if let Some(limit) = std::env::var("ZAKURO_SLOW").ok().and_then(|ms| ms.parse::<f64>().ok()) {
         let slow: Vec<String> = frame_times
             .iter()

@@ -2,14 +2,18 @@
 
 pub mod config;
 pub mod physical;
+mod views;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use zakuro_common::memory_map::*;
 use zakuro_common::VAddr;
 use zakuro_cpu::Bus;
 
 pub use physical::{MemoryRegion, PhysicalBlock, PhysicalMemory};
+pub(crate) use views::{running, Bytes, Sandbox};
+
+use views::Kind;
 
 bitflags::bitflags! {
     /// page permissions as svcQueryMemory reports them
@@ -93,19 +97,27 @@ pub struct Memory {
 
     /// while a loop's watched for changing nothing, what each byte the cpu wrote held b4 its first write, see crate::idle
     write_log: Option<Box<WriteLog>>,
+    /// the last log, emptied, whose room the next one reuses: a watch starts
+    /// every few thousand interpreted steps, and a log grown again each time
+    /// rehashes all the way up.
+    spare_log: Option<Box<WriteLog>>,
 
     /// physical pages smth keeps a copy of (the textures the GPU decoded) by page number, each w/ the watch it's been unwritten since
     /// the cpu writes them the slow way thru any addr mapping them, and the first write of anything ends the watch, see watch_physical
     watched: zakuro_common::hash::IntMap<u32, u64>,
     /// watches so far
     watches: u64,
+
+    /// the views recompiled code reads and writes through, mirroring the
+    /// CPU's tables, once it runs, see views.
+    views: Option<Box<views::Views>>,
 }
 
 /// what the cpu's writes wrote over, byte by byte
 #[derive(Default)]
 struct WriteLog {
-    old: HashMap<VAddr, u8>,
-    /// it wrote more than we keep, too much for a polling loop
+    old: zakuro_common::hash::IntMap<VAddr, u8>,
+    /// it wrote more than is kept, too much for a loop that polls.
     overflowed: bool,
     /// every write kept however many, so all can be undone, for a loop turn run on the side, see crate::spin
     all: bool,
@@ -132,8 +144,11 @@ pub struct GpuSync {
     pub sync_write: unsafe fn(gpu: *mut (), linear_base: u32, memory: &mut Memory, addr: VAddr, len: u32),
 }
 
-// safe bc the page table ptrs all point into allocations owned by phys, which lives in the same struct and never reallocates
-// nothing hands them out, and the GPU sync's only gets followed while the system that set it runs the cpu
+// SAFETY: the pointers in the page tables all point into allocations owned by
+// phys, which lives in the same struct and whose buffers are never
+// reallocated. Nothing hands them out. the GPU sync's is only followed while
+// the system that set it runs the CPU. the views are only reached by the code
+// running on this memory, in the thread running it.
 unsafe impl Send for Memory {}
 
 /// what a saved state keeps of the memory map, the memory's bytes aside
@@ -174,6 +189,8 @@ impl Memory {
         self.watched.clear();
         self.gpu_sync = None;
         self.faults.clear();
+        // made again from the tables the next time code runs
+        self.views = None;
         for (page, read, write) in state.pages {
             let page = page as usize;
             if page >= PAGE_TABLE_ENTRIES {
@@ -210,8 +227,10 @@ impl Memory {
             faults: BTreeMap::new(),
             faulted: 0,
             write_log: None,
+            spare_log: None,
             watched: zakuro_common::hash::IntMap::default(),
             watches: 0,
+            views: None,
         }
     }
 
@@ -224,8 +243,8 @@ impl Memory {
         for page in physical_pages(paddr, len) {
             if let std::collections::hash_map::Entry::Vacant(entry) = self.watched.entry(page) {
                 entry.insert(watch);
-                for vaddr in aliases(&self.mappings, page) {
-                    self.cpu_write_table[(vaddr >> PAGE_BITS) as usize] = std::ptr::null_mut();
+                for index in alias_pages(&self.mappings, page) {
+                    self.set_cpu_pages(Kind::Write, index, index + 1, false);
                 }
             }
         }
@@ -244,10 +263,9 @@ impl Memory {
         }
         for page in physical_pages(paddr, len) {
             if self.watched.remove(&page).is_some() {
-                for vaddr in aliases(&self.mappings, page) {
-                    let index = (vaddr >> PAGE_BITS) as usize;
+                for index in alias_pages(&self.mappings, page) {
                     if !guarded_page(&self.write_guards, index) {
-                        self.cpu_write_table[index] = self.write_table[index];
+                        self.set_cpu_pages(Kind::Write, index, index + 1, true);
                     }
                 }
             }
@@ -275,16 +293,27 @@ impl Memory {
 
     /// starts noting what the cpu's writes overwrite, forgetting what was noted b4
     pub(crate) fn log_writes(&mut self) {
-        self.write_log = Some(Box::default());
+        self.start_log(false);
     }
 
     pub(crate) fn stop_logging_writes(&mut self) {
-        self.write_log = None;
+        if let Some(log) = self.write_log.take() {
+            self.spare_log = Some(log);
+        }
+    }
+
+    /// a new log in the room of the last one, which goes.
+    fn start_log(&mut self, all: bool) {
+        let mut log = self.write_log.take().or_else(|| self.spare_log.take()).unwrap_or_default();
+        log.old.clear();
+        log.overflowed = false;
+        log.all = all;
+        self.write_log = Some(log);
     }
 
     /// starts noting what every cpu write overwrites however many, forgetting the old notes, see undo_writes
     pub(crate) fn log_all_writes(&mut self) {
-        self.write_log = Some(Box::new(WriteLog { all: true, ..WriteLog::default() }));
+        self.start_log(true);
     }
 
     /// are the cpu's writes being noted, for a watched loop or a turn run on the side
@@ -298,6 +327,7 @@ impl Memory {
         for (&addr, &old) in &log.old {
             self.write_bytes(addr, &[old]);
         }
+        self.spare_log = Some(log);
         self.log_all_writes();
     }
 
@@ -312,12 +342,7 @@ impl Memory {
         self.write_log.as_ref().is_some_and(|log| !log.old.is_empty())
     }
 
-    /// what the cpu overwrote at addr since the log started, if it did
-    pub(crate) fn logged_old_at(&self, addr: VAddr) -> Option<u8> {
-        self.write_log.as_ref().and_then(|log| log.old.get(&addr).copied())
-    }
-
-    /// accesses to unmapped pages so far
+    /// accesses to unmapped pages so far.
     pub(crate) fn faulted(&self) -> u64 {
         self.faulted
     }
@@ -388,6 +413,9 @@ impl Memory {
             }
         }
 
+        let first = (vaddr >> PAGE_BITS) as usize;
+        self.place(first, first + (size >> PAGE_BITS) as usize);
+
         self.mappings.insert(
             vaddr,
             Mapping {
@@ -432,6 +460,8 @@ impl Memory {
             self.cpu_read_table[index] = std::ptr::null_mut();
             self.cpu_write_table[index] = std::ptr::null_mut();
         }
+        let first = (vaddr >> PAGE_BITS) as usize;
+        self.place(first, first + (size >> PAGE_BITS) as usize);
         // a mapping the range only partly covers keeps the rest at the pages behind it, so freeing them later frees the right ones
         let end = vaddr as u64 + size as u64;
         let touched: Vec<Mapping> = self
@@ -675,8 +705,9 @@ impl Memory {
         Some(unsafe { std::slice::from_raw_parts_mut(ptr, PAGE_SIZE as usize) })
     }
 
-    /// the read and write page tables (host ptr per 4 KiB page or null) for code reading memory w/o the bus,
-    /// the cpu's ones, for recompiled code
+    /// the read and write page tables, a host pointer per 4 KiB page or
+    /// null, for code that reads memory without going through the bus.
+    /// the CPU's tables, for recompiled code compiled with page tables.
     pub fn page_tables(&self) -> (*const *mut u8, *const *mut u8) {
         (self.cpu_read_table.as_ptr(), self.cpu_write_table.as_ptr())
     }
@@ -685,14 +716,18 @@ impl Memory {
     /// games read what the GPU drew, Ocarina of Time 3D reads the depth where the sun is to decide on its lens flare
     /// the rest of a page the range shares gets read the slow way while guarded, w/o asking
     pub fn guard_cpu_reads(&mut self, vaddr: VAddr, len: u32) {
-        add_guard(&mut self.guards, &mut self.cpu_read_table, vaddr, len);
+        if let Some(pages) = add_guard(&mut self.guards, vaddr, len) {
+            self.set_cpu_pages(Kind::Read, pages.start, pages.end, false);
+        }
     }
 
     /// the host GPU drew over a range, guest memory only gets it when asked, so cpu writes there get it written back first
     /// on the console the drawing hit memory at once and a title can put smth else where a finished buffer was
     /// Tomodachi Life puts its objects there, the late writeback would have trashed them
     pub fn guard_cpu_writes(&mut self, vaddr: VAddr, len: u32) {
-        add_guard(&mut self.write_guards, &mut self.cpu_write_table, vaddr, len);
+        if let Some(pages) = add_guard(&mut self.write_guards, vaddr, len) {
+            self.set_cpu_pages(Kind::Write, pages.start, pages.end, false);
+        }
     }
 
     /// how the cpu's reads of what the GPU drew come down from now on
@@ -736,7 +771,7 @@ impl Memory {
             unsafe { (sync.sync)(sync.gpu, sync.linear_base, self, from, to - from) };
             for index in (from >> PAGE_BITS) as usize..=((to - 1) >> PAGE_BITS) as usize {
                 if !guarded_page(&self.guards, index) {
-                    self.cpu_read_table[index] = self.read_table[index];
+                    self.set_cpu_pages(Kind::Read, index, index + 1, true);
                 }
             }
         }
@@ -768,7 +803,7 @@ impl Memory {
             unsafe { (sync.sync_write)(sync.gpu, sync.linear_base, self, from, to - from) };
             for index in (from >> PAGE_BITS) as usize..=((to - 1) >> PAGE_BITS) as usize {
                 if !guarded_page(&self.write_guards, index) && !self.watched_page(index) {
-                    self.cpu_write_table[index] = self.write_table[index];
+                    self.set_cpu_pages(Kind::Write, index, index + 1, true);
                 }
             }
         }
@@ -793,6 +828,14 @@ impl Memory {
         u32::from_le_bytes(buf)
     }
 
+    /// a word of guest memory as peek32 reads it, none where nothing is mapped there: for
+    /// reading a game's state where it may not be yet, without counting a fault.
+    pub fn peek32_mapped(&mut self, addr: VAddr) -> Option<u32> {
+        let offset = (addr & PAGE_MASK) as usize;
+        let word = self.page_read(addr)?.get(offset..offset + 4)?.try_into().ok()?;
+        Some(u32::from_le_bytes(word))
+    }
+
     fn note_fault(&mut self, addr: VAddr) {
         self.faulted += 1;
         let page = addr & !PAGE_MASK;
@@ -811,12 +854,14 @@ impl Memory {
 
 // the cpu facing bus
 
-/// adds a range to the guarded ones (one range out of those it overlaps) and pulls its pages from the cpu's table
-/// buffers packed end to end stay apart, touching one doesn't write back the other
-fn add_guard(guards: &mut BTreeMap<VAddr, VAddr>, table: &mut [*mut u8], vaddr: VAddr, len: u32) {
+/// adds a range to those guarded, one range of the ones it overlaps, and
+/// gives the pages it covers, for the CPU's table to hold back. buffers
+/// packed end to end stay apart, an access to one does not have the other
+/// written back.
+fn add_guard(guards: &mut BTreeMap<VAddr, VAddr>, vaddr: VAddr, len: u32) -> Option<std::ops::Range<usize>> {
     let (mut start, mut end) = (vaddr, vaddr.saturating_add(len));
     if start >= end {
-        return;
+        return None;
     }
     let joined: Vec<(VAddr, VAddr)> =
         guards.range(..end).rev().take_while(|(_, &to)| to > start).map(|(&from, &to)| (from, to)).collect();
@@ -825,8 +870,7 @@ fn add_guard(guards: &mut BTreeMap<VAddr, VAddr>, table: &mut [*mut u8], vaddr: 
         (start, end) = (start.min(from), end.max(to));
     }
     guards.insert(start, end);
-    let pages = (vaddr >> PAGE_BITS) as usize..=((vaddr.saturating_add(len - 1)) >> PAGE_BITS) as usize;
-    table[pages].fill(std::ptr::null_mut());
+    Some((vaddr >> PAGE_BITS) as usize..((vaddr.saturating_add(len - 1)) >> PAGE_BITS) as usize + 1)
 }
 
 /// physical page numbers a range covers
@@ -841,6 +885,11 @@ fn aliases(mappings: &BTreeMap<VAddr, Mapping>, page: u32) -> impl Iterator<Item
         .values()
         .filter(move |mapping| paddr.wrapping_sub(mapping.paddr) < mapping.size)
         .map(move |mapping| mapping.base + (paddr - mapping.paddr))
+}
+
+/// the pages of every virtual address of a physical page.
+fn alias_pages(mappings: &BTreeMap<VAddr, Mapping>, page: u32) -> Vec<usize> {
+    aliases(mappings, page).map(|vaddr| (vaddr >> PAGE_BITS) as usize).collect()
 }
 
 /// is any of a page still guarded
@@ -866,7 +915,11 @@ impl Bus for Memory {
     #[inline(always)]
     fn read8(&mut self, addr: u32) -> u8 {
         match self.cpu_page_read(addr, 1) {
-            Some(page) => page[(addr & PAGE_MASK) as usize],
+            Some(page) => {
+                let value = page[(addr & PAGE_MASK) as usize];
+                watch::check(addr, 1, false, value as u32);
+                value
+            }
             None => {
                 self.note_fault(addr);
                 0
@@ -876,6 +929,7 @@ impl Bus for Memory {
 
     #[inline(always)]
     fn read16(&mut self, addr: u32) -> u16 {
+        watch::check(addr, 2, false, 0);
         let offset = (addr & PAGE_MASK) as usize;
         if offset <= PAGE_SIZE as usize - 2 {
             match self.cpu_page_read(addr, 2) {
@@ -896,6 +950,7 @@ impl Bus for Memory {
 
     #[inline(always)]
     fn read32(&mut self, addr: u32) -> u32 {
+        watch::check(addr, 4, false, 0);
         let offset = (addr & PAGE_MASK) as usize;
         if offset <= PAGE_SIZE as usize - 4 {
             match self.cpu_page_read(addr, 4) {
@@ -920,6 +975,7 @@ impl Bus for Memory {
 
     #[inline(always)]
     fn write8(&mut self, addr: u32, value: u8) {
+        watch::check(addr, 1, true, value as u32);
         if self.write_log.is_some() {
             self.note_write(addr, 1);
         }
@@ -931,6 +987,7 @@ impl Bus for Memory {
 
     #[inline(always)]
     fn write16(&mut self, addr: u32, value: u16) {
+        watch::check(addr, 2, true, value as u32);
         if self.write_log.is_some() {
             self.note_write(addr, 2);
         }
@@ -948,6 +1005,7 @@ impl Bus for Memory {
 
     #[inline(always)]
     fn write32(&mut self, addr: u32, value: u32) {
+        watch::check(addr, 4, true, value);
         if self.write_log.is_some() {
             self.note_write(addr, 4);
         }
@@ -977,6 +1035,21 @@ mod tests {
         let drawn = unsafe { &mut *(gpu as *mut Drawn) };
         drawn.asked += 1;
         memory.write_bytes(addr, &vec![0xAB; len as usize]);
+    }
+
+    /// a word read where nothing is mapped is none and counts no fault; a mapped one reads as
+    /// peek32 reads it.
+    #[test]
+    fn a_mapped_peek_counts_no_fault() {
+        let mut memory = Memory::new(false, 0x0400_0000);
+        let block = memory.phys.allocate(MemoryRegion::Application, 0x1000).unwrap();
+        memory.map(0x0800_0000, block.addr, 0x1000, Permission::RW, MemoryState::Private);
+        memory.write32(0x0800_0FFC, 0x1234_5678);
+        assert_eq!(memory.peek32_mapped(0x0800_0FFC), Some(0x1234_5678));
+        assert_eq!(memory.peek32_mapped(0x0130_7080), None);
+        assert_eq!(memory.faulted(), 0);
+        assert_eq!(memory.peek32(0x0130_7080), 0);
+        assert_eq!(memory.faulted(), 1);
     }
 
     /// a cpu read where the GPU drew gets it written back first, once for the whole guarded range
@@ -1097,6 +1170,162 @@ mod tests {
             write(&mut memory, block.addr);
             assert!(!memory.unchanged_physical(texture.0, texture.1, watch), "{what}");
             assert!(!memory.cpu_write_table[0x14001].is_null(), "{what}: the CPU writes the page fast again");
+        }
+    }
+}
+
+/// a debugging watch on one guest range (ZAKURO_WATCH=<hex address>[:<length>]): every interpreted read and write
+/// of it is logged with the instruction's address (bit 0 set for Thumb) and link register, a line each time the
+/// instruction, the kind or the value changes. Only the interpreter is seen; recompiled code writes memory itself.
+pub mod watch {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Mutex;
+
+    static START: AtomicU32 = AtomicU32::new(0);
+    static LEN: AtomicU32 = AtomicU32::new(0);
+    static LAST: Mutex<Option<(u64, bool, u32)>> = Mutex::new(None);
+    static HANDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// what one phase of a game's frame hands to the next through memory (ZAKURO_HANDOFF=<hex>,<hex>[,<tick>]):
+    /// the first address is an instruction that reads memory at the start of the game's update, the second one at
+    /// the start of its draw. For the tick asked for (the 20th by default) every word the update wrote and the
+    /// draw then read is counted, by the writing and the reading instruction, and the pairs are logged when the
+    /// next update starts, the most read first. With ",draw" after the tick it lists what the draw of that tick
+    /// keeps going by itself instead: every word, off the stack, that the draw read and then wrote, which is what
+    /// a thing stepped once a draw looks like. Interpreted code only.
+    pub mod handoff {
+        use std::collections::HashMap;
+        use std::sync::atomic::Ordering;
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct State {
+            update: u32,
+            draw: u32,
+            tick: u32,
+            wanted: u32,
+            drawing: bool,
+            /// whether it is what the draw reads and then writes that is wanted
+            own: bool,
+            /// the word's address, and the instruction that wrote it last in this update, or for the draw's own
+            /// the instruction that read it first in this draw, 0 once the draw has written it
+            written: HashMap<u32, u32>,
+            /// (writer, reader), how many reads, the lowest and the highest word read
+            handed: HashMap<(u32, u32), (u32, u32, u32)>,
+        }
+        static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+        pub fn set(update: u32, draw: u32, wanted: u32, own: bool) {
+            *STATE.lock().unwrap() = Some(State { update, draw, wanted, own, ..State::default() });
+            super::HANDING.store(true, Ordering::Relaxed);
+            zakuro_cpu::WATCHING.store(true, Ordering::Relaxed);
+            log::info!("handoff: update at {update:08x}, draw at {draw:08x}, tick {wanted} (interpreted code only)");
+        }
+
+        #[cold]
+        pub fn access(addr: u32, write: bool) {
+            let pc = zakuro_cpu::INSTRUCTION.load(Ordering::Relaxed) as u32 & !1;
+            let mut state = STATE.lock().unwrap();
+            let Some(state) = state.as_mut() else { return };
+            if pc == state.update {
+                if state.drawing && state.tick == state.wanted {
+                    report(state);
+                }
+                if state.drawing || state.tick == 0 {
+                    state.tick += 1;
+                    state.written.clear();
+                }
+                state.drawing = false;
+            } else if pc == state.draw {
+                state.drawing = true;
+            }
+            if state.tick != state.wanted {
+                return;
+            }
+            let word = addr & !3;
+            if state.own {
+                // the stack is every function's scratch
+                if state.drawing && !(0x0F00_0000..0x1000_0000).contains(&word) {
+                    let reader = *state.written.entry(word).or_insert(if write { 0 } else { pc });
+                    if write && reader != 0 {
+                        let entry = state.handed.entry((reader, pc)).or_insert((0, word, word));
+                        *entry = (entry.0 + 1, entry.1.min(word), entry.2.max(word));
+                        state.written.insert(word, 0);
+                    }
+                }
+                return;
+            }
+            match (state.drawing, write) {
+                (false, true) => {
+                    state.written.insert(word, pc);
+                }
+                // what the draw writes itself is its own from there on
+                (true, true) => {
+                    state.written.remove(&word);
+                }
+                (true, false) => {
+                    if let Some(&writer) = state.written.get(&word) {
+                        let entry = state.handed.entry((writer, pc)).or_insert((0, word, word));
+                        *entry = (entry.0 + 1, entry.1.min(word), entry.2.max(word));
+                    }
+                }
+                (false, false) => {}
+            }
+        }
+
+        fn report(state: &mut State) {
+            let mut pairs: Vec<_> = state.handed.drain().collect();
+            pairs.sort_by_key(|&(_, (reads, ..))| std::cmp::Reverse(reads));
+            if state.own {
+                log::info!("handoff: tick {}, {} pairs of a reader and a later writer of the same word in the draw", state.tick, pairs.len());
+                for ((reader, writer), (words, low, high)) in pairs {
+                    log::info!("handoff: read at {reader:08x}, then written at {writer:08x}, {words} words of {low:08x}..{high:08x}");
+                }
+                return;
+            }
+            log::info!("handoff: tick {}, {} pairs of a writer in the update and a reader in the draw", state.tick, pairs.len());
+            for ((writer, reader), (reads, low, high)) in pairs {
+                log::info!("handoff: written at {writer:08x}, read at {reader:08x}, {reads} reads of {low:08x}..{high:08x}");
+            }
+        }
+    }
+
+    /// logs the registers whenever interpreted code reaches one of these instruction addresses.
+    pub fn trace(addresses: &[u32]) {
+        zakuro_cpu::trace_at(addresses);
+    }
+
+    pub fn set(start: u32, len: u32) {
+        START.store(start, Ordering::Relaxed);
+        LEN.store(len, Ordering::Relaxed);
+        zakuro_cpu::WATCHING.store(len > 0, Ordering::Relaxed);
+        log::info!("watch: {start:08x}, {len} bytes (interpreted code only)");
+    }
+
+    #[inline(always)]
+    pub fn check(addr: u32, size: u32, write: bool, value: u32) {
+        if HANDING.load(Ordering::Relaxed) {
+            handoff::access(addr, write);
+        }
+        let len = LEN.load(Ordering::Relaxed);
+        if len == 0 {
+            return;
+        }
+        let start = START.load(Ordering::Relaxed);
+        if addr < start.wrapping_add(len) && start < addr.wrapping_add(size) {
+            hit(addr, size, write, value);
+        }
+    }
+
+    #[cold]
+    fn hit(addr: u32, size: u32, write: bool, value: u32) {
+        let at = zakuro_cpu::INSTRUCTION.load(Ordering::Relaxed);
+        let mut last = LAST.lock().unwrap();
+        if *last != Some((at, write, value)) {
+            *last = Some((at, write, value));
+            let frame = crate::GAME_FRAMES.load(Ordering::Relaxed);
+            log::info!("watch: frame {frame} {} {size} at {addr:08x} = {value:x} by pc {:08x} lr {:08x}",
+                if write { "write" } else { "read" }, at as u32, (at >> 32) as u32);
         }
     }
 }

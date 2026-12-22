@@ -212,6 +212,7 @@ unsafe fn memory<'a>(ctx: *mut Context) -> &'a mut Memory {
     unsafe { &mut (*machine(ctx).system).memory }
 }
 
+// the accesses of code compiled with page tables the tables have no page for
 unsafe extern "C" fn read8(ctx: *mut Context, address: u32) -> u8 {
     unsafe { memory(ctx).read8(address) }
 }
@@ -399,7 +400,17 @@ unsafe extern "C" fn svc(ctx: *mut Context, number: u32) {
     }
 }
 
-static HOST: Host = Host { read8, read16, read32, write8, write16, write32, interpret, lookup, svc };
+static HOST: Host = Host {
+    interpret,
+    lookup,
+    svc,
+    read8: Some(read8),
+    read16: Some(read16),
+    read32: Some(read32),
+    write8: Some(write8),
+    write16: Some(write16),
+    write32: Some(write32),
+};
 
 fn load(ctx: &Context, cpu: &mut Cpu) {
     cpu.regs = ctx.r;
@@ -484,6 +495,11 @@ impl Library {
         self.code.describe()
     }
 
+    /// how the code reaches memory.
+    pub fn memory(&self) -> recomp_abi::Memory {
+        self.code.memory()
+    }
+
     /// code that can run from address (bit 0 for Thumb) in the exe or a loaded module
     fn lookup(&self, address: u32) -> Option<Code> {
         let slot = &self.found[slot(address)];
@@ -518,8 +534,9 @@ impl Library {
         if base == 0 {
             return;
         }
-        log::info!("recompiled code for {name} runs at 0x{base:08X}");
+        let started = std::time::Instant::now();
         let stale = self.code.check(index + 1, base, |address, bytes| memory.read_bytes(address, bytes));
+        log::info!("recompiled code for {name} runs at 0x{base:08X}, checked in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         if stale > 0 {
             log::warn!("{stale} functions of {name} changed since it was recompiled, they run in the interpreter");
         }
@@ -532,13 +549,16 @@ impl Library {
     pub fn run(&self, system: &mut System, budget: u64, deadline: Option<u64>, event: Option<u64>, limit: u64) -> (u64, Stop, Option<u64>) {
         let system: *mut System = system;
         let budget = budget.min(i32::MAX as u64) as i32;
-        // safe bc everything the code reaches of the system comes from this one ptr, nothing else uses it till the run's over
-        let (cycles, read_pages, write_pages, vfp, fpscr) = unsafe {
-            let (read_pages, write_pages) = (*system).memory.page_tables();
-            // the code works on the VFP regs in place so the interpreter sees its changes w/o copying them around
+        // SAFETY: everything the code reaches of the system comes from this
+        // one pointer, which nothing else uses until the run is over
+        let reach = self.code.memory();
+        let (cycles, (read_view, write_view), vfp, fpscr) = unsafe {
+            let views = (*system).memory.reach(reach);
+            // the code works on the VFP registers where they are, so the
+            // interpreter sees its changes without copying them around
             let vfp = &raw mut (*system).cpu.vfp.regs as *mut u32;
             let fpscr = &raw mut (*system).cpu.vfp.fpscr;
-            ((*system).cpu.cycles, read_pages, write_pages, vfp, fpscr)
+            ((*system).cpu.cycles, views, vfp, fpscr)
         };
         let mut ctx = Context {
             r: [0; 16],
@@ -556,8 +576,8 @@ impl Library {
             depth: 0,
             exclusive_address: 0,
             tls: 0,
-            read_pages,
-            write_pages,
+            read_view,
+            write_view,
             vfp,
             fpscr,
             host: &HOST,
@@ -610,6 +630,9 @@ impl Library {
         };
         ctx.user = &mut machine as *mut Machine as *mut c_void;
         machine.ticks_from(&mut ctx);
+        // SAFETY: as above, the code's faults are its accesses to memory,
+        // which only code reaching memory through views makes
+        let running = (reach == recomp_abi::Memory::Views).then(|| unsafe { crate::memory::running(&raw mut (*system).memory, std::ptr::null_mut()) });
 
         let stop = loop {
             if ctx.budget <= 0 {
@@ -640,6 +663,7 @@ impl Library {
                 _ => {}
             }
         };
+        drop(running);
 
         // safe bc the code's done w/ the system
         let cpu = unsafe { &mut (*system).cpu };
@@ -684,133 +708,7 @@ impl Core {
     }
 }
 
-/// where side turns write, a write table w/ no pages so their code writes every byte thru the host
-/// plus the pages they really wrote w/ the bytes written, and what each byte held b4, to put back after
-pub(crate) struct Sandbox {
-    table: Vec<*mut u8>,
-    /// pages written since put_back, the first used ones, the rest kept for the next w/ no byte written
-    touched: Vec<Touched>,
-    used: usize,
-    /// the one written last
-    last: usize,
-    /// each byte written since put_back, once, w/ what it held b4 the first write, minus what the interpreter wrote for their code b4 that
-    old: Vec<Old>,
-}
-
-/// bytes written in a page, a bit each
-pub(crate) type Bytes = [u64; PAGE_SIZE / 64];
-
-/// a page side turns wrote
-struct Touched {
-    page: usize,
-    at: *mut u8,
-    written: Bytes,
-}
-
-/// a byte side turns wrote, where the host has it, its addr and what it held
-struct Old {
-    at: *mut u8,
-    address: u32,
-    old: u8,
-}
-
-const PAGE_SIZE: usize = zakuro_common::memory_map::PAGE_SIZE as usize;
-const PAGE_BITS: u32 = zakuro_common::memory_map::PAGE_BITS;
-
-impl Sandbox {
-    pub(crate) fn new() -> Sandbox {
-        Sandbox {
-            table: vec![std::ptr::null_mut(); zakuro_common::memory_map::PAGE_TABLE_ENTRIES],
-            touched: Vec::new(),
-            used: 0,
-            last: 0,
-            old: Vec::new(),
-        }
-    }
-
-    /// the page written at (the cpu writes it plainly at real), noted from now on, or none when it can't
-    #[inline]
-    fn page(&mut self, page: usize, real: *const *mut u8) -> Option<&mut Touched> {
-        if self.last < self.used && self.touched[self.last].page == page {
-            return Some(&mut self.touched[self.last]);
-        }
-        self.other_page(page, real)
-    }
-
-    fn other_page(&mut self, page: usize, real: *const *mut u8) -> Option<&mut Touched> {
-        if let Some(index) = self.touched[..self.used].iter().position(|touched| touched.page == page) {
-            self.last = index;
-            return Some(&mut self.touched[index]);
-        }
-        // safe bc the cpu's write table has an entry for every page
-        let at = unsafe { *real.add(page) };
-        if at.is_null() {
-            return None;
-        }
-        if self.used == self.touched.len() {
-            self.touched.push(Touched { page, at, written: [0; PAGE_SIZE / 64] });
-        }
-        let touched = &mut self.touched[self.used];
-        (touched.page, touched.at) = (page, at);
-        self.last = self.used;
-        self.used += 1;
-        Some(touched)
-    }
-
-    /// each byte side turns since put_back changed (of those written) w/ what it holds now, by addr
-    pub(crate) fn changed(&self, memory: &mut Memory) -> Vec<(u32, u8)> {
-        // safe bc a written byte is in one of the cpu's pages, there while the turns ran
-        let mut changed: Vec<(u32, u8)> =
-            self.old.iter().filter_map(|old| Some((old.address, unsafe { *old.at })).filter(|&(_, now)| now != old.old)).collect();
-        if memory.logged_any() {
-            for (addr, old) in memory.logged_old() {
-                let mut now = [0u8];
-                memory.read_bytes(addr, &mut now);
-                if now[0] != old {
-                    changed.push((addr, now[0]));
-                }
-            }
-        }
-        changed.sort_unstable();
-        changed.dedup();
-        changed
-    }
-
-    /// bytes side turns since put_back wrote (the interpreter's for their code too) by page
-    pub(crate) fn written(&mut self, memory: &Memory) -> Vec<(u32, Bytes)> {
-        self.touched[..self.used].sort_unstable_by_key(|touched| touched.page);
-        self.last = 0;
-        let mut written: Vec<(u32, Bytes)> = self.touched[..self.used].iter().map(|touched| (touched.page as u32, touched.written)).collect();
-        if memory.logged_any() {
-            for (addr, _) in memory.logged_old() {
-                let page = addr >> PAGE_BITS;
-                let index = match written.binary_search_by_key(&page, |&(page, _)| page) {
-                    Ok(index) => index,
-                    Err(index) => {
-                        written.insert(index, (page, [0; PAGE_SIZE / 64]));
-                        index
-                    }
-                };
-                let offset = (addr as usize) % PAGE_SIZE;
-                written[index].1[offset / 64] |= 1 << (offset % 64);
-            }
-        }
-        written
-    }
-
-    /// puts back what the side turns since wrote (what the interpreter wrote for their code first) and forgets them
-    pub(crate) fn put_back(&mut self, memory: &mut Memory) {
-        memory.undo_writes();
-        for old in self.old.drain(..) {
-            // safe, same as in changed
-            unsafe { *old.at = old.old };
-        }
-        for touched in &mut self.touched[..self.used] {
-            touched.written = [0; PAGE_SIZE / 64];
-        }
-        (self.used, self.last) = (0, 0);
-    }
-}
+pub(crate) use crate::memory::{Bytes, Sandbox};
 
 /// a side turn, its svcs (addr after each w/ bit 0 for Thumb, cycles from the start each came at, its number)
 /// the cycles it took and the core the next turn starts from
@@ -824,6 +722,8 @@ pub(crate) struct Side {
 struct Run<'a> {
     system: *mut System,
     library: &'a Library,
+    /// where the turn writes, which code compiled with page tables writes
+    /// through side_write8 to side_write32.
     sandbox: *mut Sandbox,
     /// where the turn starts, pc after its svc, Thumb, sp and lr
     start: (u32, u8, u32, u32),
@@ -847,51 +747,6 @@ unsafe fn run<'a>(ctx: *mut Context) -> &'a mut Run<'a> {
 }
 
 impl Run<'_> {
-    /// writes the len bytes of value at address for real, noting each w/ what it held b4 the first write
-    /// a page the cpu can't write plainly (guarded, watched, missing) isn't a polling loop's
-    #[inline]
-    fn write(&mut self, address: u32, value: u32, len: usize) {
-        // safe bc the system and sandbox outlive the run and nothing else holds them meanwhile
-        let (system, sandbox) = unsafe { (&mut *self.system, &mut *self.sandbox) };
-        let offset = address as usize % PAGE_SIZE;
-        // within a page and one word of its bytes, like nearly all are
-        if offset % 64 + len > 64 {
-            return self.write_bytes(address, value, len);
-        }
-        let (_, real) = system.memory.page_tables();
-        let Some(touched) = sandbox.page((address >> PAGE_BITS) as usize, real) else {
-            self.failed = true;
-            return;
-        };
-        let at = touched.at;
-        let (word, mask) = (offset / 64, ((1u64 << len) - 1) << (offset % 64));
-        let mut fresh = mask & !touched.written[word];
-        if fresh != 0 {
-            touched.written[word] |= mask;
-            let logged = system.memory.logged_any();
-            while fresh != 0 {
-                let byte = word * 64 + fresh.trailing_zeros() as usize;
-                fresh &= fresh - 1;
-                let address = (address & !(PAGE_SIZE as u32 - 1)) | byte as u32;
-                // what the interpreter wrote there for the code already isn't what the byte held
-                // safe bc a touched page is a whole one of the cpu's
-                let old = unsafe { *at.add(byte) };
-                let old = if logged { system.memory.logged_old_at(address).unwrap_or(old) } else { old };
-                sandbox.old.push(Old { at: unsafe { at.add(byte) }, address, old });
-            }
-        }
-        // safe, same as above, the bytes are inside the page
-        unsafe { std::ptr::copy_nonoverlapping(value.to_le_bytes().as_ptr(), at.add(offset), len) };
-    }
-
-    /// write, byte by byte, for bytes across pages or words
-    #[cold]
-    fn write_bytes(&mut self, address: u32, value: u32, len: usize) {
-        for (offset, &byte) in value.to_le_bytes()[..len].iter().enumerate() {
-            self.write(address.wrapping_add(offset as u32), byte as u32, 1);
-        }
-    }
-
     fn core(&self, ctx: &Context) -> Core {
         Core {
             r: ctx.r,
@@ -904,32 +759,9 @@ impl Run<'_> {
     }
 }
 
-unsafe extern "C" fn side_read8(ctx: *mut Context, address: u32) -> u8 {
-    unsafe { (*run(ctx).system).memory.read8(address) }
-}
-
-unsafe extern "C" fn side_read16(ctx: *mut Context, address: u32) -> u16 {
-    unsafe { (*run(ctx).system).memory.read16(address) }
-}
-
-unsafe extern "C" fn side_read32(ctx: *mut Context, address: u32) -> u32 {
-    unsafe { (*run(ctx).system).memory.read32(address) }
-}
-
-unsafe extern "C" fn side_write8(ctx: *mut Context, address: u32, value: u8) {
-    unsafe { run(ctx).write(address, value as u32, 1) }
-}
-
-unsafe extern "C" fn side_write16(ctx: *mut Context, address: u32, value: u16) {
-    unsafe { run(ctx).write(address, value as u32, 2) }
-}
-
-unsafe extern "C" fn side_write32(ctx: *mut Context, address: u32, value: u32) {
-    unsafe { run(ctx).write(address, value, 4) }
-}
-
-/// memory as the interpreter reaches it for a side turn
-/// its own type so the interpreter the steps run stays as compiled, it gets inlined where it's called
+/// memory as the interpreter reaches it for a turn on the side, a type of
+/// its own so that the interpreter the steps run stays as the compiler
+/// built it, the interpreter being inlined where it is called.
 struct SideBus<'a>(&'a mut Memory);
 
 impl Bus for SideBus<'_> {
@@ -1033,16 +865,54 @@ unsafe extern "C" fn side_svc(ctx: *mut Context, number: u32) {
     }
 }
 
+// the accesses of a turn's code compiled with page tables its tables have
+// no page for, every write among them
+unsafe extern "C" fn side_read8(ctx: *mut Context, address: u32) -> u8 {
+    unsafe { (*run(ctx).system).memory.read8(address) }
+}
+
+unsafe extern "C" fn side_read16(ctx: *mut Context, address: u32) -> u16 {
+    unsafe { (*run(ctx).system).memory.read16(address) }
+}
+
+unsafe extern "C" fn side_read32(ctx: *mut Context, address: u32) -> u32 {
+    unsafe { (*run(ctx).system).memory.read32(address) }
+}
+
+/// writes len bytes of value at address for the turn.
+///
+/// # Safety
+///
+/// as for run, and nothing else may hold the system or the sandbox.
+unsafe fn side_write(ctx: *mut Context, address: u32, value: u32, len: usize) {
+    unsafe {
+        let run = run(ctx);
+        (*run.sandbox).write(&(*run.system).memory, address, value, len);
+    }
+}
+
+unsafe extern "C" fn side_write8(ctx: *mut Context, address: u32, value: u8) {
+    unsafe { side_write(ctx, address, value as u32, 1) }
+}
+
+unsafe extern "C" fn side_write16(ctx: *mut Context, address: u32, value: u16) {
+    unsafe { side_write(ctx, address, value as u32, 2) }
+}
+
+unsafe extern "C" fn side_write32(ctx: *mut Context, address: u32, value: u32) {
+    unsafe { side_write(ctx, address, value, 4) }
+}
+
 static SIDE: Host = Host {
-    read8: side_read8,
-    read16: side_read16,
-    read32: side_read32,
-    write8: side_write8,
-    write16: side_write16,
-    write32: side_write32,
     interpret: side_interpret,
     lookup: side_lookup,
     svc: side_svc,
+    read8: Some(side_read8),
+    read16: Some(side_read16),
+    read32: Some(side_read32),
+    write8: Some(side_write8),
+    write16: Some(side_write16),
+    write32: Some(side_write32),
 };
 
 impl Library {
@@ -1063,8 +933,17 @@ impl Library {
         mutex: &mut Option<u32>,
     ) -> Option<Side> {
         const BUDGET: i32 = 1 << 20;
-        let faulted = unsafe { (*system).memory.faulted() };
-        let (read_pages, _) = unsafe { (*system).memory.page_tables() };
+        // SAFETY: as the caller says
+        let memory = unsafe { &raw mut (*system).memory };
+        // what stood in for nothing goes, for the turn's accesses there to
+        // count, and for zeros it got where the GPU drew to go after
+        // SAFETY: as above
+        unsafe { (*memory).take_back_stand_ins() };
+        let faulted = unsafe { (*memory).faulted() };
+        let reach = self.code.memory();
+        let (read_view, _) = unsafe { (*memory).reach(reach) };
+        let write_view = sandbox.reach(reach);
+        sandbox.failed = false;
         let mut svcs = Vec::with_capacity(period);
         svcs.push((core.r[15] | core.thumb() as u32, 0, 0x28));
         let mut run = Run {
@@ -1100,8 +979,8 @@ impl Library {
             depth: 0,
             exclusive_address: core.exclusive_address,
             tls: core.tls,
-            read_pages,
-            write_pages: run.sandbox_table(),
+            read_view,
+            write_view,
             vfp: run.vfp.as_mut_ptr(),
             fpscr: &raw mut run.fpscr,
             host: &SIDE,
@@ -1124,6 +1003,8 @@ impl Library {
         ctx.r[0] = tick as u32;
         ctx.r[1] = (tick >> 32) as u32;
         ctx.user = &raw mut run as *mut c_void;
+        // SAFETY: as above, the sandbox outlives the run too
+        let running = (reach == recomp_abi::Memory::Views).then(|| unsafe { crate::memory::running(memory, sandbox) });
         while run.end.is_none() && !run.failed {
             let code = match self.lookup(ctx.r[15] | ctx.thumb as u32) {
                 Some(code) if ctx.budget > 0 => code,
@@ -1138,18 +1019,13 @@ impl Library {
                 break;
             }
         }
+        drop(running);
         *mutex = run.mutex;
-        let clean = !run.failed && unsafe { (*system).memory.faulted() } == faulted;
+        // SAFETY: as above
+        let clean = !run.failed && !sandbox.failed && unsafe { (*memory).faulted() } == faulted;
+        unsafe { (*memory).take_back_stand_ins() };
         let (svcs, end) = (std::mem::take(&mut run.svcs), run.end.take());
         end.filter(|_| clean).map(|(cost, end)| Side { svcs, cost, end })
-    }
-}
-
-impl Run<'_> {
-    /// the write table the turn's code goes thru
-    fn sandbox_table(&self) -> *const *mut u8 {
-        // safe bc the sandbox outlives the run
-        unsafe { (*self.sandbox).table.as_ptr() }
     }
 }
 

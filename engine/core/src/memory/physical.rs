@@ -17,13 +17,48 @@ pub struct PhysicalBlock {
     pub size: u32,
 }
 
+/// one of the memories, in memory the host can map more than once, which is
+/// how the views recompiled code goes through reach it, see super::views.
+pub struct Ram(recomp_abi::view::Shared);
+
+impl Ram {
+    fn new(size: u32) -> Ram {
+        match recomp_abi::view::Shared::new(size as usize) {
+            Ok(shared) => Ram(shared),
+            // nothing runs without the console's memory
+            Err(error) => panic!("no memory for 0x{size:X} bytes of the console's: {error}"),
+        }
+    }
+
+    /// the shared memory the bytes are in, from the start.
+    pub(crate) fn shared(&self) -> &recomp_abi::view::Shared {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Ram {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        // SAFETY: the whole of the shared memory, mapped while it lives
+        unsafe { std::slice::from_raw_parts(self.0.as_ptr(), self.0.len()) }
+    }
+}
+
+impl std::ops::DerefMut for Ram {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        // SAFETY: as deref, and &mut self is the only borrow
+        unsafe { std::slice::from_raw_parts_mut(self.0.as_ptr(), self.0.len()) }
+    }
+}
+
 /// backing store for all physical memory the cpu can reach
 pub struct PhysicalMemory {
-    pub fcram: Box<[u8]>,
-    pub vram: Box<[u8]>,
-    pub dsp_ram: Box<[u8]>,
-    /// AXI WRAM
-    pub axi_wram: Box<[u8]>,
+    pub fcram: Ram,
+    pub vram: Ram,
+    pub dsp_ram: Ram,
+    /// AXI WRAM.
+    pub axi_wram: Ram,
 
     /// a bit per FCRAM page, set when allocated
     allocated: Vec<bool>,
@@ -46,10 +81,10 @@ impl PhysicalMemory {
         let base_pages = base / PAGE_SIZE;
 
         PhysicalMemory {
-            fcram: vec![0; total as usize].into_boxed_slice(),
-            vram: vec![0; VRAM_SIZE as usize].into_boxed_slice(),
-            dsp_ram: vec![0; DSP_RAM_SIZE as usize].into_boxed_slice(),
-            axi_wram: vec![0; AXI_WRAM_SIZE as usize].into_boxed_slice(),
+            fcram: Ram::new(total),
+            vram: Ram::new(VRAM_SIZE),
+            dsp_ram: Ram::new(DSP_RAM_SIZE),
+            axi_wram: Ram::new(AXI_WRAM_SIZE),
             allocated: vec![false; pages],
             regions: [
                 (0, app_pages),
@@ -188,6 +223,15 @@ impl PhysicalMemory {
         })
     }
 
+    /// the shared memory a host pointer into one of the memories is in, and
+    /// how far in.
+    pub(crate) fn shared_of(&self, pointer: *const u8) -> Option<(&recomp_abi::view::Shared, usize)> {
+        [&self.vram, &self.dsp_ram, &self.axi_wram, &self.fcram].into_iter().find_map(|store| {
+            let offset = (pointer as usize).wrapping_sub(store.as_ptr() as usize);
+            (offset < store.len()).then_some((store.shared(), offset))
+        })
+    }
+
     /// which pages are allocated and how the regions split them, for a saved state
     pub fn allocation(&self) -> (Vec<bool>, [(u32, u32); 3]) {
         (self.allocated.clone(), self.regions)
@@ -204,7 +248,7 @@ impl PhysicalMemory {
     }
 
     pub fn host_slice_mut(&mut self, paddr: u32, size: u32) -> Option<&mut [u8]> {
-        let (base, store): (u32, &mut Box<[u8]>) = match paddr {
+        let (base, store): (u32, &mut Ram) = match paddr {
             p if (VRAM_PADDR..VRAM_PADDR + VRAM_SIZE).contains(&p) => (VRAM_PADDR, &mut self.vram),
             p if (DSP_RAM_PADDR..DSP_RAM_PADDR + DSP_RAM_SIZE).contains(&p) => {
                 (DSP_RAM_PADDR, &mut self.dsp_ram)

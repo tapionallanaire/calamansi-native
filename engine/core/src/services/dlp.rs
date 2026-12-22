@@ -25,6 +25,9 @@ const DISTRIBUTING: u8 = 7;
 const NEED_TO_SEND_PASSPHRASE: u8 = 8;
 const COMPLETE: u8 = 9;
 
+/// IsChild's command id.
+const IS_CHILD: u16 = 0x000E;
+
 /// where each guest's at
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Stage {
@@ -107,11 +110,17 @@ fn result(description: u32, summary: Summary, level: Level) -> u32 {
 }
 
 pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bool {
-    // w/o a room wireless is off, like local wireless does, unless the game already started on it in one
-    if system.services.dlp.state == NOT_INITIALIZED && system.room.as_ref().is_none_or(|room| !room.open()) {
+    let command = header.command_id();
+    // with no room wireless is off, as local wireless has it, unless the
+    // game already started on it in one. IsChild reads only the title id, so
+    // it answers either way: Mario Golf: World Tour asks at boot and stops
+    // on any error
+    if command != IS_CHILD
+        && system.services.dlp.state == NOT_INITIALIZED
+        && system.room.as_ref().is_none_or(|room| !room.open())
+    {
         return false;
     }
-    let command = header.command_id();
     let word = |system: &mut System, index: u32| buffer.get(&mut system.memory, index);
     match command {
         // Initialize(shared mem size, max guests, process, ...) and InitializeWithName(..., name), the child gets read from the card
@@ -270,7 +279,7 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
             }
         }
         // IsChild(process), is the running title a Download Play child
-        0x000E => {
+        IS_CHILD => {
             let child = system.title.as_ref().is_some_and(|title| title.program_id() >> 32 == 0x0004_0001);
             buffer.reply(&mut system.memory, command, &[child as u32]);
         }
@@ -530,5 +539,14 @@ mod tests {
         let (mut system, buffer) = system_with_thread();
         let (code, _) = request(&mut system, &buffer, &[0x0001_0183, 0x1000, 4, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(code, zakuro_common::result::errors::UDS_WIRELESS_OFF.0);
+    }
+
+    /// IsChild needs no wireless: a game off a card is told it is no child.
+    #[test]
+    fn is_child_answers_with_wireless_off() {
+        let (mut system, buffer) = system_with_thread();
+        buffer.set(&mut system.memory, 2, 0xFFFF_FFFF);
+        let (code, words) = request(&mut system, &buffer, &[0x000E_0040, 0]);
+        assert_eq!((code, words[0]), (0, 0));
     }
 }

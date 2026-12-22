@@ -48,7 +48,9 @@ pub struct GxCommand {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct GspState {
-    pub shared_memory_handle: Option<u32>,
+    /// the block, held by the service so it outlives the client's handles:
+    /// a title that closes its handle and registers again gets the same block.
+    pub shared_memory_object: Option<crate::kernel::object::ObjectId>,
     pub shared_memory_address: u32,
     /// event the client waits on for relayed interrupts
     pub interrupt_event: Option<u32>,
@@ -292,7 +294,11 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
                 system.kernel.objects.release(old);
             }
 
-            let handle = ensure_shared_memory(system);
+            let object = ensure_shared_memory(system);
+            // a fresh handle per registration, as the kernel copies one into the
+            // reply: Dragon Quest VII closes its handle in gspExit and registers
+            // again, and a handle it already closed no longer maps.
+            let handle = system.kernel.handles.create(&mut system.kernel.objects, object, "GSP shared memory");
             let index = system.services.gsp.thread_index;
             log::debug!("gsp: registered interrupt relay queue, slot {index}");
             // 0x2A07 next to success tells the caller the GPU was already initialized, so it skips its own first time setup
@@ -411,10 +417,10 @@ fn fill_width(control: u32) -> u32 {
     }
 }
 
-/// makes the shared memory block on first use and maps it for the client
-fn ensure_shared_memory(system: &mut System) -> u32 {
-    if let Some(handle) = system.services.gsp.shared_memory_handle {
-        return handle;
+/// creates the shared memory block on first use, held by the service.
+fn ensure_shared_memory(system: &mut System) -> crate::kernel::object::ObjectId {
+    if let Some(object) = system.services.gsp.shared_memory_object {
+        return object;
     }
 
     let block = system
@@ -433,12 +439,9 @@ fn ensure_shared_memory(system: &mut System) -> u32 {
             paddr: block.addr,
             mapped_at: None,
         }));
-    let handle = system
-        .kernel
-        .handles
-        .create(&mut system.kernel.objects, object, "GSP shared memory");
-    system.services.gsp.shared_memory_handle = Some(handle);
-    handle
+    system.kernel.objects.add_ref(object);
+    system.services.gsp.shared_memory_object = Some(object);
+    object
 }
 
 /// addr of this client's interrupt queue inside the shared block
@@ -646,9 +649,7 @@ mod tests {
     /// real title, so a test can write into the FrameBufferInfo table like a game would
     fn system_with_mapped_gsp_shm() -> (System, u32) {
         let mut system = System::new(Config::default());
-        ensure_shared_memory(&mut system);
-        let handle = system.services.gsp.shared_memory_handle.unwrap();
-        let object = system.kernel.resolve(handle).unwrap();
+        let object = ensure_shared_memory(&mut system);
         let paddr = match system.kernel.objects.get(object) {
             Some(KObject::SharedMemory(block)) => block.paddr,
             _ => panic!("expected the GSP block to exist"),
@@ -679,6 +680,29 @@ mod tests {
             handle(&mut system, &buffer, header);
             assert_eq!(system.lcd_force_black, black, "word 0x{word:08X}");
         }
+    }
+
+    /// Dragon Quest VII runs gspInit, gspExit (closing its handle to the
+    /// block) and gspInit again; handing back the closed handle left it
+    /// mapping nothing and the screens blue.
+    #[test]
+    fn registering_again_after_closing_the_block_hands_out_a_live_handle() {
+        let (mut system, vaddr) = system_with_mapped_gsp_shm();
+        let buffer = CommandBuffer::new(vaddr);
+        let register = |system: &mut System| {
+            let header = Header::new(command::REGISTER_INTERRUPT_RELAY_QUEUE, 1, 2);
+            buffer.set(&mut system.memory, 0, header.0);
+            handle(system, &buffer, header);
+            buffer.get(&mut system.memory, 4)
+        };
+        let first = register(&mut system);
+        let block = system.kernel.resolve(first).expect("the first handle names the block");
+        system.kernel.handles.close(&mut system.kernel.objects, first);
+
+        let second = register(&mut system);
+        assert_ne!(second, first, "a closed handle was handed out again");
+        assert_eq!(system.kernel.resolve(second), Some(block), "the second handle names another block");
+        assert!(matches!(system.kernel.objects.get(block), Some(KObject::SharedMemory(_))));
     }
 
     /// the exact layout found by scanning a running Pokémon Alpha Sapphire's GSP shared memory for the physical
