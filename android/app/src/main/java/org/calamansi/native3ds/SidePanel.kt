@@ -672,6 +672,13 @@ class SidePanel(
             }
         }
 
+        bodyBox.addView(sectionHeader("Report"))
+        bodyBox.addView(
+            CalamansiTheme.settingRow(act, "Save log", "Device, settings and the last minutes of this game to Download/CalamansiNative • no paths or names") {
+                LogExport.saveInBackground(act, stats)
+            },
+        )
+
         bodyBox.addView(sectionHeader("Exit"))
         val exitBtn = CalamansiTheme.pillButton(
             act,

@@ -1,8 +1,10 @@
 package org.calamansi.native3ds
 
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,9 +15,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -125,7 +129,13 @@ class MainActivity : AppCompatActivity() {
     private var allItems: List<TitleItem> = emptyList()
     private var focusedTid: String? = null
 
-    private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
+    private val prefs get() = appPrefs(this)
+    private val buildQueue by lazy { BuildQueue(this) }
+    private val queueWait = Runnable { buildNextQueued() }
+
+    private val openFrontendFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) exportFrontendFiles(tree)
+    }
 
     private var pickingForTitleId: String? = null
     private var pickingTextureForTitleId: String? = null
@@ -253,8 +263,14 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
         setupLauncherBottomDisplay()
+        iconExecutor.execute {
+            runCatching { GameFiles(filesDir, cacheDir).recover() }.onFailure { Log.e(TAG, "Finishing a move of textures", it) }
+        }
         refreshLibrary()
-        handleAutomationIntent(intent)
+        warnWithoutVulkan13()
+        AppUpdater.checkAtStart(this)
+        // a new start, not Android bringing the launcher back after its process was gone: that must not start a game again
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handleIntent(intent)
     }
 
     override fun onStart() {
@@ -278,7 +294,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent != null) handleAutomationIntent(intent)
+        if (intent != null) handleIntent(intent)
     }
 
     override fun onResume() {
@@ -286,6 +302,7 @@ class MainActivity : AppCompatActivity() {
         bgView.setRunning(true)
         CalamansiNativeSaveSync.home(this)
         refreshLibrary()
+        ExitReports.check(this, ::offerSystemDriver)
     }
 
     override fun onPause() {
@@ -303,6 +320,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        tileGrid.removeCallbacks(queueWait)
         BottomDisplayHelper.ScreensOffOverlay.hide()
         try {
             launcherBottom?.dismiss()
@@ -539,7 +557,9 @@ class MainActivity : AppCompatActivity() {
     /**
      * Preserved 100% automation Intent API:
      *   --es action build --es title_id 000400000011C400 [--es dump_path /storage/.../game.3ds]
-     *   --es action play  --es title_id 000400000011C400 [--ei res_scale 2]
+     *   --es action play  --es title_id 000400000011C400 [--ei res_scale 2] [--ez no_prompt true]
+     *   --es action exit
+     * no_prompt: closes another running game without asking.
      */
     private fun handleAutomationIntent(intent: Intent?) {
         val action = intent?.getStringExtra("action") ?: return
@@ -550,7 +570,15 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-        val tid = intent.getStringExtra("title_id")?.uppercase() ?: return
+        if (action.equals("exit", ignoreCase = true)) {
+            if (GameSession.open(this) != null) startActivity(Intent(this, GameActivity::class.java).putExtra("exit", true))
+            return
+        }
+        val tid = intent.getStringExtra("title_id")?.uppercase(Locale.ROOT) ?: return
+        if (tid !in knownTids) {
+            Log.e(TAG, "AUTOMATION action=$action status=ERROR msg=title_id is not a supported game's")
+            return
+        }
         val explicitDump = intent.getStringExtra("dump_path")
         if (!explicitDump.isNullOrBlank() && File(explicitDump).isFile) {
             prefs.edit().putString("dump_$tid", explicitDump).apply()
@@ -582,9 +610,173 @@ class MainActivity : AppCompatActivity() {
                 val scale = intent.getIntExtra("res_scale", prefs.getInt("scale_$tid", defaultScale)).coerceIn(1, 4)
                 val swap = intent.getBooleanExtra("swap_screens", prefs.getBoolean("swap_$tid", false))
                 val name = intent.getStringExtra("title_name") ?: item?.name ?: tid
-                launchTitle(tid, name, buildDir, scale, swap)
+                launchTitle(tid, name, buildDir, scale, swap, noPrompt = intent.getBooleanExtra("no_prompt", false))
             }
         }
+    }
+
+    private fun handleIntent(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW) return handleAutomationIntent(intent)
+        // reads the document, which its app may take a while to hand over
+        iconExecutor.execute {
+            val tid = runCatching { LaunchLink.titleId(this, intent) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val item = allItems.firstOrNull { it.tid == tid.getOrNull() }
+                when {
+                    tid.isFailure -> Toast.makeText(this, tid.exceptionOrNull()?.message, Toast.LENGTH_LONG).show()
+                    item == null -> Toast.makeText(this, "Calamansi Native doesn't have the game ${tid.getOrNull()}.", Toast.LENGTH_LONG).show()
+                    item.isBuilt -> playItem(item)
+                    else -> showGameSheet(item)
+                }
+            }
+        }
+    }
+
+    private fun playItem(item: TitleItem) = launchTitle(
+        item.tid, item.name, buildDirFor(item.tid),
+        prefs.getInt("scale_${item.tid}", item.defaultScale).coerceIn(1, 4),
+        prefs.getBoolean("swap_${item.tid}", item.defaultSwap),
+    )
+
+    /** A game that crashed or hung while it started: its page, and the system driver when a custom one was in use. */
+    private fun offerSystemDriver(failed: ExitReports.FailedStart) {
+        allItems.firstOrNull { it.tid == failed.note.titleId }?.let { showGameSheet(it) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("${failed.note.name} stopped while it was starting")
+            .setNegativeButton("Close", null)
+        val report = failed.report?.let { "A report is in $it. " }.orEmpty()
+        if (failed.note.customDriver && activeDriverPath().isNotBlank()) {
+            dialog.setMessage("${report}It used the GPU driver ${File(activeDriverPath()).name}. The system's own driver may work.")
+                .setPositiveButton("Use the system driver") { _, _ ->
+                    prefs.edit().putString("custom_driver_path", "").apply()
+                    refreshLibrary()
+                }
+        } else {
+            dialog.setMessage("${report}Another GPU driver or a rebuild of the game may help.")
+                .setPositiveButton("GPU drivers") { _, _ -> showDriverDialog() }
+        }
+        dialog.show()
+    }
+
+    /** The renderer needs Vulkan 1.3; without it every game would stop at its start with less to go on. */
+    private fun warnWithoutVulkan13() {
+        if (packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x403000) || activeDriverPath().isNotBlank()) return
+        AlertDialog.Builder(this)
+            .setTitle("This device's GPU driver is too old")
+            .setMessage("Games need Vulkan 1.3, which the system's driver doesn't have. On an Adreno GPU a Turnip driver can add it.")
+            .setPositiveButton("GPU drivers") { _, _ -> showDriverDialog() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    // ---- build queue (BuildQueue) ----
+
+    private fun queueable() = allItems.filter { it.hasDump && !it.isBuilt }.map { BuildQueue.Item(it.tid, it.name, it.dumpPath) }
+
+    private fun runQueue() {
+        buildQueue.run()
+        buildNextQueued()
+        renderFiltersAndGrid()
+    }
+
+    private fun buildNextQueued() {
+        tileGrid.removeCallbacks(queueWait)
+        if (isDestroyed || activeBuild?.failed == false) return
+        val next = buildQueue.next() ?: return
+        val wait = if (GameSession.playing(this)) "a game is running" else BuildQueue.waitReason(this)
+        when {
+            wait != null -> {
+                Log.i(TAG, "BUILD_QUEUE waiting: $wait")
+                tileGrid.postDelayed(queueWait, 60_000)
+            }
+            filesDir.usableSpace < BuildQueue.FREE_BYTES -> {
+                buildQueue.stop()
+                Toast.makeText(this, "The queue stopped: a build needs ${Sizes.text(BuildQueue.FREE_BYTES)} free.", Toast.LENGTH_LONG).show()
+                renderFiltersAndGrid()
+            }
+            else -> startBuildForTitle(next.titleId, next.name, next.dump)
+        }
+    }
+
+    private fun askQueue(waiting: List<BuildQueue.Item>, found: List<BuildQueue.Item>) {
+        val all = (waiting + found).distinctBy { it.titleId }
+        AlertDialog.Builder(this)
+            .setTitle("Build ${all.size} games, one after another?")
+            .setMessage(
+                all.joinToString("\n") { it.name } + "\n\nThis can take hours. Keep the device charging and the launcher open. " +
+                    "It waits while the device is hot, the battery is low or you play, and goes on where it stopped if it is closed.",
+            )
+            .setPositiveButton("Start") { _, _ ->
+                buildQueue.add(all)
+                runQueue()
+            }
+            .setNegativeButton("Cancel", null)
+            .apply {
+                if (waiting.isNotEmpty()) setNeutralButton("Clear queue") { _, _ ->
+                    waiting.forEach { buildQueue.remove(it.titleId) }
+                    renderFiltersAndGrid()
+                }
+            }
+            .show()
+    }
+
+    // ---- storage, logs, updates, launch files ----
+
+    private fun showToolsMenu() {
+        val atStart = prefs.getBoolean(AppUpdater.AT_START, true)
+        val rows = listOf<Pair<String, () -> Unit>>(
+            "Storage: sizes, delete, memory card" to {
+                StorageSheet(this, allItems.associate { it.tid to it.name }, { activeBuild?.failed == false }, ::refreshLibrary).show()
+            },
+            "Launch files for a frontend…" to { openFrontendFolder.launch(null) },
+            "Save log" to { LogExport.saveInBackground(this, null) },
+            "Check for an update" to { AppUpdater.check(this) },
+            "Look for updates at start: ${if (atStart) "on" else "off"}" to { prefs.edit().putBoolean(AppUpdater.AT_START, !atStart).apply() },
+        )
+        AlertDialog.Builder(this).setTitle("Tools")
+            .setItems(rows.map { it.first }.toTypedArray()) { _, which -> rows[which].second() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun exportFrontendFiles(tree: Uri) {
+        val built = allItems.filter { it.isBuilt }.associate { it.tid to it.name }
+        if (built.isEmpty()) {
+            Toast.makeText(this, "Build a game first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        iconExecutor.execute {
+            val said = runCatching {
+                FrontendFiles.export(applicationContext, tree, built)
+                "${built.size} launch files written. README.txt there says how to use them."
+            }.getOrElse {
+                Log.w(TAG, "Writing launch files", it)
+                "The launch files were not written: ${it.message}"
+            }
+            runOnUiThread { Toast.makeText(this, said, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun askRemoveBuild(item: TitleItem) {
+        AlertDialog.Builder(this)
+            .setTitle("Remove the build of ${item.name}?")
+            .setMessage("Its saves, textures and your dump stay. To play it again, build it from your dump.")
+            .setPositiveButton("Remove") { _, _ ->
+                if (activeBuild?.failed == false || GameSession.playing(this)) {
+                    Toast.makeText(this, "Close the game and let the build finish first.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                iconExecutor.execute {
+                    val error = runCatching { GameFiles(filesDir, cacheDir).removeBuild(item.tid) }.exceptionOrNull()
+                    runOnUiThread {
+                        Toast.makeText(this, error?.message ?: "Removed the build of ${item.name}.", Toast.LENGTH_LONG).show()
+                        refreshLibrary()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun findDumpForTitle(tid: String): String? {
@@ -818,6 +1010,22 @@ class MainActivity : AppCompatActivity() {
         }
         filterRow.addView(importZipChip)
 
+        fun addAction(label: String, action: () -> Unit) = filterRow.addView(
+            CalamansiTheme.filterChip(this, label, false, action).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { leftMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+            },
+        )
+        val waiting = buildQueue.items()
+        val found = queueable()
+        if (buildQueue.running) addAction("Stop queue (${waiting.size})") {
+            buildQueue.stop()
+            Toast.makeText(this, "The queue stops after the game being built.", Toast.LENGTH_SHORT).show()
+            renderFiltersAndGrid()
+        } else if (waiting.isNotEmpty()) addAction("Resume queue (${waiting.size})") { askQueue(waiting, emptyList()) }
+        else if (found.size > 1) addAction("Build all (${found.size})") { askQueue(emptyList(), found) }
+        addAction("Tools…", ::showToolsMenu)
+
         val filtered = allItems.filter { item ->
             val matchFilter = when (activeFilter) {
                 FILTER_BUILDING -> item.tid == activeBuild?.tid
@@ -931,6 +1139,7 @@ class MainActivity : AppCompatActivity() {
                     activeBuild = null
                     renderFiltersAndGrid()
                 } else {
+                    buildQueue.stop()
                     NativeBridge.nativeCancelBuild()
                     Toast.makeText(this, "Cancelling active build...", Toast.LENGTH_SHORT).show()
                 }
@@ -1428,6 +1637,20 @@ class MainActivity : AppCompatActivity() {
             },
         )
 
+        if (item.isBuilt) {
+            container.addView(
+                CalamansiTheme.settingRow(this, "Home screen icon", "Starts ${item.name} straight from the home screen", "ADD") {
+                    Toast.makeText(this, FrontendFiles.pin(this, item.tid, item.name), Toast.LENGTH_LONG).show()
+                },
+            )
+            container.addView(
+                CalamansiTheme.settingRow(this, "Remove build", "Frees ${"%.0f".format(Locale.US, item.libSizeMb)} MiB or more; saves, textures and your dump stay", "REMOVE") {
+                    dialog.dismiss()
+                    askRemoveBuild(item)
+                },
+            )
+        }
+
         // Footer buttons
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1502,6 +1725,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startBuildForTitle(tid: String, name: String, dumpPath: String) {
+        if (activeBuild?.failed == false) {
+            buildQueue.add(listOf(BuildQueue.Item(tid, name, dumpPath)))
+            if (!buildQueue.running) buildQueue.run()
+            Toast.makeText(this, "$name is built after ${activeBuild?.name}.", Toast.LENGTH_SHORT).show()
+            renderFiltersAndGrid()
+            return
+        }
         val buildDir = buildDirFor(tid)
         val state = ActiveBuild(tid = tid, name = name)
         activeBuild = state
@@ -1552,6 +1782,8 @@ class MainActivity : AppCompatActivity() {
                         BottomDisplayHelper.ScreensOffOverlay.hide()
                         Toast.makeText(this, "Build failed: $err", Toast.LENGTH_LONG).show()
                         renderFiltersAndGrid()
+                        buildQueue.ended(tid, ok = false)
+                        buildNextQueued()
                     }
                 } else {
                     val secs = parsed?.optDouble("build_secs", 0.0) ?: 0.0
@@ -1562,7 +1794,9 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         BottomDisplayHelper.ScreensOffOverlay.hide()
                         Toast.makeText(this, "$name ready in %.1fs (%d VS)!".format(secs, vs), Toast.LENGTH_SHORT).show()
+                        buildQueue.ended(tid, ok = true)
                         refreshLibrary()
+                        buildNextQueued()
                     }
                 }
             } catch (e: Exception) {
@@ -1573,6 +1807,8 @@ class MainActivity : AppCompatActivity() {
                     BottomDisplayHelper.ScreensOffOverlay.hide()
                     Toast.makeText(this, "Build error: ${e.message}", Toast.LENGTH_LONG).show()
                     renderFiltersAndGrid()
+                    buildQueue.ended(tid, ok = false)
+                    buildNextQueued()
                 }
             } finally {
                 if (wakeLock?.isHeld == true) wakeLock.release()
@@ -1580,10 +1816,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean) {
+    private fun launchTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean, noPrompt: Boolean = false) {
         val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
-        CalamansiNativeSaveSync.beforeLaunch(this) {
-            prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).apply()
+        fun start() {
+            // written now, not later: the game's process reads the same file
+            prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).commit()
             val intent = Intent(this, GameActivity::class.java).apply {
                 putExtra("title_id", tid)
                 putExtra("title_name", name)
@@ -1593,9 +1830,40 @@ class MainActivity : AppCompatActivity() {
                 putExtra("res_scale", resScale)
                 putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 3))
                 putExtra("swap_screens", swapScreens)
+                putExtra("save_sync_status", CalamansiNativeSaveSync.get(this@MainActivity).statusBadgeText())
+                putExtra("building", activeBuild?.failed == false)
+                putExtra("no_prompt", noPrompt)
             }
-            startActivity(intent)
+            // the game belongs on the main screen, also when the launcher was opened on the second one
+            val main = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
+            try {
+                startActivity(intent, main)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Can't choose the game's screen", e)
+                startActivity(intent)
+            }
         }
+        // a running game keeps its saves: it is asked first, and starts this one through the launcher (GameActivity)
+        if (GameSession.open(this) != null) return start()
+        afterGameClosed {
+            GameWarmup.start(this)
+            CalamansiNativeSaveSync.beforeLaunch(this) { start() }
+        }
+    }
+
+    /** Runs [then] once a game that is closing has written its saves and its process is gone; at once when none is. */
+    private fun afterGameClosed(then: () -> Unit) {
+        if (!GameSession.playing(this)) return then()
+        Thread({
+            val until = SystemClock.elapsedRealtime() + 20_000 // GameActivity ends a game that hangs after 15 s
+            while (GameSession.playing(this) && SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+            Thread.sleep(200) // Android notices the end of the process a moment after its lock is free
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (GameSession.playing(this)) Toast.makeText(this, "The last game is still closing. Try again in a moment.", Toast.LENGTH_LONG).show()
+                else then()
+            }
+        }, "wait for game").start()
     }
 
     private fun openTexturePackSheet(tid: String, name: String) {
@@ -1685,6 +1953,7 @@ class MainActivity : AppCompatActivity() {
                             activeBuild = null
                             renderFiltersAndGrid()
                         } else {
+                            buildQueue.stop()
                             NativeBridge.nativeCancelBuild()
                             Toast.makeText(this@MainActivity, "Cancelling active build...", Toast.LENGTH_SHORT).show()
                         }
