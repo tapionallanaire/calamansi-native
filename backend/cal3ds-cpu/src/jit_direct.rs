@@ -30,6 +30,8 @@ mod emit_fp;
 mod emit_mem;
 mod program;
 mod tags;
+#[cfg(test)]
+mod tests;
 
 use crate::jit_asm::{Location, abi, decode, host_reg};
 use cal3ds_api::VAddr;
