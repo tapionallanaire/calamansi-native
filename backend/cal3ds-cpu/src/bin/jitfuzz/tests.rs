@@ -126,6 +126,7 @@ fn what_a_command_says() {
     let one = plan("ff", 1, 1, "jit", "jit", &["40", "skip=3-5", "time=9", "modes=0"]).unwrap();
     assert!(one.options.newer && !one.options.modes && one.options.length == 40 && one.time == 9);
     assert_eq!(one.skip, Some(3..=5));
+    assert!(plan("ff", 1, 1, "jit", "fast", &[]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["thumbs"]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["5000"]).is_err());
 }
@@ -208,14 +209,14 @@ mod on_arm {
         is_same("fm 3000 21 ref jit");
         is_same("ff 2000 22 ref jit");
         is_same("fm 1000 23 ref jit 100 slice=30");
-        is_same("fm 1000 24 fast jit:mixed,checked");
+        is_same("fm 1000 24 ref jit:mixed,checked");
         is_same("fm 500 25 ref jit thumb");
     }
     #[test]
     fn direct_code_against_the_ir() {
         is_same("fm 3000 31 jit:ir jit");
         is_same("ff 2000 32 jit:ir jit:mixed");
-        is_same("fm 1000 33 jit:ir,stored jit:nolink,noreturns,noconstants,noaddresses,nomerge,nocold,most=5");
+        is_same("fm 1000 33 jit:ir,stored jit:nolink,noconstants,noaddresses,nomerge,nocold,most=5");
         is_same("fm 1000 34 jit:ir jit:fold 80 slice=25");
     }
     #[test]
@@ -231,7 +232,7 @@ mod on_arm {
     #[test]
     fn programs_with_a_trap() {
         let jit = &"jit".parse().unwrap();
-        for kind in ["jit", "jit:ir", "jit:nolink", "jit:noreturns"] {
+        for kind in ["jit", "jit:ir", "jit:nolink"] {
             let ends = tools::stuck(&kind.parse().unwrap()).unwrap();
             assert!(ends.iter().all(|end| [CODE_BASE, CODE_BASE + 4].contains(end)), "{kind}: {ends:x?}");
         }

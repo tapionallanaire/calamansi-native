@@ -199,7 +199,7 @@ pub fn back_edge(reference: &EngineKind, test: &EngineKind) -> Result<(u32, u32)
             }
         }
     }
-    println!("backedge, {test:?}: {runs} runs, {failed} failed");
+    println!("backedge: {runs} runs, {failed} failed");
     Ok((runs, failed))
 }
 
@@ -417,12 +417,14 @@ pub fn bench(corpus: &Corpus, passes: u32) {
 
 /// The code of every entry put in place, translated ahead or when it is needed. It is never run.
 pub fn bench_placing(corpus: &Corpus, passes: u32) -> Result<(), String> {
-    let config = direct_config(None);
+    let memory = Memory::new(Mode::View);
+    let config = direct_config(&memory.space);
     let word = |at: u32| corpus.words.get(&(at & !3)).copied().filter(|&word| word != 0);
     let ms = |time: Duration| time.as_secs_f64() * 1e3;
     let locations = || corpus.entries.iter().map(|&entry| Location::new(VAddr(entry), USER, RUN_FAST));
     for ahead in (0..passes).flat_map(|_| [false, true]) {
         let mut runtime = JitRuntime::new(CODE_BYTES).ok_or(NO_JIT)?;
+        runtime.use_space(&memory.space);
         let start = Instant::now();
         let mut made: Vec<(Location, Region)> = Vec::new();
         if ahead {

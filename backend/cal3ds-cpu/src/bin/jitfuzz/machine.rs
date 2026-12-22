@@ -67,9 +67,9 @@ pub struct JitOptions {
     pub stored: bool,
     /// `passes`: the passes over the IR and the allocator of registers. Without it values are put anywhere.
     pub passes: bool,
-    /// `nolink`, `noreturns`, `noconstants`, `noaddresses`, `nomerge`, `nocold` and `most=N`: see `jit_direct::Config`.
+    /// `nolink`, `noconstants`, `noaddresses`, `nomerge`, `nocold` and `most=N`: see `jit_direct::Config`.
+    /// (Not `host_returns`: the runtime finds out where such code goes in its own way, and is only made for one of them.)
     pub link_blocks: bool,
-    pub host_returns: bool,
     pub literal_constants: bool,
     pub literal_addresses: bool,
     pub merge_time: bool,
@@ -90,7 +90,6 @@ impl Default for JitOptions {
             stored: false,
             passes: false,
             link_blocks: config.link_blocks,
-            host_returns: config.host_returns,
             literal_constants: config.literal_constants,
             literal_addresses: config.literal_addresses,
             merge_time: config.merge_time,
@@ -104,7 +103,6 @@ impl JitOptions {
     fn config(&self, of_runtime: &Config) -> Config {
         Config {
             link_blocks: self.link_blocks,
-            host_returns: self.host_returns && of_runtime.host_returns,
             literal_constants: self.literal_constants,
             literal_addresses: self.literal_addresses,
             merge_time: self.merge_time,
@@ -152,7 +150,6 @@ impl FromStr for EngineKind {
                 "stored" => options.stored = true,
                 "passes" => options.passes = true,
                 "nolink" => options.link_blocks = false,
-                "noreturns" => options.host_returns = false,
                 "noconstants" => options.literal_constants = false,
                 "noaddresses" => options.literal_addresses = false,
                 "nomerge" => options.merge_time = false,
@@ -318,10 +315,13 @@ impl Guest for FuzzGuest<'_> {
     }
 }
 
-/// Code translated ahead, by all of its entries, with the words that it was made from.
+/// By all of its entries, with the words that it was made from
+type AheadRegions = HashMap<Location, Arc<(Arc<Region>, Vec<u32>)>>;
+
+/// Code translated ahead.
 #[derive(Default)]
 struct Ahead {
-    regions: HashMap<Location, Arc<(Arc<Region>, Vec<u32>)>>,
+    regions: AheadRegions,
     taken: u64,
     stale: u64,
     missed: u64,
@@ -331,7 +331,7 @@ struct Ahead {
 struct Copy<'a> {
     read: &'a dyn Fn(u32) -> Option<u32>,
     fold: bool,
-    known: &'a HashMap<Location, Arc<(Arc<Region>, Vec<u32>)>>,
+    known: &'a AheadRegions,
 }
 impl Guest for Copy<'_> {
     fn read_code(&self, addr: VAddr) -> Option<u32> {
@@ -541,7 +541,7 @@ impl Machine {
     /// Has the memory for programs that are made up.
     pub fn for_programs(mut self) -> Self {
         self.memory.map(CODE_BASE, CODE_SIZE);
-        self.code = vec![CODE_BASE..CODE_BASE + CODE_SIZE];
+        self.code.push(CODE_BASE..CODE_BASE + CODE_SIZE);
         self
     }
     pub fn for_corpus(mut self, corpus: &Corpus) -> Self {
@@ -556,7 +556,7 @@ impl Machine {
             // Its entries translated ahead in the order of the file, as the list of a title is worked through, before any
             // of it runs (pieces that are known then end others).
             jit.runtime.use_space(&self.memory.space);
-            let config = jit.options.config(&direct_config(Some(&self.memory.space)));
+            let config = jit.options.config(&direct_config(&self.memory.space));
             let read = |at: u32| corpus.words.get(&(at & !3)).copied();
             for &entry in &corpus.entries {
                 for fpscr in [0x0300_0000, 0] {
@@ -603,7 +603,7 @@ impl Machine {
         if rng.chance(20) {
             copy[rng.up_to(last) as usize] ^= 1 << rng.up_to(27);
         }
-        let config = jit.options.config(&direct_config(Some(&self.memory.space)));
+        let config = jit.options.config(&direct_config(&self.memory.space));
         let read = |at: u32| copy.get(at.wrapping_sub(CODE_BASE) as usize / 4).copied();
         for i in 0..rng.up_to(6) {
             let pc = if i == 0 && rng.chance(70) { CODE_BASE } else { CODE_BASE + 4 * rng.up_to(last) };
@@ -725,7 +725,7 @@ impl Machine {
     pub fn place_all(&mut self, entry: Location) -> usize {
         let Self { memory: Memory { space, .. }, engine: Engine::Jit(jit), .. } = self else { return 0 };
         jit.runtime.use_space(space);
-        let config = jit.options.config(&direct_config(Some(space)));
+        let config = jit.options.config(&direct_config(space));
         let (mut next, mut placed) = (vec![entry], 0);
         while let Some(location) = next.pop() {
             if jit.runtime.contains(location) {
@@ -776,12 +776,12 @@ impl Guest for Unplaced<'_> {
 }
 
 /// What the runtime sets the direct translator up with, for who translates without it.
-pub fn direct_config(space: Option<&AddressSpace>) -> Config {
+pub fn direct_config(space: &AddressSpace) -> Config {
     use cal3ds_cpu::jit_runtime::state::State;
     Config {
         layout: State::layout(),
         thread_words: State::THREAD_WORDS,
-        guard_size: space.and_then(AddressSpace::host_view).map_or(8 << 30, |view| view.guard as u64),
+        guard_size: space.host_view().map_or(8 << 30, |view| view.guard as u64),
         ..Config::default()
     }
 }
@@ -817,6 +817,9 @@ fn excuse_of(before: &CpuState, after: &CpuState, space: &AddressSpace, went_on:
         return (target & 3 == 2).then_some("a jump to half an instruction");
     }
     let word: u32 = space.read(VAddr(pc & !3));
+    if went_on && !is_defined(word) {
+        return Some(UNDEFINED);
+    }
     let name = encoding_of(word, false)?.name;
     // A jump of `mov` and the like to where no instruction of ARM is: it goes to Thumb code in the recompiler, as in the
     // C++, but not on an ARMv6.
@@ -831,10 +834,21 @@ fn excuse_of(before: &CpuState, after: &CpuState, space: &AddressSpace, went_on:
         return Some("bits of FPSCR that the console does not have");
     }
     let is_arithmetic = word >> 24 & 15 == 14 && word & 0x10 == 0 && word >> 9 & 7 == 5;
-    if !is_arithmetic || matches!(name, "VMOV_reg" | "VABS" | "VNEG") {
+    if !is_arithmetic {
         return None;
     }
     let modes = Fpscr::new(before.ctx.fpscr);
+    let bank = if word & 0x100 != 0 { 4 } else { 8 };
+    if modes.vector_len() * modes.stride().unwrap_or(9) > if modes.vector_len() == 1 { 1 } else { bank } {
+        return Some("vectors that do not fit into a bank");
+    }
+    if modes.vector_len() > 1 && word & 0x100 != 0 && word & (1 << 22 | 1 << 7 | 1 << 5) != 0 {
+        // The interpreter has their banks among the first sixteen.
+        return Some("vectors of the doubles that the console does not have");
+    }
+    if matches!(name, "VMOV_reg" | "VABS" | "VNEG") {
+        return None;
+    }
     let directed = before.ctx.fpscr >> 22 & 3 != 0;
     if directed && matches!(name, "VNMUL" | "VNMLA" | "VNMLS") {
         return Some("a product that is negated before it is rounded");
@@ -861,6 +875,18 @@ fn excuse_of(before: &CpuState, after: &CpuState, space: &AddressSpace, went_on:
     let of_operands = operands.iter().any(|&register| special(before, register));
     if of_operands || special(after, operands[0]) {
         return Some("a NaN or a number that is not normal");
+    }
+    // Too small for a normal number: +0 on the console and in the interpreter, a zero with its sign on the host.
+    const UNDERFLOW: u32 = 1 << 3;
+    let is_zero = |(four, one): (u32, u32)| {
+        let register = if word & 0x100 != 0 { (one << 4 | four) * 2 + 1 } else { four << 1 | one };
+        after.ctx.fpr[register as usize] << 1 == 0
+    };
+    if before.ctx.fpscr & 1 << 24 != 0
+        && after.ctx.fpscr & UNDERFLOW != 0
+        && (before.ctx.fpscr & UNDERFLOW == 0 || is_zero(operands[0]))
+    {
+        return Some("a result that is flushed to zero");
     }
     None
 }

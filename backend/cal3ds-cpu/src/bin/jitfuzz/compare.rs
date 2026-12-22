@@ -339,6 +339,8 @@ extern "C" fn on_signal(_: libc::c_int) {
 
 /// What the command line says.
 pub struct Plan {
+    /// What was asked for, for the report
+    pub title: String,
     pub mode: Mode,
     pub count: u64,
     pub seed: u32,
@@ -470,9 +472,9 @@ fn append(path: &str, text: &str) {
 fn report(plan: &Plan, pair: &Pair, totals: &Totals) {
     let Totals { compared, kernel_calls, running, one_sided, different, excused } = totals;
     println!(
-        "{:?}, {:?} against {:?}, seed {}: {} programs, {compared} the same ({kernel_calls} kernel calls), {running} \
-         still running when their time was up, {one_sided} on one side only, {different} DIFFERENT",
-        plan.mode, plan.reference, plan.test, plan.seed, plan.count
+        "{}: {} programs, {compared} the same ({kernel_calls} kernel calls), {running} still running when their time was \
+         up, {one_sided} on one side only, {different} DIFFERENT",
+        plan.title, plan.count
     );
     for (why, count) in excused {
         println!("  {count} differ for a reason: {why}");

@@ -90,7 +90,7 @@ pub const fn row(pattern: &'static str, name: &'static str, kind: Kind) -> Encod
 
 impl Encoding {
     fn matches(&self, word: u32) -> bool {
-        word & self.fixed == self.value
+        word & self.fixed == self.value && !(self.has_condition() && word >> 28 == 15)
     }
     fn has_condition(&self) -> bool {
         self.pattern.len() == 32 && self.fixed >> 28 == 0
@@ -204,11 +204,17 @@ pub fn is_defined(w: u32) -> bool {
             let is_exclusive = op & 0x18 == 0x18;
             let is_own = is_exclusive && !load && (d == n || d == m || op & 6 == 2 && d == m + 1);
             let pairs = !is_exclusive || op & 6 != 2 || (if load { d } else { m }) & 1 == 0;
+            let is_swap_in_place = op & 0x1B == 0x10 && (n == d || n == m);
             // An exclusive load has ones for `m`, and a multiplication two results or none for `d`.
             let m = if is_exclusive && load { 0 } else { m };
             let s = if is_exclusive { 0 } else { s };
-            let long = op & 0x1C >= 8 && op < 16;
-            ![n, d, s, m].contains(&15) && !(long && n == d) && !is_own && pairs && (before || !(op == 5 || op == 7))
+            let long = op == 4 || op & 0x1C >= 8 && op < 16;
+            ![n, d, s, m].contains(&15)
+                && !(long && n == d)
+                && !is_own
+                && pairs
+                && !is_swap_in_place
+                && (before || !(op == 5 || op == 7))
         }
         // Halfwords, signed bytes and pairs.
         0 if w & 0x90 == 0x90 => {
@@ -225,7 +231,8 @@ pub fn is_defined(w: u32) -> bool {
             // Not of the SPSR.
             0 => op == 18 || op == 16 && d != 15,
             1 | 3 => m != 15 && (op != 22 || d != 15),
-            _ => ![n, d, s, m].contains(&15),
+            // (Of `smlal` with halves both are results.)
+            _ => ![n, d, s, m].contains(&15) && !(op == 20 && n == d),
         },
         0 if w & 0x10 != 0 => ![n, d, s, m].contains(&15),
         1 if is_compare && !load => writes_back && op == 18 && n != 0,
@@ -241,6 +248,7 @@ pub fn is_defined(w: u32) -> bool {
                 && takes_n
                 && match op {
                     16 | 24 => s != 15,
+                    20 => ![d, s].contains(&15) && n != d,
                     // Without a sum
                     21 => s != 15 && (d != 15 || w & 0xC0 == 0),
                     _ => d != 15,
@@ -256,7 +264,8 @@ pub fn is_defined(w: u32) -> bool {
             let has_base = w >> n & 1 != 0;
             w & 1 << 22 == 0 && w & 0xFFFF != 0 && n != 15 && !(writes_back && has_base)
         }
-        6 if op & 0x1E == 4 => d != 15 && n != 15 && !(load && n == d),
+        // Two registers, and not half of them past the last one.
+        6 if op & 0x1E == 4 => d != 15 && n != 15 && !(load && n == d) && (w & 1 << 8 != 0 || w & 0x2F != 0x2F),
         6 => {
             // No register past the last one, and at least one.
             let double = w & 1 << 8 != 0;
@@ -264,6 +273,8 @@ pub fn is_defined(w: u32) -> bool {
                 if double { ((w >> 22 & 1) << 4 | d, (w & 0xFF) / 2) } else { (d << 1 | w >> 22 & 1, w & 0xFF) };
             let single_one = before && !writes_back;
             !(writes_back && n == 15)
+                // Down from the base, or up from it, and never both ways
+                && (single_one || before == (w & 1 << 23 == 0))
                 && (load || n != 15)
                 && (single_one || count != 0 && first + count <= 32 && count <= if double { 16 } else { 32 })
                 // `fldmx` is no more.

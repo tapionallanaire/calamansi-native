@@ -38,11 +38,11 @@ const USAGE: &str = "\
 cal3ds-jitfuzz MODE COUNT SEED REFERENCE TEST [LENGTH] [OPTION...]
     MODE: cb (every access to memory is a call), pt (a table of pages is looked up in the code), fm (through the host's
         MMU, with a signal for the rest), ff (the same with pages that the renderer has taken)
-    REFERENCE, TEST: ref (the reference interpreter), fast (the fast one), jit or jit:OPTION,... with
+    REFERENCE, TEST: ref (the reference interpreter), fast (the fast one, only against ref), jit or jit:OPTION,... with
         ir (nothing translated directly), mixed (half of it), slow (the IR without the MMU), checked (direct code looks
         before each access), fold (loads from the program are constants), ahead (some translated ahead of time, some of
         that from code that has changed), stored (the IR's code by way of its form in a file), passes (the IR's passes
-        and its allocator), nolink, noreturns, noconstants, noaddresses, nomerge, nocold, most=N
+        and its allocator), nolink, noconstants, noaddresses, nomerge, nocold, most=N
     LENGTH: most instructions of a program, 24
     thumb; spoil: some programs begin differently, to see that it is found; modes=0: no changes of the floating point
         mode; slice=N: time in pieces of at most N; time=N: how much in all; from=N: begins at program N; skip=A-B;
@@ -62,6 +62,7 @@ fn number<T: TryFrom<u64>>(text: &str) -> Result<T, String> {
 
 fn plan(mode: &str, count: u64, seed: u32, reference: &str, test: &str, rest: &[&str]) -> Result<Plan, String> {
     let mut plan = Plan {
+        title: format!("mode {mode}, {reference} against {test}, seed {seed}"),
         mode: mode.parse()?,
         count,
         seed,
@@ -78,6 +79,11 @@ fn plan(mode: &str, count: u64, seed: u32, reference: &str, test: &str, rest: &[
         time: 3000,
         save: None,
     };
+    if [&plan.reference, &plan.test].contains(&&EngineKind::Fast) && (plan.reference.is_jit() || plan.test.is_jit())
+    // Only it knows where the interpreters are not the processor.
+    {
+        return Err("fast is compared with ref, and ref with jit".into());
+    }
     plan.options.newer = plan.reference.is_jit() && plan.test.is_jit();
     let mut time = None;
     for (i, option) in rest.iter().enumerate() {
