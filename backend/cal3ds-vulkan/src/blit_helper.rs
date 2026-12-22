@@ -319,7 +319,8 @@ impl BlitHelper {
     /// The bytes of a surface as those of another format. The target keeps what it holds elsewhere.
     ///
     /// Two that are written as storage images need a target that can be: from D24S8 and from D16. The first also takes
-    /// images with several samples if both have them, and resolves the target.
+    /// images with several samples if both have them, and resolves the target. Its
+    /// multisampled image must be one for storage too.
     pub fn convert(
         &mut self,
         gfx: &mut Gfx,
