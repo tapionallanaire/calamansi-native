@@ -9,6 +9,8 @@
 mod decoder;
 mod interpreter;
 mod registers;
+#[cfg(test)]
+mod tests;
 
 use crate::teak_bus::{TeakBus, TeakInterrupts};
 use cal3ds_api::{State, StateError, StateReader, StateWriter};
