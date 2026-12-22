@@ -7,7 +7,7 @@ use cal3ds_api::dsp::{DspEvent, DspPipe, DspPort, Record, StereoFrame};
 use cal3ds_api::gpu::{FramebufferInfo, GpuWait, GxCommand, RaisedInterrupt, RasterizerHooks, ResetReason};
 use cal3ds_api::host::InputState;
 use cal3ds_api::regions::{HEAP_VADDR, PAGE_SIZE};
-use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, SinkType};
+use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, LatencyMode, SinkType};
 use cal3ds_api::{Halt, KRef, State, StateError, VAddr};
 use cal3ds_cpu::interface::RunContext;
 use cal3ds_fs::LoadResult;
@@ -93,6 +93,7 @@ impl Host for Listener {
             HostEvent::Message(text) => format!("message: {text}"),
             HostEvent::GuestError { text, .. } => format!("error: {text}"),
             HostEvent::Exited => "exited".into(),
+            HostEvent::ShaderCacheCrash { title_id } => format!("shaders: {title_id:X}"),
             _ => return,
         });
     }
@@ -126,6 +127,8 @@ fn settings() -> Settings {
         graphics_api: GraphicsApi::Software,
         output_type: SinkType::Null,
         frame_limit: 0.0,
+        // The clock of the DSP would follow the speed of the host.
+        enable_realtime_audio: false,
         is_new_3ds: false,
         init_ticks_type: InitTicks::Fixed,
         init_clock: InitClock::FixedTime,
@@ -256,12 +259,164 @@ fn both_models_have_their_cores() {
         console.frames(2);
         assert_eq!(console.backend.cores.len(), cores);
         assert_eq!(console.backend.machine.kernel.memory.mode, mode);
-        // The model stays until the title is opened again.
+        // The model stays until a reset.
         console.send(HostCommand::Settings(Arc::new(Settings { is_new_3ds: !is_new_3ds, ..settings() })));
+        console.frames(1);
+        assert_eq!(console.backend.cores.len(), cores);
+        assert_eq!(console.backend.machine.settings.is_new_3ds, is_new_3ds);
         console.send(HostCommand::Reset);
         console.frames(2);
-        assert_eq!(console.backend.cores.len(), cores);
+        assert_eq!(console.backend.cores.len(), 6 - cores);
+        assert_eq!(console.backend.machine.kernel.memory.mode.is_new_3ds(), !is_new_3ds);
+        assert_eq!(console.backend.machine.settings.is_new_3ds, !is_new_3ds);
+        assert!(console.count() > 0);
     }
+}
+
+#[test]
+fn a_reset_to_another_model_leaves_nothing_behind() {
+    let new_3ds = || Settings { is_new_3ds: true, ..settings() };
+    let mut fresh = Console::with("model-fresh", &SLEEPER, new_3ds());
+    let mut console = Console::with("model-back", &SLEEPER, new_3ds());
+    console.frames(3);
+    // The last byte that only a New 3DS has.
+    let last = PAddr(cal3ds_api::regions::FCRAM_N3DS_PADDR_END - 1);
+    console.backend.machine.mem.write_phys(last, &[7]);
+    for settings in [settings(), new_3ds()] {
+        console.backend.apply_settings(Arc::new(settings));
+        console.backend.reset().unwrap();
+        console.backend.machine.kernel.ipc.records.clear();
+    }
+    assert!(console.state() == fresh.state());
+}
+
+#[test]
+fn a_state_of_the_other_model_loads() {
+    for is_new_3ds in [false, true] {
+        let model = |is_new_3ds| Settings { is_new_3ds, ..settings() };
+        let mut old = Console::with(&format!("model-from-{is_new_3ds}"), &SLEEPER, model(is_new_3ds));
+        old.frames(6);
+        old.backend.save_slot(1).unwrap();
+        let count = old.count();
+
+        let mut console = Console::with(&format!("model-to-{is_new_3ds}"), &SLEEPER, model(!is_new_3ds));
+        console.frames(2);
+        fs::create_dir_all(console.slot_file(1).parent().unwrap()).unwrap();
+        fs::copy(old.slot_file(1), console.slot_file(1)).unwrap();
+        assert!(matches!(&console.backend.states()[..], [state] if state.slot == 1 && state.loads));
+        // The app keeps its handle, and with it the GPU.
+        let handle = console.backend.handle();
+        console.backend.load_slot(1).unwrap();
+        assert!(Arc::ptr_eq(handle.gpu(), console.backend.handle().gpu()));
+        assert_eq!(console.count(), count);
+        assert_eq!(console.backend.cores.len(), if is_new_3ds { 4 } else { 2 });
+        // What a program is told, and what stays when the settings change in between.
+        console.backend.apply_settings(Arc::new(model(!is_new_3ds)));
+        assert_eq!(console.backend.machine.settings.is_new_3ds, is_new_3ds);
+        old.backend.load_slot(1).unwrap();
+        old.frames(4);
+        console.frames(4);
+        assert!(console.count() > count);
+        assert!(old.state() == console.state());
+
+        // A damaged one is found out before the console goes.
+        let cut = console.state();
+        console.backend.reset().unwrap();
+        assert_eq!(console.backend.cores.len(), if is_new_3ds { 2 } else { 4 });
+        console.frames(3);
+        let count = console.count();
+        let result = console.backend.read_state(StateMode::SaveState, &cut[..cut.len() - 1]);
+        assert_eq!(result, Err(StateError::Truncated));
+        assert_eq!(console.count(), count);
+        assert_eq!(console.heard(), [""; 0]);
+    }
+}
+
+#[test]
+fn the_room_hears_that_the_title_ended() {
+    use cal3ds_net::room::{Room, RoomInfo, RoomOptions};
+    use cal3ds_net::room_member::JoinOptions;
+    let info = RoomInfo { name: "Room".into(), member_slots: 4, ..Default::default() };
+    let room = Room::create(RoomOptions { info, bind_address: "127.0.0.1".into(), ..Default::default() }).unwrap();
+    let member = RoomMember::new();
+    member.join(JoinOptions { nickname: "Anna".into(), port: room.info().port, ..Default::default() });
+    let plays = |id| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !room.members().first().is_some_and(|member| member.game.id == id) {
+            assert!(Instant::now() < end, "the room never heard of {id:X}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let play = || {
+        member.send_game(&GameInfo { name: "Game".into(), id: TITLE });
+        plays(TITLE);
+    };
+    let mut console = Console::new("room", &SLEEPER);
+    console.backend.setup.room = Some(member.clone());
+    play();
+    // The next title may have no name, so nobody would say that this one is over.
+    console.backend.reset().unwrap();
+    plays(0);
+    play();
+    drop(console);
+    plays(0);
+}
+
+#[test]
+fn a_shader_cache_that_crashed_is_a_question() {
+    let mut console = Console::new("shader-crash", &SLEEPER);
+    console.frames(1);
+    console.backend.machine.ext.insert(ShaderCacheCrash { title_id: TITLE });
+    assert_eq!(console.backend.run_frame(), RunOutcome::Fault);
+    assert_eq!(console.heard(), [format!("shaders: {TITLE:X}")]);
+    // The user goes on, and is asked once.
+    let count = console.count();
+    console.frames(2);
+    assert!(console.count() > count && console.heard().is_empty());
+}
+
+#[test]
+fn a_request_breaks_off_the_wait_for_a_frame() {
+    for latency_mode in [LatencyMode::Standard, LatencyMode::LowLatency] {
+        let settings = Settings { frame_limit: 100.0, latency_mode, ..settings() };
+        let mut console = Console::with(&format!("wait-{latency_mode:?}"), &SLEEPER, settings);
+        // As with a listener, which the test has none of.
+        let (work, waits) = (console.backend.work.clone(), Arc::new(Mutex::new(Vec::new())));
+        let (waiting, noted) = (work.clone(), waits.clone());
+        console.backend.limiter.set_wait_callback(Some(Box::new(move |deadline| {
+            waiting.wait_for_rest(deadline);
+            noted.lock().push((deadline, Instant::now() < deadline));
+        })));
+        let mut broke_off = 0;
+        for _ in 0..20 {
+            work.notify();
+            console.frames(1);
+            // The renderer sees nothing of it.
+            assert!(console.backend.machine.pacing.emulated_us.load(Relaxed) > 10_000);
+            let waits = std::mem::take(&mut *waits.lock());
+            if let Some(&(deadline, true)) = waits.first() {
+                // The frame took its time all the same, and not twice.
+                assert!(Instant::now() >= deadline && waits.len() == 1, "{waits:?}");
+                assert_eq!(console.backend.limiter.last_interval().0, Duration::ZERO);
+                broke_off += 1;
+            }
+        }
+        assert!(broke_off > 0);
+    }
+}
+
+#[test]
+fn work_is_pending_once() {
+    let work = Arc::new(PendingWork::default());
+    let soon = || Instant::now() + Duration::from_millis(5);
+    assert!(!work.wait_until(soon()));
+    work.notify();
+    work.notify();
+    assert!(work.wait_until(soon()) && !work.wait_until(soon()));
+    let other = work.clone();
+    let thread = std::thread::spawn(move || other.wait_until(Instant::now() + Duration::from_secs(60)));
+    work.notify();
+    assert!(thread.join().unwrap());
 }
 
 #[test]
