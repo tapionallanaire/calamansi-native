@@ -5,6 +5,8 @@
 
 #![allow(non_snake_case)]
 
+mod screens;
+
 use ctr_runtime::builder::{
     build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest,
 };
@@ -384,6 +386,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStartSess
                     log::error!("late attach of secondary surface failed: {e:#}");
                 }
             }
+            screens::start(&mut sess);
             let stats = serde_json::to_string(&sess.stats()).unwrap_or_else(|_| "{}".to_owned());
             holder.session = Some(sess);
             stats
@@ -434,6 +437,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSurfac
                 }
             }
         }
+    }
+    if let Some(sess) = holder.session.as_ref() {
+        screens::follow(sess);
     }
 }
 
@@ -519,6 +525,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSwapSc
     let mut holder = state().lock();
     if let Some(sess) = holder.session.as_mut() {
         sess.set_swap_screens(swap != 0);
+        screens::follow(sess);
     }
 }
 

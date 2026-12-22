@@ -25,7 +25,7 @@ Every runtime switch registered in [docs/env_switches.tsv](../../docs/env_switch
 | `baseline` | yes | no | Highest epoch in `docs/env_switches.tsv` verified on hardware for this title (`0` keeps all pre-epoch `old_default` values) |
 | `hold` | no | yes | Keeps one specific gated switch at its `old_default` even when `baseline >= epoch` |
 | `res_scale` | no | no | Tested default internal Vulkan scale (`1`-`4`, default `2`) |
-| `anti_aliasing` | no | no | Tested default presentation AA (`0`=Off, `1`=FXAA, `2`=FXAA High, `3`=Sharp) |
+| `anti_aliasing` | no | no | Tested default presentation AA (`0`=Off, `1`=FXAA, `2`=FXAA High, `3`=Sharp, `4`=Pixels) |
 | `swap_screens` | no | no | Tested default top/bottom swap (`0` or `1`) |
 | `texture_packs` | no | no | Tested default custom HD texture pack toggle (`0` or `1`) |
 | `env` | no | yes | Per-game `KEY=VALUE` switch override (must be registered in `docs/env_switches.tsv`) |

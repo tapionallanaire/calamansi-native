@@ -5,6 +5,7 @@ pub mod builder;
 pub mod gates;
 pub mod profiles;
 pub mod saves;
+pub mod screens;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
@@ -20,7 +21,7 @@ use zakuro_common::{ConsoleModel, Screen};
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::backend::{Overlay, Presenter, ScreenFilter, ScreenImage, ScreenLayout};
+use zakuro_gpu::backend::{Overlay, Presenter, ScreenFilter, ScreenImage, ScreenLayout, StereoMode};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CtrInputState {
@@ -83,6 +84,12 @@ pub struct NativeTitleSession {
     pub swap_screens: bool,
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
+    pub screens: screens::Screens,
+    /// the primary display's window
+    primary_size: (u32, u32),
+    filter: ScreenFilter,
+    /// the right eye's picture is drawn even while nothing shows it (`ZAKURO_RIGHT_EYE`)
+    right_eye_always: bool,
     frame_count: u64,
     fps_window_start: Instant,
     fps_window_frames: u32,
@@ -184,8 +191,9 @@ impl NativeTitleSession {
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| anyhow!("load title {}: {e}", manifest.dump_path))?;
 
-        // No screen of ours shows the right eye
-        system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
+        // Only a 3D mode shows the right eye (`apply_screens`)
+        let right_eye_always = !switched("ZAKURO_RIGHT_EYE", "0");
+        system.gpu.right_eye_shown = right_eye_always;
 
         // Pre-warm all extracted GARC/BCH/DVLB vertex shaders BEFORE frame 1 (zero shader stutter!)
         let vertex_dir = PathBuf::from(&manifest.vertex_dir);
@@ -226,6 +234,10 @@ impl NativeTitleSession {
             swap_screens,
             custom_driver: custom_driver.map(Path::to_path_buf),
             resolved_env,
+            screens: screens::Screens::default(),
+            primary_size: (primary_w, primary_h),
+            filter: ScreenFilter::default(),
+            right_eye_always,
             frame_count: 0,
             fps_window_start: Instant::now(),
             fps_window_frames: 0,
@@ -285,6 +297,10 @@ impl NativeTitleSession {
                 self.pending_second = None;
             }
         }
+        if slot == 0 && width > 0 && height > 0 {
+            self.primary_size = (width, height);
+        }
+        self.apply_screens();
         Ok(())
     }
 
@@ -318,22 +334,19 @@ impl NativeTitleSession {
 
     pub fn set_swap_screens(&mut self, swap: bool) {
         self.swap_screens = swap;
-        if let Some(p) = self.presenter.as_mut() {
-            p.set_swap_screens(swap);
-        }
+        self.apply_screens();
     }
 
-    /// 0 = Off (Linear), 1 = FXAA, 2 = FXAA High, 3 = Sharp-Bilinear
+    /// 0 = Off (Linear), 1 = FXAA, 2 = FXAA High, 3 = Sharp-Bilinear, 4 = Nearest pixel
     pub fn set_anti_aliasing(&mut self, mode: u32) {
-        let filter = match mode {
+        self.filter = match mode {
             1 => ScreenFilter::Fxaa,
             2 => ScreenFilter::FxaaHigh,
             3 => ScreenFilter::Sharp,
+            4 => ScreenFilter::Pixels,
             _ => ScreenFilter::Smooth,
         };
-        if let Some(p) = self.presenter.as_mut() {
-            p.set_scaling(filter, false);
-        }
+        self.apply_screens();
     }
 
     /// Check if the 3DS game opened the software keyboard (e.g. Pokemon Trainer Name entry).
@@ -464,8 +477,17 @@ impl NativeTitleSession {
                 empty()
             };
 
+            let eyes = self.screens.settings.stereo != StereoMode::Off && self.system.gpu.right_eye_shown;
+            let right_gpu = if eyes && direct { self.system.gpu_right_eye() } else { None };
+            let right_cpu = if eyes && right_gpu.is_none() { self.system.read_right_eye_scaled() } else { None };
+            let right_img = match (right_gpu, &right_cpu) {
+                (None, Some((px, w, h))) => ScreenImage { width: *w, height: *h, pixels: px, gpu: None },
+                (None, None) => empty(),
+                (gpu, _) => ScreenImage { width: 400, height: 240, pixels: &[], gpu },
+            };
+
             if let Some(p) = self.presenter.as_mut() {
-                let _ = p.present(top_img, bot_img, empty(), &Overlay::default());
+                let _ = p.present(top_img, bot_img, right_img, &Overlay::default());
             }
         }
 
