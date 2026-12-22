@@ -508,8 +508,9 @@ impl BlitHelper {
 
     /// Multisampled to scaled image. Does nothing for depth, which its passes resolve themselves.
     ///
-    /// Nothing is left to resolve then: the caller takes back its note that there is.
+    /// Nothing is left to resolve then, and the surface knows.
     pub fn resolve(&mut self, gfx: &mut Gfx, surface: &mut Surface) {
+        surface.clear_msaa_dirty();
         if surface.aspect() != vk::ImageAspectFlags::COLOR {
             return;
         }

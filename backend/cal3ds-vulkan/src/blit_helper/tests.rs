@@ -7,10 +7,10 @@
 use super::*;
 use crate::Device;
 use crate::device::{Buffer, Image};
-use crate::scheduler::tests::{assert_no_misuse, device};
-use parking_lot::{Mutex, MutexGuard};
+use crate::scheduler::tests::{ONE_BLIT_HELPER, assert_no_misuse, device};
+use parking_lot::MutexGuard;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 const RGBA8: PixelFormat = PixelFormat::Rgba8;
 const D24S8: PixelFormat = PixelFormat::D24S8;
@@ -37,12 +37,7 @@ struct Lab {
 }
 impl Lab {
     fn new() -> Option<Self> {
-        // See the tests of the render passes.
-        static KEEPS_THE_DRIVER: LazyLock<Option<Arc<Device>>> = LazyLock::new(device);
-        /// One at a time: a PC may have only 256 MiB of the memory that the stencil buffers are in.
-        static ONE: Mutex<()> = Mutex::new(());
-        KEEPS_THE_DRIVER.as_ref()?;
-        let alone = ONE.lock();
+        let alone = ONE_BLIT_HELPER.lock();
         let device = device()?;
         let mut gfx = Gfx::new(&device);
         let blits = BlitHelper::new(&mut gfx);

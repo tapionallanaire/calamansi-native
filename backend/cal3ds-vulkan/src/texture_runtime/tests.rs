@@ -5,11 +5,10 @@
 use super::geometry::{Cut, halvings, is_one_to_one, row_from_top, source_of, unpack_depth_stencil};
 use super::image::compression;
 use super::*;
-use crate::scheduler::tests::{assert_no_misuse, device};
+use crate::scheduler::tests::{ONE_BLIT_HELPER, assert_no_misuse, kept_device};
 use cal3ds_common::host::SlotId;
 use cal3ds_video::custom_textures::CustomImage;
 use cal3ds_video::surface::{ClearValue, SurfaceScale, flag};
-use std::sync::LazyLock;
 
 struct Random(u64);
 impl Random {
@@ -201,19 +200,27 @@ fn uses_are_remembered_for_a_while() {
     assert!(uses.storage.has(pixels(1)));
 }
 
-/// Without a device the last test to end would unload the driver under the feet of the others.
-static KEEPS_THE_DRIVER: LazyLock<Option<Arc<Device>>> = LazyLock::new(device);
-
-fn runtime() -> Option<TextureRuntime> {
-    let mut gfx = Gfx::new(KEEPS_THE_DRIVER.as_ref()?);
-    // What a stub has no value for is not needed here: nothing of it is called.
-    let blits = if size_of::<BlitHelper>() == 0 {
-        // SAFETY: a type without bytes and with a private unit for its only field.
-        unsafe { std::mem::MaybeUninit::uninit().assume_init() }
-    } else {
-        BlitHelper::new(&mut gfx)
-    };
-    Some(TextureRuntime::with(gfx, blits, &Arc::default()))
+/// See [`ONE_BLIT_HELPER`]. The fields go in this order.
+struct Alone {
+    runtime: TextureRuntime,
+    _alone: parking_lot::MutexGuard<'static, ()>,
+}
+impl std::ops::Deref for Alone {
+    type Target = TextureRuntime;
+    fn deref(&self) -> &TextureRuntime {
+        &self.runtime
+    }
+}
+impl std::ops::DerefMut for Alone {
+    fn deref_mut(&mut self) -> &mut TextureRuntime {
+        &mut self.runtime
+    }
+}
+fn runtime() -> Option<Alone> {
+    let alone = ONE_BLIT_HELPER.lock();
+    let mut gfx = Gfx::new(kept_device()?);
+    let blits = BlitHelper::new(&mut gfx);
+    Some(Alone { runtime: TextureRuntime::with(gfx, blits, &Arc::default()), _alone: alone })
 }
 fn params(index: u32, format: PixelFormat, (width, height): (u32, u32), scale: u32) -> SurfaceParams {
     let addr = PAddr(0x1800_0000 + index * 0x10_0000);
@@ -273,7 +280,7 @@ struct Twin {
     model: Vec<u32>,
 }
 struct Rig {
-    runtime: TextureRuntime,
+    runtime: Alone,
     twins: Vec<Twin>,
     /// Out of use, but perhaps still read.
     gone: Vec<Surface>,
@@ -913,5 +920,144 @@ fn blocks_have_their_rows_from_the_top() {
     let image = runtime.image_of(&mut to, Slot::Current);
     let held = read(&mut runtime, image, COLOUR, 0, (8, 4), 4);
     assert!(held.chunks(4).all(|pixel| pixel[0] < 64), "the lower rows of the console are the last of the image");
+    assert_no_misuse();
+}
+
+/// Through the real surfaces of the texture runtime, as the cache calls them.
+#[test]
+fn surfaces_go_through_the_blit_helper() {
+    let Some(mut runtime) = runtime() else { return };
+    let size = (16_u32, 24_u32);
+    let rect = Area::whole(size).rect();
+    let mut random = Random(77);
+    let mut words: Vec<u32> = (0..size.0 * size.1).map(|_| random.below(0xFFFF_F000)).collect();
+    words[0] = 0x0000_00FF;
+    let bytes: Vec<u8> = bytemuck::cast_slice(&words).to_vec();
+    let as_colour = |value: u32| value.rotate_right(8).swap_bytes();
+    let near = |found: &[u8], wanted: &[u32], what: &str| {
+        let found: Vec<u32> = bytemuck::pod_collect_to_vec(found);
+        assert_eq!(found.len(), wanted.len());
+        for (at, (f, w)) in found.iter().zip(wanted).enumerate() {
+            assert!((f >> 8).abs_diff(w >> 8) <= 2 && f & 0xFF == w & 0xFF, "{what} {f:08X} {w:08X} at {at}");
+        }
+    };
+    fn down(runtime: &mut TextureRuntime, surface: &mut Surface, rect: Rect<u32>, size: u32) -> Vec<u8> {
+        let staging = runtime.find_staging(size, false);
+        let copy = BufferTextureCopy { buffer_offset: staging.offset as u32, buffer_size: size, rect, level: 0 };
+        runtime.download(surface, &copy, staging, true);
+        runtime.invalidate_staging(staging);
+        runtime.staging(staging).to_vec()
+    }
+    for scale in [1, 2, 3] {
+        let whole = TextureCopy { extent: (size.0 * scale, size.1 * scale), ..Default::default() };
+        let mut depth = runtime.create_surface(&params(1, PixelFormat::D24S8, size, scale), 0);
+        upload(&mut runtime, &mut depth, rect, 0, &[bytes.clone(), vec![0; words.len()]].concat());
+        let found = down(&mut runtime, &mut depth, rect, bytes.len() as u32);
+        near(&found, &words, "depth to buffer");
+
+        let mut colour = runtime.create_surface(&params(2, PixelFormat::Rgba8, size, scale), 0);
+        assert!(runtime.reinterpret(&mut depth, &mut colour, &whole));
+        let found = down(&mut runtime, &mut colour, rect, bytes.len() as u32);
+        let back: Vec<u32> = bytemuck::pod_collect_to_vec::<u8, u32>(&found)
+            .into_iter()
+            .map(|c| c.swap_bytes().rotate_left(8))
+            .collect();
+        near(bytemuck::cast_slice(&back), &words, "d24s8 to rgba8");
+
+        if runtime.gfx.device.features.shader_stencil_export {
+            let mut again = runtime.create_surface(&params(3, PixelFormat::D24S8, size, scale), 0);
+            let colours: Vec<u32> = words.iter().map(|w| as_colour(*w)).collect();
+            let mut exact = runtime.create_surface(&params(4, PixelFormat::Rgba8, size, scale), 0);
+            upload(&mut runtime, &mut exact, rect, 0, bytemuck::cast_slice(&colours));
+            assert!(runtime.reinterpret(&mut exact, &mut again, &whole));
+            near(&down(&mut runtime, &mut again, rect, bytes.len() as u32), &words, "rgba8 to d24s8");
+
+            let mut blitted = runtime.create_surface(&params(5, PixelFormat::D24S8, size, scale), 0);
+            let area = Area::whole(whole.extent).rect();
+            let blit = TextureBlit { src_rect: area, dst_rect: area, ..Default::default() };
+            let TextureRuntime { gfx, blits, .. } = &mut *runtime;
+            assert!(blits.blit_depth_stencil(gfx, &mut depth, &mut blitted, &blit));
+            near(&down(&mut runtime, &mut blitted, rect, bytes.len() as u32), &words, "depth blit");
+            runtime.retire(again);
+            runtime.retire(exact);
+            runtime.retire(blitted);
+        } else {
+            eprintln!("not tested, no stencil export");
+        }
+
+        // The same layout one row of tiles on, from depth and from colour.
+        for source in [PixelFormat::D24S8, PixelFormat::Rgba8] {
+            let from = if source == PixelFormat::D24S8 { &mut depth } else { &mut colour };
+            let mut to = runtime.create_surface(&params(5, PixelFormat::Rgba8, size, scale), 0);
+            assert!(runtime.can_relayout(from, &to));
+            let relayout = TextureRelayout {
+                dst_rect: Area::whole(whole.extent).rect(),
+                pixel_delta: 0,
+                first_pixel: 0,
+                end_pixel: size.0 * size.1,
+            };
+            assert!(runtime.relayout(from, &mut to, &relayout));
+            let found = down(&mut runtime, &mut to, rect, bytes.len() as u32);
+            let back: Vec<u32> = bytemuck::pod_collect_to_vec::<u8, u32>(&found)
+                .into_iter()
+                .map(|c| c.swap_bytes().rotate_left(8))
+                .collect();
+            near(bytemuck::cast_slice(&back), &words, "relayout");
+            runtime.retire(to);
+        }
+        runtime.retire(depth);
+        runtime.retire(colour);
+
+        // 16-bit depth.
+        let halves: Vec<u8> = bytes[..bytes.len() / 2].to_vec();
+        let mut d16 = runtime.create_surface(&params(1, PixelFormat::D16, size, scale), 0);
+        upload(&mut runtime, &mut d16, rect, 0, &halves);
+        let mut rg8 = runtime.create_surface(&params(2, PixelFormat::Rg8, size, scale), 0);
+        assert!(runtime.reinterpret(&mut d16, &mut rg8, &whole));
+        let mut d16_again = runtime.create_surface(&params(3, PixelFormat::D16, size, scale), 0);
+        assert!(runtime.reinterpret(&mut rg8, &mut d16_again, &whole));
+        assert!(down(&mut runtime, &mut d16_again, rect, halves.len() as u32) == halves, "d16");
+        runtime.retire(d16);
+        runtime.retire(rg8);
+        runtime.retire(d16_again);
+    }
+    // Uploads through each filter: one colour stays that colour.
+    for filter in [
+        TextureFilter::Anime4K,
+        TextureFilter::Bicubic,
+        TextureFilter::ScaleForce,
+        TextureFilter::Xbrz,
+        TextureFilter::Mmpx,
+    ] {
+        runtime.filter = filter;
+        for format in [PixelFormat::Rgba8, PixelFormat::Rgb565] {
+            let mut surface = runtime.create_surface(&params(4, format, size, 3), 0);
+            let pixels = vec![0x5A_u8; (size.0 * size.1 * surface.internal_bytes_per_pixel()) as usize];
+            upload(&mut runtime, &mut surface, rect, 0, &pixels);
+            let found = down(&mut runtime, &mut surface, rect, pixels.len() as u32);
+            assert!(found.iter().all(|byte| byte.abs_diff(0x5A) <= 1), "{filter:?} {format:?}");
+            runtime.retire(surface);
+        }
+    }
+    // Several samples: converted, resolved, and nothing left to resolve.
+    if runtime.gfx.device.features.multisample {
+        let of = |index, format| SurfaceParams { samples: 4, ..params(index, format, size, 2) };
+        let mut depth = runtime.create_surface(&of(1, PixelFormat::D24S8), 0);
+        let mut colour = runtime.create_surface(&of(2, PixelFormat::Rgba8), 0);
+        // One made after this has storage from the start.
+        runtime.make_storage_capable(&mut colour, false);
+        runtime.retire(colour);
+        let mut colour = runtime.create_surface(&of(2, PixelFormat::Rgba8), 0);
+        let area = Area::whole((32, 48)).rect();
+        let clear = TextureClear { level: 0, layer: 0, rect: area, value: ClearValue::Depth(0.5, 0x5A) };
+        assert!(runtime.clear(&mut depth, &clear));
+        let whole = TextureCopy { extent: (32, 48), ..Default::default() };
+        colour.mark_msaa_dirty();
+        assert!(runtime.reinterpret(&mut depth, &mut colour, &whole));
+        assert!(!colour.needs_msaa_resolve());
+        let found = down(&mut runtime, &mut colour, rect, bytes.len() as u32);
+        assert!(found.chunks(4).all(|c| c[0] == 0x5A && (c[1] == 0x80 || c[1] == 0x7F)), "{:?}", &found[..8]);
+    }
+    runtime.gfx.finish();
     assert_no_misuse();
 }

@@ -2,7 +2,7 @@
 //! Unit `vulkan-present`: frames on their way, on whatever GPU there is.
 
 use super::*;
-use crate::scheduler::tests::{assert_no_misuse, device};
+use crate::scheduler::tests::{assert_no_misuse, device, kept_device};
 use presenter::copy_commands;
 
 /// Fills the frame, and its left half with another colour.
@@ -165,6 +165,7 @@ mod windows {
         }
     }
     fn bench(direct: bool, threaded: bool) -> Option<(Bench, *mut c_void, Arc<Settings>)> {
+        kept_device()?;
         let first = window(64, 48);
         let raw = first.handle().as_ptr();
         let settings = Settings { renderer_debug: true, async_presentation: threaded, ..Default::default() };

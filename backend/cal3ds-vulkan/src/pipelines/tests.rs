@@ -8,7 +8,6 @@ use crate::render_pass::PassBegin;
 use crate::scheduler::tests::{assert_no_misuse, device};
 use bytemuck::bytes_of;
 use cal3ds_pica::shader_gen::VsUniforms;
-use std::sync::LazyLock;
 use std::sync::atomic::AtomicU32;
 
 /// Built with the bit fields of `vk_common.h`, by hand.
@@ -198,10 +197,7 @@ impl Drop for Folder {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-/// See `render_pass/tests.rs`: one device lives as long as the process.
 pub(super) fn gpu() -> Option<Arc<Device>> {
-    static KEEPS_THE_DRIVER: LazyLock<Option<Arc<Device>>> = LazyLock::new(device);
-    KEEPS_THE_DRIVER.as_ref()?;
     device()
 }
 

@@ -22,7 +22,21 @@ impl log::Log for Collect {
     }
     fn flush(&self) {}
 }
+/// One device that lives as long as the process. The driver of NVIDIA is unloaded with the last one while threads of its
+/// own still run, which now and then crashes tests that make many devices. So whoever makes one calls this first.
+pub(crate) fn kept_device() -> Option<&'static Arc<Device>> {
+    static KEPT: std::sync::LazyLock<Option<Arc<Device>>> = std::sync::LazyLock::new(new_device);
+    KEPT.as_ref()
+}
+/// For who has a [`BlitHelper`](crate::blit_helper::BlitHelper), until it is gone: a PC may have only 256 MiB of the
+/// memory that its buffers are in.
+pub(crate) static ONE_BLIT_HELPER: Mutex<()> = Mutex::new(());
+/// A device of its own for each test.
 pub(crate) fn device() -> Option<Arc<Device>> {
+    kept_device()?;
+    new_device()
+}
+fn new_device() -> Option<Arc<Device>> {
     if log::set_logger(&Collect).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
     }

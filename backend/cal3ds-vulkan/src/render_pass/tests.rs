@@ -170,10 +170,6 @@ struct Scene {
 }
 impl Scene {
     fn new(loses_tile_clears: bool, should_flush: bool) -> Option<Self> {
-        /// One device lives as long as the process. The driver of NVIDIA is unloaded with the last one while threads of
-        /// its own still run, which now and then crashes a test that makes many devices.
-        static KEEPS_THE_DRIVER: std::sync::LazyLock<Option<Arc<Device>>> = std::sync::LazyLock::new(device);
-        KEEPS_THE_DRIVER.as_ref()?;
         let mut device = device()?;
         let features = &mut Arc::get_mut(&mut device).expect("nobody else has it").features;
         if !features.multisample {

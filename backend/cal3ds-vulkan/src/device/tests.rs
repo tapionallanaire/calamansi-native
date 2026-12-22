@@ -3,6 +3,7 @@
 
 use super::open::{largest_rate, own_driver, refused};
 use super::*;
+use crate::scheduler::tests::{assert_no_misuse, kept_device};
 use ash::khr;
 use vk::DriverId as Id;
 use vk::MemoryPropertyFlags as Kind;
@@ -139,27 +140,9 @@ fn clear_and_read(device: &Device, image: &Image, side: u32, buffer: &Buffer) ->
     buffer.memory.as_ref().unwrap().mapped_slice().unwrap()[..4].try_into().unwrap()
 }
 
-/// What the validation layer finds wrong, where there is one (`VK_ADD_LAYER_PATH`).
-static MISUSE: Mutex<Vec<String>> = Mutex::new(Vec::new());
-struct Collect;
-impl log::Log for Collect {
-    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
-        true
-    }
-    fn log(&self, record: &log::Record<'_>) {
-        let text = record.args().to_string();
-        if text.starts_with("VUID") {
-            MISUSE.lock().push(text);
-        }
-    }
-    fn flush(&self) {}
-}
-
 /// On the GPU of this computer. Computers without Vulkan pass.
 fn use_a_real_device(driver: Option<Arc<libloading::Library>>) {
-    if log::set_logger(&Collect).is_ok() {
-        log::set_max_level(log::LevelFilter::Info);
-    }
+    kept_device();
     let settings = Settings { renderer_debug: true, ..Default::default() };
     let device = match Device::new(None, driver, &settings) {
         Ok(device) => device,
@@ -200,7 +183,7 @@ fn use_a_real_device(driver: Option<Arc<libloading::Library>>) {
     let report = device.allocator.lock().as_ref().unwrap().generate_report();
     assert_eq!(report.total_reserved_bytes, 0, "{report:?}");
     drop(device);
-    assert_eq!(*MISUSE.lock(), Vec::<String>::new());
+    assert_no_misuse();
 }
 
 #[test]
@@ -247,6 +230,7 @@ fn a_window_gets_a_surface() {
         ) -> *mut c_void;
         fn DestroyWindow(window: *mut c_void) -> i32;
     }
+    kept_device();
     // SAFETY: a hidden window of a class that Windows brings along, used and destroyed on this thread.
     unsafe {
         let (class, none) = (c"STATIC".as_ptr(), null_mut());

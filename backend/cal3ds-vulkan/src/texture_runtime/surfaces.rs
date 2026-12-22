@@ -156,8 +156,12 @@ impl TextureRuntime {
             _ => (1, surface.scaled_size()),
         };
         let kind = match slot {
-            // It is drawn to and resolved, and nothing else.
-            Slot::MultiSampled => Kind { usage: surface.format.usage, stencil_sampled: true, ..surface.kind },
+            // It is drawn to and resolved, or a conversion writes it in a compute shader.
+            Slot::MultiSampled => Kind {
+                usage: surface.format.usage | surface.kind.usage & Usage::STORAGE,
+                stencil_sampled: true,
+                ..surface.kind
+            },
             _ => surface.kind,
         };
         let is_scaled = match slot {
@@ -199,7 +203,7 @@ impl TextureRuntime {
         self.drop_held(surface);
         // The second image holds nothing that lasts: it is made again when it is needed.
         self.retire_for_new(surface, Slot::Copy);
-        for slot in [Slot::Base, Slot::Scaled] {
+        for slot in [Slot::Base, Slot::Scaled, Slot::MultiSampled] {
             let from = surface.side(slot);
             let Some(old) = surface.handle(slot) else { continue };
             let (size, levels, layers) = ((old.width, old.height), old.levels, old.layers);
