@@ -2,12 +2,16 @@
 
 pub mod audio;
 pub mod builder;
+pub mod capture;
+pub mod framegen;
 pub mod gates;
 pub mod profiles;
 pub mod saves;
+pub mod wireless;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
+use crate::framegen::{FrameGenStats, FrameGeneration};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
 use crate::profiles::profile_for_title;
 use crate::saves::maybe_import_existing_save;
@@ -68,6 +72,7 @@ pub struct RuntimeStats {
     pub max_epoch: u32,
     pub frame_pace: String,
     pub bg_pause: bool,
+    pub frame_generation: FrameGenStats,
     pub active_switches: Vec<ResolvedSwitch>,
 }
 
@@ -83,6 +88,8 @@ pub struct NativeTitleSession {
     pub swap_screens: bool,
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
+    frame_generation: FrameGeneration,
+    seat: wireless::Seat,
     frame_count: u64,
     fps_window_start: Instant,
     fps_window_frames: u32,
@@ -162,7 +169,7 @@ impl NativeTitleSession {
                 enhancements.insert(manifest.info.title_id, names);
             }
         }
-        let config = Config {
+        let mut config = Config {
             model: ConsoleModel::New3ds,
             new3ds: true,
             // a library this engine can't run stops the launch with why (loader::load),
@@ -181,8 +188,12 @@ impl NativeTitleSession {
             ..Config::default()
         };
 
+        wireless::configure(&mut config, manifest.info.title_id, Path::new(&manifest.dump_path));
+
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| anyhow!("load title {}: {e}", manifest.dump_path))?;
+        capture::attach(&mut system);
+        let seat = wireless::Seat::take(&mut system, &manifest.info.app_title);
 
         // No screen of ours shows the right eye
         system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
@@ -226,6 +237,8 @@ impl NativeTitleSession {
             swap_screens,
             custom_driver: custom_driver.map(Path::to_path_buf),
             resolved_env,
+            frame_generation: FrameGeneration::default(),
+            seat,
             frame_count: 0,
             fps_window_start: Instant::now(),
             fps_window_frames: 0,
@@ -389,6 +402,7 @@ impl NativeTitleSession {
             motion: None,
         });
 
+        self.seat.follow(&mut self.system);
         let outcome = self.system.run_frame();
         self.last_emu_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
@@ -465,6 +479,7 @@ impl NativeTitleSession {
             };
 
             if let Some(p) = self.presenter.as_mut() {
+                self.frame_generation.apply(p);
                 let _ = p.present(top_img, bot_img, empty(), &Overlay::default());
             }
         }
@@ -525,6 +540,7 @@ impl NativeTitleSession {
             max_epoch: self.resolved_env.max_epoch,
             frame_pace: self.resolved_env.frame_pace.clone(),
             bg_pause: self.resolved_env.bg_pause,
+            frame_generation: self.frame_generation.stats(),
             active_switches: self.resolved_env.active_switches.clone(),
         }
     }
