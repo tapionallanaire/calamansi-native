@@ -16,6 +16,7 @@ mod draw;
 mod luts;
 mod measure;
 mod overwrites;
+mod repeat;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +99,7 @@ pub struct CalledListFigures {
 }
 
 /// Vertices that come one attribute at a time through the default attribute registers.
+#[derive(Clone, Copy)]
 struct Immediate {
     vertex: AttributeBuffer,
     /// Next attribute of `vertex`.
@@ -269,22 +271,12 @@ impl PicaCore {
         };
         processor.called_next = 0;
 
-        // A list that is sent again unchanged need not be drawn again.
+        // A list that is sent again unchanged need not be drawn again: see `list_repeat`.
         let followed = !processor.run_ahead_suppressed
             && !crate::frame_state::is_active()
             && cx.rasterizer.list_results().is_some();
-        if followed {
-            let whole: Vec<u32> = (0..len / 4).map(|index| words.word(index)).collect();
-            if repeat.try_repeat(memory, state, list, &whole, cx) {
-                return;
-            }
-        }
         processor.at = Position { addr: list, len: len / 4, index: 0 };
-        let recorder = followed.then_some(&mut *repeat);
-        Run { memory, state, processor, cx, words, stop: false, repeat: recorder }.commands();
-        if followed {
-            repeat.end_list(memory, state, cx);
-        }
+        Run { memory, state, processor, cx, words, stop: false, repeat }.list(followed);
         state.command_site = processor.at.site();
     }
     pub fn scan_state(&self) -> ListScanState {
@@ -351,7 +343,7 @@ impl PicaCore {
         self.processor.measures.take()
     }
     pub fn note_fill(&mut self, start: PAddr, end: PAddr, value: u32, mode: u32) {
-        self.repeat.note_fill(start, end, value, mode);
+        self.repeat.note_fill(&self.memory, start, end, value, mode);
     }
     pub fn note_transfer(&mut self) {
         self.repeat.note_transfer();

@@ -140,8 +140,7 @@ pub(super) struct Run<'r, 'a> {
     pub cx: &'r mut ListContext<'a>,
     pub words: ListWords<'r>,
     pub stop: bool,
-    /// If the list is followed so as to repeat it.
-    pub repeat: Option<&'r mut ListRepeat>,
+    pub repeat: &'r mut ListRepeat,
 }
 
 impl<'r, 'a: 'r> Run<'r, 'a> {
