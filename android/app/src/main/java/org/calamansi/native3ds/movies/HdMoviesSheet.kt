@@ -10,6 +10,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.calamansi.native3ds.CalamansiTheme
+import org.calamansi.native3ds.GameSession
 import java.io.IOException
 
 /** The HD movies dialog: import from a video, its progress and Stop, remove, and FFmpeg's licence. */
@@ -101,6 +102,10 @@ object HdMoviesSheet {
             if (folders.installed()) {
                 container.addView(
                     CalamansiTheme.settingRow(activity, "Remove the HD movies", "The game plays its own again", "REMOVE") {
+                        if (GameSession.playing(activity)) {
+                            Toast.makeText(activity, "Close the running game first.", Toast.LENGTH_LONG).show()
+                            return@settingRow
+                        }
                         AlertDialog.Builder(activity)
                             .setTitle("Remove the HD movies?")
                             .setPositiveButton("Remove") { _, _ ->

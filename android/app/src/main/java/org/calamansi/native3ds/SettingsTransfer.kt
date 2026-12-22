@@ -92,6 +92,14 @@ object SettingsTransfer {
     private fun ruleFor(key: String): ((Any?) -> Boolean)? = GLOBAL[key]
         ?: PER_GAME.entries.firstOrNull { (prefix, _) -> key.startsWith(prefix) && key.removePrefix(prefix).let { GameKey.isKey(it) && it == GameKey.normalize(it) } }?.value
 
+    /** The settings of [stored] that a game's profile and the console decide without: all of its own but the controls. */
+    fun resettable(stored: Set<String>, tid: String): List<String> =
+        PER_GAME.keys.filterNot { it.startsWith("controls_") }.map { it + tid }.filter { it in stored }
+
+    /** Gives the game back to its profile and the console. */
+    fun resetGame(prefs: SharedPreferences, tid: String) =
+        prefs.edit().apply { resettable(prefs.all.keys, tid).forEach(::remove) }.apply()
+
     /** What of the stored preferences goes in the file. */
     fun shared(stored: Map<String, *>): Map<String, Any?> = stored.filter { (key, value) -> ruleFor(key)?.invoke(value) == true }.toSortedMap()
 

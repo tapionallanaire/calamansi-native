@@ -48,6 +48,14 @@ class OptionsTest {
     }
 
     @Test
+    fun aResetKeepsTheControlsAndOtherGames() {
+        val tid = "00040000000A0500"
+        val kept = setOf("controls_map_$tid", "controls_own_$tid", "scale_$tid-star", "dump_$tid", "last_played_$tid", "hud_mode")
+        val reset = setOf("scale_$tid", "speed_limit_$tid", "fg_$tid", "enhancements_$tid", "native60_$tid", "screens_$tid", "warm_hold_$tid")
+        assertEquals(reset, SettingsTransfer.resettable(kept + reset, tid).toSet())
+    }
+
+    @Test
     fun oneBadEntryRefusesTheFile() {
         val tid = "00040000000A0500"
         val bad = listOf(

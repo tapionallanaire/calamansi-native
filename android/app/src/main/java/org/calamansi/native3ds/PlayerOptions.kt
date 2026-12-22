@@ -75,10 +75,6 @@ object PlayerOptions {
 
     private fun SharedPreferences.optInt(key: String): Int? = if (contains(key)) getInt(key, 0) else null
 
-    /** Gives the game back to its profile and the console. */
-    fun resetGame(edit: SharedPreferences.Editor, tid: String): SharedPreferences.Editor =
-        edit.remove(enhancementsKey(tid)).remove(new3dsKey(tid)).remove(languageKey(tid)).remove(regionKey(tid))
-
     /** For [OptionsBridge.nativeSetLaunchOptions] (options.rs PlayerOptions). */
     fun launchJson(prefs: SharedPreferences, tid: String): String = JSONObject()
         .put("username", name(prefs))

@@ -779,11 +779,21 @@ class MainActivity : AppCompatActivity() {
             "Launch files for a frontend…" to { openFrontendFolder.launch(null) },
             "Save log" to { LogExport.saveInBackground(this, null) },
             "Check for an update" to { AppUpdater.check(this) },
+            "Credits and licences" to ::showCredits,
             "Look for updates at start: ${if (atStart) "on" else "off"}" to { prefs.edit().putBoolean(AppUpdater.AT_START, !atStart).apply() },
         )
         AlertDialog.Builder(this).setTitle("Tools")
             .setItems(rows.map { it.first }.toTypedArray()) { _, which -> rows[which].second() }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showCredits() {
+        val licences = runCatching { assets.open("licenses/THIRD_PARTY_LICENSES.txt").bufferedReader().use { it.readText() } }
+            .getOrDefault("This build has no licence texts.")
+        AlertDialog.Builder(this).setTitle("Credits and licences")
+            .setMessage("One-screen layout for Pokemon: ${NativeBridge.nativeOneScreenCredit()}\n\n$licences")
+            .setPositiveButton("Close", null)
             .show()
     }
 
@@ -1740,13 +1750,7 @@ class MainActivity : AppCompatActivity() {
         val profileBadge = if (item.baseline >= item.maxEpoch && item.maxEpoch > 0) "v${item.baseline}/${item.maxEpoch}" else "GATED v${item.baseline}"
         container.addView(
             CalamansiTheme.settingRow(this, "Game Profile & Tested Defaults", profileSub, profileBadge) {
-                PlayerOptions.resetGame(prefs.edit(), item.tid)
-                    .remove("scale_${item.tid}")
-                    .remove("aa_${item.tid}")
-                    .remove("swap_${item.tid}")
-                    .remove(ScreenSettings.prefKey(item.tid))
-                    .apply()
-                ShaderWarmup.reset(prefs, item.tid)
+                SettingsTransfer.resetGame(prefs, item.tid)
                 refreshShaderRows()
                 resScale = item.defaultScale
                 antiAliasing = item.defaultAntiAliasing

@@ -50,13 +50,9 @@ object ShaderWarmup {
     /** Hands the game's switches over; before its session starts. */
     fun apply(prefs: SharedPreferences, tid: String) = nativeSetSwitches(switches(prefs, tid))
 
-    fun reset(prefs: SharedPreferences, tid: String) {
-        prefs.edit().apply { CHOICES.forEach { remove("${it.key}_$tid") } }.apply()
-    }
-
     /**
      * Adds a row for each switch the game can use, for the game sheet and the side panel. What it
-     * returns shows the switches' state again after a [reset].
+     * returns shows the switches' state again after [SettingsTransfer.resetGame].
      */
     fun addRows(context: Context, prefs: SharedPreferences, tid: String, into: ViewGroup): () -> Unit {
         val refresh = mutableListOf<() -> Unit>()
