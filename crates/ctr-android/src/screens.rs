@@ -50,6 +50,14 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetScreen
     }
 }
 
+/// The last picture again, where the screens are now, without the paused game running on.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeRedraw(_env: JNIEnv, _cls: JClass) {
+    if let Some(session) = state().lock().session.as_mut() {
+        session.redraw();
+    }
+}
+
 /// The bottom screen's pixel under a finger, x in the low 16 bits and y above them, or why there is none.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeMapTouch(

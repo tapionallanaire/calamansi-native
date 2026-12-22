@@ -21,7 +21,7 @@ use zakuro_common::{ConsoleModel, Screen};
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::backend::{Overlay, Presenter, ScreenFilter, ScreenImage, ScreenLayout, StereoMode};
+use zakuro_gpu::backend::{Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, StereoMode};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CtrInputState {
@@ -411,8 +411,32 @@ impl NativeTitleSession {
             self.audio.push(audio_samples);
         }
 
-        // Present zero-copy from Vulkan GPU images (fallback to CPU pixels for 2D/CPU LCD buffers)
         let t_pres = Instant::now();
+        let _ = self.present_screens();
+
+        self.last_present_ms = t_pres.elapsed().as_secs_f32() * 1000.0;
+        self.last_frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        self.frame_count = self.frame_count.wrapping_add(1);
+        self.fps_window_frames += 1;
+        let elapsed = self.fps_window_start.elapsed().as_secs_f32();
+        if elapsed >= 0.5 {
+            self.current_fps = (self.fps_window_frames as f32) / elapsed;
+            self.fps_window_frames = 0;
+            self.fps_window_start = Instant::now();
+        }
+        outcome
+    }
+
+    /// Shows the last picture again, for a window or a setting that changed while the game is paused.
+    pub fn redraw(&mut self) {
+        // the first present in a changed window can only rebuild its swapchain
+        if matches!(self.present_screens(), Err(PresentError::OutOfDate)) {
+            let _ = self.present_screens();
+        }
+    }
+
+    /// Present zero-copy from Vulkan GPU images (fallback to CPU pixels for 2D/CPU LCD buffers)
+    fn present_screens(&mut self) -> Result<(), PresentError> {
         if self.presenter.is_some() {
             let direct = self.system.gpu.shows_directly();
             let top_gpu = if direct {
@@ -487,21 +511,10 @@ impl NativeTitleSession {
             };
 
             if let Some(p) = self.presenter.as_mut() {
-                let _ = p.present(top_img, bot_img, right_img, &Overlay::default());
+                return p.present(top_img, bot_img, right_img, &Overlay::default());
             }
         }
-
-        self.last_present_ms = t_pres.elapsed().as_secs_f32() * 1000.0;
-        self.last_frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        self.frame_count = self.frame_count.wrapping_add(1);
-        self.fps_window_frames += 1;
-        let elapsed = self.fps_window_start.elapsed().as_secs_f32();
-        if elapsed >= 0.5 {
-            self.current_fps = (self.fps_window_frames as f32) / elapsed;
-            self.fps_window_frames = 0;
-            self.fps_window_start = Instant::now();
-        }
-        outcome
+        Ok(())
     }
 
     pub fn save_caches(&self) {

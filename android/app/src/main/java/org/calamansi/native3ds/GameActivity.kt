@@ -82,7 +82,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp, 4=Pixels
     private var swapScreens = false
     private var screens = ScreenSettings.from(emptyMap())
-    /** The screens moved while the game is paused: one frame draws them where they are now. */
+    /** The screens moved while the game is paused: its last picture is drawn again. */
     private val redrawPaused = AtomicBoolean(false)
     private var hudMode = 0 // 0=Full, 1=Compact, 2=Hidden
     @Volatile private var hybridFramePace = true
@@ -431,8 +431,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).
             var nextFrameNs = System.nanoTime()
             while (running.get()) {
-                val redraw = redrawPaused.getAndSet(false)
-                if ((paused.get() && !redraw) || (allowBgPause && backgroundPaused.get())) {
+                if (paused.get() || (allowBgPause && backgroundPaused.get())) {
+                    if (!backgroundPaused.get() && redrawPaused.getAndSet(false)) NativeBridge.nativeRedraw()
                     try { Thread.sleep(16) } catch (_: InterruptedException) {}
                     nextFrameNs = System.nanoTime()
                     continue
@@ -559,6 +559,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     if (bottomPresentation === presentation) {
                         bottomPresentation = null
                         attachSecondaryDisplayIfPresent()
+                        sidePanel?.displaysChanged()
                     }
                 }
                 presentation.show()
@@ -631,6 +632,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                         BottomDisplayHelper.voteThreeDsFrameRate(holder.surface)
                         NativeBridge.nativeSetSurface(1, holder.surface, width, height)
+                        redrawPaused.set(true)
                     }
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
                         NativeBridge.nativeSetSurface(1, null, 0, 0)

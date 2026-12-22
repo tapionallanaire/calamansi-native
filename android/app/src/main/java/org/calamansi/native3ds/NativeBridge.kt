@@ -62,6 +62,9 @@ object NativeBridge {
     /** [ScreenSettings.toJson]; before a session starts, what it starts with. */
     external fun nativeSetScreens(json: String)
 
+    /** Shows the last picture again without running the game, for a change while it is paused. */
+    external fun nativeRedraw()
+
     /** The touched pixel of the bottom screen (x, y shl 16), -1 for none, -2 to open or close the one-screen popup. */
     external fun nativeMapTouch(slot: Int, x: Float, y: Float, width: Int, height: Int, dragging: Boolean): Int
     external fun nativeGetStatsJson(): String
