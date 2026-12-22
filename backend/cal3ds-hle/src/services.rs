@@ -404,7 +404,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs title_paths::content_path of svc-a-am-install"]
     fn a_module_of_the_console_takes_the_place_of_ours() {
         for delay in [true, false] {
             let mut rig = Rig::new();
