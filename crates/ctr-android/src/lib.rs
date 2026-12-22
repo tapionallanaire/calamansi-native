@@ -19,6 +19,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
+mod flight;
+
 #[cfg(target_os = "android")]
 mod android_log {
     use libloading::Library;
@@ -51,6 +53,7 @@ mod android_log {
                 Level::Trace => 2,
             };
             let msg = format!("[{}] {}", record.target(), record.args());
+            crate::flight::record(&msg);
             if let Ok(cmsg) = CString::new(msg.replace('\0', " ")) {
                 unsafe {
                     (self.write)(prio, c"CalamansiNative".as_ptr(), cmsg.as_ptr());
@@ -557,9 +560,6 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStopSessi
         sess.save_caches();
         drop(sess);
     }
-    for w in &mut holder.windows {
-        unsafe { android_window::release(*w) };
-        *w = std::ptr::null_mut();
-    }
-    holder.window_sizes = [(0, 0); 2];
+    // The windows stay: each goes when its surface is destroyed (nativeSetSurface with none). The next game's bottom
+    // screen may already be attached here while this one still closes.
 }

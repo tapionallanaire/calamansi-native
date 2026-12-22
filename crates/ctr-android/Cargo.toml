@@ -14,6 +14,7 @@ ctr-runtime = { path = "../ctr-runtime" }
 jni = "0.21"
 libloading.workspace = true
 log.workspace = true
+memmap2.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
