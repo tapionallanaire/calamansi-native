@@ -12,6 +12,7 @@ pub mod framegen;
 pub mod gates;
 pub mod motion;
 mod object_cache;
+pub mod one_screen;
 pub mod options;
 pub mod pacing;
 pub mod performance;
@@ -32,6 +33,7 @@ use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
 use crate::framegen::{FrameGenStats, FrameGeneration};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
+use crate::one_screen::OneScreen;
 use crate::performance::{PerfStats, Performance};
 pub use crate::presentation::clear_shader_cache;
 use crate::presentation::{cpu_pixels, rebuild, CpuImage, Repeats};
@@ -48,7 +50,7 @@ pub use zakuro_core::services::hid::MotionSample;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::backend::{Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, StereoMode};
+use zakuro_gpu::backend::{PresentError, Presenter, ScreenFilter, ScreenImage, StereoMode};
 
 /// The game's native code is missing or not for this version: building the game again helps.
 #[derive(Debug)]
@@ -135,6 +137,9 @@ pub struct NativeTitleSession {
     pub audio: AudioEngine,
     pub res_scale: u32,
     pub swap_screens: bool,
+    one_screen: OneScreen,
+    /// the bottom screen's pixel the player touches
+    touch: Option<(u16, u16)>,
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
     pub perf: Performance,
@@ -319,6 +324,8 @@ impl NativeTitleSession {
             audio,
             res_scale: scale,
             swap_screens,
+            one_screen: OneScreen::default(),
+            touch: None,
             custom_driver: custom_driver.map(Path::to_path_buf),
             repeats: Repeats::from_switch(
                 resolved_env.active_switches.iter().find(|s| s.key == "CALAMANSI_SKIP_REPEATS").map_or("", |s| &s.value),
@@ -564,6 +571,7 @@ impl NativeTitleSession {
         }
 
         let t_pres = Instant::now();
+        self.touch = input.touch;
         if self.perf.wants_present() && self.present_screens(self.repeats) == Shown::Picture {
             let waited = self.presenter.as_ref().is_some_and(VulkanPresenter::waits_for_display);
             self.perf.presented(waited, self.presenter.as_ref().map_or(1, VulkanPresenter::last_pictures));
@@ -593,6 +601,14 @@ impl NativeTitleSession {
         self.frame_generation.apply(p, self.perf.normal());
         self.perf.generate(self.frame_generation.on());
         p.set_vsync(self.perf.wants_vsync());
+        let (followed, panels) = self.one_screen.follow(&mut self.system, &self.screens, (window.1, window.2));
+        self.screens.panels = panels;
+        if self.screens.followed != followed {
+            self.screens.followed = followed;
+            self.screens.configure(p, self.filter, (window.1, window.2));
+            self.last_pictures = None;
+        }
+        let (overlay, buttons_changed) = self.one_screen.overlay(&self.screens, p.window_size(), self.touch);
         // zero-copy from the renderer's images, or the CPU's pixels for what the GPU didn't draw
         let shows = p.shows();
         let eyes = self.screens.settings.stereo != StereoMode::Off && self.system.gpu.right_eye_shown;
@@ -616,7 +632,7 @@ impl NativeTitleSession {
             Repeats::SkipWhileBehind => p.behind(),
             Repeats::Skip => true,
         };
-        if skip && all_gpu && self.last_pictures == Some(key) {
+        if skip && all_gpu && !buttons_changed && self.last_pictures == Some(key) {
             return Shown::Nothing;
         }
         let [top_last, bottom_last, right_last] = &mut self.cpu_images;
@@ -627,7 +643,7 @@ impl NativeTitleSession {
             screen_image(Screen::Top, top.0, top.1.as_ref(), top_pixels),
             screen_image(Screen::Bottom, bottom.0, bottom.1.as_ref(), bottom_pixels),
             screen_image(Screen::Top, right_gpu, right_cpu.as_ref(), right_pixels),
-            &Overlay::default(),
+            &overlay,
         );
         self.last_pictures = (result.is_ok() && all_gpu && !p.missed_second()).then_some(key);
         if let (Some(error), Some((window, w, h))) = (p.take_second_error(), self.windows[1]) {

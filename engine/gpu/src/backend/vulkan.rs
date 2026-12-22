@@ -385,6 +385,11 @@ impl VulkanPresenter {
         self.swap_displays = swap;
     }
 
+    /// the size of the pictures shown in the window, which the overlay's pixels count from.
+    pub fn window_size(&self) -> (u32, u32) {
+        (self.extent.width, self.extent.height)
+    }
+
     /// whether the second display's picture fills it, apart from the first one's (set_geometry)
     pub fn set_second_stretch(&mut self, stretch: bool) {
         self.second_stretch = stretch;

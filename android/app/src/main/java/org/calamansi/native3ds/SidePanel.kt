@@ -49,7 +49,7 @@ class SidePanel(
         fun currentAntiAliasing(): Int // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp, 4=Pixels
         fun setAntiAliasing(mode: Int)
         fun isSwapScreens(): Boolean
-        fun setSwapScreens(swap: Boolean)
+        fun toggleScreens()
         fun screens(): ScreenSettings
         fun setScreens(settings: ScreenSettings)
         fun currentHudMode(): Int // 0=Full, 1=Compact, 2=Hidden, 3=Graph
@@ -674,12 +674,12 @@ class SidePanel(
                 if (popup) "Touch Screen" else "Swap Top & Bottom Screens",
                 when {
                     host.isDualScreen() -> "Dual display active (AYN Thor external bottom screen)"
-                    popup -> "Or tap the top screen to open it, and beside it to close it"
+                    popup -> "Tap the top screen to open it and beside it to close it, or use the Touch button or L3. Most Pokemon games open it by themselves for menus"
                     else -> "Single display mode"
                 },
                 if (popup) (if (swapped) "OPEN" else "CLOSED") else if (swapped) "SWAPPED" else "NORMAL",
             ) {
-                host.setSwapScreens(!swapped)
+                host.toggleScreens()
                 rebuildKeepFocus()
             }
         )
@@ -863,6 +863,8 @@ class SidePanel(
                 LogExport.saveInBackground(act, stats)
             },
         )
+        bodyBox.addView(sectionHeader("Credits"))
+        bodyBox.addView(CalamansiTheme.settingRow(act, "One-screen layout for Pokemon", NativeBridge.nativeOneScreenCredit()))
 
         bodyBox.addView(sectionHeader("Exit"))
         val exitBtn = CalamansiTheme.pillButton(

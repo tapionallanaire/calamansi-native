@@ -6,8 +6,9 @@ use crate::options::{self, WIDE_TOP};
 use crate::NativeTitleSession;
 use serde::Deserialize;
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
+use zakuro_gpu::Panel;
 use zakuro_gpu::backend::{
-    dock_top, place_configured, Anchor, Inset, Presenter, ScreenFilter, ScreenLayout,
+    dock_top, panel_touch, place_configured, Anchor, Inset, Presenter, ScreenFilter, ScreenLayout,
     ScreenOrientation, Shown, Stereo, StereoMode, Viewport, TOP_WIDTH,
 };
 
@@ -101,13 +102,17 @@ pub enum Touch {
 }
 
 /// The settings with what else decides the places: the swap, and whether a second display is attached.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Screens {
     pub settings: ScreenSettings,
     pub swap: bool,
     pub second: bool,
     /// the game draws its 3D for a 16:9 top screen (an enhancement)
     pub widescreen: bool,
+    /// what a game that `one_screen` follows shows now in the one-screen layout
+    pub followed: Option<ScreenLayout>,
+    /// the battle buttons over the top screen, for touch
+    pub panels: Vec<Panel>,
 }
 
 impl Screens {
@@ -120,13 +125,19 @@ impl Screens {
             Layout::TopOnly => ScreenLayout::TopOnly,
             Layout::BottomOnly => ScreenLayout::BottomOnly,
             Layout::LargeTop => ScreenLayout::LargeTop,
-            Layout::OneScreen => ScreenLayout::OneScreen { bottom: self.swap, inset: inset(s.popup_size, s.popup_place) },
+            Layout::OneScreen => match self.followed {
+                Some(ScreenLayout::SideBySide) => ScreenLayout::SideBySide,
+                followed => ScreenLayout::OneScreen {
+                    bottom: followed.map_or(self.swap, |layout| layout.floats_bottom()),
+                    inset: inset(s.popup_size, s.popup_place),
+                },
+            },
             Layout::PictureInPicture => ScreenLayout::PictureInPicture { inset: inset(s.pip_size, s.pip_place) },
         }
     }
 
     /// The player's shape of the top screen, or the one the game draws for.
-    fn top_width(&self) -> f32 {
+    pub(crate) fn top_width(&self) -> f32 {
         if self.widescreen && self.settings.top_width == TOP_WIDTH { WIDE_TOP } else { self.settings.top_width }
     }
 
@@ -161,6 +172,16 @@ impl Screens {
         places
     }
 
+    /// Whether this window has the one-screen layout.
+    pub(crate) fn one_screen(&self, window: (u32, u32)) -> bool {
+        !self.second && self.settings.layout_for(window) == Layout::OneScreen
+    }
+
+    /// Whether the touch screen is over the top one because the game asked for it, not the player.
+    pub fn floated(&self) -> bool {
+        !self.swap && self.followed.is_some_and(|layout| layout.floats_bottom())
+    }
+
     /// What a finger at (x, y) of a display's window touches. One already down on the bottom screen
     /// (`dragging`) stays on it, at the edge nearest to where the finger went.
     pub fn touch(&self, second_display: bool, window: (u32, u32), (x, y): (f32, f32), dragging: bool) -> Touch {
@@ -171,9 +192,17 @@ impl Screens {
             let beside = |at: f32, from: f32, size: f32| (from - at).max(at - (from + size)).max(0.0);
             beside(x, v.x, v.width) + beside(y, v.y, v.height)
         };
+        let places = self.places(second_display, window, true);
+        let one_screen = !second_display && self.one_screen(window);
+        let button = places
+            .iter()
+            .filter(|(_, shown)| one_screen && *shown != Shown::Bottom)
+            .find_map(|(top, _)| panel_touch(*top, &self.panels, x, y));
+        if let Some((x, y)) = button {
+            return Touch::Pixel(x, y);
+        }
         // a side by side 3D picture has the bottom screen twice
-        let nearest = self
-            .places(second_display, window, true)
+        let nearest = places
             .into_iter()
             .filter(|(v, shown)| *shown == Shown::Bottom && v.width > 0.0 && v.height > 0.0)
             .map(|(v, _)| v)
@@ -183,7 +212,8 @@ impl Screens {
                 ((x - v.x) * 320.0 / v.width).clamp(0.0, 319.0) as u16,
                 ((y - v.y) * 240.0 / v.height).clamp(0.0, 239.0) as u16,
             ),
-            _ if !dragging && !self.second && self.settings.layout_for(window) == Layout::OneScreen => Touch::Popup,
+            // a finger beside a battle button or the game's own screen was meant for neither
+            _ if !dragging && one_screen && self.panels.is_empty() && self.followed != Some(ScreenLayout::SideBySide) => Touch::Popup,
             _ => Touch::Nothing,
         }
     }
@@ -196,7 +226,7 @@ impl Screens {
             .any(|(_, shown)| matches!(shown, Shown::Right | Shown::Both))
     }
 
-    fn configure(&self, presenter: &mut VulkanPresenter, filter: ScreenFilter, window: (u32, u32)) {
+    pub(crate) fn configure(&self, presenter: &mut VulkanPresenter, filter: ScreenFilter, window: (u32, u32)) {
         let s = &self.settings;
         presenter.set_layout(self.arrangement(window));
         presenter.set_top_width(self.top_width());
@@ -212,6 +242,11 @@ impl NativeTitleSession {
     pub fn set_screens(&mut self, settings: ScreenSettings) {
         self.screens.settings = settings;
         self.apply_screens();
+    }
+
+    /// See `Screens::floated`: puts away the touch screen the game brought.
+    pub fn dismiss_touch_screen(&mut self) {
+        self.one_screen.dismiss();
     }
 
     /// Places the screens again, after any of what decides it changed.
@@ -328,5 +363,27 @@ mod tests {
         assert_eq!(s.touch(false, WIDE, (1800.0, 100.0), false), Touch::Popup);
         assert_eq!(s.touch(false, WIDE, (1800.0, 100.0), true), Touch::Pixel(319, 0));
         assert_eq!(s.touch(false, WIDE, (f32::NAN, 100.0), true), Touch::Nothing);
+    }
+
+    #[test]
+    fn a_followed_game_moves_the_screens_and_its_buttons_touch_the_games_own() {
+        let mut s = screens(r#"{"layout":"one_screen","popup_size":60,"popup_place":"top_left"}"#);
+        // a menu floats it in where the player put it, though they did not open it
+        s.followed = Some(ScreenLayout::one_screen(true));
+        assert!(s.floated());
+        let popup = ScreenLayout::OneScreen { bottom: true, inset: Inset { percent: 60, anchor: Anchor::TopLeft } };
+        assert_eq!(s.arrangement(WIDE), popup);
+        assert_eq!(s.touch(false, WIDE, (1800.0, 1000.0), false), Touch::Popup);
+        // a screen of the game's own shows both, and a miss closes nothing
+        s.followed = Some(ScreenLayout::SideBySide);
+        assert_eq!((s.arrangement(WIDE), s.floated()), (ScreenLayout::SideBySide, false));
+        assert_eq!(s.touch(false, WIDE, (10.0, 5.0), false), Touch::Nothing);
+        // held upright the layout is another one, which no game changes
+        assert_eq!(s.arrangement((1080, 2400)), ScreenLayout::Stacked);
+        // the top screen is 1800 wide, 60 from the left
+        s.followed = Some(ScreenLayout::one_screen(false));
+        s.panels = vec![Panel { source: [160.0, 220.0, 0.5, 0.5], place: [0.5, 0.75, 0.25, 0.1] }];
+        assert_eq!(s.touch(false, WIDE, (60.0 + 1800.0 * 0.6, 1080.0 * 0.8), false), Touch::Pixel(160, 220));
+        assert_eq!(s.touch(false, WIDE, (60.0 + 1800.0 * 0.4, 1080.0 * 0.8), false), Touch::Nothing);
     }
 }

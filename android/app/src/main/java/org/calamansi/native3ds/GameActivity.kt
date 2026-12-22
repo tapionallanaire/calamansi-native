@@ -63,6 +63,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         private const val STOPPED_MESSAGE = "stopped_message"
         private const val STOPPED_REBUILD = "stopped_rebuild"
         private const val SENSOR_PERIOD_US = 10_000
+        private const val TOUCH_NOTHING = -1 // nativeMapTouch: no bottom screen there
         private const val TOUCH_POPUP = -2 // nativeMapTouch: open or close the one-screen popup
         /** Frames after which the game counts as started (about 5 s): a crash before them is one of its start. */
         private const val STARTED_FRAMES = 300L
@@ -151,26 +152,31 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private val appActions = mutableMapOf<AppAction, (Boolean) -> Unit>(
         AppAction.PANEL to { down: Boolean -> if (down) sidePanel?.open() },
         AppAction.PAUSE to { down: Boolean -> if (down) setPaused(!paused.get()) },
-        AppAction.SWAP_SCREENS to { down: Boolean -> if (down) setSwapScreens(!swapScreens) },
+        AppAction.SWAP_SCREENS to { down: Boolean -> if (down) toggleScreens() },
         AppAction.QUICK_SAVE to { down: Boolean -> if (down) stateMenu?.quickSave() },
         AppAction.QUICK_LOAD to { down: Boolean -> if (down) stateMenu?.quickLoad() },
         AppAction.FAST_FORWARD to ::fastForwardKey,
         AppAction.FAST_FORWARD_DOWN to { down: Boolean -> if (down) { pace.slower(); showFastForward() } },
-        AppAction.MOTION_GATE to { _: Boolean -> }, // GameInput acts on it
+        AppAction.MOTION_GATE to { down: Boolean -> // GameInput acts on it; where it does nothing there it opens the touch screen
+            if (down && inputSettings.stickMotion != InputSettings.STICK_MOTION_HELD && hasOneScreen()) toggleScreens()
+        },
     )
     private val keyboard by lazy { GameKeyboard(this) }
     private var touchControls: TouchControls? = null
     private var touchEditor: TouchEditor? = null
     private var pauseButton: TextView? = null
+    private var touchScreenButton: TextView? = null
     @Volatile private var topCursor: CursorView? = null
     @Volatile private var bottomCursor: CursorView? = null
     private var edgeSwipedAt = -600L
+    private var touchFinger = -1 // the pointer that is on the bottom screen
     private var followingMotion = false
     private var pausedBeforeEditor = false
 
     private val hudUpdater = object : Runnable {
         override fun run() {
             if (!running.get()) return
+            showTouchScreenButton()
             if (gameLive) {
                 val json = NativeBridge.nativeGetStatsJson()
                 try {
@@ -366,9 +372,21 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         pauseButton = CalamansiTheme.pillButton(
             this, "Pause", 0xA80A120D.toInt(), CalamansiTheme.CITRUS_GOLD, CalamansiTheme.STROKE,
         ) { setPaused(!paused.get()) }.also { it.isFocusable = false } // the controller stays with the game
+        touchScreenButton = CalamansiTheme.pillButton(
+            this, "Touch", 0xA80A120D.toInt(), CalamansiTheme.TEXT_PRIMARY, CalamansiTheme.STROKE, 99,
+        ) { toggleScreens() }.also {
+            it.isFocusable = false
+            it.contentDescription = "Show or hide the 3DS touch screen"
+        }
         val corner = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(fastForwardView)
+            addView(
+                touchScreenButton,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    leftMargin = CalamansiTheme.dp(this@GameActivity, 8)
+                },
+            )
             addView(
                 pauseButton,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -384,6 +402,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             },
         )
         showPauseButton()
+
+        showTouchScreenButton()
 
         sidePanel = SidePanel(this, object : SidePanel.Host {
             override fun titleName(): String = titleName
@@ -429,7 +449,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 NativeBridge.nativeSetAntiAliasing(antiAliasing)
             }
             override fun isSwapScreens(): Boolean = swapScreens
-            override fun setSwapScreens(swap: Boolean) = this@GameActivity.setSwapScreens(swap)
+            override fun toggleScreens() = this@GameActivity.toggleScreens()
             override fun screens(): ScreenSettings = screens
             override fun setScreens(settings: ScreenSettings) {
                 screens = settings
@@ -805,6 +825,28 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         bottomPresentation?.updateStripButtons(paused.get(), swap, bottomDimmed)
     }
 
+    /** Whether the bottom screen comes over the top one here, which swapping opens and closes. */
+    private fun hasOneScreen(): Boolean {
+        val upright = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        return bottomPresentation == null &&
+            screens[if (upright) ScreenSettings.PORTRAIT_LAYOUT else ScreenSettings.LAYOUT] == "one_screen"
+    }
+
+    private fun showTouchScreenButton() {
+        touchScreenButton?.visibility = if (hasOneScreen()) View.VISIBLE else View.GONE
+    }
+
+    /** Swaps the screens, or opens or closes the touch screen, also one the game brought by itself. */
+    private fun toggleScreens() {
+        if (hasOneScreen()) {
+            // a touch held across the change would land elsewhere
+            touchPressed = false
+            touchLatchFrames = 0
+            if (!swapScreens && NativeBridge.nativeDismissTouchScreen()) return
+        }
+        setSwapScreens(!swapScreens)
+    }
+
     private fun releaseGameInputs() {
         pace.release()
         showFastForward()
@@ -1018,23 +1060,28 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     /** [slot] is the display's, 0 the top one. The bottom screen can be on either, or be only part of a view. */
     private fun handleTouchEvent(slot: Int, viewW: Int, viewH: Int, ev: MotionEvent) {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                val dragging = ev.actionMasked == MotionEvent.ACTION_MOVE
-                if (dragging && !touchPressed) return
-                val hit = NativeBridge.nativeMapTouch(slot, ev.x, ev.y, viewW, viewH, dragging)
+        val action = ev.actionMasked
+        val dragging = action == MotionEvent.ACTION_MOVE
+        when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
+                // the first finger on the bottom screen is the 3DS's one, whatever others rest on the display
+                if (if (dragging) !touchPressed else touchPressed && action == MotionEvent.ACTION_POINTER_DOWN) return
+                val at = if (dragging) ev.findPointerIndex(touchFinger) else ev.actionIndex
+                val hit = if (at < 0) TOUCH_NOTHING else NativeBridge.nativeMapTouch(slot, ev.getX(at), ev.getY(at), viewW, viewH, dragging)
                 if (hit >= 0) {
                     touchX = hit and 0xFFFF
                     touchY = hit shr 16
                     if (!touchPressed) touchLatchFrames = 3
+                    touchFinger = ev.getPointerId(at)
                     touchPressed = true
-                } else if (hit == TOUCH_POPUP) {
-                    setSwapScreens(!swapScreens)
+                } else if (dragging) {
+                    touchPressed = false
+                } else if (hit == TOUCH_POPUP && action == MotionEvent.ACTION_DOWN) {
+                    toggleScreens()
                 }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                touchPressed = false
-            }
+            MotionEvent.ACTION_POINTER_UP -> if (ev.getPointerId(ev.actionIndex) == touchFinger) touchPressed = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touchPressed = false
         }
     }
 
@@ -1165,7 +1212,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             )
 
             swapBtn = stripPill(if (swapScreens) "Swapped" else "Swap", CalamansiTheme.SKY) {
-                runOnUiThread { setSwapScreens(!swapScreens) }
+                runOnUiThread { toggleScreens() }
             }
             strip.addView(swapBtn)
 

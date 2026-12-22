@@ -74,6 +74,8 @@ pub struct Server {
     port: u16,
     stop: Arc<AtomicBool>,
     seats: Arc<Mutex<Seats>>,
+    /// takes new members and holds the port, until it sees stop
+    door: Option<std::thread::JoinHandle<()>>,
 }
 
 struct Seats {
@@ -117,7 +119,7 @@ impl Server {
             next: 1,
         }));
         let (stopping, room) = (stop.clone(), seats.clone());
-        std::thread::Builder::new().name("room".into()).spawn(move || {
+        let door = std::thread::Builder::new().name("room".into()).spawn(move || {
             while !stopping.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, address)) => {
@@ -135,7 +137,7 @@ impl Server {
             }
         })?;
         log::info!("room {name} open on port {port}");
-        Ok(Server { port, stop, seats })
+        Ok(Server { port, stop, seats, door: Some(door) })
     }
 
     pub fn port(&self) -> u16 {
@@ -157,6 +159,8 @@ impl Drop for Server {
                 }
             }
         }
+        // the port is free once this returns, for a room opened on it again right away
+        let _ = self.door.take().map(std::thread::JoinHandle::join);
     }
 }
 

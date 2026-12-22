@@ -173,6 +173,7 @@ pub(crate) fn turn(holder: &mut SessionHolder, run: impl FnOnce(&mut NativeTitle
             crate::screens::follow(session);
         }
         let outcome = run(session, changed);
+        crate::screens::follow(session); // a game that is followed moves the screens itself
         publish(session, changed);
         Ok(ending(session.failure(), outcome, &session.system.debug_output))
     });

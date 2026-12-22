@@ -110,3 +110,13 @@ permission notice below, as that license requires.
    Which shader runs on which images in frame generation (`engine/gpu/src/backend/lsfg.rs` and the
    table in `lossless.rs`), rewritten in Rust. The licence is the one written out under 1.
    Nothing of Lossless Scaling itself is in this app: the player imports their own Lossless.dll.
+
+8. PokeDaisy (GNU General Public License, version 3 only, with a section 7(b) attribution term)
+   Based on PokeDaisy by Lidor Itzhari - https://pokedaisy.com
+   Copyright (C) 2026 Lidor Itzhari
+   https://gitlab.com/pokedaisy/pokedaisy
+   `crates/pokemon-screen` (scene reading, move text and battle buttons of the one-screen
+   layout, ported to Rust in 3comp, https://github.com/teton-dev/3comp). See its NOTICE and
+   LICENSE-GPL-3.0.txt.
+   Its src/one_screen.rs and src/lib.rs come from 3comp's MIT-licensed code, on the MIT terms
+   printed in entry 1: Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky.

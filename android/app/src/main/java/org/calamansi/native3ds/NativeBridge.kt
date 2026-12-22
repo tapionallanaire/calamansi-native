@@ -108,6 +108,10 @@ object NativeBridge {
     external fun nativeMapTouch(slot: Int, x: Float, y: Float, width: Int, height: Int, dragging: Boolean): Int
 
     external fun nativeSetPokemonOptions(native60: Int, startSkip: Boolean)
+
+    /** Puts away a touch screen the game brought over the top one by itself; false when none is there. */
+    external fun nativeDismissTouchScreen(): Boolean
+    external fun nativeOneScreenCredit(): String
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
 

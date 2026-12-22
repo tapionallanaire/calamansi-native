@@ -41,6 +41,8 @@ Pick your own `.cci` / `.3ds` / `.cia` game dump, tap **Build**, and **Play** di
 
 ## Credits
 
+The one-screen layout for the Pokémon games (`crates/pokemon-screen`), taken from [3comp](https://github.com/teton-dev/3comp): Based on PokeDaisy by Lidor Itzhari - https://pokedaisy.com (GPL-3.0-only with an attribution term, see `crates/pokemon-screen/NOTICE`). A build that includes it is conveyed under the GPL version 3.
+
 Built on components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64) and 3comp (fearkov, Sekyleky), [Zakuroishi](https://github.com/Sekyleky/Zakuroishi) (Sekyleky), the [Fire Emblem: Awakening recompilation](https://github.com/Zelkin1/fe-awakening-recomp), a Rust port of the [Azahar](https://github.com/rfandango/azahar-rf) 3DS emulator, LLVM 18.1.8 and Syncthing / Syncthing-Fork v2.1.7.0. No copyrighted game data, keys, or proprietary logos are included.
 
 ## License

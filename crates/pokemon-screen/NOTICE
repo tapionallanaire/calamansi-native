@@ -1,0 +1,27 @@
+pokemon-screen
+
+src/scene.rs, src/gen6_text.rs and src/battle_buttons.rs come from 3comp
+(https://github.com/teton-dev/3comp, crates/oras-mods), which based them on PokeDaisy:
+
+    Based on PokeDaisy by Lidor Itzhari - https://pokedaisy.com
+
+PokeDaisy, Copyright (C) 2026 Lidor Itzhari
+https://pokedaisy.com - source: https://gitlab.com/pokedaisy/pokedaisy
+
+They are ports to Rust of PokeDaisy's Gen 6 scene reading (app/src/main/kotlin/com/pokedaisy/
+app/n3ds/Gen6Reader.kt and the ONE SCREEN layout's rules), a Gen 7 scene reading that follows
+its Sun and Moon reading (its field menu and battle page bytes), its Gen 6 text and move
+reading (n3ds/Gen6Text.kt, N3dsLayout.kt), and battle buttons drawn by 3comp that take from
+its battle corner which buttons there are, where each one's touch goes and the types' colours.
+
+PokeDaisy is free software under the GNU General Public License, version 3 (see
+LICENSE-GPL-3.0.txt), with an additional term (GPL version 3, section 7(b)): anyone who
+conveys it, or any work based on it, must preserve the attribution above in this NOTICE file,
+in the work's README, and where the work shows credits or an About screen. A build that
+includes these files is conveyed under the GNU GPL version 3.
+
+src/one_screen.rs and src/lib.rs come from 3comp's MIT-licensed code:
+Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky.
+
+Changed for Calamansi Native in December 2026: 3comp's development-only picture writers and
+its tests that need a game were left out.
