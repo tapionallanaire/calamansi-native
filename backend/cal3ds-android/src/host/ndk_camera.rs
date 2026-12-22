@@ -387,7 +387,7 @@ impl CaptureSession {
 
             let characteristics = system.characteristics(id)?;
             // Format, width, height, and whether it is one for pictures that go in.
-            let streams = characteristics.get::<i32>(STREAM_CONFIGURATIONS).chunks_exact(4);
+            let streams = characteristics.get::<i32>(STREAM_CONFIGURATIONS).as_chunks::<4>().0.iter();
             let sizes = streams.filter(|s| s[3] & 1 == 0 && s[0] == FORMAT_YUV_420_888).map(|s| (s[1], s[2]));
             let Some((width, height)) = choose_size(sizes) else {
                 log::error!("Device does not support any YUV output format");
@@ -482,5 +482,30 @@ impl Drop for CaptureSession {
             }
             free(self.reader, media.AImageReader_delete);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a device with a camera, and the permission to use it"]
+    fn cameras_of_the_device() {
+        let cameras = NdkCameras::default();
+        let list = cameras.list().unwrap();
+        println!("{list:?}");
+        for camera in &list {
+            // The second time shows that the first one was closed.
+            for _ in 0..2 {
+                let open = cameras.open(&camera.id, &AtomicBool::new(false)).unwrap();
+                let (frame, (orientation, front)) = (open.frame(), open.mounting());
+                println!("{}: {}x{}, {orientation} degrees", camera.id, frame.width, frame.height);
+                assert_eq!(front, camera.facing == Facing::Front);
+                let picture = frame.to_rgb565(orientation as u32, 640, 480).unwrap();
+                println!("the first pixel is {:04x}", picture[0]);
+            }
+        }
+        assert!(!list.is_empty());
     }
 }

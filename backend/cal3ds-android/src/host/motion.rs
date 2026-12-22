@@ -117,7 +117,7 @@ unsafe fn listen(motion: &Motion, package: &std::ffi::CStr, period: i32, stop: &
             log::error!("Could not create sensor event queue");
             return;
         }
-        let kinds = [ASENSOR_TYPE_ACCELEROMETER as i32, ASENSOR_TYPE_GYROSCOPE as i32];
+        let kinds = [ASENSOR_TYPE_ACCELEROMETER, ASENSOR_TYPE_GYROSCOPE];
         let sensors = kinds.map(|kind| ASensorManager_getDefaultSensor(manager, kind));
         for (sensor, kind) in sensors.into_iter().zip(kinds) {
             if sensor.is_null() {
@@ -179,5 +179,27 @@ mod tests {
         // Held upright in landscape: gravity along the short side of the phone.
         motion.set(Some([GRAVITY, 0.0, 0.0]), None);
         assert_eq!(motion.get().0, [0.0, 0.0, -1.0]);
+    }
+
+    /// Also shows that they stop, and that the last values stay.
+    #[cfg(target_os = "android")]
+    #[test]
+    #[ignore = "needs a device with sensors that lies still"]
+    fn sensors_of_the_device() {
+        let motion = Motion::default();
+        let sensors = Sensors::start(motion.clone(), "org.calamansi.test", 20);
+        let start = std::time::Instant::now();
+        while motion.get().0 == [0.0; 3] {
+            assert!(start.elapsed().as_secs() < 10, "no value came");
+            std::thread::yield_now();
+        }
+        let length = motion.get().0.iter().map(|axis| axis * axis).sum::<f32>().sqrt();
+        assert!((length - 1.0).abs() < 0.1, "{length} g");
+        drop(sensors);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_ne!(motion.get().0, [0.0; 3]);
+        motion.set(Some([0.0; 3]), None);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(motion.get().0, [0.0; 3]);
     }
 }
