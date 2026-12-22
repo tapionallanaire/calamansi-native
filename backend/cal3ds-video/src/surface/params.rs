@@ -318,7 +318,9 @@ impl SurfaceParams {
         // The C++ takes the height of level 0 here, whatever the level.
         let first_row = if self.is_tiled { (self.height / 8).wrapping_sub(rect.top) } else { rect.bottom };
         let first = stride.wrapping_mul(first_row).wrapping_add(rect.left);
-        let pixels = (rect.height() - 1).wrapping_mul(stride).wrapping_add(rect.width());
+        // A game can turn the viewport over. The height can then come to 0 by the rounding, and the range ends before it
+        // starts, which is as good as empty.
+        let pixels = rect.height().wrapping_sub(1).wrapping_mul(stride).wrapping_add(rect.width());
 
         let base = self.level_offsets[level as usize];
         let at = |pixel| PAddr(base.wrapping_add(self.bytes_in_pixels(pixel)));

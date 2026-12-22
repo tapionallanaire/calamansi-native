@@ -340,6 +340,8 @@ fn rectangles_inside_of_tiles_take_the_whole_tiles() {
     assert_eq!(params.interval_of_rect(&rect(3, 31, 9, 25), 0), params.interval_of_rect(&rect(0, 32, 16, 24), 0));
     assert!(params.interval_of_rect(&rect(3, 8, 3, 0), 0).is_empty());
     assert!(params.interval_of_rect(&rect(0, 8, 8, 8), 0).is_empty());
+    // Upside down, from a viewport of negative height: rounded to tiles it has no height left.
+    assert!(params.interval_of_rect(&rect(0, 8, 8, 9), 0).is_empty());
     // Half a tile is taken as a whole one.
     let part = params.from_interval(range(100, 300));
     assert_eq!((part.addr, part.width, part.height, part.stride), (BASE, 16, 8, 16));

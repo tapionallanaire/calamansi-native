@@ -72,11 +72,14 @@ impl<T: Copy + PartialEq, A: Copy + Ord> RegionMap<T, A> {
         !self.find(&range).is_empty() && self.change(&[range], |_| None)
     }
 
-    /// Indices of the pieces that share addresses with `range`.
+    /// Indices of the pieces that share addresses with `range`. An empty one shares none, wherever it lies.
     fn find(&self, range: &Range<A>) -> Range<usize> {
+        if range.is_empty() {
+            return 0..0;
+        }
         let first = self.ranges.partition_point(|piece| piece.end <= range.start);
         let end = self.ranges.partition_point(|piece| piece.start < range.end);
-        first..end.max(first)
+        first..end
     }
 
     /// Gives every stretch inside of `parts` (sorted, apart from each other) the value that `new` makes of its old one.
@@ -320,10 +323,8 @@ mod tests {
             let asked = random.range();
             let inside = &model[slots_of(&asked)];
             assert_eq!(map.covers(&asked), inside.iter().all(Option::is_some));
-            if !asked.is_empty() {
-                let overlapping = pieces(&model).into_iter().filter(|(piece, _)| !overlap(piece, &asked).is_empty());
-                assert!(map.overlapping(&asked).eq(overlapping));
-            }
+            let overlapping = pieces(&model).into_iter().filter(|(piece, _)| !overlap(piece, &asked).is_empty());
+            assert!(map.overlapping(&asked).eq(overlapping));
         }
     }
 
@@ -349,12 +350,10 @@ mod tests {
             let slots = slots_of(&asked);
             inside[slots.clone()].copy_from_slice(&model[slots.clone()]);
             assert_eq!(set.covers(&asked), inside[slots].iter().all(Option::is_some));
-            if !asked.is_empty() {
-                let within: Vec<_> = pieces(&inside).into_iter().map(|(range, ())| range).collect();
-                assert_eq!(set.intersects(&asked), !within.is_empty());
-                assert_eq!(set.within(&asked), within);
-                assert!(set.clipped(&asked).iter().eq(&within));
-            }
+            let within: Vec<_> = pieces(&inside).into_iter().map(|(range, ())| range).collect();
+            assert_eq!(set.intersects(&asked), !within.is_empty());
+            assert_eq!(set.within(&asked), within);
+            assert!(set.clipped(&asked).iter().eq(&within));
         }
     }
 
