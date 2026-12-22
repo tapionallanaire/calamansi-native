@@ -403,9 +403,10 @@ fn breakpoints_stop_the_process() {
             assert_stop!(rig.run("s"), SIGTRAP, ENTRY + 12);
             assert_eq!(rig.ask("Z1,100008,4"), "OK");
         }
-        assert_eq!([rig.ask("Z0,100000,8"), rig.ask("Z5,100000,4"), rig.ask("Z0"), rig.ask("z1,0,4")], [
-            "E02", "", "E01", "OK"
-        ]);
+        assert_eq!(
+            [rig.ask("Z0,100000,8"), rig.ask("Z5,100000,4"), rig.ask("Z0"), rig.ask("z1,0,4")],
+            ["E02", "", "E01", "OK"]
+        );
         // To somewhere else.
         assert_eq!(rig.ask("z1,100008,4"), "OK");
         assert_eq!(rig.ask("Z0,10000c,4"), "OK");

@@ -72,7 +72,8 @@ impl Watches {
 
     /// `addr` lies in a page that is watched or in one that is not mapped.
     fn on_access(&self, addr: u32, len: u32, kind: AccessKind) {
-        let overlaps = |start: u64, end: u64, at: u32, len: u32| start < u64::from(at) + u64::from(len) && u64::from(at) < end;
+        let overlaps =
+            |start: u64, end: u64, at: u32, len: u32| start < u64::from(at) + u64::from(len) && u64::from(at) < end;
         let points = self.points.lock();
         let (start, end) = (u64::from(addr), u64::from(addr) + u64::from(len));
         let found = points[kind as usize].iter().find(|(at, point)| overlaps(start, end, **at, point.len));
