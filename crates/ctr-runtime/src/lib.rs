@@ -54,7 +54,7 @@ pub use zakuro_core::services::hid::MotionSample;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
-use zakuro_gpu::backend::{PresentError, Presenter, ScreenFilter, ScreenImage, StereoMode};
+use zakuro_gpu::backend::{Edges, PresentError, Presenter, Scaling, ScreenFilter, ScreenImage, StereoMode};
 
 /// The game's native code is missing or not for this version: building the game again helps.
 #[derive(Debug)]
@@ -510,7 +510,7 @@ impl NativeTitleSession {
         self.apply_screens();
     }
 
-    /// 0 = Off (Linear), 1 = FXAA, 2 = FXAA High, 3 = Sharp-Bilinear, 4 = Nearest pixel
+    /// See `screen_filter`.
     pub fn set_anti_aliasing(&mut self, mode: u32) {
         self.filter = screen_filter(mode);
         self.apply_screens();
@@ -649,7 +649,7 @@ impl NativeTitleSession {
         self.screens.panels = panels;
         if self.screens.followed != followed {
             self.screens.followed = followed;
-            self.screens.configure(p, self.filter, (window.1, window.2));
+            self.screens.configure(p, self.filter, sizes(&self.windows));
             self.last_pictures = None;
         }
         let (overlay, buttons_changed) = self.one_screen.overlay(&self.screens, p.window_size(), self.touch);
@@ -698,6 +698,8 @@ impl NativeTitleSession {
             if let Err(error) = again {
                 log::warn!("second display: {error}; given up on this surface");
                 let _ = p.set_second_android_window(std::ptr::null_mut(), (0, 0));
+                self.screens.second = false;
+                self.screens.configure(p, self.filter, sizes(&self.windows));
                 self.second_failed = true;
             }
         }
@@ -813,12 +815,28 @@ fn screen_image<'a>(
     ScreenImage { width, height, pixels, gpu }
 }
 
+/// How large each display's window is, 0 by 0 for one that is not there.
+fn sizes(windows: &[Option<AndroidWindow>; 2]) -> [(u32, u32); 2] {
+    windows.map(|window| window.map_or((0, 0), |(_, width, height)| (width, height)))
+}
+
+/// What the app's number for anti-aliasing and upscaling asks for: 0 neither, 1 FXAA, 2 FXAA high, 3 sharp,
+/// 4 pixels, or both in one, the tens the upscaler (1 sharp, 2 pixels) and the ones the anti-aliasing.
 fn screen_filter(mode: u32) -> ScreenFilter {
-    match mode {
-        1 => ScreenFilter::Fxaa,
-        2 => ScreenFilter::FxaaHigh,
-        3 => ScreenFilter::Sharp,
-        4 => ScreenFilter::Pixels,
-        _ => ScreenFilter::Smooth,
+    let (edges, scaling) = match mode {
+        3 | 4 => (0, mode - 2),
+        _ => (mode % 10, mode / 10),
+    };
+    ScreenFilter {
+        edges: match edges {
+            1 => Edges::Fxaa,
+            2 => Edges::FxaaHigh,
+            _ => Edges::AsDrawn,
+        },
+        scaling: match scaling {
+            1 => Scaling::Sharp,
+            2 => Scaling::Pixels,
+            _ => Scaling::Smooth,
+        },
     }
 }

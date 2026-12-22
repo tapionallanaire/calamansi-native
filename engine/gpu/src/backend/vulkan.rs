@@ -9,7 +9,7 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use super::framegen::{self, FrameGen, FrameGenOptions};
 use super::vulkan_overlay::OverlayPainter;
-use super::{part_of, place_configured, GpuScreen, Panel, Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
+use super::{part_of, GpuScreen, Panel, Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenOrientation, Shown, StereoMode, View, Viewport};
 use crate::raster::hardware::{can_render, render_device};
 use crate::SharedDevice;
 
@@ -130,6 +130,38 @@ struct Screen {
     showing: bool,
 }
 
+/// what draws the screens on one display, whose format its render pass has. each with its layout
+#[derive(Clone, Copy)]
+struct Pipelines {
+    /// a screen
+    screen: (vk::PipelineLayout, vk::Pipeline),
+    /// the top screen's two pictures in one, for 3D in red and cyan or on alternate rows
+    stereo: (vk::PipelineLayout, vk::Pipeline),
+    /// what lies over a screen, blended by its premultiplied alpha
+    over: (vk::PipelineLayout, vk::Pipeline),
+}
+
+impl Pipelines {
+    fn new(device: &ash::Device, render_pass: vk::RenderPass, one: vk::DescriptorSetLayout, two: vk::DescriptorSetLayout) -> Result<Self, PresentError> {
+        Ok(Self {
+            screen: create_pipeline(device, render_pass, one, FRAGMENT_SPIRV, CONSTANTS, false)?,
+            stereo: create_pipeline(device, render_pass, two, STEREO_FRAGMENT_SPIRV, STEREO_CONSTANTS, false)?,
+            over: create_pipeline(device, render_pass, one, PANEL_FRAGMENT_SPIRV, PANEL_CONSTANTS, true)?,
+        })
+    }
+
+    /// # Safety
+    /// no command using them is in flight
+    unsafe fn destroy(self, device: &ash::Device) {
+        for (layout, pipeline) in [self.screen, self.stereo, self.over] {
+            unsafe {
+                device.destroy_pipeline(pipeline, None);
+                device.destroy_pipeline_layout(layout, None);
+            }
+        }
+    }
+}
+
 /// secondary swapchain for dual-screen Android handhelds (e.g. AYN Thor bottom display)
 struct SecondOutput {
     surface: vk::SurfaceKHR,
@@ -137,10 +169,7 @@ struct SecondOutput {
     surface_format: vk::SurfaceFormatKHR,
     extent: vk::Extent2D,
     render_pass: vk::RenderPass,
-    pipeline_layout: vk::PipelineLayout,
-    pipeline: vk::Pipeline,
-    stereo_pipeline_layout: vk::PipelineLayout,
-    stereo_pipeline: vk::Pipeline,
+    pipelines: Pipelines,
     image_views: Vec<vk::ImageView>,
     framebuffers: Vec<vk::Framebuffer>,
     image_available: Vec<vk::Semaphore>,
@@ -191,16 +220,10 @@ pub struct VulkanPresenter {
     render_pass: vk::RenderPass,
     descriptor_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
-    pipeline_layout: vk::PipelineLayout,
-    pipeline: vk::Pipeline,
-    /// what draws the top screen's two pictures in one, for 3D in red and cyan or on alternate rows, w/ a set per frame in flight
+    pipelines: Pipelines,
+    /// the top screen's two pictures, w/ a set per frame in flight
     stereo_layout: vk::DescriptorSetLayout,
-    stereo_pipeline_layout: vk::PipelineLayout,
-    stereo_pipeline: vk::Pipeline,
     stereo_sets: Vec<vk::DescriptorSet>,
-    /// what draws a panel, a piece of a screen blended by its premultiplied alpha.
-    panel_pipeline_layout: vk::PipelineLayout,
-    panel_pipeline: vk::Pipeline,
     sampler: vk::Sampler,
     /// a set per frame in flight and screen, pointed at the renderer's images when screens get drawn straight from them
     gpu_sets: Vec<[vk::DescriptorSet; 3]>,
@@ -232,19 +255,11 @@ pub struct VulkanPresenter {
     /// what's drawn over the screens, none only while being dropped
     overlay: Option<OverlayPainter>,
     window: (u32, u32),
-    arrangement: ScreenLayout,
-    orientation: ScreenOrientation,
-    top_width: f32,
+    /// how the window shows the screens, and how the second display does while there is one
+    views: [View; 2],
     filter: ScreenFilter,
-    integer: bool,
-    stereo: Stereo,
-    stretch: bool,
-    second_stretch: bool,
-    swap_screens: bool,
-    /// the bottom screen at the window's bottom edge (`dock_bottom`)
-    dock_bottom: bool,
-    /// the screens at a portrait window's top edge (`dock_top`)
-    dock_top: bool,
+    /// what fills a display around the screens
+    border: [f32; 3],
     /// pieces of the bottom screen drawn over the top one.
     panels: Vec<Panel>,
     /// set when the swapchain no longer matches the window
@@ -255,13 +270,25 @@ pub struct VulkanPresenter {
     second_error: Option<String>,
     /// the last present left the second display out, it had no image free or is being made again
     second_missed: bool,
-    /// swap top and bottom screens across the two displays, swap_screens swaps their places on one
-    swap_displays: bool,
     /// frame generation wanted for now, and the graph once the first picture gave its size.
     frame_generation: Option<FrameGenOptions>,
     framegen: Option<FrameGen>,
     framegen_failed: bool,
     last_pictures: u32,
+}
+
+/// a screen's set, its place and bounds in its image, and whether the image is transposed
+type Crop = (vk::DescriptorSet, [f32; 8], bool);
+
+/// what `draw_places` draws on one display
+#[derive(Clone, Copy)]
+struct Display<'a> {
+    view: View,
+    extent: vk::Extent2D,
+    pipelines: Pipelines,
+    panels: &'a [Panel],
+    /// the top screen's picture, the bottom one's and the right eye's, none that has nothing to show
+    crops: [Option<Crop>; 3],
 }
 
 impl VulkanPresenter {
@@ -331,16 +358,7 @@ impl VulkanPresenter {
         let surface_format = choose_format(&self.surface_instance, self.physical_device, surface)
             .inspect_err(|_| unsafe { self.surface_instance.destroy_surface(surface, None) })?;
         let render_pass = create_render_pass(&self.device, surface_format.format)?;
-        let (pipeline_layout, pipeline) = create_pipeline(
-            &self.device,
-            render_pass,
-            self.descriptor_layout,
-            FRAGMENT_SPIRV,
-            CONSTANTS,
-            false,
-        )?;
-        let (stereo_pipeline_layout, stereo_pipeline) =
-            create_pipeline(&self.device, render_pass, self.stereo_layout, STEREO_FRAGMENT_SPIRV, STEREO_CONSTANTS, false)?;
+        let pipelines = Pipelines::new(&self.device, render_pass, self.descriptor_layout, self.stereo_layout)?;
         let mut image_available = Vec::with_capacity(FRAMES_IN_FLIGHT);
         let mut render_finished = Vec::with_capacity(FRAMES_IN_FLIGHT);
         let sem_info = vk::SemaphoreCreateInfo::default();
@@ -360,10 +378,7 @@ impl VulkanPresenter {
             surface_format,
             extent: vk::Extent2D { width: size.0, height: size.1 },
             render_pass,
-            pipeline_layout,
-            pipeline,
-            stereo_pipeline_layout,
-            stereo_pipeline,
+            pipelines,
             image_views: Vec::new(),
             framebuffers: Vec::new(),
             image_available,
@@ -380,19 +395,24 @@ impl VulkanPresenter {
         Ok(())
     }
 
-    /// which display shows which screen, while there are two
-    pub fn set_swap_screens(&mut self, swap: bool) {
-        self.swap_displays = swap;
+    /// How the window and the second display show the screens from the next frame on. The second view waits for
+    /// a second display.
+    pub fn set_views(&mut self, views: [View; 2]) {
+        self.views = views;
+    }
+
+    /// the colour around the screens, 0xRRGGBB.
+    pub fn set_border(&mut self, rgb: u32) {
+        let [_, colour @ ..] = rgb.to_be_bytes();
+        // clearing an sRGB image takes linear light, as drawing in one does
+        let linear = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let srgb = matches!(self.surface_format.format, vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB);
+        self.border = colour.map(|c| f32::from(c) / 255.0).map(|c| if srgb { linear(c) } else { c });
     }
 
     /// the size of the pictures shown in the window, which the overlay's pixels count from.
     pub fn window_size(&self) -> (u32, u32) {
         (self.extent.width, self.extent.height)
-    }
-
-    /// whether the second display's picture fills it, apart from the first one's (set_geometry)
-    pub fn set_second_stretch(&mut self, stretch: bool) {
-        self.second_stretch = stretch;
     }
 
     pub fn has_second_display(&self) -> bool {
@@ -412,10 +432,7 @@ impl VulkanPresenter {
 
     /// does the next present draw the top and the bottom screen anywhere
     pub fn shows(&self) -> [bool; 2] {
-        if self.second.is_some() {
-            return [true, true];
-        }
-        let places = place_configured(self.extent.width, self.extent.height, self.arrangement, self.orientation, self.top_width, self.integer, self.stereo, false, self.stretch, self.swap_screens);
+        let places: Vec<_> = self.displays().into_iter().flatten().flat_map(|(view, extent)| view.places((extent.width, extent.height), false)).collect();
         [
             places.iter().any(|(_, shown)| matches!(shown, Shown::Top | Shown::Both)),
             !self.panels.is_empty() || places.iter().any(|(_, shown)| *shown == Shown::Bottom),
@@ -545,61 +562,26 @@ impl VulkanPresenter {
             for s in sec.render_finished.drain(..) {
                 self.device.destroy_semaphore(s, None);
             }
-            self.device.destroy_pipeline(sec.pipeline, None);
-            self.device.destroy_pipeline_layout(sec.pipeline_layout, None);
-            self.device.destroy_pipeline(sec.stereo_pipeline, None);
-            self.device.destroy_pipeline_layout(sec.stereo_pipeline_layout, None);
+            sec.pipelines.destroy(&self.device);
             self.device.destroy_render_pass(sec.render_pass, None);
             self.surface_instance.destroy_surface(sec.surface, None);
         }
     }
 
-    /// what the main window shows, alone or next to a second display
-    /// two displays keep a screen each even in a frame the second one had no image for
-    fn primary_arrangement(&self) -> ScreenLayout {
-        match (self.second.is_some(), self.swap_displays) {
-            (true, true) => ScreenLayout::BottomOnly,
-            (true, false) => ScreenLayout::TopOnly,
-            (false, _) => self.arrangement,
-        }
+    /// what each display there is shows, and its size: the window's, then the second one's
+    fn displays(&self) -> [Option<(View, vk::Extent2D)>; 2] {
+        [Some((self.views[0], self.extent)), self.second.as_ref().map(|second| (self.views[1], second.extent))]
     }
 
-    fn primary_places(&self, right: bool) -> Vec<(Viewport, Shown)> {
-        // w/ a display per screen swap_displays says which shows which
-        let split = self.second.is_some();
-        let swap = self.swap_screens && !split;
-        // the 3D goes with the top screen, to the display that shows it
-        let stereo = if split && self.swap_displays { Stereo::default() } else { self.stereo };
-        let mut places = place_configured(self.extent.width, self.extent.height, self.primary_arrangement(), self.orientation, self.top_width, self.integer, stereo, right, self.stretch, swap);
-        if self.dock_bottom {
-            super::dock_bottom(&mut places, self.extent.height);
-        }
-        if self.dock_top {
-            super::dock_top(&mut places, self.extent.width, self.extent.height);
-        }
-        places
-    }
-
-    fn second_places(&self, extent: vk::Extent2D, right: bool) -> Vec<(Viewport, Shown)> {
-        let arrangement = if self.swap_displays { ScreenLayout::TopOnly } else { ScreenLayout::BottomOnly };
-        let stereo = if self.swap_displays { self.stereo } else { Stereo::default() };
-        place_configured(extent.width, extent.height, arrangement, self.orientation, self.top_width, self.integer, stereo, right, self.second_stretch, false)
-    }
-
-    /// where the bottom screen goes: on the main window (0) or the second display (1), and its place there
+    /// Where the bottom screen goes: on the main window (0) or the second display (1), and its place there. Shown
+    /// more than once, it is where it is largest.
     pub fn bottom_place(&self) -> Option<(usize, Viewport)> {
-        let (slot, places) = match &self.second {
-            Some(second) if !self.swap_displays => (1, self.second_places(second.extent, false)),
-            _ => (0, self.primary_places(false)),
-        };
-        places.into_iter().find(|(_, shown)| *shown == Shown::Bottom).map(|(place, _)| (slot, place))
-    }
-
-    pub fn set_geometry(&mut self, stretch: bool, swap_screens: bool, dock_bottom: bool, dock_top: bool) {
-        self.stretch = stretch;
-        self.swap_screens = swap_screens;
-        self.dock_bottom = dock_bottom;
-        self.dock_top = dock_top;
+        let places = self.displays().into_iter().enumerate().filter_map(|(slot, display)| display.map(|display| (slot, display)));
+        places
+            .flat_map(|(slot, (view, extent))| view.places((extent.width, extent.height), false).into_iter().map(move |place| (slot, place)))
+            .filter(|(_, (_, shown))| *shown == Shown::Bottom)
+            .map(|(slot, (place, _))| (slot, place))
+            .max_by(|(_, a), (_, b)| (a.width * a.height).total_cmp(&(b.width * b.height)))
     }
 
     pub fn new(
@@ -744,13 +726,8 @@ impl VulkanPresenter {
         let render_pass = create_render_pass(&device, surface_format.format)?;
 
         let descriptor_layout = create_descriptor_layout(&device, 1)?;
-        let (pipeline_layout, pipeline) =
-            create_pipeline(&device, render_pass, descriptor_layout, FRAGMENT_SPIRV, CONSTANTS, false)?;
         let stereo_layout = create_descriptor_layout(&device, 2)?;
-        let (stereo_pipeline_layout, stereo_pipeline) =
-            create_pipeline(&device, render_pass, stereo_layout, STEREO_FRAGMENT_SPIRV, STEREO_CONSTANTS, false)?;
-        let (panel_pipeline_layout, panel_pipeline) =
-            create_pipeline(&device, render_pass, descriptor_layout, PANEL_FRAGMENT_SPIRV, PANEL_CONSTANTS, true)?;
+        let pipelines = Pipelines::new(&device, render_pass, descriptor_layout, stereo_layout)?;
         let srgb = matches!(surface_format.format, vk::Format::B8G8R8A8_SRGB | vk::Format::R8G8B8A8_SRGB);
         let overlay = OverlayPainter::new(&device, render_pass, FRAMES_IN_FLIGHT, srgb)?;
 
@@ -906,13 +883,8 @@ impl VulkanPresenter {
             render_pass,
             descriptor_layout,
             descriptor_pool,
-            pipeline_layout,
-            pipeline,
+            pipelines,
             stereo_layout,
-            stereo_pipeline_layout,
-            stereo_pipeline,
-            panel_pipeline_layout,
-            panel_pipeline,
             stereo_sets,
             sampler,
             gpu_sets,
@@ -931,23 +903,14 @@ impl VulkanPresenter {
             screens,
             overlay: Some(overlay),
             window: size,
-            arrangement: ScreenLayout::default(),
-            orientation: ScreenOrientation::default(),
-            top_width: super::TOP_WIDTH,
+            views: [View::default(); 2],
             filter: ScreenFilter::default(),
-            integer: false,
-            stereo: Stereo::default(),
-            stretch: false,
-            second_stretch: false,
-            swap_screens: false,
-            dock_bottom: false,
-            dock_top: false,
+            border: [0.0; 3],
             panels: Vec::new(),
             stale: false,
             second: None,
             second_error: None,
             second_missed: false,
-            swap_displays: false,
             frame_generation: None,
             framegen: None,
             framegen_failed: false,
@@ -1440,11 +1403,8 @@ impl VulkanPresenter {
                 );
             }
 
-            let clear = [vk::ClearValue {
-                color: vk::ClearColorValue {
-                    float32: [0.0, 0.0, 0.0, 1.0],
-                },
-            }];
+            let [red, green, blue] = self.border;
+            let clear = [vk::ClearValue { color: vk::ClearColorValue { float32: [red, green, blue, 1.0] } }];
             device.cmd_begin_render_pass(
                 command_buffer,
                 &vk::RenderPassBeginInfo::default()
@@ -1467,71 +1427,8 @@ impl VulkanPresenter {
                     Some((self.gpu_sets[self.frame][index], [x, y, width, height, left, top, right, bottom], gpu.transposed))
                 }
             };
-            // what a place draws: its constants, set, whether its image is transposed and whether it mixes both eyes
-            let picked = |shown: Shown| {
-                let index = match shown {
-                    Shown::Top | Shown::Both => 0,
-                    Shown::Bottom => 1,
-                    Shown::Right => 2,
-                };
-                let (descriptor, area, transposed) = crop(index)?;
-                let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
-                constants.extend_from_slice(&self.filter.mode().to_le_bytes());
-                if shown != Shown::Both {
-                    return Some((constants, descriptor, transposed, false));
-                }
-                // then how the eyes show, and the right eye's place
-                let (_, right, _) = crop(2)?;
-                let stereo = if self.stereo.mode == StereoMode::Anaglyph { 1i32 } else { 2 };
-                for word in [stereo, self.stereo.swap as i32, 0] {
-                    constants.extend_from_slice(&word.to_le_bytes());
-                }
-                constants.extend(right.iter().flat_map(|c| c.to_le_bytes()));
-                Some((constants, self.stereo_sets[self.frame], transposed, true))
-            };
-            let primary_arrangement = self.primary_arrangement();
-            for (viewport, shown) in self.primary_places(right) {
-                let Some((constants, set, transposed, mixed)) = picked(shown) else { continue };
-                let (pipeline, layout) = if mixed {
-                    (self.stereo_pipeline, self.stereo_pipeline_layout)
-                } else {
-                    (self.pipeline, self.pipeline_layout)
-                };
-                set_viewport(device, command_buffer, viewport, self.extent);
-                device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[set], &[]);
-                let vertex: Vec<u8> = [self.orientation.clockwise_angle() as i32, transposed as i32].iter().flat_map(|c| c.to_le_bytes()).collect();
-                device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &vertex);
-                device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
-                device.cmd_draw(command_buffer, 3, 1, 0, 0);
-                // the panels over each top screen drawn, upright only: their places are the top screen's own.
-                // a top screen the bottom one floats over is dimmed first, by a veil over all of it
-                let veil = if primary_arrangement.floats_bottom() { super::FLOAT_VEIL } else { 0.0 };
-                if shown != Shown::Bottom && self.orientation == ScreenOrientation::North && (!self.panels.is_empty() || veil > 0.0) {
-                    if let Some((descriptor, area, transposed)) = crop(1) {
-                        device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, self.panel_pipeline);
-                        device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, self.panel_pipeline_layout, 0, &[descriptor], &[]);
-                        device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &vertex);
-                        if veil > 0.0 {
-                            let mut constants: Vec<u8> = area.iter().flat_map(|c| c.to_le_bytes()).collect();
-                            constants.extend_from_slice(&self.filter.mode().to_le_bytes());
-                            constants.extend_from_slice(&veil.to_le_bytes());
-                            set_viewport(device, command_buffer, viewport, self.extent);
-                            device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
-                            device.cmd_draw(command_buffer, 3, 1, 0, 0);
-                        }
-                        for panel in &self.panels {
-                            let part = part_of(area, transposed, panel.source_rect());
-                            let mut constants: Vec<u8> = part.iter().flat_map(|c| c.to_le_bytes()).collect();
-                            constants.extend_from_slice(&self.filter.mode().to_le_bytes());
-                            constants.extend_from_slice(&0f32.to_le_bytes());
-                            set_viewport(device, command_buffer, panel.viewport(viewport), self.extent);
-                            device.cmd_push_constants(command_buffer, self.panel_pipeline_layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
-                            device.cmd_draw(command_buffer, 3, 1, 0, 0);
-                        }
-                    }
-                }
-            }
+            let display = Display { view: self.views[0], extent: self.extent, pipelines: self.pipelines, panels: &self.panels, crops: [crop(0), crop(1), crop(2)] };
+            self.draw_places(command_buffer, &display, right);
 
             painter.draw(device, command_buffer, self.frame, overlay, self.extent);
             device.cmd_end_render_pass(command_buffer);
@@ -1550,27 +1447,75 @@ impl VulkanPresenter {
                         .clear_values(&clear),
                     vk::SubpassContents::INLINE,
                 );
-                for (viewport, shown) in self.second_places(sec.extent, right) {
-                    let Some((constants, set, transposed, mixed)) = picked(shown) else { continue };
-                    let (pipeline, layout) = if mixed {
-                        (sec.stereo_pipeline, sec.stereo_pipeline_layout)
-                    } else {
-                        (sec.pipeline, sec.pipeline_layout)
-                    };
-                    set_viewport(device, command_buffer, viewport, sec.extent);
-                    device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                    device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[set], &[]);
-                    let vertex: Vec<u8> = [self.orientation.clockwise_angle() as i32, transposed as i32].iter().flat_map(|c| c.to_le_bytes()).collect();
-                    device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &vertex);
-                    device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, &constants);
-                    device.cmd_draw(command_buffer, 3, 1, 0, 0);
-                }
+                let display = Display { view: self.views[1], extent: sec.extent, pipelines: sec.pipelines, panels: &[], ..display };
+                self.draw_places(command_buffer, &display, right);
                 device.cmd_end_render_pass(command_buffer);
             }
 
             device.end_command_buffer(command_buffer).expect("end command buffer");
         }
         Ok(())
+    }
+
+    /// draws the screens at a display's places, inside its render pass.
+    ///
+    /// # Safety
+    /// the command buffer records in a render pass of the display's pipelines
+    unsafe fn draw_places(&self, command_buffer: vk::CommandBuffer, display: &Display<'_>, right: bool) {
+        let device = &self.device;
+        let Display { view, extent, pipelines, panels, crops } = *display;
+        let words = |values: &[f32]| values.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>();
+        let mode = self.filter.mode().to_le_bytes();
+        let draw = |(layout, pipeline): (vk::PipelineLayout, vk::Pipeline), set: vk::DescriptorSet, place: Viewport, transposed: bool, constants: &[u8]| {
+            let vertex = [view.orientation.clockwise_angle() as i32, transposed as i32].map(i32::to_le_bytes).concat();
+            unsafe {
+                set_viewport(device, command_buffer, place, extent);
+                device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                device.cmd_bind_descriptor_sets(command_buffer, vk::PipelineBindPoint::GRAPHICS, layout, 0, &[set], &[]);
+                device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::VERTEX, VERT_CONSTANTS_OFFSET, &vertex);
+                device.cmd_push_constants(command_buffer, layout, vk::ShaderStageFlags::FRAGMENT, FRAG_CONSTANTS_OFFSET, constants);
+                device.cmd_draw(command_buffer, 3, 1, 0, 0);
+            }
+        };
+        // a piece of a screen blended over what is there. veil: see present.frag
+        let over = |(set, _, transposed): Crop, area: [f32; 8], place: Viewport, veil: f32| {
+            draw(pipelines.over, set, place, transposed, &[words(&area), mode.to_vec(), words(&[veil])].concat());
+        };
+        // a top screen the bottom one floats over is dimmed first, by a veil over all of it
+        let veil = if view.arrangement.floats_bottom() { super::FLOAT_VEIL } else { 0.0 };
+        for (index, (place, shown)) in view.places((extent.width, extent.height), right).into_iter().enumerate() {
+            let picture = match shown {
+                Shown::Top | Shown::Both => crops[0],
+                Shown::Bottom => crops[1],
+                Shown::Right => crops[2],
+            };
+            let Some(picture) = picture else { continue };
+            let (set, area, transposed) = picture;
+            let opacity = view.opacity_of(index);
+            if shown == Shown::Both {
+                // how the eyes show, and the right eye's place
+                let Some((_, right, _)) = crops[2] else { continue };
+                let stereo = if view.stereo.mode == StereoMode::Anaglyph { 1i32 } else { 2 };
+                let eyes = [stereo, view.stereo.swap as i32, 0].map(i32::to_le_bytes).concat();
+                draw(pipelines.stereo, self.stereo_sets[self.frame], place, transposed, &[words(&area), mode.to_vec(), eyes, words(&right)].concat());
+            } else if opacity < 1.0 {
+                over(picture, area, place, -opacity);
+            } else {
+                draw(pipelines.screen, set, place, transposed, &[words(&area), mode.to_vec()].concat());
+            }
+            // the panels over each top screen drawn, upright only: their places are the top screen's own.
+            if shown == Shown::Bottom || view.orientation != ScreenOrientation::North {
+                continue;
+            }
+            let Some(bottom) = crops[1] else { continue };
+            let (_, area, transposed) = bottom;
+            if veil > 0.0 {
+                over(bottom, area, place, veil);
+            }
+            for panel in panels {
+                over(bottom, part_of(area, transposed, panel.source_rect()), panel.viewport(place), 0.0);
+            }
+        }
     }
 }
 
@@ -1652,7 +1597,7 @@ impl VulkanPresenter {
         // the right eye's picture shows only in a frame that has one
         let has_right = !right.is_empty();
         let sources = [self.source(0, &top)?, self.source(1, &bottom)?, self.source(2, &right)?];
-        if has_right && matches!(self.stereo.mode, StereoMode::Anaglyph | StereoMode::Interlaced) {
+        if has_right && self.views.iter().any(|view| matches!(view.stereo.mode, StereoMode::Anaglyph | StereoMode::Interlaced)) {
             self.write_stereo_set(&sources);
         }
 
@@ -1837,16 +1782,8 @@ impl Presenter for VulkanPresenter {
         self.stale = true;
     }
 
-    fn set_layout(&mut self, arrangement: ScreenLayout) {
-        self.arrangement = arrangement;
-    }
-
-    fn set_orientation(&mut self, orientation: ScreenOrientation) {
-        self.orientation = orientation;
-    }
-
-    fn set_top_width(&mut self, width: f32) {
-        self.top_width = width;
+    fn set_view(&mut self, view: View) {
+        self.views[0] = view;
     }
 
     fn set_panels(&mut self, panels: &[Panel]) {
@@ -1854,13 +1791,8 @@ impl Presenter for VulkanPresenter {
         self.panels.extend_from_slice(panels);
     }
 
-    fn set_scaling(&mut self, filter: ScreenFilter, integer: bool) {
+    fn set_filter(&mut self, filter: ScreenFilter) {
         self.filter = filter;
-        self.integer = integer;
-    }
-
-    fn set_stereo(&mut self, stereo: Stereo) {
-        self.stereo = stereo;
     }
 }
 
@@ -1893,12 +1825,7 @@ impl Drop for VulkanPresenter {
             }
             self.device.destroy_command_pool(self.command_pool, None);
             self.device.destroy_sampler(self.sampler, None);
-            self.device.destroy_pipeline(self.pipeline, None);
-            self.device.destroy_pipeline_layout(self.pipeline_layout, None);
-            self.device.destroy_pipeline(self.stereo_pipeline, None);
-            self.device.destroy_pipeline_layout(self.stereo_pipeline_layout, None);
-            self.device.destroy_pipeline(self.panel_pipeline, None);
-            self.device.destroy_pipeline_layout(self.panel_pipeline_layout, None);
+            self.pipelines.destroy(&self.device);
             self.device.destroy_descriptor_set_layout(self.stereo_layout, None);
             self.device
                 .destroy_descriptor_pool(self.descriptor_pool, None);

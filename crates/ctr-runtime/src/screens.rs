@@ -1,5 +1,5 @@
 //! Where the two screens go on the displays, how they look there, and which bottom-screen pixel a
-//! finger touches. Drawing (`VulkanPresenter`) and touch share `place_configured`, so a touch always
+//! finger touches. Drawing (`VulkanPresenter`) and touch share `View::places`, so a touch always
 //! lands on the picture under it.
 
 use crate::options::{self, WIDE_TOP};
@@ -8,8 +8,8 @@ use serde::Deserialize;
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
 use zakuro_gpu::Panel;
 use zakuro_gpu::backend::{
-    dock_top, panel_touch, place_configured, Anchor, Inset, Presenter, ScreenFilter, ScreenLayout,
-    ScreenOrientation, Shown, Stereo, StereoMode, Viewport, TOP_WIDTH,
+    panel_touch, Anchor, Inset, Presenter, ScreenFilter, ScreenLayout, Shown, Stereo, StereoMode, View,
+    Viewport, TOP_WIDTH,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -20,8 +20,64 @@ pub enum Layout {
     TopOnly,
     BottomOnly,
     LargeTop,
+    LargeBoth,
     OneScreen,
     PictureInPicture,
+    Custom,
+}
+
+/// What the other display shows: the screen the main one leaves out, or always the same, whatever the main one has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondShows {
+    Other,
+    Top,
+    Bottom,
+    Both,
+}
+
+/// Where the touch screen is while the game plays on a TV: on the device alone, or on the TV too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TvTouch {
+    Device,
+    Tv,
+}
+
+/// The player's own places of the two screens, the top one's first: left, top, width and height in ten-thousandths
+/// of the window. `CustomLayout.kt` writes them as `x,y,w,h;x,y,w,h|x,y,w,h;x,y,w,h`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub struct CustomLayout {
+    pub sideways: [[u16; 4]; 2],
+    pub upright: [[u16; 4]; 2],
+}
+
+impl Default for CustomLayout {
+    fn default() -> Self {
+        Self {
+            sideways: [[0, 0, 7143, 10_000], [7143, 5000, 2857, 5000]],
+            upright: [[0, 0, 10_000, 3300], [1000, 3300, 8000, 3300]],
+        }
+    }
+}
+
+impl From<String> for CustomLayout {
+    /// Anything that is not such a layout gives the one the app starts from.
+    fn from(text: String) -> Self {
+        fn exactly<T, const N: usize>(text: &str, by: char, part: impl Fn(&str) -> Option<T>) -> Option<[T; N]> {
+            text.split(by).map(part).collect::<Option<Vec<T>>>()?.try_into().ok()
+        }
+        let place = |text: &str| {
+            let [x, y, width, height] = exactly(text, ',', |n| n.trim().parse::<u16>().ok())?;
+            let (width, height) = (width.clamp(500, 10_000), height.clamp(500, 10_000));
+            Some([x.min(10_000 - width), y.min(10_000 - height), width, height])
+        };
+        match exactly(&text, '|', |half| exactly(half, ';', place)) {
+            Some([sideways, upright]) => Self { sideways, upright },
+            None => Self::default(),
+        }
+    }
 }
 
 /// The player's choices, as `ScreenSettings.kt` writes them.
@@ -36,6 +92,16 @@ pub struct ScreenSettings {
     pub popup_place: Anchor,
     pub pip_size: i32,
     pub pip_place: Anchor,
+    /// The small screen beside the large one, its height in percent of the large one's.
+    pub large_size: i32,
+    pub large_place: Anchor,
+    pub custom: CustomLayout,
+    /// The space between two screens beside each other, in the console's pixels.
+    pub screen_gap: i32,
+    /// How solid the screen over the other one is, in percent.
+    pub second_opacity: i32,
+    pub second_shows: SecondShows,
+    pub tv_touch: TvTouch,
     /// 400 is the console's shape. Wider ones suit a game with a widescreen code.
     pub top_width: f32,
     pub stretch: bool,
@@ -56,6 +122,13 @@ impl Default for ScreenSettings {
             popup_place: Inset::POPUP.anchor,
             pip_size: i32::from(Inset::PICTURE.percent),
             pip_place: Inset::PICTURE.anchor,
+            large_size: i32::from(Inset::BESIDE.percent),
+            large_place: Inset::BESIDE.anchor,
+            custom: CustomLayout::default(),
+            screen_gap: 0,
+            second_opacity: 100,
+            second_shows: SecondShows::Other,
+            tv_touch: TvTouch::Device,
             top_width: TOP_WIDTH,
             stretch: false,
             second_stretch: false,
@@ -72,6 +145,9 @@ impl ScreenSettings {
         let mut settings: Self = serde_json::from_str(json)?;
         settings.popup_size = settings.popup_size.clamp(50, 100);
         settings.pip_size = settings.pip_size.clamp(25, 60);
+        settings.large_size = settings.large_size.clamp(25, 100);
+        settings.screen_gap = settings.screen_gap.clamp(0, 120);
+        settings.second_opacity = settings.second_opacity.clamp(20, 100);
         settings.top_width = settings.top_width.clamp(320.0, 800.0);
         settings.slider_3d = settings.slider_3d.clamp(0.0, 1.0);
         Ok(settings)
@@ -107,6 +183,10 @@ pub struct Screens {
     pub settings: ScreenSettings,
     pub swap: bool,
     pub second: bool,
+    /// the display that is a TV: the main one, which gets the top screen
+    pub tv: Option<usize>,
+    /// the colour around the screens, 0xRRGGBB
+    pub border: u32,
     /// the game draws its 3D for a 16:9 top screen (an enhancement)
     pub widescreen: bool,
     /// what a game that `one_screen` follows shows now in the one-screen layout
@@ -124,7 +204,12 @@ impl Screens {
             Layout::SideBySide => ScreenLayout::SideBySide,
             Layout::TopOnly => ScreenLayout::TopOnly,
             Layout::BottomOnly => ScreenLayout::BottomOnly,
-            Layout::LargeTop => ScreenLayout::LargeTop,
+            Layout::LargeTop => ScreenLayout::LargeTop { inset: inset(s.large_size, s.large_place) },
+            Layout::LargeBoth => ScreenLayout::LargeBoth,
+            Layout::Custom => {
+                let [top, bottom] = if window.1 > window.0 { s.custom.upright } else { s.custom.sideways };
+                ScreenLayout::Custom { top, bottom }
+            }
             Layout::OneScreen => match self.followed {
                 Some(ScreenLayout::SideBySide) => ScreenLayout::SideBySide,
                 followed => ScreenLayout::OneScreen {
@@ -146,30 +231,53 @@ impl Screens {
         self.swap && self.settings.layout_for(window) != Layout::OneScreen
     }
 
-    /// Where a display draws which screen, as `VulkanPresenter::record` places them. `right` says the
+    /// How a display of this size shows the screens.
+    fn view(&self, second_display: bool, window: (u32, u32)) -> View {
+        let s = &self.settings;
+        let whole = View {
+            arrangement: self.arrangement(window),
+            top_width: self.top_width(),
+            integer: s.integer_scale,
+            stereo: s.stereo(),
+            stretch: s.stretch,
+            swap: self.trades(window),
+            gap: s.screen_gap as f32,
+            dock_top: !second_display,
+            opacity: s.second_opacity as f32 / 100.0,
+            ..View::default()
+        };
+        if !self.second {
+            return whole;
+        }
+        // the 3D goes with the top screen, to the display that shows it
+        let one = |bottom: bool| {
+            let (arrangement, stereo) = if bottom { (ScreenLayout::BottomOnly, Stereo::default()) } else { (ScreenLayout::TopOnly, s.stereo()) };
+            View { arrangement, stereo, swap: false, ..whole }
+        };
+        let both_on_tv = self.tv.is_some() && s.tv_touch == TvTouch::Tv;
+        let shows = if both_on_tv { SecondShows::Bottom } else { s.second_shows };
+        if usize::from(second_display) == self.tv.unwrap_or(0) {
+            return match shows {
+                SecondShows::Other | SecondShows::Both => one(self.swap),
+                SecondShows::Top | SecondShows::Bottom => whole,
+            };
+        }
+        let view = match shows {
+            SecondShows::Other => one(!self.swap),
+            SecondShows::Top => one(false),
+            SecondShows::Bottom => one(true),
+            SecondShows::Both => whole,
+        };
+        View { stretch: s.second_stretch, ..view }
+    }
+
+    /// Where a display draws which screen, as `VulkanPresenter::draw_places` places them. `right` says the
     /// game drew a picture for the right eye.
     pub fn places(&self, second_display: bool, window: (u32, u32), right: bool) -> Vec<(Viewport, Shown)> {
-        let s = &self.settings;
-        let (arrangement, trades, stereo) = if self.second {
-            if second_display != self.swap {
-                (ScreenLayout::BottomOnly, false, Stereo::default())
-            } else {
-                (ScreenLayout::TopOnly, false, s.stereo())
-            }
-        } else if second_display {
+        if second_display && !self.second {
             return Vec::new();
-        } else {
-            (self.arrangement(window), self.trades(window), s.stereo())
-        };
-        let stretch = if second_display { s.second_stretch } else { s.stretch };
-        let mut places = place_configured(
-            window.0, window.1, arrangement, ScreenOrientation::North, self.top_width(), s.integer_scale,
-            stereo, right, stretch, trades,
-        );
-        if !second_display {
-            dock_top(&mut places, window.0, window.1);
         }
-        places
+        self.view(second_display, window).places(window, right)
     }
 
     /// Whether this window has the one-screen layout.
@@ -219,28 +327,29 @@ impl Screens {
     }
 
     /// Whether some display shows the right eye's picture, which the game's draws for it can't be left out then.
-    fn shows_right_eye(&self, window: (u32, u32)) -> bool {
+    fn shows_right_eye(&self, windows: [(u32, u32); 2]) -> bool {
         [false, true]
             .into_iter()
-            .flat_map(|display| self.places(display, window, true))
+            .flat_map(|display| self.places(display, windows[usize::from(display)], true))
             .any(|(_, shown)| matches!(shown, Shown::Right | Shown::Both))
     }
 
-    pub(crate) fn configure(&self, presenter: &mut VulkanPresenter, filter: ScreenFilter, window: (u32, u32)) {
-        let s = &self.settings;
-        presenter.set_layout(self.arrangement(window));
-        presenter.set_top_width(self.top_width());
-        presenter.set_scaling(filter, s.integer_scale);
-        presenter.set_stereo(s.stereo());
-        presenter.set_geometry(s.stretch, self.trades(window), false, true);
-        presenter.set_second_stretch(s.second_stretch);
-        presenter.set_swap_screens(self.swap);
+    pub(crate) fn configure(&self, presenter: &mut VulkanPresenter, filter: ScreenFilter, windows: [(u32, u32); 2]) {
+        presenter.set_filter(filter);
+        presenter.set_border(self.border);
+        presenter.set_views([self.view(false, windows[0]), self.view(true, windows[1])]);
     }
 }
 
 impl NativeTitleSession {
     pub fn set_screens(&mut self, settings: ScreenSettings) {
         self.screens.settings = settings;
+        self.apply_screens();
+    }
+
+    /// Which display is a TV, and the colour around the screens on all of them.
+    pub fn set_displays(&mut self, tv: Option<usize>, border: u32) {
+        (self.screens.tv, self.screens.border) = (tv, border);
         self.apply_screens();
     }
 
@@ -252,14 +361,14 @@ impl NativeTitleSession {
     /// Places the screens again, after any of what decides it changed.
     pub(crate) fn apply_screens(&mut self) {
         self.forget_presented();
-        let window = self.windows[0].map_or((0, 0), |(_, width, height)| (width, height));
+        let windows = crate::sizes(&self.windows);
         self.screens.swap = self.swap_screens;
         self.screens.widescreen = options::widescreen(&self.system.cheats);
         self.screens.second = self.presenter.as_ref().is_some_and(|p| p.has_second_display());
         if let Some(presenter) = self.presenter.as_mut() {
-            self.screens.configure(presenter, self.filter, window);
+            self.screens.configure(presenter, self.filter, windows);
         }
-        self.system.gpu.right_eye_shown = self.right_eye_always || self.screens.shows_right_eye(window);
+        self.system.gpu.right_eye_shown = self.right_eye_always || self.screens.shows_right_eye(windows);
         let depth = self.screens.settings.depth();
         if self.system.config.slider_3d != depth {
             self.system.set_slider_3d(depth);
@@ -299,7 +408,7 @@ mod tests {
 
     #[test]
     fn the_middle_of_every_drawn_bottom_screen_touches_its_middle() {
-        for layout in ["stacked", "side_by_side", "top_only", "bottom_only", "large_top", "one_screen", "picture_in_picture"] {
+        for layout in ["stacked", "side_by_side", "top_only", "bottom_only", "large_top", "large_both", "one_screen", "picture_in_picture", "custom"] {
             for stereo in ["off", "anaglyph", "side_by_side", "half_side_by_side", "interlaced"] {
                 for flags in 0..16u32 {
                     let on = |bit: u32| flags & bit != 0;
@@ -343,12 +452,12 @@ mod tests {
         assert_eq!(s.touch(false, WIDE, (960.0, 540.0), false), Touch::Nothing);
         s.swap = true;
         assert_eq!((shown(&s, false, WIDE), shown(&s, true, WIDE)), (vec![Shown::Bottom], vec![Shown::Both]));
-        assert!(s.shows_right_eye(WIDE));
+        assert!(s.shows_right_eye([WIDE; 2]));
         s.second = false;
         s.settings.layout = Layout::BottomOnly;
         s.swap = false;
         assert!(shown(&s, true, WIDE).is_empty());
-        assert!(!s.shows_right_eye(WIDE));
+        assert!(!s.shows_right_eye([WIDE; 2]));
     }
 
     #[test]
@@ -385,5 +494,55 @@ mod tests {
         s.panels = vec![Panel { source: [160.0, 220.0, 0.5, 0.5], place: [0.5, 0.75, 0.25, 0.1] }];
         assert_eq!(s.touch(false, WIDE, (60.0 + 1800.0 * 0.6, 1080.0 * 0.8), false), Touch::Pixel(160, 220));
         assert_eq!(s.touch(false, WIDE, (60.0 + 1800.0 * 0.4, 1080.0 * 0.8), false), Touch::Nothing);
+    }
+
+    #[test]
+    fn a_tv_gets_the_top_screen_and_the_device_the_touch_screen_wherever_each_is() {
+        for tv in [0, 1] {
+            let mut s = Screens { second: true, tv: Some(tv), ..screens(r#"{"layout":"stacked"}"#) };
+            let both = |s: &Screens| (shown(s, tv == 1, WIDE), shown(s, tv == 0, WIDE));
+            assert_eq!(both(&s), (vec![Shown::Top], vec![Shown::Bottom]));
+            s.swap = true;
+            assert_eq!(both(&s), (vec![Shown::Bottom], vec![Shown::Top]));
+            s.swap = false;
+            s.settings.tv_touch = TvTouch::Tv;
+            assert_eq!(both(&s), (vec![Shown::Top, Shown::Bottom], vec![Shown::Bottom]));
+        }
+    }
+
+    #[test]
+    fn the_second_screen_shows_what_the_player_chose() {
+        let of = |shows: &str| {
+            let s = Screens { second: true, ..screens(&format!(r#"{{"layout":"side_by_side","second_shows":"{shows}"}}"#)) };
+            (shown(&s, false, WIDE), shown(&s, true, WIDE))
+        };
+        let (top, bottom, whole) = (vec![Shown::Top], vec![Shown::Bottom], vec![Shown::Top, Shown::Bottom]);
+        assert_eq!(of("other"), (top.clone(), bottom.clone()));
+        assert_eq!(of("top"), (whole.clone(), top.clone()));
+        assert_eq!(of("bottom"), (whole.clone(), bottom));
+        assert_eq!(of("both"), (top, whole));
+    }
+
+    #[test]
+    fn a_custom_layout_is_read_and_a_broken_one_starts_over() {
+        let read = |text: &str| CustomLayout::from(text.to_owned());
+        assert_eq!(read("0,0,5000,5000;5000,0,5000,5000|1,2,3000,4000;9999,9999,100,20000"), CustomLayout {
+            sideways: [[0, 0, 5000, 5000], [5000, 0, 5000, 5000]],
+            upright: [[1, 2, 3000, 4000], [9500, 0, 500, 10_000]],
+        });
+        for broken in ["", "1,2,3", "0,0,1,1;0,0,1,1", "a,b,c,d;0,0,1,1|0,0,1,1;0,0,1,1", "0,0,1,1;0,0,1,1|0,0,1,1;0,0,1,1|0,0,1,1;0,0,1,1"] {
+            assert_eq!(read(broken), CustomLayout::default(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn the_apps_number_holds_anti_aliasing_and_the_upscaler() {
+        use zakuro_gpu::{Edges, Scaling};
+        let of = |mode| (crate::screen_filter(mode).edges, crate::screen_filter(mode).scaling);
+        assert_eq!([0, 1, 2, 3, 4].map(of), [
+            (Edges::AsDrawn, Scaling::Smooth), (Edges::Fxaa, Scaling::Smooth), (Edges::FxaaHigh, Scaling::Smooth),
+            (Edges::AsDrawn, Scaling::Sharp), (Edges::AsDrawn, Scaling::Pixels),
+        ]);
+        assert_eq!([11, 22].map(of), [(Edges::Fxaa, Scaling::Sharp), (Edges::FxaaHigh, Scaling::Pixels)]);
     }
 }

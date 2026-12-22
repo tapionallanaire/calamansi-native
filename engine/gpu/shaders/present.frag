@@ -14,14 +14,15 @@ layout(set = 0, binding = 1) uniform sampler2D right_eye;
 // where the screen lies in the image, its corner and size as texture coords,
 // then the corners inset by half a texel, which samples stay inside so filtering takes nothing from around it
 // the whole image when it holds just the screen
-// mode: 0 smooth (linear), 1 pixels (nearest), 2 sharp-bilinear, 3 FXAA balanced, 4 FXAA high
+// mode: how it is scaled, 0 smooth (linear), 1 pixels (nearest) or 2 sharp-bilinear,
+// plus three times how its edges are smoothed, 0 not, 1 FXAA balanced or 2 FXAA high
 layout(push_constant) uniform Crop {
     layout(offset = 16) vec4 area;
     vec4 bounds;
     int mode;
 #ifdef PANEL
     // above 0, the piece is a veil instead: black of this alpha, which dims
-    // what lies under it
+    // what lies under it. below 0, a whole screen of that opacity
     float veil;
 #endif
 #ifdef STEREO
@@ -108,20 +109,25 @@ vec4 fxaa(sampler2D image, vec2 at, vec2 invSize, vec4 bounds, bool highQuality)
 vec4 shown(sampler2D image, vec4 area, vec4 bounds) {
     vec2 at = area.xy + uv * area.zw;
     vec2 size = vec2(textureSize(image, 0));
-    if (crop.mode == 3 || crop.mode == 4) {
-        return fxaa(image, at, 1.0 / max(size, vec2(1.0)), bounds, crop.mode == 4);
-    }
+    int scaling = crop.mode % 3;
+    int edges = crop.mode / 3;
     vec2 covered = fwidth(at) * size;
-    if (max(covered.x, covered.y) <= (crop.mode == 0 ? 1.5 : 1.001)) {
+    bool grown = max(covered.x, covered.y) <= (scaling == 0 ? 1.5 : 1.001);
+    if (grown) {
         vec2 texel = at * size;
-        if (crop.mode == 1) {
+        if (scaling == 1) {
             at = (floor(texel) + 0.5) / size;
-        } else if (crop.mode == 2) {
+        } else if (scaling == 2) {
             vec2 scale = 1.0 / max(covered, vec2(1e-6));
             vec2 centred = texel - 0.5;
             vec2 blend = clamp((fract(centred) - 0.5) * scale + 0.5, 0.0, 1.0);
             at = (floor(centred) + 0.5 + blend) / size;
         }
+    }
+    if (edges != 0) {
+        return fxaa(image, at, 1.0 / max(size, vec2(1.0)), bounds, edges == 2);
+    }
+    if (grown) {
         return texture(image, clamp(at, bounds.xy, bounds.zw));
     }
     // each sample is bilinear, so it already averages its four texels
@@ -153,7 +159,8 @@ void main() {
         colour = vec4((int(gl_FragCoord.y) & 1) == 0 ? left : right, 1.0);
     }
 #elif defined(PANEL)
-    colour = crop.veil > 0.0 ? vec4(0.0, 0.0, 0.0, crop.veil) : shown(screen, crop.area, crop.bounds);
+    vec4 piece = shown(screen, crop.area, crop.bounds);
+    colour = crop.veil > 0.0 ? vec4(0.0, 0.0, 0.0, crop.veil) : crop.veil < 0.0 ? vec4(piece.rgb, 1.0) * -crop.veil : piece;
 #else
     colour = vec4(shown(screen, crop.area, crop.bounds).rgb, 1.0);
 #endif
