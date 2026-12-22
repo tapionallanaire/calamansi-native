@@ -16,6 +16,8 @@
 mod pages;
 mod regions;
 mod shared;
+#[cfg(test)]
+mod tests;
 mod vm;
 
 pub use pages::initial_time;
