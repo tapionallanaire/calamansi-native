@@ -175,6 +175,7 @@ impl GuestMemory {
         // The rasterizer is about to be used from here: not while the thread that decodes commands is at it.
         gpu.wait_idle(kind);
         gpu.note_game_access(addr, len, write);
+        self.announced[usize::from(write)].fetch_add(1, Ordering::Relaxed);
         match mode {
             FlushMode::Flush => gpu.flush(addr, len),
             FlushMode::Invalidate => gpu.invalidate(addr, len),

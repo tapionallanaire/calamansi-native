@@ -515,6 +515,7 @@ fn what_the_gpu_hears_of() {
     assert_eq!(gpu.take()[0], "wait WriteWatched");
     space.read::<u8>(at(0));
     assert_eq!(gpu.take()[0], "wait ReadWatched");
+    assert_eq!((memory.take_announced(), memory.take_announced()), ([5, 3], [0, 0]));
     memory.mark(base, PAGE_SIZE, PageMark::Watched, false);
 }
 

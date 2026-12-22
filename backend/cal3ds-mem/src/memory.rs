@@ -135,6 +135,8 @@ pub struct GuestMemory {
     /// Physical address, 0 for none.
     plugin_framebuffer: AtomicU32,
     unannounced_reads: AtomicU32,
+    /// Reads and writes of the game that the rasterizer was told of.
+    announced: [AtomicU32; 2],
     checkpoint: AtomicBool,
 
     has_write_guard: bool,
@@ -168,6 +170,7 @@ impl GuestMemory {
             tables: Mutex::default(),
             plugin_framebuffer: AtomicU32::new(0),
             unannounced_reads: AtomicU32::new(0),
+            announced: Default::default(),
             checkpoint: AtomicBool::new(false),
             logging: AtomicBool::new(false),
             write_log: RwLock::new(None),
@@ -540,6 +543,11 @@ impl GuestMemory {
         let on = log.is_some();
         *self.write_log.write() = log;
         self.logging.store(on, Ordering::Release);
+    }
+    /// Reads and writes of the game since the last call that went to the rasterizer, for the hitch summary
+    /// (`GpuCall::MemoryRead` and `MemoryWrite`).
+    pub fn take_announced(&self) -> [u32; 2] {
+        [0, 1].map(|which| self.announced[which].swap(0, Ordering::Relaxed))
     }
     fn log(&self) -> Option<Arc<dyn WriteLog>> {
         if self.logging.load(Ordering::Acquire) { self.write_log.read().clone() } else { None }
@@ -1102,7 +1110,7 @@ unsafe fn compare_and_swap<T: Pod + Eq>(ptr: *mut u8, new: T, expected: T) -> bo
         }};
     }
     match size_of::<T>() {
-        len if ptr as usize % len.max(1) != 0 => {
+        len if !(ptr as usize).is_multiple_of(len.max(1)) => {
             // A guest that does this gets an alignment fault on the console.
             let at = ptr.cast::<T>();
             let same = unsafe { at.read_unaligned() } == expected;
