@@ -252,6 +252,7 @@ mod android {
         webm: bool,
         /// Encoders refuse NV12.
         planar_only: bool,
+        no_sound_encoder: bool,
         alive: isize,
     }
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
@@ -296,7 +297,10 @@ mod android {
         value.map(|value| unsafe { *out = value }).is_some()
     }
 
-    unsafe extern "C" fn codec_new(_: *const c_char) -> Object {
+    unsafe extern "C" fn codec_new(mime: *const c_char) -> Object {
+        if seen(|seen| seen.no_sound_encoder) && unsafe { text(mime) }.starts_with("audio") {
+            return std::ptr::null_mut();
+        }
         make(Codec::default())
     }
     unsafe extern "C" fn configure(codec: Object, format: Object, _: Object, _: Object, flags: u32) -> c_int {
@@ -504,6 +508,43 @@ mod android {
 
         // Nothing at all: there is no file to complete.
         assert!(!record("nothing", false, |_| ()).complete);
+    }
+
+    #[test]
+    fn a_long_wait_for_sound_ends() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let written = count.clone();
+        let seen = record("silent", false, |dumper| {
+            for _ in 0..3700 {
+                dumper.video(picture(2, 2, 0));
+            }
+            written.store(seen(|seen| seen.samples.len()), Ordering::SeqCst);
+            // Too late: the file has begun.
+            dumper.audio(&[[5; 2]; 4000]);
+        });
+        assert!(count.load(Ordering::SeqCst) > 3600);
+        assert!(seen.complete);
+        assert_eq!(seen.samples.len() as u64, video_frame(3700));
+        assert!(seen.samples.iter().enumerate().all(|(i, s)| s.time_us == i as i64 * 1_000_000 / 60));
+    }
+
+    #[test]
+    fn a_failed_start_changes_no_file() {
+        let _one = ONE_AT_A_TIME.lock();
+        *SEEN.lock() = Some(Seen { no_sound_encoder: true, ..Seen::default() });
+        let folder = folder("failed");
+        let path = folder.join("a.mp4");
+        let start = || start_with(&FAKE, &path, &VideoEncoderSettings::default(), 64, 32);
+        assert!(start().is_err());
+        assert!(!path.exists());
+        std::fs::write(&path, "older").unwrap();
+        assert!(start().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"older");
+        seen(|seen| seen.no_sound_encoder = false);
+        drop(start().unwrap());
+        assert!(std::fs::read(&path).unwrap().is_empty());
+        assert_eq!(seen(|seen| seen.alive), 0);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

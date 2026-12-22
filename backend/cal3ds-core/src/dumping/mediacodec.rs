@@ -94,6 +94,8 @@ const COLOR_SEMI_PLANAR: i32 = 21;
 /// How long one call waits for the encoder, and how long the encoder may do nothing before it counts as hung.
 const WAIT: i64 = 10_000;
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How much of one stream waits in memory for the other's format, in microseconds.
+const LONGEST_HOLD: i64 = 60_000_000;
 
 fn check(what: &str, status: c_int) -> Result<(), String> {
     if status == 0 { Ok(()) } else { Err(format!("{what}: media error {status}")) }
@@ -138,11 +140,12 @@ struct Muxer {
     ndk: &'static Ndk,
     object: Object,
     /// The muxer writes to its descriptor.
-    _file: File,
+    file: File,
     /// Of the picture and of the sound.
     tracks: [Option<usize>; 2],
     started: bool,
-    // ponytail: without a limit. The DSP makes sound all the time, silence too, so the wait is a few frames.
+    /// The DSP makes sound all the time, silence too, so this is a few frames. But it may be off, or an encoder may have
+    /// given up: then, after [`LONGEST_HOLD`], the file goes on without that stream.
     held: Vec<(usize, Vec<u8>, BufferInfo)>,
 }
 
@@ -160,7 +163,7 @@ impl Muxer {
         if object.is_null() {
             return Err("no muxer for the file".into());
         }
-        Ok(Self { ndk, object, _file: file, tracks: [None; 2], started: false, held: Vec::new() })
+        Ok(Self { ndk, object, file, tracks: [None; 2], started: false, held: Vec::new() })
     }
 
     fn add_track(&mut self, stream: usize, format: &Format) -> Result<(), String> {
@@ -186,12 +189,21 @@ impl Muxer {
         let info = BufferInfo { offset: 0, size: data.len() as i32, ..info };
         if !self.started {
             self.held.push((stream, data.to_vec(), info));
-            return Ok(());
+            if info.time_us < LONGEST_HOLD || self.tracks == [None; 2] {
+                return Ok(());
+            }
+            log::warn!("The recording has no {}", if stream == 0 { "sound" } else { "picture" });
+            return self.start();
         }
         // The other stream gave up before it had a format.
         let Some(track) = self.tracks[stream] else { return Ok(()) };
         // SAFETY: `info` has the length of `data`.
         check("write", unsafe { (self.ndk.muxer_write)(self.object, track, data.as_ptr(), &info) })
+    }
+
+    /// What the file had before is only given up now, when a recording is sure to follow.
+    fn clear(&mut self) -> Result<(), String> {
+        self.file.set_len(0).map_err(|error| error.to_string())
     }
 
     fn close(&mut self) -> Result<(), String> {
@@ -540,8 +552,25 @@ pub(super) fn start_with(
     if let Some(folder) = path.parent() {
         files::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     }
-    let file = HostFile::open(path, OpenMode::WriteRead).map_err(|error| format!("{}: {error}", path.display()))?;
-    let muxer = Arc::new(Mutex::new(Muxer::new(ndk, file.into_file(), choice.webm)?));
+    let existed = files::exists(path);
+    let mode = if existed { OpenMode::ReadWrite } else { OpenMode::WriteRead };
+    let file = HostFile::open(path, mode).map_err(|error| format!("{}: {error}", path.display()))?;
+    let streams = open_streams(ndk, file.into_file(), &choice, settings, width, height);
+    if streams.is_err() && !existed {
+        let _ = files::delete(path);
+    }
+    streams
+}
+
+fn open_streams(
+    ndk: &'static Ndk,
+    file: File,
+    choice: &Choice,
+    settings: &VideoEncoderSettings,
+    width: u32,
+    height: u32,
+) -> Result<Streams, String> {
+    let muxer = Arc::new(Mutex::new(Muxer::new(ndk, file, choice.webm)?));
 
     let bitrate = |value: u64, default| if value == 0 { default } else { value }.min(i32::MAX as u64) as i32;
     let mut video = Video {
@@ -562,6 +591,7 @@ pub(super) fn start_with(
     ];
     let format = Format::new(ndk, choice.audio, &numbers);
     let encoder = Encoder::new(choice.audio, &format, 1, &muxer)?;
+    muxer.lock().clear()?;
     Ok(Streams {
         video: Box::new(video),
         audio: Box::new(Audio { encoder, resampler: Resampler::new(), fed: 0 }),
