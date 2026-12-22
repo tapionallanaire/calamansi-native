@@ -71,7 +71,7 @@ fn rows_draw(key: u64, start: u32, rows: (u32, u32)) -> Step {
     step
 }
 fn mapped(scale: f32, offset: f32, row_bytes: u32, rows: u32, edge: Edge) -> Link {
-    Link::Mapped { buffer: 0, scale, offset, row_bytes, rows, edge }
+    Link::Mapped { scale, offset, row_bytes, rows, edge }
 }
 
 #[test]

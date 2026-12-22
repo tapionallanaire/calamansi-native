@@ -2,10 +2,11 @@
 // Ported from azahar-rf src/core/memory.cpp. Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `core-root-memory`: page tables, the marks of pages, and the host's view that follows both.
 
-use super::backing::{Backing, View};
+use super::backing::Backing;
 use super::{AccessKind, WriteLog};
 use cal3ds_api::VAddr;
 use cal3ds_api::regions::*;
+use cal3ds_common::host::AddressSpaceView;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::ptr::null_mut;
@@ -66,7 +67,7 @@ pub struct PageTable {
 #[derive(Default)]
 pub(super) struct TableState {
     /// Made when it is first asked for.
-    pub view: Option<View>,
+    pub view: Option<AddressSpaceView>,
     pub view_refused: bool,
     pub mirror: Option<Box<dyn ViewMirror>>,
     /// Pages without a pointer that the view shows all the same, readable only: a load there needs no
@@ -160,7 +161,9 @@ impl PageTable {
                     let memory = backing.base().wrapping_add(backing_offset);
                     log.view_made_writable(memory, view.base().as_ptr(), offset, len);
                 }
-                view.map(offset, backing_offset, len, writable);
+                if !view.map(offset, backing_offset, len, writable) {
+                    log::error!("the host refused to show {len:#X} bytes at {offset:#010X} of a view");
+                }
                 if let Some(mirror) = mirror {
                     mirror.map(offset, backing_offset, len, writable);
                 }

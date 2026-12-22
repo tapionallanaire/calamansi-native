@@ -440,7 +440,6 @@ pub struct FrameLimiter {
     realtime_audio: bool,
     /// Of the last call of `limit`.
     percent: f64,
-    pacing_active: bool,
     run_ahead_budget_us: i64,
 
     previous_emulated_us: i64,
@@ -472,7 +471,6 @@ impl FrameLimiter {
             vsync: false,
             realtime_audio: false,
             percent: 100.0,
-            pacing_active: false,
             run_ahead_budget_us: 0,
             previous_emulated_us: 0,
             previous_wall: start,
@@ -493,11 +491,6 @@ impl FrameLimiter {
         self.low_latency = settings.low_latency_pacing();
         self.vsync = settings.use_vsync;
         self.realtime_audio = settings.enable_realtime_audio;
-    }
-    /// Whether the presenter gives each picture a time (`FramePacer::is_active`). If it does not, a swap that waits for
-    /// VSync eats the time the limiter meant to wait, and low latency waits before the input is read instead.
-    pub fn set_pacing_active(&mut self, active: bool) {
-        self.pacing_active = active;
     }
 
     fn wait_for(&mut self, wanted: Duration) -> Instant {
@@ -577,7 +570,7 @@ impl FrameLimiter {
                         cpu_us: cpu,
                         max_lag_us: max_lag,
                         vsync: self.vsync,
-                        pacing_active: self.pacing_active,
+                        pacing_active: self.pacing.pacing_active.load(Relaxed),
                         min_budget_us: self.run_ahead_budget_us,
                     })
                     .sleep_us
@@ -1398,7 +1391,7 @@ mod tests {
     fn limiter_holds_the_speed() {
         for latency_mode in [LatencyMode::Standard, LatencyMode::LowLatency] {
             let (mut limiter, pacing) = limiter(&Settings { latency_mode, ..Default::default() });
-            limiter.set_pacing_active(true);
+            pacing.pacing_active.store(true, Relaxed);
             let mut frame = 0;
             play(&mut limiter, &mut frame, 40, 100.0, 5000);
             for (percent, scale) in [(100.0, 1.0), (200.0, 1.0), (50.0, 1.0), (100.0, 1.0045)] {
@@ -1449,8 +1442,8 @@ mod tests {
     #[test]
     fn handover_wait_is_no_work() {
         let settings = Settings { latency_mode: LatencyMode::LowLatency, ..Default::default() };
-        let (mut limiter, _) = limiter(&settings);
-        limiter.set_pacing_active(true);
+        let (mut limiter, pacing) = limiter(&settings);
+        pacing.pacing_active.store(true, Relaxed);
         limiter.align_run_ahead_handover();
         limiter.set_run_ahead_budget(Duration::from_micros(12_000));
         let mut handovers = Vec::new();

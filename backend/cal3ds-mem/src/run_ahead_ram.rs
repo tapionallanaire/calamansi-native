@@ -3,6 +3,8 @@
 //!
 //! Undo log of guest RAM for Run-Ahead: pages are write-protected at the checkpoint, the first write to
 //! one keeps its old content, and the restore puts those back.
+//!
+//! It is the [`crate::WriteLog`] of guest memory: the log hears of writes that go past the protection.
 
 use crate::GuestMemory;
 use cal3ds_api::PAddr;

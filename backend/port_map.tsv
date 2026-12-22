@@ -283,14 +283,14 @@ src/audio_core/static_input.h	audio-output	backend/cal3ds-audio/src/output.rs	to
 src/audio_core/time_stretch.cpp	audio-output	backend/cal3ds-audio/src/output.rs	todo	
 src/audio_core/time_stretch.h	audio-output	backend/cal3ds-audio/src/output.rs	todo	
 src/common/CMakeLists.txt	-	-	excluded	C++ build files
-src/common/aarch64/cpu_detect.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/aarch64/cpu_detect.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/aarch64/oaknut_abi.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/aarch64/oaknut_util.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/aarch64/cpu_detect.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/aarch64/cpu_detect.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/aarch64/oaknut_abi.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/aarch64/oaknut_util.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/alignment.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/android_utils.cpp	common-files	backend/cal3ds-common/src/files.rs	todo	
 src/common/android_utils.h	common-files	backend/cal3ds-common/src/files.rs	todo	
-src/common/announce_multiplayer_room.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/announce_multiplayer_room.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/apple_authorization.cpp	-	-	excluded	macOS and iOS
 src/common/apple_authorization.h	-	-	excluded	macOS and iOS
 src/common/apple_utils.cpp	-	-	excluded	macOS and iOS
@@ -303,24 +303,24 @@ src/common/atomic_ops.h	common-base-types	backend/cal3ds-common/src/base.rs	done
 src/common/bit_field.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/bit_field.natvis	-	-	excluded	debugger display of C++ types
 src/common/bit_set.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/bounded_threadsafe_queue.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/checked.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/checked.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/cityhash.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/cityhash.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/color.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/bounded_threadsafe_queue.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/checked.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/checked.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/cityhash.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/cityhash.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/color.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/common_funcs.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/common_paths.h	common-files	backend/cal3ds-common/src/files.rs	todo	
 src/common/common_precompiled_headers.h	-	-	excluded	C++ build files
 src/common/common_types.h	common-base-types	backend/cal3ds-api/src/addr.rs	done	
 src/common/construct.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/data_cache.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/detached_tasks.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/detached_tasks.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/diagnostics.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/diagnostics.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/dynamic_library.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/dynamic_library.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/data_cache.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/detached_tasks.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/detached_tasks.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/diagnostics.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/diagnostics.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/dynamic_library.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/dynamic_library.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/error.cpp	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/error.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/expected.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
@@ -332,43 +332,43 @@ src/common/hacks/hack_list.cpp	common-settings-hacks	backend/cal3ds-common/src/s
 src/common/hacks/hack_list.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
 src/common/hacks/hack_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
 src/common/hacks/hack_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/hash.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/hash.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/hitch_tracker.cpp	common-hitch-tracker	backend/cal3ds-common/src/hitch_tracker.rs	todo	
 src/common/hitch_tracker.h	common-hitch-tracker	backend/cal3ds-common/src/hitch_tracker.rs	todo	
 src/common/linux/gamemode.cpp	-	-	excluded	Linux desktop only
 src/common/linux/gamemode.h	-	-	excluded	Linux desktop only
 src/common/literals.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/logging/backend.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/backend.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/filter.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/filter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/formatter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/log.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/log_entry.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/text_formatter.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/text_formatter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/logging/types.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/math_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/math_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/memory_detect.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/memory_detect.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/logging/backend.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/backend.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/filter.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/filter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/formatter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/log.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/log_entry.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/text_formatter.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/text_formatter.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/logging/types.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/math_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/math_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/memory_detect.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/memory_detect.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/memory_ref.cpp	common-base-types	-	excluded	replaced by PAddr and GuestSlice (core-root-memory)
 src/common/memory_ref.h	common-base-types	-	excluded	replaced by PAddr and GuestSlice (core-root-memory)
-src/common/memory_view.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/memory_view.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/memory_view.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/memory_view.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/microprofile.cpp	-	-	excluded	vendored C++ profiler
 src/common/microprofile.h	-	-	excluded	vendored C++ profiler
 src/common/microprofileui.h	-	-	excluded	vendored C++ profiler
 src/common/optional_helper.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/param_package.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/param_package.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/param_package.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/param_package.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/play_time_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
 src/common/play_time_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/polyfill_thread.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/polyfill_thread.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/precompiled_headers.h	-	-	excluded	C++ build files
-src/common/quaternion.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/resolution_scale.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/ring_buffer.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/quaternion.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/resolution_scale.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/ring_buffer.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/scm_rev.cpp.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
 src/common/scm_rev.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
 src/common/scope_exit.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
@@ -382,30 +382,30 @@ src/common/serialization/boost_vector.hpp	common-base-types	-	excluded	boost arc
 src/common/setting_keys.h.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
 src/common/settings.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
 src/common/settings.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/slot_vector.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/static_lru_cache.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/slot_vector.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/static_lru_cache.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/string_literal.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/string_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/string_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/string_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/string_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/swap.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/tar_file.cpp	common-container-files	backend/cal3ds-common/src/container.rs	todo	
 src/common/tar_file.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
-src/common/texture.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/texture.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/thread.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/thread.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/thread_queue_list.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/thread_worker.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/threadsafe_queue.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
-src/common/timer.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/timer.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/trace_markers.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/trace_markers.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	todo	
-src/common/unique_function.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	todo	
+src/common/texture.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/texture.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/thread.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/thread.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/thread_queue_list.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/thread_worker.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/threadsafe_queue.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
+src/common/timer.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/timer.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/trace_markers.cpp	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/trace_markers.h	common-logging-diagnostics	backend/cal3ds-common/src/logging.rs	done	
+src/common/unique_function.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/unroll.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/vector_math.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/web_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
-src/common/web_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	todo	
+src/common/vector_math.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/web_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
+src/common/web_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/x64/cpu_detect.cpp	-	-	excluded	x86-64 host; the PC build uses the interpreters
 src/common/x64/cpu_detect.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
 src/common/x64/xbyak_abi.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
@@ -414,17 +414,17 @@ src/common/zstd_compression.cpp	common-container-files	backend/cal3ds-common/src
 src/common/zstd_compression.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
 src/core/3ds.h	core-root-system	backend/cal3ds-hle/src/loader_api.rs backend/cal3ds-core/src/system.rs	todo	
 src/core/CMakeLists.txt	-	-	excluded	C++ build files
-src/core/arm/arm_interface.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/arm_interface.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
 src/core/arm/dynarmic/ahead_translation.cpp	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
 src/core/arm/dynarmic/ahead_translation.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
 src/core/arm/dynarmic/arm_dynarmic.cpp	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
 src/core/arm/dynarmic/arm_dynarmic.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
-src/core/arm/dynarmic/arm_dynarmic_cp15.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/dynarmic/arm_dynarmic_cp15.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/dynarmic/arm_exclusive_monitor.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/dynarmic/arm_exclusive_monitor.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/dynarmic/arm_tick_counts.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/dynarmic/arm_tick_counts.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/dynarmic/arm_dynarmic_cp15.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/dynarmic/arm_dynarmic_cp15.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/dynarmic/arm_exclusive_monitor.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/dynarmic/arm_exclusive_monitor.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/dynarmic/arm_tick_counts.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/dynarmic/arm_tick_counts.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
 src/core/arm/dynarmic/jit_code_cache.cpp	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
 src/core/arm/dynarmic/jit_code_cache.h	arm-jit-glue-ahead	backend/cal3ds-cpu/src/jit_glue.rs	todo	
 src/core/arm/dyncom/arm_dyncom.cpp	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
@@ -438,10 +438,10 @@ src/core/arm/dyncom/arm_dyncom_thumb.cpp	arm-ref-interp-decode	backend/cal3ds-cp
 src/core/arm/dyncom/arm_dyncom_thumb.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
 src/core/arm/dyncom/arm_dyncom_trans.cpp	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
 src/core/arm/dyncom/arm_dyncom_trans.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
-src/core/arm/exception_handler.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/exception_handler.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/exclusive_monitor.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
-src/core/arm/exclusive_monitor.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/exception_handler.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/exception_handler.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/exclusive_monitor.cpp	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
+src/core/arm/exclusive_monitor.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
 src/core/arm/fastinterp/fastinterp.cpp	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
 src/core/arm/fastinterp/fastinterp.h	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
 src/core/arm/fastinterp/fastinterp_arm64.inc	arm-fastinterp-exec-arm	backend/cal3ds-cpu/src/fast_exec_arm.rs	todo	
@@ -472,7 +472,7 @@ src/core/arm/nce/nce_support.h	arm-nce-host	backend/cal3ds-cpu/src/nce_host.rs	t
 src/core/arm/nce/runner/runner.c	arm-nce-runner	backend/cal3ds-nce-runner/src/main.rs	todo	
 src/core/arm/nce/runner/runner_asm.S	arm-nce-runner	backend/cal3ds-nce-runner/src/main.rs	todo	
 src/core/arm/nce/test/nce_selftest.cpp	arm-nce-runner	backend/cal3ds-nce-runner/src/main.rs	todo	
-src/core/arm/skyeye_common/arm_regformat.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	todo	
+src/core/arm/skyeye_common/arm_regformat.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
 src/core/arm/skyeye_common/armstate.cpp	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
 src/core/arm/skyeye_common/armstate.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	todo	
 src/core/arm/skyeye_common/armsupp.cpp	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
@@ -492,8 +492,8 @@ src/core/cheats/gateway_cheat.cpp	core-root-cheats-movie-y2r	backend/cal3ds-core
 src/core/cheats/gateway_cheat.h	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
 src/core/core.cpp	core-root-system	backend/cal3ds-core/src/system.rs	todo	
 src/core/core.h	core-root-system	backend/cal3ds-core/src/system.rs	todo	
-src/core/core_timing.cpp	core-root-timing-pacing	backend/cal3ds-kernel/src/timing.rs	todo	
-src/core/core_timing.h	core-root-timing-pacing	backend/cal3ds-kernel/src/timing.rs	todo	
+src/core/core_timing.cpp	core-root-timing-pacing	backend/cal3ds-kernel/src/timing.rs	done	
+src/core/core_timing.h	core-root-timing-pacing	backend/cal3ds-kernel/src/timing.rs	done	
 src/core/dumping/backend.cpp	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
 src/core/dumping/backend.h	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
 src/core/dumping/ffmpeg_backend.cpp	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
@@ -591,8 +591,8 @@ src/core/gdbstub/gdbstub.h	applets-misc-gdbstub	backend/cal3ds-core/src/gdbstub.
 src/core/gdbstub/hio.cpp	applets-misc-gdbstub	backend/cal3ds-core/src/gdbstub.rs	todo	
 src/core/gdbstub/hio.h	applets-misc-gdbstub	backend/cal3ds-core/src/gdbstub.rs	todo	
 src/core/global.h	core-root-system	-	excluded	no globals: state is in Machine and Backend
-src/core/heuristics/auto_frame_delay_policy.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
-src/core/heuristics/clock_governor_policy.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
+src/core/heuristics/auto_frame_delay_policy.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	done	
+src/core/heuristics/clock_governor_policy.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	done	
 src/core/heuristics/run_ahead_policy.h	core-root-run-ahead	backend/cal3ds-core/src/run_ahead_policy.rs	todo	
 src/core/hle/applets/applet.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
 src/core/hle/applets/applet.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
@@ -662,11 +662,11 @@ src/core/hle/kernel/wait_object.cpp	kernel-core-objects-scheduler	backend/cal3ds
 src/core/hle/kernel/wait_object.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	todo	
 src/core/hle/kernel/wait_trace.cpp	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
 src/core/hle/kernel/wait_trace.h	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
-src/core/hle/mii.cpp	kernel-mii-romfs	backend/cal3ds-fs/src/mii.rs	todo	
-src/core/hle/mii.h	kernel-mii-romfs	backend/cal3ds-fs/src/mii.rs	todo	
+src/core/hle/mii.cpp	kernel-mii-romfs	backend/cal3ds-fs/src/mii.rs	done	
+src/core/hle/mii.h	kernel-mii-romfs	backend/cal3ds-fs/src/mii.rs	done	
 src/core/hle/result.h	kernel-core-objects-scheduler	backend/cal3ds-api/src/result.rs	done	
-src/core/hle/romfs.cpp	kernel-mii-romfs	backend/cal3ds-fs/src/romfs_file.rs	todo	
-src/core/hle/romfs.h	kernel-mii-romfs	backend/cal3ds-fs/src/romfs_file.rs	todo	
+src/core/hle/romfs.cpp	kernel-mii-romfs	backend/cal3ds-fs/src/romfs_file.rs	done	
+src/core/hle/romfs.h	kernel-mii-romfs	backend/cal3ds-fs/src/romfs_file.rs	done	
 src/core/hle/service/ac/ac.cpp	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
 src/core/hle/service/ac/ac.h	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
 src/core/hle/service/ac/ac_i.cpp	svc-a-framework	backend/cal3ds-hle/src/ac.rs	todo	
@@ -956,23 +956,23 @@ src/core/loader/ncch.cpp	fs-app-loaders	backend/cal3ds-core/src/loader_ncch.rs	t
 src/core/loader/ncch.h	fs-app-loaders	backend/cal3ds-core/src/loader_ncch.rs	todo	
 src/core/loader/smdh.cpp	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	todo	
 src/core/loader/smdh.h	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	todo	
-src/core/memory.cpp	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
-src/core/memory.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
-src/core/memory/cell_marks.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
-src/core/memory/gpu_guard.cpp	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
-src/core/memory/gpu_guard.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
-src/core/memory/gpu_wait_reason.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
-src/core/memory/guard_policy.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
-src/core/memory/guest_write.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
-src/core/memory/late_writes.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
-src/core/memory/page_address.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	todo	
-src/core/memory/write_counts.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	todo	
+src/core/memory.cpp	core-root-memory	backend/cal3ds-mem/src/memory.rs	done	
+src/core/memory.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	done	
+src/core/memory/cell_marks.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	
+src/core/memory/gpu_guard.cpp	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	
+src/core/memory/gpu_guard.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	
+src/core/memory/gpu_wait_reason.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	
+src/core/memory/guard_policy.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	
+src/core/memory/guest_write.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	done	
+src/core/memory/late_writes.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	
+src/core/memory/page_address.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	done	
+src/core/memory/write_counts.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	
 src/core/movie.cpp	core-root-cheats-movie-y2r	backend/cal3ds-hle/src/movie.rs	todo	
 src/core/movie.h	core-root-cheats-movie-y2r	backend/cal3ds-hle/src/movie.rs	todo	
 src/core/nus_download.cpp	core-root-system-titles	backend/cal3ds-hle/src/system_titles.rs	todo	
 src/core/nus_download.h	core-root-system-titles	backend/cal3ds-hle/src/system_titles.rs	todo	
-src/core/perf_stats.cpp	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
-src/core/perf_stats.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	todo	
+src/core/perf_stats.cpp	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	done	
+src/core/perf_stats.h	core-root-timing-pacing	backend/cal3ds-kernel/src/perf.rs	done	
 src/core/precompiled_headers.h	-	-	excluded	C++ build files
 src/core/rpc/packet.cpp	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
 src/core/rpc/packet.h	applets-misc-rpc	backend/cal3ds-core/src/rpc.rs	todo	
@@ -1103,7 +1103,7 @@ src/video_core/heuristics/late_readback_policy.h	raster-cache-policies	backend/c
 src/video_core/heuristics/low_latency_pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
 src/video_core/heuristics/pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
 src/video_core/heuristics/resolution_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/run_ahead_gpu_skip_policy.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/heuristics/run_ahead_gpu_skip_policy.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
 src/video_core/heuristics/scale_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
 src/video_core/heuristics/subpixel_cull_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
 src/video_core/host_shaders/CMakeLists.txt	-	-	excluded	C++ build files
@@ -1147,14 +1147,14 @@ src/video_core/host_shaders/vulkan_present_interlaced.frag	vulkan-renderer	backe
 src/video_core/host_shaders/vulkan_present_light.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
 src/video_core/host_shaders/vulkan_present_sgsr1.frag	vulkan-renderer	backend/cal3ds-vulkan/src/renderer.rs	todo	
 src/video_core/host_shaders/vulkan_stand_in.frag	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
-src/video_core/liveness/column_use.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
-src/video_core/liveness/frame_graph.cpp	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
-src/video_core/liveness/frame_graph.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
-src/video_core/liveness/memory_ranges.cpp	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
-src/video_core/liveness/memory_ranges.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
-src/video_core/liveness/trust_policy.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	todo	
+src/video_core/liveness/column_use.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
+src/video_core/liveness/frame_graph.cpp	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
+src/video_core/liveness/frame_graph.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
+src/video_core/liveness/memory_ranges.cpp	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
+src/video_core/liveness/memory_ranges.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
+src/video_core/liveness/trust_policy.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
 src/video_core/pica/cover_cache.h	pica-draw-facts	backend/cal3ds-pica/src/draw_facts.rs	todo	
-src/video_core/pica/dirty_regs.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/dirty_regs.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
 src/video_core/pica/draw_facts.cpp	pica-draw-facts	backend/cal3ds-pica/src/draw_facts.rs	todo	
 src/video_core/pica/geometry_pipeline.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
 src/video_core/pica/geometry_pipeline.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
@@ -1164,7 +1164,7 @@ src/video_core/pica/list_repeat.cpp	pica-list-repeat	backend/cal3ds-pica/src/lis
 src/video_core/pica/list_repeat_policy.h	pica-list-repeat	backend/cal3ds-pica/src/list_repeat.rs	todo	
 src/video_core/pica/output_vertex.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
 src/video_core/pica/output_vertex.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
-src/video_core/pica/packed_attribute.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/packed_attribute.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
 src/video_core/pica/pica_core.cpp	pica-core	backend/cal3ds-pica/src/core.rs	todo	
 src/video_core/pica/pica_core.h	pica-core	backend/cal3ds-pica/src/core.rs	todo	
 src/video_core/pica/pica_core_internal.h	pica-core	backend/cal3ds-pica/src/core.rs	todo	
@@ -1174,16 +1174,16 @@ src/video_core/pica/primitive_assembly.cpp	pica-shader-exec	backend/cal3ds-pica/
 src/video_core/pica/primitive_assembly.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
 src/video_core/pica/program_analysis.cpp	pica-list-repeat	backend/cal3ds-pica/src/program_analysis.rs	todo	
 src/video_core/pica/program_analysis.h	pica-list-repeat	backend/cal3ds-pica/src/program_analysis.rs	todo	
-src/video_core/pica/regs_external.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_framebuffer.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_internal.cpp	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_internal.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_lcd.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_lighting.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_pipeline.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_rasterizer.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_shader.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
-src/video_core/pica/regs_texturing.h	pica-regs	backend/cal3ds-pica/src/regs.rs	todo	
+src/video_core/pica/regs_external.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_framebuffer.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_internal.cpp	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_internal.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_lcd.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_lighting.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_pipeline.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_rasterizer.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_shader.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
+src/video_core/pica/regs_texturing.h	pica-regs	backend/cal3ds-pica/src/regs.rs	done	
 src/video_core/pica/shader_setup.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
 src/video_core/pica/shader_setup.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
 src/video_core/pica/shader_unit.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	todo	
@@ -1466,31 +1466,31 @@ externals/dynarmic/src/dynarmic/ir/opcodes.inc	arm-jit-ir-regalloc	backend/cal3d
 externals/dynarmic/src/dynarmic/ir/opt/a32_constant_memory_reads_pass.cpp	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
 externals/dynarmic/src/dynarmic/ir/opt/a32_share_host_addresses_pass.cpp	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
 externals/dynarmic/src/dynarmic/ir/opt/passes.h	arm-jit-ir-regalloc	backend/cal3ds-cpu/src/jit_ir.rs	todo	
-externals/teakra/include/teakra/impl/register.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/include/teakra/impl/register.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
 externals/teakra/include/teakra/teakra.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/ahbm.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/ahbm.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/apbp.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/apbp.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
-externals/teakra/src/bit.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/bit.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
 externals/teakra/src/btdmp.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/btdmp.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
-externals/teakra/src/common_types.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/common_types.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
 externals/teakra/src/core_timing.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
-externals/teakra/src/crash.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
-externals/teakra/src/decoder.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/crash.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
+externals/teakra/src/decoder.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
 externals/teakra/src/dma.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/dma.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/icu.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
-externals/teakra/src/interpreter.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
-externals/teakra/src/matcher.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/interpreter.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
+externals/teakra/src/matcher.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
 externals/teakra/src/memory_interface.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/memory_interface.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/mmio.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/mmio.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
-externals/teakra/src/operand.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
-externals/teakra/src/processor.cpp	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
-externals/teakra/src/processor.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	todo	
+externals/teakra/src/operand.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
+externals/teakra/src/processor.cpp	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
+externals/teakra/src/processor.h	audio-teakra-cpu	backend/cal3ds-audio/src/teak.rs	done	
 externals/teakra/src/shared_memory.h	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/teakra.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	
 externals/teakra/src/timer.cpp	audio-dsp-lle	backend/cal3ds-audio/src/dsp_lle.rs	todo	

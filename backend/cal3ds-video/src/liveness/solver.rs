@@ -24,8 +24,8 @@ pub enum Link {
     Rows { buffer: u8 },
     /// A texture whose rows go with those of the target in a straight line:
     /// row of the texture = `scale` * row of the target + `offset`, both as rows of memory.
-    /// `scale` and `row_bytes` must not be 0. `buffer` is not used.
-    Mapped { buffer: u8, scale: f32, offset: f32, row_bytes: u32, rows: u32, edge: Edge },
+    /// `scale` and `row_bytes` must not be 0.
+    Mapped { scale: f32, offset: f32, row_bytes: u32, rows: u32, edge: Edge },
 }
 impl Link {
     /// Whether rows `first..last` of the target take from more than one row past the texture's edge.
@@ -166,7 +166,7 @@ impl Step {
                     live.add(self.rows_of(buffer.into(), first, last));
                     continue;
                 }
-                Link::Mapped { scale, offset, row_bytes, rows, edge, .. } => (scale, offset, row_bytes, rows, edge),
+                Link::Mapped { scale, offset, row_bytes, rows, edge } => (scale, offset, row_bytes, rows, edge),
             };
             let height = rows as f32;
             let (low, high) = mapped_span(scale, offset, first, last);
@@ -229,7 +229,7 @@ impl Step {
 
     /// Rows of the target that take from `part` of a texture. An empty span if there are none.
     fn rows_mapped_to(&self, link: &Link, read: &MemoryRange, part: &MemoryRange) -> (u32, u32) {
-        let Link::Mapped { scale, offset, row_bytes, rows, edge, .. } = *link else {
+        let Link::Mapped { scale, offset, row_bytes, rows, edge } = *link else {
             return self.rows;
         };
         let (first_row, last_row) = self.rows;

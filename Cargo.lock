@@ -449,6 +449,7 @@ dependencies = [
  "cal3ds-common",
  "libc",
  "log",
+ "memmap2",
  "parking_lot",
  "windows-sys 0.61.2",
 ]

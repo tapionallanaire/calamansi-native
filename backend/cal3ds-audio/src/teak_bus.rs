@@ -15,7 +15,8 @@ pub struct TeakInterrupts {
 }
 
 pub trait TeakBus {
-    /// Addresses count words.
+    /// Addresses count words. The core forms more of them than there is memory: a fetch uses 22 bits (page and program
+    /// counter), and `movpdw` at the last word reads the word behind it, 0x40000. Mask or check every address.
     fn program_read(&self, address: u32) -> u16;
     fn program_write(&mut self, address: u32, value: u16);
     /// Not `&self`: a register may be a FIFO.
@@ -26,5 +27,7 @@ pub trait TeakBus {
     /// While the core idles: runs the peripherals until one of them does something, at most `max`
     /// cycles, and returns how many.
     fn skip(&mut self, max: u64) -> u64;
+    /// Hands over what was raised and forgets it; of several vectored interrupts, the last. The core asks at the start
+    /// of every instruction and again before it enters a vectored interrupt, so this has to be cheap.
     fn take_interrupts(&mut self) -> TeakInterrupts;
 }

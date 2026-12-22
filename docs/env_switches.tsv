@@ -8,6 +8,7 @@ CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` defaul
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
 CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver
 MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
+TEAK_CASE	test			Opcode and number of one case that the ignored `dump` test of the Teak core prints, to compare with the C++ (`cal3ds_audio::teak` tests)
 ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)
 ZAKURO_CAMERA	path			Headless runner camera image source path
 ZAKURO_CHECK_REUSE	diagnostic			`1` works out the color words the OpenGL ES renderer uses again and checks them (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)

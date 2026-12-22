@@ -129,9 +129,9 @@ pub enum HostEvent {
         names: Vec<String>,
         initial: usize,
     },
-    /// `err:f` or a failed launch.
+    /// `err:f`, a failed launch, or a fault of the processor. The last has a report and no code.
     GuestError {
-        code: u32,
+        code: Option<u32>,
         text: String,
     },
     /// Notification LED: pattern of RGBA and its timing, as `ptm:sysm` got it.

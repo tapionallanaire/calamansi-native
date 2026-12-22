@@ -2,7 +2,7 @@
 //! Speeds that one thread sets and others read. In the C++ the audio and video code reach through
 //! `System` for them; here everyone holds an `Arc<Pacing>` (`Machine::pacing`).
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// An `f64` that threads can share.
 pub struct Gauge(AtomicU64);
@@ -25,11 +25,16 @@ pub struct Pacing {
     /// Display refresh over console refresh while the frame pacer drives the emulation, else 1.
     /// Written by the presenter.
     pub pacing_scale: Gauge,
-    /// Rate at which the game produces audio frames, relative to the console. Written by the frame limiter.
+    /// The presenter gives each picture a time (`FramePacer::IsActive`). If it does not, a swap that waits for
+    /// VSync eats the time the frame limiter meant to wait, and low latency waits before the input is read instead.
+    /// Written by the presenter, after each frame.
+    pub pacing_active: AtomicBool,
+    /// Rate at which the game produces audio frames, relative to the console. Written by `FrameLimiter::limit`.
     pub audio_production_speed: Gauge,
     /// Length of the last system frame over 1/60 s. Written by `PerfStats`.
     pub last_frame_time_scale: Gauge,
-    /// The same, smoothed: it sets the DSP tick and does not jump on one slow frame.
+    /// The same, smoothed: it sets the DSP tick and does not jump on one slow frame. Written by
+    /// `PerfStats::end_system_frame`.
     pub stable_frame_time_scale: Gauge,
 }
 
@@ -39,6 +44,7 @@ impl Default for Pacing {
         Self {
             emulation_speed: one(),
             pacing_scale: one(),
+            pacing_active: AtomicBool::new(false),
             audio_production_speed: one(),
             last_frame_time_scale: one(),
             stable_frame_time_scale: one(),

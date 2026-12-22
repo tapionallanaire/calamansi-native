@@ -251,6 +251,34 @@ mod tests {
     }
 
     #[test]
+    fn guest_memory_behind_the_monitor_and_the_crash_report() {
+        use cal3ds_api::{PAddr, regions::*};
+        let memory = cal3ds_mem::GuestMemory::new(true).unwrap();
+        let space = memory.space(&cal3ds_mem::PageTable::new());
+        let at = VAddr(HEAP_VADDR);
+        space.map(at, PAGE_SIZE, PAddr(FCRAM_PADDR));
+
+        let monitor = ExclusiveMonitor::new(2);
+        space.write(at, 5u32);
+        assert_eq!(monitor.load::<u32>(0, &space, at), 5);
+        assert!(monitor.store(0, &space, at, 6u32));
+        assert!(!monitor.store(0, &space, at, 7u32));
+        assert_eq!(monitor.load::<u32>(1, &space, at), 6);
+        space.write(at, 8u32);
+        assert!(!monitor.store(1, &space, at, 7u32), "written in between");
+        assert_eq!(space.read::<u32>(at), 8);
+
+        // Half of the dumped stack is mapped.
+        let mut state = CpuState::default();
+        state.ctx.r[13] = HEAP_VADDR + PAGE_SIZE - 128;
+        let report =
+            exception::ExceptionHandler::default().raise(exception::ExceptionType::Break, None, &state, &space);
+        let exception::Raised::Stop(report) = report else { panic!("{report:?}") };
+        assert_eq!(report.matches("00 00 00 00").count(), 32);
+        assert_eq!(report.matches("?? ?? ?? ??").count(), 32);
+    }
+
+    #[test]
     fn values_of_each_size_come_back() {
         fn check<T: Pod + Eq>(monitor: &ExclusiveMonitor, addr: u32, value: T) {
             assert!(monitor.reserve(0, addr, || value) == value);

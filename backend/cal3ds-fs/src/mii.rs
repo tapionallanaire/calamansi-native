@@ -367,6 +367,7 @@ mod tests {
     fn standard_mii_has_the_default_face() {
         let mii = MiiData::standard();
         assert_eq!((mii.system_id(), mii.mii_id()), (0xD285_B6B3_00C8_850A, 0x9839_1EE4));
+        assert_eq!((mii.name(), mii.author()), ("Citra".into(), "flTobi".into()));
         assert_eq!((mii.position().page_index(), mii.position().slot_index()), (0, 1));
         assert_eq!(mii.console_identity().origin_console(), 3);
         let details = mii.details();

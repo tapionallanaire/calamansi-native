@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::gpu_guard::{ArmRequest, GpuUse, GuardedMarks};
+use cal3ds_common::logging::checked::{Role, set_role};
 use std::collections::HashMap;
 use std::sync::Weak;
 use std::sync::atomic::AtomicUsize;
@@ -850,7 +851,7 @@ fn marks_change_under_accesses() {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn the_host_view_follows_the_table() {
-    use backing::{ACCESS_READ, ACCESS_WRITE};
+    use cal3ds_common::host::memory_view::{ACCESS_READ, ACCESS_WRITE};
     #[derive(Default)]
     struct Mirror(HashMap<usize, (usize, bool)>);
     impl ViewMirror for Arc<Mutex<Mirror>> {
@@ -1013,7 +1014,7 @@ fn faults_go_to_the_client_that_knows_them() {
 /// The real guard and the real pages: arming, the wait of a write, the copy the decoder reads, a late write.
 #[test]
 fn the_decoder_reads_what_was_there_at_the_hand_over() {
-    cal3ds_common::logging::checked::set_role(cal3ds_common::logging::checked::Role::Emulation);
+    set_role(Role::Emulation);
     let memory = GuestMemory::new(true).unwrap();
     let gpu = Arc::<Gpu>::default();
     let table = PageTable::new();
@@ -1073,7 +1074,7 @@ fn the_decoder_reads_what_was_there_at_the_hand_over() {
 /// would not have been told of.
 #[test]
 fn the_runners_table_agrees_with_what_is_announced() {
-    cal3ds_common::logging::checked::set_role(cal3ds_common::logging::checked::Role::Emulation);
+    set_role(Role::Emulation);
     let mut random = Random(0xC0FFEE);
     let mut alone = [0; 2];
     let mut handed = 0;

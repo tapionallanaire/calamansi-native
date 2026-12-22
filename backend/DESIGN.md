@@ -7,7 +7,7 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** wave 0. Contracts, tables and signatures are in place. The bodies are `todo!("<unit id>")`.
+**State:** wave 1 is merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
 
 ## 1. Crates
 
@@ -88,10 +88,12 @@ Threads:
 
 ### Rules
 
-1. Lock order is `GpuCore`, page marks, write guard. Never call `wait_idle` with a mark or guard lock held.
+1. Lock order is `GpuCore`, the emulation or the decoder side of `GpuGuard`, page marks, page table, write guard. Never
+   call `wait_idle` with any of the last four held. `GuestMemory::mark` tells the guard only through `set_page_marks`.
 2. `RasterizerHooks` is for the emulation thread. The decoder thread already holds `GpuCore` and calls the rasterizer
    directly; through the hooks it would lock itself out.
-3. To mark a page, store the pointer first, then the kind.
+3. To take a page off the fast path, store the kind first, then the null pointer. To bring it back, the pointer first,
+   then the kind. Who finds a null pointer then finds the kind that goes with it, or looks again.
 4. GPU and DSP events are queued. `Machine::pump_ports` hands them to the hooks after a DSP call and at the end of a slice.
    The C++ delivers GPU interrupts inside the wait. **If a game hangs on a GSP event, suspect this first.**
 5. `cal3ds-mem` owns the one SIGSEGV handler. JIT and Run-Ahead register with it.
@@ -102,6 +104,66 @@ Threads:
    the thread sleeps.
 10. `Machine::with::<M>` returns `None` while a call into `M` is already on the stack. Do not call back into the module you
     came from; pass what it needs.
+
+### What the finished units expect of the later ones
+
+**Guest memory and the GPU guard** (`cal3ds-mem`)
+
+- Register a page table before anything is mapped in it, and register the tables again after `reset_for_state_load`.
+- The hooks given to `bind_rasterizer` hold `GuestMemory` weakly, or neither is ever freed.
+- What the emulated GPU writes: `GuestMemory::note_gpu_written` (Run-Ahead log and guard), besides
+  `write_phys_from_gpu`. A surface that is written back, and a late write, are not noted.
+- `GpuGuard::apply_late_writes` runs exactly once per VBlank: it is the guard's clock. Call `exempt_reads` before
+  `post_late_write`, or the write is dropped.
+- `gpu_read` notes the read. `gpu_peek` does not; it is for ranges that were noted elsewhere.
+- Run-Ahead implements `WriteLog`, installs it with `set_write_log` and brackets its checkpoints with
+  `set_checkpoint_mode`. `view_made_writable` is called with the mark and table locks held.
+- `close_backing_descriptor` comes before the host GPU imports the pool. Only `with_descriptor` makes one.
+- `host_view` is `None` on the PC and on hosts with pages larger than 4 KiB; keep the page tables as the way around it.
+- The kernel's configuration page and shared page are in guest memory at `AXI_WRAM_PADDR`; map them from there.
+- `AddressSpace::map` leaves a target that is not memory unmapped, as in the C++.
+
+**Time and speed** (`cal3ds-kernel`)
+
+- Each module registers each event once, in `create`. `Machine::register_event` stops at a second one of the same name.
+- After a state was loaded the kernel calls `Timing::set_804mhz`: the clock is not in the state.
+- Per VBlank, in this order: `PerfStats::note_presented`, `end_system_frame`, the wait for the GPU,
+  `FrameLimiter::limit` in a hitch scope `Limiter`, `Timing::govern_clock` with `last_interval` and the limit over 100,
+  the HID pad's restart, `begin_system_frame`.
+- `FrameLimiter::configure` at boot and after each change of the settings; `wait_once` after a state was saved or
+  loaded; frame advance off before shutdown.
+- The presenter writes `Pacing::pacing_scale` and `Pacing::pacing_active`.
+- The limiter reports to `hitch_tracker`, which is a stub until wave 4: nothing may run the limiter before that.
+
+**Processor** (`cal3ds-cpu`)
+
+- `ExclusiveMonitor` keeps 64-bit addresses, and "none" is `u64::MAX`: generated code compares 64 bits.
+- `Halt::Fault` has no cause. The run loop reads the instruction at `pc` and asks `ExceptionType::of_fault`. A
+  conditional ARM `BKPT` runs conditionally.
+- The run loop calls `ExceptionHandler::begin_run` at the start of each run, `monitor.clear(core)` at each thread
+  switch, and after a load `clear_all`, after a save state also `clear_code`.
+- `svcBreak` calls `hooks.guest_error` and returns `SvcExit::Stop`. The kernel does not know `cal3ds-cpu`, so `Backend`
+  calls `ExceptionHandler::raise` before it reschedules.
+
+**Video, sound, files**
+
+- `DepthFormat`, `PixelFormat` and `LightingConfig` helpers panic on values that do not exist, where the C++ ends the
+  program. A game can write such values: check them first where the port is to go on.
+- `Link::Mapped` needs `row_bytes` and a `scale` above 1/64 (either sign), as `frame_liveness.cpp` makes sure.
+- `TeakBus` masks or checks every address. `take_interrupts` is called at every instruction.
+- `romfs_file::find` gives `Some(&[])` for an empty file. The C++ callers test for length 0: treat it as missing there.
+- A C++ `.raw = 0x...` on a big-endian union is written big endian; the bit fields are read from the little-endian word.
+
+**Logs and checks**
+
+- `cal3ds_common::logging::init` comes before any other logger of the process, and `logging::stop` before the program
+  exits.
+- The features of `cal3ds-common` are `profiling` and `checks` (`ENABLE_PROFILING` and `ENABLE_CHECKS` of the C++), both
+  off. `cal3ds-mem/checks` turns the second on and compares armed pages as well. With it each thread says what it is
+  (`logging::checked::set_role`), tests too, or the first `checked_role!` ends the program. `Gpu` calls
+  `set_decoder_busy`.
+- A profiling build calls `load_control_file`, `collect_files`, `prepare_driver_environment`, `refresh_settings` and
+  `log_device_report`, in this order, before it loads the driver.
 
 ### A service
 
@@ -186,6 +248,16 @@ Each point is what the C++ callers needed.
 24. `act:a` has the ids 0x0423 and 0x0428 twice in the C++, unimplemented. The first name is kept.
 25. NCCH mods that the C++ keeps in globals (`BundledMods`, `BootCode`) are extensions of the machine.
 
+**Memory, time and logs** (found in wave 1)
+
+26. `GuestMemory` makes its `GpuGuard`, and the guard keeps the table of the native runner. The memory system asks the guard
+    and only tells it which marks a page has.
+27. The kernel's two pages are in the backing, so that every mapping has a physical address.
+28. States of the timing keep the fraction of a tick. An event of a name that is not known any more is dropped and logged.
+29. The speed the sound is made at changes once per VBlank instead of once per DSP tick.
+30. A full log holds a caller up for 250 ms at most. After that lines are dropped and counted.
+31. `ResolutionScale` counts quarters, as in the C++.
+
 **Not ported** (106 rows in `port_map.tsv`, each with its reason)
 
 - The OpenGL renderer, about 8,200 lines. Vulkan and the software renderer cover Android and the PC. The owner has to confirm this.
@@ -220,10 +292,12 @@ For the agent that changes `crates/`. First match wins:
 5. A valid library: native.
 6. No library: offer to prepare it, or play now with the backend.
 
-The route is fixed before boot and shown to the user. What has to change there: `NativeTitleSession::launch` must return an
-error when the library is missing instead of interpreting; `game.tsv` needs a `route` row; the game list must show every
-readable game; `GameActivity.kt` must not pace a backend session; a `BackendHandle` must be kept outside the session lock;
-input needs accelerometer and gyroscope; and both routes need one save folder.
+The route is fixed before boot and shown to the user. What has to change there: `NativeTitleSession::launch` must return
+an error when the library is missing instead of interpreting; `game.tsv` needs a `route` row; the game list must show
+every readable game; `GameActivity.kt` must not pace a backend session; a `BackendHandle` must be kept outside the
+session lock; input needs accelerometer and gyroscope; and both routes need one save folder.
+`crates/ctr-android/src/lib.rs` installs a logger of its own when it is loaded, and a process has only one:
+`cal3ds_common::logging::init` has to come first or replace it.
 
 ## 8. Licence
 
@@ -234,7 +308,7 @@ useful border: `jni` and `ndk` stay out of the other crates, the backend builds 
 without touching the app.
 
 A unit that adds code from someone else also adds the notice to `THIRD_PARTY_LICENSES.txt`, through the integrator. Known
-cases: dynarmic (0BSD) for the JIT, Teakra (MIT) for the Teak core, and the SGSR and scaling shaders. faad2 (GPLv2 or later)
+cases: dynarmic (0BSD) for the JIT, and the SGSR and scaling shaders. faad2 (GPLv2 or later)
 and SoundTouch (LGPL) count only if their code is translated after all.
 
 `video_core/debug_utils/debug_utils.h` says "GPLv2" without "or later". It is not ported.

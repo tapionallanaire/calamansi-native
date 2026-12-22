@@ -5,6 +5,7 @@
 
 use super::*;
 use cal3ds_api::regions::{FCRAM_N3DS_PADDR_END, FCRAM_PADDR, VRAM_PADDR};
+use cal3ds_common::logging::checked::{Role, set_role};
 use std::sync::mpsc;
 
 const PAGES: usize = 64;
@@ -44,6 +45,8 @@ impl PageHost for Host {
 
 impl Host {
     fn new() -> Self {
+        // For a build that checks threads. A decoder without work lets every thread in.
+        set_role(Role::Emulation);
         let host = Self {
             guard: GpuGuard::new(Weak::new()),
             ram: zeroed(PAGES * PAGE_SIZE as usize).into_vec(),

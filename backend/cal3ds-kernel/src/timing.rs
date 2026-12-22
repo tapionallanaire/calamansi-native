@@ -411,9 +411,11 @@ impl Timing {
         self.clock_percent = percent;
         self.update_scale();
     }
-    /// The processor of a New 3DS title runs at three times the clock. The console has one clock for all cores, so
-    /// this sets every core, whichever the argument names.
-    pub fn set_804mhz(&mut self, _core: usize, on: bool) {
+    /// The processor of a New 3DS title runs at three times the clock. The console has one clock for all cores.
+    ///
+    /// The clock is not in the state: the kernel calls this again after a load, which ends any throttling, as the C++
+    /// does.
+    pub fn set_804mhz(&mut self, on: bool) {
         self.set_processor_multiplier(if on { 3 } else { 1 });
     }
     /// How many times the clock of the Old 3DS the processor has. Timers and `svcGetSystemTick` go on as before; the
@@ -804,7 +806,7 @@ mod tests {
     #[test]
     fn governor_throttles_and_gives_back() {
         let mut t = Timing::new(1, 100, 0);
-        t.set_804mhz(0, true);
+        t.set_804mhz(true);
         assert_eq!(t.clock_scale(0), 1.0 / 3.0);
         let vblanks = |t: &mut Timing, work: u64, count: usize| {
             for _ in 0..count {
@@ -828,7 +830,7 @@ mod tests {
         // Without a limit there is nothing to fit to.
         t.govern_clock(Duration::ZERO, Duration::ZERO, Duration::ZERO, 0.0);
         assert_eq!(t.granted, 0.4);
-        t.set_804mhz(0, false);
+        t.set_804mhz(false);
         assert_eq!(t.clock_scale(0), 1.0);
     }
 

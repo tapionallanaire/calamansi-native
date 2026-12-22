@@ -18,7 +18,7 @@ pub use rules::WriteGuardLayout;
 pub use table::{PageKind, PageTable, ViewMirror};
 
 use crate::gpu_guard::GpuGuard;
-use backing::{Backing, REGIONS, View, region_offset};
+use backing::{Backing, REGIONS, region_offset};
 use bytemuck::Pod;
 use cal3ds_api::gpu::{GpuWait, RasterizerHooks};
 use cal3ds_api::regions::*;
@@ -129,7 +129,7 @@ pub struct GuestMemory {
     #[cfg(test)]
     test_guard: OnceLock<Box<dyn GuardRules + Send + Sync>>,
 
-    backing: Arc<Backing>,
+    backing: Backing,
     new_3ds: bool,
     marks: Marks,
     /// Every page table that marks are shown in. Its lock is the one for page marks: one thread at a time
@@ -159,7 +159,7 @@ impl GuestMemory {
         Self::make(new_3ds, true)
     }
     fn make(new_3ds: bool, with_descriptor: bool) -> io::Result<Arc<Self>> {
-        let backing = Arc::new(Backing::new(backing::BACKING_SIZE, with_descriptor)?);
+        let backing = Backing::new(backing::BACKING_SIZE, with_descriptor)?;
         let memory = Arc::new_cyclic(|memory| Self {
             rasterizer: OnceLock::new(),
             guard: GpuGuard::new(memory.clone()),
@@ -1072,7 +1072,7 @@ impl AddressSpace {
         let _marks = self.mem.tables.lock();
         let state = &mut *self.table.state.lock();
         if state.view.is_none() && !state.view_refused {
-            state.view = View::new(&self.mem.backing);
+            state.view = backing::view_of(&self.mem.backing);
             if state.view.is_none() {
                 state.view_refused = true;
                 log::warn!("no view of an address space on this host: its code will look every address up");
@@ -1086,7 +1086,7 @@ impl AddressSpace {
             self.table.apply_to_view(state, &self.mem.backing, log.as_ref(), 0..PAGE_COUNT as u32, true);
         }
         let view = state.view.as_ref()?;
-        Some(HostView { base: view.base(), guard: view.guard(), access: view.access() })
+        Some(HostView { base: view.base(), guard: view.guard(), access: view.access().as_ptr().cast() })
     }
     /// Has every change to the host view made in `mirror` too, which is first made the same as the view.
     /// `None` stops it. Does nothing without a view.
