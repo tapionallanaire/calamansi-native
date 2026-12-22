@@ -135,7 +135,8 @@ Threads:
 
 - Each module registers each event once, in `create`. `Machine::register_event` stops at a second one of the same name.
 - After a state was loaded the kernel calls `Timing::set_804mhz`: the clock is not in the state.
-- Per VBlank the run loop calls `Machine::end_frame` after `GpuPort::vblank`. It has the whole order: figures,
+- Per VBlank the run loop calls `Machine::end_frame` after `GpuPort::vblank`, except in a frame that Run-Ahead does not
+  show. It has the whole order: figures,
   `GpuPort::end_frame`, the limiter, the clock, `Hooks::frame_begin` (`hid` restarts its pad updates there).
 - A core looks at `Kernel::code_changes` and at the page table only when it is run, so `CpuEnv::svc` returns
   `SvcExit::Stop` when the call changed either.
@@ -207,7 +208,7 @@ Threads:
   runtime counts `STATISTICS.slow_accesses`, and places the cold part, `across` and the `otherwise` of a `BlockLink`.
 - `arm-jit-glue-ahead`: one `JitRuntime` per process, and code for one page table at a time. The glue wraps its `Guest` for
   `read_only_word`, compares kept regions with memory and says so with `is_checked`. `run` does not ask for breakpoints:
-  with a debugger attached the interpreter runs.
+  with a debugger attached, use `step`.
 - `svcBreak` calls `hooks.guest_error` and returns `SvcExit::Stop`. The kernel does not know `cal3ds-cpu`, so `Backend`
   calls `ExceptionHandler::raise` before it reschedules.
 
@@ -468,7 +469,7 @@ Each point is what the C++ callers needed.
 **Found in wave 4**
 
 41. The end of a frame is cut in two: `Machine::end_frame` has what the emulation does, `Renderer::end_frame` what the GPU
-    does. In the C++ one function does both, and is called twice where the decoder thread composes.
+    does. In the C++ one function has both, with a switch for each.
 42. The fast interpreter keeps the carry that the offset of a load or store takes with `rrx`. The C++ drops it if a later
     instruction of the block sets the flags anew.
 43. An exclusive store succeeds whatever its size, if the address is reserved. The fast interpreter of the C++ wants the
