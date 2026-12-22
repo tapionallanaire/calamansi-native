@@ -370,6 +370,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         // Explicit 8 MiB native stack so recomp_abi::stack_limit() (1 MiB below SP) never underflows ART's 1 MiB default stack
         gameThread = Thread(null, {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            try {
+                nativeAnswer(OptionsBridge.nativeSetLaunchOptions(PlayerOptions.launchJson(prefs, titleId)))
+            } catch (e: java.io.IOException) {
+                Log.e(TAG, "Console settings not used: ${e.message}")
+            }
             val startJson = NativeBridge.nativeStartSession(
                 buildDir,
                 saveRoot,
