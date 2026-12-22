@@ -910,7 +910,8 @@ impl VulkanPresenter {
         let wanted = match std::env::var("ZAKURO_PRESENT_MODE").as_deref() {
             Ok("fifo") => vec![vk::PresentModeKHR::FIFO],
             Ok("immediate") => vec![vk::PresentModeKHR::IMMEDIATE],
-            Ok("mailbox") => vec![vk::PresentModeKHR::MAILBOX],
+            // our gates always name a mode, and mailbox gives way to a frontend that lets vsync pace
+            Ok("mailbox") if !self.vsync => vec![vk::PresentModeKHR::MAILBOX],
             _ if self.vsync => vec![vk::PresentModeKHR::FIFO],
             _ => vec![vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO],
         };
@@ -1142,6 +1143,7 @@ impl VulkanPresenter {
     pub fn set_frame_generation(&mut self, options: Option<&FrameGenOptions>) {
         if self.frame_generation.as_ref() != options {
             self.frame_generation = options.cloned();
+            self.framegen_failed = false;
             if options.is_none() && self.framegen.take().is_some() {
                 log::info!("frame generation is off");
             }
@@ -1743,12 +1745,8 @@ impl Presenter for VulkanPresenter {
                 }
                 return Err(error);
             }
-            use std::sync::atomic::Ordering::Relaxed;
-            if index > 0 {
-                framegen::EXTRA_PRESENTS.fetch_add(1, Relaxed);
-            }
             if generated {
-                framegen::GENERATED_SHOWN.fetch_add(1, Relaxed);
+                framegen::GENERATED_SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
         Ok(())

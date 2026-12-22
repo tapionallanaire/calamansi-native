@@ -17,10 +17,6 @@ use super::GpuScreen;
 
 /// generated pictures that reached a present.
 pub static GENERATED_SHOWN: AtomicU64 = AtomicU64::new(0);
-/// the game's pictures replaced by a newer one before they went up.
-pub static REAL_DROPPED: AtomicU64 = AtomicU64::new(0);
-/// presents beyond the one per emulated refresh.
-pub static EXTRA_PRESENTS: AtomicU64 = AtomicU64::new(0);
 static GPU_NS: AtomicU64 = AtomicU64::new(0);
 static CPU_NS: AtomicU64 = AtomicU64::new(0);
 static PASSES: AtomicU64 = AtomicU64::new(0);
@@ -220,9 +216,6 @@ impl FrameGen {
             self.ticks_since_new = 0;
             let current = (self.fed % 2) as usize;
             self.generate(&gpu, current)?;
-            if self.waiting.iter().any(|item| matches!(item, Item::Real(_))) {
-                REAL_DROPPED.fetch_add(1, Relaxed);
-            }
             self.waiting = if self.fed == 1 {
                 [Item::Real(current)].into()
             } else {
