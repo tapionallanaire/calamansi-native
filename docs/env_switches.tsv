@@ -7,6 +7,7 @@ CALAMANSI_AUDIO_VOLUME	player			Game volume in percent (`0` to `100`, default `1
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_DEVICE_BAR	player			`1` shows the time, battery, temperature and power below the bottom screen, or in the performance display on a device with one screen (`DeviceStatus.kt`); default `0`
 CALAMANSI_DISPLAY_PACE	switch	6	0	`1` lets vsync (FIFO) pace the game at normal speed on a 60 Hz panel, with the timer as a 61 Hz ceiling, at exactly 60 Hz where the panel stays faster, and back to the 59.8312 Hz timer where a "60 Hz" panel measures below 59.5 (`ctr_runtime::performance`); a `mailbox` or `immediate` named by a profile or override goes first; games with `baseline < 6` stay on `0`
+CALAMANSI_ENHANCEMENTS	player			Enhancements the player turned on for a game, in place of its profile's `ZAKURO_ENHANCE`; set from Game Options or SidePanel Game (`ctr_runtime::options`)
 CALAMANSI_FAST_FORWARD	player			Top fast forward speed, `2` or `3` times the normal one; default `3` (`PaceControls.kt`)
 CALAMANSI_FAST_FORWARD_MODE	player			`0` each press of the fast forward button goes one speed up and from the top one back to normal, `1` the top speed while it is held; default `0`
 CALAMANSI_FRAME_CAP	player			Most pictures shown a second, `60` (default), `30` or `20`; the game's own speed stays the same
@@ -14,8 +15,11 @@ CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS 
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden, `3` Graph (frame times, worst frame, battery and temperatures)
 CALAMANSI_INTERPOLATE	player			`1` draws a picture between every two of a game that draws at 30 fps, resting while the device runs late (`zakuro_gpu` interpolation, `ctr_runtime::pacing::TwinRest`); default `0`, as some games show artefacts and slow drivers lose speed
 CALAMANSI_INTERPRET	diagnostic			`1` starts a game whose recompiled library is missing in the interpreter, which is far too slow to play; without it the launch stops and offers to build the game again (`ctr-runtime`)
+CALAMANSI_LANGUAGE	player			Console language of one game by its 3DS number (`0` to `11`); without one the language of Console Settings; set from Game Options (`ctr_runtime::options`)
+CALAMANSI_NEW_3DS	player			`1` runs a game as a New 3DS, `0` as an Old 3DS; default from `game.tsv` `new_3ds`, else `1`; set from Game Options (`ctr_runtime::options`)
 CALAMANSI_PACE_DEBT	switch	6	0	`1` keeps up to one frame of lateness, so alternating heavy and light frames hold the timeline; `0` starts the timeline over once a frame is late (`ctr_runtime::pacing::next_deadline`); games with `baseline < 6` stay on `0`
 CALAMANSI_PERF_HINTS	switch	6	0	`1` reports each frame's work for the game thread and its shading workers to Android's performance hints (API 31+), so the clocks follow the game (`PerformanceHints.kt`); measure heat and speed with it on and off per device; games with `baseline < 6` stay on `0`
+CALAMANSI_REGION	player			Console region of one game by its 3DS number (`0` to `6`); without one the game's own; set from Game Options (`ctr_runtime::options`)
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
 CALAMANSI_SAFE_GPU_SHADERS	switch			`0` lets GPU vertex shaders run on Qualcomm's own Vulkan driver, which crashes making their pipelines; default `1` shades on the CPU there whatever `ZAKURO_GPU_SHADERS` says (`zakuro_gpu::raster::hardware`)
 CALAMANSI_SHORT_VSYNC	switch			`1` keeps the fewest swapchain images the display allows while presenting in `fifo` mode, for less input delay; a GPU that runs late then stalls sooner (`ctr-runtime`, `VulkanPresenter::set_short_queue`)

@@ -142,6 +142,12 @@ class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
 
+    private val optionsSheets = OptionsSheets(
+        this,
+        dumps = { allItems.filter { it.hasDump }.map { it.dumpPath } },
+        onImported = { refreshLibrary() },
+    )
+
     private var pickingForTitleId: String? = null
     private var pickingTextureForTitleId: String? = null
     private var pickingTextureMerge: Boolean = false
@@ -478,6 +484,22 @@ class MainActivity : AppCompatActivity() {
             ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
         }
         bar.addView(saveSyncChip)
+
+        bar.addView(
+            CalamansiTheme.pillButton(
+                this,
+                "Console",
+                CalamansiTheme.SURFACE_ELEVATED,
+                CalamansiTheme.TEXT_PRIMARY,
+                CalamansiTheme.STROKE,
+                12,
+            ) { optionsSheets.showConsole() }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { rightMargin = CalamansiTheme.dp(this@MainActivity, 8) }
+            },
+        )
 
         screensOffChip = CalamansiTheme.pillButton(
             this,
@@ -1454,6 +1476,14 @@ class MainActivity : AppCompatActivity() {
         )
 
         container.addView(
+            CalamansiTheme.settingRow(this, "Game Options", "16:9 and other enhancements, cheats, console model, language, shader cache", "OPEN") {
+                dialog.dismiss()
+                val new3ds = item.rawProfile.optBoolean("new_3ds", true) && !RomHacks.old3ds(this, item.tid)
+                optionsSheets.showGame(item.tid, item.name, if (item.hasDump) dumpPath else "", buildDirFor(item.tid), new3ds)
+            },
+        )
+
+        container.addView(
             CalamansiTheme.settingRow(this, "Saves", "Export, restore, or import from Azahar, Citra or a save file", "MANAGE") {
                 dialog.dismiss()
                 saveSheet.show(item.tid, item.name)
@@ -1493,7 +1523,7 @@ class MainActivity : AppCompatActivity() {
         val profileBadge = if (item.baseline >= item.maxEpoch && item.maxEpoch > 0) "v${item.baseline}/${item.maxEpoch}" else "GATED v${item.baseline}"
         container.addView(
             CalamansiTheme.settingRow(this, "Game Profile & Tested Defaults", profileSub, profileBadge) {
-                prefs.edit()
+                PlayerOptions.resetGame(prefs.edit(), item.tid)
                     .remove("scale_${item.tid}")
                     .remove("aa_${item.tid}")
                     .remove("swap_${item.tid}")

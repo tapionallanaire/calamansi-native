@@ -3,10 +3,13 @@
 pub mod audio;
 pub mod build_identity;
 pub mod builder;
+pub mod cheat_list;
+pub mod console_files;
 pub mod content;
 pub mod driver;
 pub mod gates;
 mod object_cache;
+pub mod options;
 pub mod pacing;
 pub mod performance;
 pub mod player;
@@ -33,7 +36,7 @@ use serde::Serialize;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use zakuro_common::{ConsoleModel, Screen};
+use zakuro_common::Screen;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
@@ -215,23 +218,10 @@ impl NativeTitleSession {
             resolved_env.active_switches.iter().any(|s| s.key == key && s.value == value)
         };
         let use_hw = !switched("ZAKURO_RASTERIZER", "software");
-        let mut enhancements = std::collections::BTreeMap::new();
-        if let Ok(val) = std::env::var("ZAKURO_ENHANCE") {
-            let names: Vec<String> = val
-                .split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect();
-            // the engine leaves out one that writes where a ROM hack changed the code
-            if !names.is_empty() {
-                enhancements.insert(manifest.info.title_id, names);
-            }
-        }
         let (run_inputs, clock) = RunInputs::from_env(data_dir);
-        let config = Config {
+        let options = options::take_next_launch();
+        let mut config = Config {
             clock,
-            model: if laid.old3ds() { ConsoleModel::Old3ds } else { ConsoleModel::New3ds },
-            new3ds: !laid.old3ds(),
             // a library this engine can't run stops the launch with why (loader::load),
             // rather than the whole game crawling in the interpreter
             require_recompiled: recompiled.is_some(),
@@ -242,13 +232,12 @@ impl NativeTitleSession {
             texture_packs: active_profile.as_ref().map_or(true, |p| p.default_texture_packs),
             resolution: scale,
             device: if use_hw { shared_device } else { None },
-            enhancements,
             request_wait_idle: !switched("ZAKURO_REQUEST_WAIT", "0"),
-            username: "Cal".to_owned(),
-            update: laid.update,
-            dlc: laid.dlc,
+            update: laid.update.clone(),
+            dlc: laid.dlc.clone(),
             ..Config::default()
         };
+        options.apply(&mut config, manifest.info.title_id, data_dir, &laid, active_profile.as_ref(), &resolved_env);
 
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| match e {
@@ -263,6 +252,8 @@ impl NativeTitleSession {
             );
             return Err(anyhow!("The GPU renderer could not start on {driver}. Calamansi Native needs a driver for Vulkan 1.3; choose another one in the launcher."));
         }
+
+        options.apply_loaded(&mut system);
 
         // No screen of ours shows the right eye
         system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
@@ -293,6 +284,7 @@ impl NativeTitleSession {
         let audio = AudioEngine::start(switched("CALAMANSI_AUDIO_QUEUE", "1"));
         if let Some(p) = presenter.as_mut() {
             p.set_swap_screens(swap_screens);
+            p.set_top_width(options::top_width(&system.cheats));
         }
 
         Ok(Self {
@@ -371,6 +363,7 @@ impl NativeTitleSession {
                 p.set_swap_screens(self.swap_screens);
                 p.set_scaling(screen_filter(self.anti_aliasing), false);
                 p.set_short_queue(self.short_vsync);
+                p.set_top_width(options::top_width(&self.system.cheats));
                 if let Some(dev) = p.shared_device().filter(|_| self.system.config.hardware_renderer) {
                     self.system.config.device = Some(dev.clone());
                     if self.system.gpu.draws_on_gpu() {
@@ -408,6 +401,7 @@ impl NativeTitleSession {
         let clamped = scale.clamp(1, 4);
         if clamped != self.system.gpu.scale() {
             self.restart_renderer(clamped);
+            options::follow_resolution(&mut self.system);
         }
     }
 

@@ -1,0 +1,22 @@
+# The Legend of Zelda: Ocarina of Time 3D (CTR-P-AQEE, USA)
+
+# ---- Identity ----
+title_id	0004000000033500
+product_code	CTR-P-AQEE
+name	The Legend of Zelda: Ocarina of Time 3D
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+env	ZAKURO_ENHANCE=16:9
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	ocarina time
+notes	16:9; not run on a device yet

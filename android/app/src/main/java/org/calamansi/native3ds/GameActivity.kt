@@ -540,6 +540,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         if (clearShaders) NativeBridge.nativeClearShaderCache(buildDir)
         ShaderWarmup.apply(prefs, titleId)
+        try {
+            nativeAnswer(OptionsBridge.nativeSetLaunchOptions(PlayerOptions.launchJson(prefs, titleId)))
+        } catch (e: java.io.IOException) {
+            Log.e(TAG, "Console settings not used: ${e.message}")
+        }
         // One step with endGame's stop: a game must never start after its hold on the saves is gone.
         val startJson = synchronized(running) {
             if (!running.get()) {

@@ -586,6 +586,7 @@ mod tests {
             holds: Vec::new(),
             frame_pace: "hybrid".to_owned(),
             bg_pause: true,
+            driver_warning: None,
             active_switches: switches
                 .iter()
                 .map(|&(key, value, source)| ResolvedSwitch {

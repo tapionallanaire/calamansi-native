@@ -12,12 +12,14 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import org.calamansi.native3ds.content.GameKey
 import org.json.JSONObject
 
 /**
  * Peanuts-caliber slide-in in-game overlay panel for Calamansi Native.
- * Slides from the right over the running 3DS title in four tabs:
- *   Performance | Display | Controls | General
+ * Slides from the right over the running 3DS title in five tabs:
+ *   Performance | Display | Controls | General | Game
  * Full gamepad navigation: D-pad/left stick moves focus, L1/R1 switches tabs,
  * A (Nintendo B / Enter) activates, B (Nintendo A / Back) closes.
  */
@@ -61,11 +63,12 @@ class SidePanel(
 
     companion object {
         private const val DETECT_THOR = -1
-        private val TAB_NAMES = arrayOf("Performance", "Display", "Controls", "General")
+        private val TAB_NAMES = arrayOf("Performance", "Display", "Controls", "General", "Game")
         private const val TAB_PERF = 0
         private const val TAB_DISPLAY = 1
         private const val TAB_CONTROLS = 2
         private const val TAB_GENERAL = 3
+        private const val TAB_GAME = 4
     }
 
     private val sheet: LinearLayout
@@ -373,6 +376,7 @@ class SidePanel(
             TAB_DISPLAY -> buildDisplayTab()
             TAB_CONTROLS -> buildControlsTab()
             TAB_GENERAL -> buildGeneralTab()
+            TAB_GAME -> buildGameTab()
         }
         refreshLiveStats()
     }
@@ -774,6 +778,35 @@ class SidePanel(
             ).apply { topMargin = CalamansiTheme.dp(act, 6) }
         }
         bodyBox.addView(exitBtn)
+    }
+
+    /** The game's enhancements and cheats, which it takes from its next frame on. */
+    private fun buildGameTab() {
+        val tid = host.titleId()
+        if (host.readStats() == null) {
+            // a game that is starting holds the native side until it is up, and this would wait for it
+            bodyBox.addView(CalamansiTheme.settingRow(act, "Not Available", "The game is still starting. Open this tab again once it runs."))
+            return
+        }
+        try {
+            val enhancements = Enhancement.list(OptionsBridge.nativeLiveEnhancements(null))
+            enhancementRows(bodyBox, enhancements) { names ->
+                OptionsBridge.nativeLiveEnhancements(names)
+                prefs.edit().putString(PlayerOptions.enhancementsKey(tid), names).apply()
+                rebuildKeepFocus()
+            }
+            fun ask(request: JSONObject) = nativeAnswer(OptionsBridge.nativeCheats(host.saveRoot(), GameKey.programId(tid), request.toString()))
+            cheatRows(bodyBox, ask(JSONObject().put("do", "list")).getJSONArray("cheats").objects()) { name, on ->
+                try {
+                    ask(JSONObject().put("do", "set").put("name", name).put("on", on))
+                } catch (e: java.io.IOException) {
+                    Toast.makeText(act, e.message, Toast.LENGTH_LONG).show()
+                }
+                rebuildKeepFocus()
+            }
+        } catch (e: java.io.IOException) {
+            bodyBox.addView(CalamansiTheme.settingRow(act, "Not Available", e.message ?: e.toString()))
+        }
     }
 
     private fun refreshLiveStats() {

@@ -1,0 +1,22 @@
+# Fire Emblem: Awakening (Europe) (CTR-P-AFEP, EUR)
+
+# ---- Identity ----
+title_id	000400000009F100
+product_code	CTR-P-AFEP
+name	Fire Emblem: Awakening (Europe)
+region	EUR
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+env	ZAKURO_ENHANCE=16:9,No glow,Combat 60 fps (original speed)
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	fire emblem awakening
+notes	16:9, no glow and 60 fps combat at the original speed; not run on a device yet

@@ -36,9 +36,14 @@ object RomHacks {
     fun installed(context: Context): List<String> =
         GameKey.hacksDir(context).list().orEmpty().filter { GameKey.isKey(it) && GameKey.isHack(it) && File(GameKey.contentDir(context, it), "content.json").isFile }.sorted()
 
-    fun name(context: Context, key: String): String = runCatching {
-        JSONObject(File(GameKey.contentDir(context, key), "content.json").readText()).getJSONObject("hack").getString("name")
-    }.getOrDefault(key)
+    private fun <T> read(context: Context, key: String, default: T, get: (JSONObject) -> T): T = runCatching {
+        get(JSONObject(File(GameKey.contentDir(context, key), "content.json").readText()).getJSONObject("hack"))
+    }.getOrDefault(default)
+
+    fun name(context: Context, key: String): String = read(context, key, key) { it.getString("name") }
+
+    /** Whether [key] is a hack that runs as an Old 3DS unless the player says otherwise. */
+    fun old3ds(context: Context, key: String): Boolean = GameKey.isHack(key) && read(context, key, false) { it.optBoolean("old3ds") }
 
     fun add(context: Context, hack: Known): String = "${hack.baseId}-${hack.key}".also {
         ContentBridge.setHack(context, it, hack.name, hack.old3ds, hack.needsUpdate)
