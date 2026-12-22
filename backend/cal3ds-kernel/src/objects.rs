@@ -22,6 +22,8 @@ mod handles;
 mod limits;
 mod state;
 mod sync;
+#[cfg(test)]
+mod tests;
 mod threads;
 
 pub use handles::{CURRENT_PROCESS, CURRENT_THREAD, HandleTable, MAX_HANDLES};
