@@ -5,7 +5,7 @@
 
 use super::VulkanRasterizer;
 use super::textures::{OwnTarget, is_cube};
-use super::vertices::software_layout;
+use super::vertices::{software_layout, upload_size};
 use crate::clear_substitution::{constant_colour, draw_as_clear, draw_as_depth_clear};
 use crate::depth_first::HeldDraw;
 use crate::disk_cache::{FragmentOptions, VertexShader};
@@ -79,6 +79,8 @@ pub(super) struct DrawState {
     /// Buffers and offsets of the bindings.
     pub vertex_buffers: Vec<(vk::Buffer, u64)>,
     pub index: Option<(vk::Buffer, u64, vk::IndexType)>,
+    /// What it reads where the game has it, and the tick that was given for it.
+    pub in_place: Vec<(PAddr, u32, u64)>,
     /// Texture units: see `FragmentOptions`.
     pub rows_from_top: u32,
     pub own_pixel: u32,
@@ -102,6 +104,7 @@ impl DrawState {
             chosen: Default::default(),
             vertex_buffers: Vec::new(),
             index: None,
+            in_place: Vec::new(),
             rows_from_top: 0,
             own_pixel: 0,
             options: Default::default(),
@@ -361,9 +364,12 @@ impl VulkanRasterizer {
             // Do not draw anything if the vertex array is invalid.
             return true;
         };
-        if u64::from(info.input_size) > self.stream.size() {
+        let regs = &pica.regs.internal.pipeline;
+        let indices = if indexed { u64::from(regs.num_vertices()) * 2 } else { 0 };
+        let size = upload_size(regs, &info, stride_alignment.max(1)).max(indices);
+        if size > self.stream.size() {
             // More than can be uploaded at all. The CPU reads each vertex from where it is.
-            log::warn!(target: LOG, "{} bytes of vertices for one draw", info.input_size);
+            log::warn!(target: LOG, "{size} bytes of vertices or indices for one draw");
             return false;
         }
         self.draw.first_vertex = info.min;
@@ -382,6 +388,7 @@ impl VulkanRasterizer {
         }
         self.set_topology(TriangleTopology::LIST);
         self.draw.state.vertex = software_layout();
+        self.draw.in_place.clear();
         let vs = self.pipelines.disk.trivial_vertex_shader(pica.draws_wide);
         self.draw.choose(VS, vs.into());
         self.draw.choose(GS, Chosen::default());
@@ -1248,6 +1255,7 @@ impl VulkanRasterizer {
             self.runtime.gfx.begin_pass(framebuffer, target.areas.draw, false, false);
             self.end_preparation();
         }
+        self.renew_in_place();
         #[cfg(not(test))]
         self.runtime.gfx.hold_or_record(draw);
         // Tests see to it that a draw is right by itself, whatever `depth_first` makes of several.

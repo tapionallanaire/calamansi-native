@@ -103,12 +103,12 @@ impl Waiting {
     fn has_budget(&self, vertices: u32) -> bool {
         // One of the same batch may be at it.
         let time = self.cpu_time + self.cpu_since.map_or(Duration::ZERO, |since| since.elapsed());
-        time < CPU_TIME_A_FRAME && self.cpu_vertices + vertices <= CPU_VERTICES_A_FRAME
+        time < CPU_TIME_A_FRAME && self.cpu_vertices.saturating_add(vertices) <= CPU_VERTICES_A_FRAME
     }
     fn begin_shading(&mut self, vertices: u32) {
         self.end_shading();
-        self.cpu_vertices += vertices;
-        self.counts.cpu_vertices += vertices;
+        self.cpu_vertices = self.cpu_vertices.saturating_add(vertices);
+        self.counts.cpu_vertices = self.counts.cpu_vertices.saturating_add(vertices);
         self.counts.cpu_taken += 1;
         self.cpu_since = Some(Instant::now());
     }
@@ -404,6 +404,7 @@ mod tests {
         assert!(waiting.has_budget(CPU_VERTICES_A_FRAME) && !waiting.has_budget(CPU_VERTICES_A_FRAME + 1));
         waiting.begin_shading(1000);
         assert!(waiting.is_cpu_draw() && !waiting.has_budget(CPU_VERTICES_A_FRAME));
+        assert!(!waiting.has_budget(u32::MAX));
         assert!(waiting.end_shading().is_some() && waiting.end_shading().is_none());
         waiting.cpu_time = CPU_TIME_A_FRAME;
         assert!(!waiting.has_budget(1));

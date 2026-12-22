@@ -3,10 +3,12 @@
 //!
 //! The hints that need `clear_substitution` are kept from the renderer (see [`Plain`]).
 
+use super::vertices::upload_size;
 use super::*;
 use crate::Gfx;
 use crate::pipelines::{VertexAttribute, VertexBinding};
 use crate::scheduler::tests::{ONE_BLIT_HELPER, assert_no_misuse, kept_device};
+use cal3ds_pica::accelerated::VertexArrayInfo;
 use cal3ds_pica::core::ListContext;
 use cal3ds_pica::facts::NoJudge;
 use cal3ds_pica::regs::{
@@ -639,6 +641,61 @@ fn the_cpu_can_write_vertices_that_were_drawn_from() {
     bench.put_vertices(&quad([32, 0, 64, 32], -0.5, [1.0; 4]));
     let picture = bench.read(TARGET, BYTES);
     assert_eq!((pixel(&picture, 5, 5), pixel(&picture, 40, 5)), (GREEN_PIXEL, [0; 4]));
+    bench.finish();
+}
+
+/// A quad that is read in place from now on, if the device can.
+fn draw_until_in_place(bench: &mut Bench) {
+    bench.put(TARGET, &vec![0; BYTES as usize]);
+    bench.put_vertices(&quad([0, 0, 32, 32], -0.5, RED));
+    for _ in 0..40 {
+        bench.draw(false, true, 0);
+        bench.gpu.tick_frame(&bench.core.state.regs.screens);
+    }
+    bench.draw(false, true, 0);
+    assert_eq!(!bench.gpu.draw.in_place.is_empty(), bench.gpu.guest.is_some());
+}
+#[test]
+fn a_fill_waits_for_draws_that_read_there() {
+    let Some(mut bench) = Bench::new() else { return };
+    draw_until_in_place(&mut bench);
+    let mut fill = MemoryFillConfig::default();
+    fill.set_address_start(VERTICES.0 / 8);
+    fill.set_address_end((VERTICES.0 + 0x1000) / 8);
+    fill.set_fill_32bit(true);
+    let tick = bench.gpu.runtime.gfx.scheduler.ticks().current();
+    assert!(bench.gpu.fill(&fill));
+    if bench.gpu.guest.is_some() {
+        assert!(bench.gpu.runtime.gfx.scheduler.ticks().known() >= tick);
+    }
+    assert_eq!(bench.read(VERTICES, 64), [0; 64]);
+    assert_eq!(pixel(&bench.read(TARGET, BYTES), 5, 5), RED_PIXEL);
+    bench.finish();
+}
+#[test]
+fn a_submission_while_a_draw_is_put_together() {
+    let Some(mut bench) = Bench::new() else { return };
+    draw_until_in_place(&mut bench);
+    let gpu = &mut bench.gpu;
+    gpu.runtime.gfx.flush(None, None);
+    gpu.renew_in_place();
+    let tick = gpu.runtime.gfx.scheduler.ticks().current();
+    let expected = gpu.guest.is_some().then_some(tick);
+    assert_eq!(gpu.in_place.lock().on_write(VERTICES, 4), expected, "the tick that reads the vertices");
+    bench.finish();
+}
+#[test]
+fn more_vertices_than_fit_are_left_to_the_cpu() {
+    let Some(mut bench) = Bench::new() else { return };
+    // The bytes of both arrays are multiples of 2^32.
+    for (indexed, count) in [(false, 0x4000_0000), (true, 0x8000_0000)] {
+        bench.regs().pipeline.set_num_vertices(count);
+        let info = VertexArrayInfo { min: 0, max: count - 1, input_size: 0 };
+        assert_eq!(upload_size(&bench.regs().pipeline, &info, 1), u64::from(count) * 44);
+        let taken = bench.gpu.draw_accelerated(&mut bench.core.state, indexed, &DrawHints::default());
+        // There is no memory for that many indices, and so nothing to draw.
+        assert_eq!(taken, indexed);
+    }
     bench.finish();
 }
 

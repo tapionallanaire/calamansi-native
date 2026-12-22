@@ -483,7 +483,7 @@ fn texcoords(rect: &Rect<u32>, width: u32, height: u32) -> Rect<f32> {
 ///
 /// It borrows the runtime, so commands that are not submitted cannot be from here. They are where it matters: pixels come
 /// from the GPU only after a submission and a wait for all of it, and what is written without one is the colour of a
-/// memory fill, for which [`VulkanRasterizer::settle_for_write_back`] has submitted.
+/// memory fill, which has waited for the draws that read there.
 fn wait_in_callback(in_place: &Mutex<InPlaceWatch>, ticks: &Ticks, addr: PAddr, len: u32) {
     let mut in_place = in_place.lock();
     if let Some(tick) = in_place.on_write(addr, len)
@@ -508,6 +508,10 @@ impl Rasterizer for VulkanRasterizer {
     }
     fn fill(&mut self, config: &MemoryFillConfig) -> bool {
         checked_gpu_side!("VulkanRasterizer::fill");
+        // Its colour may go to guest memory at any time from now on, also while a draw is put together, without anything
+        // being submitted: see `wait_in_callback`.
+        let start = config.start_address();
+        self.wait_for_data_in_place(start, config.end_address().0.saturating_sub(start.0));
         self.measured("fill", |this| this.cache.fill(&mut this.runtime, config))
     }
     fn display_transfer(&mut self, config: &DisplayTransferConfig) -> bool {

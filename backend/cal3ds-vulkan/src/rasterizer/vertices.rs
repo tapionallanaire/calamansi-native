@@ -13,7 +13,7 @@ use cal3ds_common::math::{Rect, ResolutionScale};
 use cal3ds_mem::{GpuUse, GuestSlice};
 use cal3ds_pica::accelerated::{HardwareVertex, VertexArrayInfo, index_range};
 use cal3ds_pica::draw_facts;
-use cal3ds_pica::regs::{AttributeLoader, IndexFormat, VertexAttributeFormat};
+use cal3ds_pica::regs::{AttributeLoader, IndexFormat, PipelineRegs, VertexAttributeFormat};
 use cal3ds_pica::{PicaState, frame_state};
 
 /// A vertex as shaded on the CPU, one buffer of them.
@@ -44,6 +44,15 @@ fn attribute(binding: u32, location: usize, kind: VertexAttributeFormat, size: u
     attribute.0
 }
 
+/// What [`VulkanRasterizer::set_up_vertices`] uploads at the most. Unlike `VertexArrayInfo::input_size` it does not wrap
+/// around, so a count of vertices that makes no sense is seen to be too much.
+pub(super) fn upload_size(regs: &PipelineRegs, info: &VertexArrayInfo, stride_alignment: u32) -> u64 {
+    let count = u64::from(info.max.wrapping_sub(info.min).wrapping_add(1));
+    let loaders = regs.vertex_attributes().attribute_loaders();
+    let strides = loaders.iter().filter(|loader| loader.component_count() != 0).map(AttributeLoader::byte_count);
+    strides.map(|stride| (u64::from(stride.next_multiple_of(stride_alignment)) * count).next_multiple_of(4)).sum()
+}
+
 impl VulkanRasterizer {
     /// Where the range is in the buffer that guest memory is, if this draw may read it there: not a copy that came with the
     /// command, for a page the game keeps writing, and only what the game leaves alone, as the GPU reads it later than now.
@@ -57,8 +66,21 @@ impl VulkanRasterizer {
         let may = self.in_place.lock().may_use_range(addr, len, tick);
         may.then(|| {
             self.in_place_tick = tick;
+            self.draw.in_place.push((addr, len, tick));
             offset
         })
+    }
+    /// The draw is about to be recorded. What came after its vertices were set up (a target or a texture that was read
+    /// back, a full buffer) may have submitted: then the GPU reads them in a later tick than was said, and a write would
+    /// not have waited for it.
+    pub(super) fn renew_in_place(&mut self) {
+        let tick = self.runtime.gfx.scheduler.ticks().current();
+        for (addr, len, said) in &mut self.draw.in_place {
+            if *said != tick {
+                self.in_place.lock().may_use_range(*addr, *len, tick);
+                (*said, self.in_place_tick) = (tick, tick);
+            }
+        }
     }
     fn watch_use(&self, addr: PAddr, len: u32, indices: bool, in_place: bool) {
         if let Some(watch) = &self.data_watch {
@@ -96,6 +118,7 @@ impl VulkanRasterizer {
         let mut layout = VertexLayout { attribute_count: 16, ..Zeroable::zeroed() };
         let mut is_set = [false; 16];
         self.draw.vertex_buffers.clear();
+        self.draw.in_place.clear();
         if let Some(watch) = &self.data_watch {
             watch.lock().note_draw();
         }
