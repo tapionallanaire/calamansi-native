@@ -37,3 +37,17 @@ Third-Party Licenses
    https://github.com/syncthing/syncthing
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
+
+5. 3comp components (MIT License): the HD movie import and MediaCodec playback
+   (crates/hd-movies, crates/ctr-android/src/movie_*.rs)
+   Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky
+   https://github.com/teton-dev/3comp
+   Under the terms of the MIT License given in 2.
+
+6. FFmpeg 7.1.1 (GNU Lesser General Public License v2.1 or later)
+   https://ffmpeg.org
+   Packaged as `lib/arm64-v8a/libavutil.so`, `libswscale.so`, `libavcodec.so`, `libavformat.so` and
+   `libavfilter.so`: separate shared libraries, loaded at run time, which can be replaced. They are built
+   unmodified by `tools/build_ffmpeg.py` from https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz; publish that
+   archive beside every release that carries them. The licence and the build's options are in the app as
+   `assets/licenses/FFMPEG.txt`.

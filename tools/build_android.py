@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import sys
 
+import build_ffmpeg
+
 ROOT = Path(__file__).resolve().parent.parent
 NDK_BIN = Path(r"C:\Users\slash\AppData\Local\Android\Sdk\ndk\30.0.16248370\toolchains\llvm\prebuilt\windows-x86_64\bin")
 DEFAULT_TARGET_DIR = Path(os.environ.get("TEMP", r"C:\Users\slash\AppData\Local\Temp")) / "calamansi-native-target"
@@ -41,6 +43,14 @@ def main():
         f.unlink()
     shutil.copy2(so_src, jni_dst / "libcalamansi_native.so")
     print(f"Copied {so_src} ({so_src.stat().st_size / (1024 * 1024):.2f} MiB) -> {jni_dst}")
+
+    # FFmpeg for the HD movie import, as its own replaceable libraries (LGPL-2.1-or-later), with its licence
+    ffmpeg = build_ffmpeg.build(target_dir.parent / "calamansi-ffmpeg")
+    for name in build_ffmpeg.LIBRARIES:
+        shutil.copy2(ffmpeg / "lib" / f"lib{name}.so", jni_dst / f"lib{name}.so")
+    licences = ROOT / "android" / "app" / "src" / "main" / "assets" / "licenses"
+    licences.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ffmpeg / "LICENSE-FFMPEG.txt", licences / "FFMPEG.txt")
 
     # 2. Bundle per-title overrides (e.g. Pokemon Omega Ruby lz.c) into APK assets/titles/
     titles_src = ROOT / "titles"
