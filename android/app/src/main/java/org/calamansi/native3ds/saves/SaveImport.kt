@@ -167,18 +167,18 @@ object LooseSave {
     private enum class Kind { FIRE_EMBLEM_GLOBAL, POKEMON, OTHER }
 
     private fun kind(file: File): Kind = RandomAccessFile(file, "r").use { f ->
-        fun magic(at: Long): String {
-            if (at < 0 || f.length() < at + 4) return ""
-            f.seek(at)
-            return String(ByteArray(4).also(f::readFully), Charsets.ISO_8859_1)
-        }
         when {
-            magic(0) == "PMOC" -> Kind.FIRE_EMBLEM_GLOBAL
-            // X/Y to Ultra Sun/Ultra Moon end in a block table that starts with this mark.
-            magic(f.length() - 0x1F0) == "BEEF" -> Kind.POKEMON
+            f.length() >= 4 && String(ByteArray(4).also(f::readFully), Charsets.ISO_8859_1) == "PMOC" -> Kind.FIRE_EMBLEM_GLOBAL
+            f.length() in POKEMON_SIZES -> Kind.POKEMON
             else -> Kind.OTHER
         }
     }
+
+    /**
+     * X/Y, Omega Ruby/Alpha Sapphire, Sun/Moon, Ultra Sun/Ultra Moon. The size is all there is to go by: some
+     * saves in use lack the mark ("FEEB", 0x1F0 before the end) that others have.
+     */
+    private val POKEMON_SIZES = setOf(0x65600L, 0x76000L, 0x6BE00L, 0x6CC00L)
 
     /** Why [loose] can't be a save for the slot that holds [current], or null when it can. */
     fun refusal(loose: File, current: File, slot: String): String? {
@@ -192,7 +192,7 @@ object LooseSave {
                 if (new == Kind.FIRE_EMBLEM_GLOBAL) "This is a Global file, not a chapter save, so it can't replace $slot."
                 else "$slot is a Global file and this isn't one."
             // Each pair of Pokémon games has a size of its own.
-            was == Kind.POKEMON && (new != was || size != old) ->
+            was == Kind.POKEMON && size != old ->
                 "This isn't a save for this Pokémon game ($size bytes; $slot has $old)."
             size > maxOf(old * 8, 64L * 1024) ->
                 "This file ($size bytes) is far larger than $slot ($old bytes), so it is probably not a save for this game."

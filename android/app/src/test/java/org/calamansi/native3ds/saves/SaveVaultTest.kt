@@ -265,7 +265,7 @@ class SaveVaultTest {
         fun file(size: Int, magic: String = "", at: Int = 0) = tmp.newFile().apply {
             writeBytes(ByteArray(size) { 1 }.also { b -> magic.toByteArray().copyInto(b, at) })
         }
-        fun pokemon(size: Int) = file(size, "BEEF", size - 0x1F0)
+        fun pokemon(size: Int) = file(size, "FEEB", size - 0x1F0)
         val slots = listOf("Chapter0", "Global", "main")
         assertEquals("Chapter0", LooseSave.suggest(slots, "chapter0.sav", file(10)))
         assertEquals("Global", LooseSave.suggest(slots, "x.bin", file(10, "PMOC")))
@@ -274,7 +274,11 @@ class SaveVaultTest {
 
         assertNull(LooseSave.refusal(pokemon(0x76000), pokemon(0x76000), "main"))
         assertTrue(LooseSave.refusal(pokemon(0x65600), pokemon(0x76000), "main") != null)
-        assertTrue(LooseSave.refusal(file(0x76000), pokemon(0x76000), "main") != null)
+        assertTrue(LooseSave.refusal(file(0x75FFF), pokemon(0x76000), "main") != null)
+        // Real saves come with and without the mark near the end.
+        assertNull(LooseSave.refusal(file(0x76000), pokemon(0x76000), "main"))
+        assertNull(LooseSave.refusal(pokemon(0x65600), file(0x65600), "main"))
+        assertTrue(LooseSave.refusal(pokemon(0x76000), file(0x65600), "main") != null)
         assertTrue(LooseSave.refusal(file(10, "PMOC"), file(10), "Chapter0") != null)
         assertTrue(LooseSave.refusal(file(10), file(10, "PMOC"), "Global") != null)
         assertTrue(LooseSave.refusal(file(0), file(10), "Chapter0") != null)

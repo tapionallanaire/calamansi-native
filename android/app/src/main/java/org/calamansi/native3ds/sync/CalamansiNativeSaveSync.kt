@@ -73,7 +73,12 @@ object CalamansiNativeSaveSync {
             id = CONSOLE_ID,
             label = "3DS",
             depth = 3,
-            units = { remoteUnits -> threeDsUnits(user, remoteUnits) },
+            units = { remoteUnits ->
+                threeDsUnits(user, remoteUnits).also { units ->
+                    // Reads each game's extra data ID while its file is at hand, so the two are one group from the first sync.
+                    units.values.filter { it.parentFile?.name == "savedata" }.forEach { SaveTransfer.units(context, it.name) }
+                }
+            },
             links = threeDsLinks(user) { SaveTransfer.knownExtdata(context) },
             name = { unit ->
                 val m = UNIT_REGEX.matchEntire(unit)

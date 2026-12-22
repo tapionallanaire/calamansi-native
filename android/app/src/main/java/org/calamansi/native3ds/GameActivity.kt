@@ -386,20 +386,23 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 }
                 return@Thread
             }
-            if (!running.get()) {
-                saveGuard?.close()
-                return@Thread
+            // One step with onDestroy's stop: a game must never start after its hold on the saves is gone.
+            val startJson = synchronized(running) {
+                if (!running.get()) {
+                    saveGuard?.close()
+                    return@Thread
+                }
+                NativeBridge.nativeStartSession(
+                    buildDir,
+                    saveRoot,
+                    customDriver,
+                    resScale,
+                    swapScreens,
+                    surface,
+                    width,
+                    height,
+                )
             }
-            val startJson = NativeBridge.nativeStartSession(
-                buildDir,
-                saveRoot,
-                customDriver,
-                resScale,
-                swapScreens,
-                surface,
-                width,
-                height,
-            )
             val startObj = try { JSONObject(startJson) } catch (_: Exception) { null }
             val err = startObj?.optString("error", "") ?: ""
             if (err.isNotBlank()) {
@@ -847,8 +850,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             try { displayManager?.unregisterDisplayListener(l) } catch (_: RuntimeException) {}
         }
         displayListener = null
-        NativeBridge.nativeStopSession()
-        saveGuard?.close()
+        synchronized(running) {
+            NativeBridge.nativeStopSession()
+            saveGuard?.close()
+        }
         CalamansiNativeSaveSync.gameEnded(applicationContext)
         super.onDestroy()
     }

@@ -78,15 +78,27 @@ object SaveTransfer {
     fun export(context: Context, title: String, to: Uri): String {
         val vault = vault(context)
         val units = units(context, title)
-        vault.lock().use {
-            try {
-                val out = context.contentResolver.openOutputStream(to, "wt") ?: throw IOException("Cannot write the chosen file.")
-                out.use { SaveZip.export(vault.user, units, it) }
-            } catch (e: Exception) {
-                // Half a backup must not lie around looking like one.
-                runCatching { DocumentsContract.deleteDocument(context.contentResolver, to) }
-                throw e
+        var writing = false
+        try {
+            vault.lock().use {
+                val stage = vault.stage()
+                try {
+                    // Made here first: the chosen file may be an earlier backup, so it is touched only once there is a new one.
+                    val zip = File(stage, "export.zip")
+                    zip.outputStream().use { SaveZip.export(vault.user, units, it) }
+                    writing = true
+                    val out = context.contentResolver.openOutputStream(to, "wt") ?: throw IOException("Cannot write the chosen file.")
+                    out.use { zip.inputStream().use { input -> input.copyTo(it) } }
+                } finally {
+                    stage.deleteRecursively()
+                }
             }
+        } catch (e: Exception) {
+            // Half a backup, or the empty file the picker made, must not lie around looking like one.
+            runCatching {
+                if (writing || nodes(context, to, to).first().size == 0L) DocumentsContract.deleteDocument(context.contentResolver, to)
+            }
+            throw e
         }
         return "Saves exported." + if (prefs(context).contains(EXTDATA + title)) "" else
             "\n\nOnly the main save is in it: without the game file this app can't tell which extra data is this game's."
