@@ -20,7 +20,10 @@ object Home : HomePages {
             GameFolders.list(act).let { if (it.isEmpty()) "No folder yet" else if (it.size == 1) Folders.say(it[0]) else "${it.size} folders" }
         }) { act, _, changed -> Folders.show(act, changed) },
         "rescan" to RowAction { act, _, changed ->
-            rescan(act)
+            Library.refresh(act) {
+                val n = Library.games.size
+                Toasts.makeText(act, if (n == 0) "No games found." else if (n == 1) "1 game found." else "$n games found.", 0).show()
+            }
             changed()
         },
         "console_keys" to RowAction({ act, _ -> if (Keys.has(act)) "Added" else "Not added" }) { act, _, changed -> Keys.ask(act, changed) },
@@ -36,10 +39,7 @@ object Home : HomePages {
 
     private fun missing(act: Activity) = Toasts.makeText(act, "This game is not in your game folders.", 1).show()
 
-    override fun rescan(act: Activity) = Library.refresh(act) {
-        val n = Library.games.size
-        Toasts.makeText(act, if (n == 0) "No games found." else if (n == 1) "1 game found." else "$n games found.", 0).show()
-    }
+    override fun rescan(act: Activity) = Library.refresh(act)
 
     private fun writeFrontendFiles(act: Activity) {
         val built = Library.games.filter { it.isBuilt }.associate { it.tid to it.name }

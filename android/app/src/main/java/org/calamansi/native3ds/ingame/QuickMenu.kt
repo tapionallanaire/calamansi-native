@@ -94,7 +94,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
     init {
         sheet.orientation = LinearLayout.HORIZONTAL
         rail.setBackgroundColor(Ui.col(act, R.color.pn_card))
-        val stack = FrameLayout(act)
+        val stack = FrameLayout(act).apply { setPadding(0, Ui.dp(act, 8f), 0, Ui.dp(act, 8f)) }
         stack.addView(block, FrameLayout.LayoutParams(Ui.dp(act, 48f), 0, Gravity.CENTER_HORIZONTAL))
         stack.addView(items)
         rail.addView(ScrollView(act).apply { isFocusable = false; isVerticalScrollBarEnabled = false; addView(stack) }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))

@@ -164,6 +164,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         backdrop.setRunning(false)
         root.removeCallbacks(tick)
         rows?.closed()
+        if (!act.isDestroyed) Seams.home.rescan(act) // the game may have another mark, name or place in the list now
         io.shutdown()
     }
 
@@ -531,7 +532,8 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     private fun areaPage(column: LinearLayout, now: String) {
         if (wide) column.addView(Ui.header(act, null, inside ?: now, null))
-        val rows = Rows(act, tid, docked, route.way, ::changed)
+        // a build can be removed too while the game is played with emulation
+        val rows = Rows(act, tid, docked, if (now == SettingsTable.AREA_BUILD) Way.NATIVE else route.way, ::changed)
         this.rows = rows
         val groups = GameAreas.groups(now, tid)
         inside?.let { return rows.addGroup(column, null, groups[it].orEmpty()) }

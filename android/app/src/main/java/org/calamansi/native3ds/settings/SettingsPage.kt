@@ -177,6 +177,7 @@ class SettingsPage(
                     setTextColor(Ui.col(act, R.color.pn_on_primary))
                 }
                 contentDescription = if (now) "${section.name}, open" else section.name
+                isFocusedByDefault = now // where a pad starts after a touch
             }
             Icons.get(act, section.icon, if (now) Icons.Ink.ON_PRIMARY else Icons.Ink.QUIET)?.let {
                 it.setBounds(0, 0, Ui.dp(act, 20f), Ui.dp(act, 20f))

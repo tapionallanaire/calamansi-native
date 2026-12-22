@@ -72,6 +72,7 @@ class Hud(context: Context) : LinearLayout(context) {
             if (mode == GRAPH) stats.optJSONObject("perf")?.let { PerfGraphView.detail(it, device) } else null,
             extra,
         )
+        text.typeface = Typeface.MONOSPACE
         text.text = lines.joinToString("\n")
         text.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
     }
@@ -79,6 +80,7 @@ class Hud(context: Context) : LinearLayout(context) {
     /** While there are no numbers yet: the display is black until the game draws. */
     fun starting(on: Boolean) {
         text.text = "Starting the game…"
+        text.typeface = Ui.face(600)
         text.visibility = if (on) View.VISIBLE else View.GONE
     }
 
