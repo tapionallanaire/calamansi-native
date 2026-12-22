@@ -250,7 +250,7 @@ impl MemoryRanges {
         let mut left = [Gaps::default(); Self::MAX_GAPS];
         let mut count = 0;
         for other in self.ranges.iter().filter(|other| other.overlaps(range)) {
-            if self.gaps.len() + count == Self::MAX_GAPS {
+            if self.gaps.len() + count >= Self::MAX_GAPS {
                 return;
             }
             let part = MemoryRange::new(other.start.max(range.start), other.end.min(range.end), other.layout);
@@ -383,6 +383,25 @@ mod tests {
         assert_eq!((set.ranges.len(), set.gaps.len()), (1, 16));
         set.remove_lines(&range(0x1000, 0x1080, 0), &lines);
         assert_eq!((set.ranges.len(), set.gaps.len()), (1, 16));
+    }
+
+    /// Cutting pieces with gaps in two makes more of them than `remove_lines` would.
+    #[test]
+    fn no_more_gaps_are_taken_once_cuts_made_too_many() {
+        let mut set = MemoryRanges::default();
+        for index in 0..16 {
+            set.add(range(index * 0x100, index * 0x100 + 0x80, 0));
+        }
+        let lines = LinePattern { origin: PAddr(0), line: 12, gap: 4 };
+        set.remove_lines(&range(0, 0x1000, 0), &lines);
+        set.remove(&range(0x20, 0x40, 0));
+        assert_eq!((set.ranges.len(), set.gaps.len()), (0, 17));
+        for index in 0..17 {
+            set.add(range(0x2000 + index * 0x100, 0x2080 + index * 0x100, 0));
+        }
+        set.remove_lines(&range(0x2000, 0x2080, 0), &lines);
+        set.remove_lines(&range(0x2000, 0x4000, 0), &lines);
+        assert_eq!((set.ranges.len(), set.gaps.len()), (17, 17));
     }
 
     /// Bytes of a small memory per layout, the set written the obvious way.
