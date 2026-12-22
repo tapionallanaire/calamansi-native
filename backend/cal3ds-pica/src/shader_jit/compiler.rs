@@ -11,7 +11,9 @@
 //! - LG2 of a value below 1 is negative. The C++ takes the exponent as unsigned and gets 4e9. LG2 of -0 is minus infinity;
 //! - a loop may call code with a loop of its own. In the C++ that one leaves the outer one with 2^32 rounds;
 //! - what is left of an outer loop's rounds is not taken for the end of a call;
-//! - BREAK works, not only BREAKC.
+//! - BREAK works, not only BREAKC;
+//! - a jump out of a loop takes the loop's frame off the stack. The C++ leaves that of an inner loop there, and a call
+//!   around it never comes back.
 //!
 //! The first two are right in its x86-64 compiler as well.
 
@@ -55,6 +57,8 @@ const VSCRATCH_2: u32 = 4;
 const ONE: u32 = 14;
 
 const LOOP_REGISTERS: u64 = 1 << LOOP_COUNTER | 1 << LOOP_STEP | 1 << LOOP_LEFT;
+/// Bytes on the stack that [`Compiler::push_frame`] takes for them.
+const LOOP_FRAME: u32 = 64;
 /// What a called function may change and the shader needs after it.
 const KEPT: u64 = CALLER_SAVED
     & (LOOP_REGISTERS
@@ -90,6 +94,8 @@ enum ScopeKind {
     },
     /// `saves` if there may be a loop around it, whose registers are then on the stack.
     Loop {
+        /// The first instruction in it.
+        begin: u32,
         start: Label,
         done: Label,
         saves: bool,
@@ -227,7 +233,7 @@ impl Compiler<'_> {
                     self.scopes.push(Scope { end: end + count, kind: ScopeKind::Else { done } });
                 }
                 ScopeKind::Else { done } => self.asm.bind(done),
-                ScopeKind::Loop { start, done, saves } => {
+                ScopeKind::Loop { start, done, saves, .. } => {
                     self.asm.rrr(ADD_W, LOOP_COUNTER, LOOP_COUNTER, LOOP_STEP);
                     self.asm.rri(SUBS_W_IMM, LOOP_LEFT, LOOP_LEFT, 1);
                     self.asm.b_if(Cond::Ne, start);
@@ -283,7 +289,8 @@ impl Compiler<'_> {
             Op::End => self.end(),
             Op::JmpC | Op::JmpU => {
                 let inverted = op == Op::JmpU && instruction.jumps_if_clear();
-                self.asm.b_if(if inverted { Cond::Eq } else { Cond::Ne }, self.instructions[target as usize]);
+                let conditions = if inverted { [Cond::Eq, Cond::Ne] } else { [Cond::Ne, Cond::Eq] };
+                self.jump(conditions, target);
             }
             Op::Call => self.call(instruction),
             Op::CallC | Op::CallU => {
@@ -316,6 +323,42 @@ impl Compiler<'_> {
             }
             _ => log::error!("Unhandled shader instruction {:#010x}", instruction.0),
         }
+    }
+
+    /// Jumps on the first condition, which the second is the opposite of.
+    fn jump(&mut self, [condition, opposite]: [Cond; 2], target: u32) {
+        // Which loops it leaves. A scope is only closed after those in it, so it may go on for longer than it says.
+        let (mut end, mut frames, mut leaves_outermost) = (0, 0, false);
+        for scope in self.scopes.iter().rev() {
+            let otherwise = if let ScopeKind::Then { count, .. } = scope.kind { count } else { 0 };
+            end = end.max(scope.end + otherwise);
+            if let ScopeKind::Loop { begin, saves, .. } = scope.kind
+                && !(begin..end).contains(&target)
+            {
+                frames += u32::from(saves);
+                leaves_outermost |= !saves;
+            }
+        }
+        let to = self.instructions[target as usize];
+        if frames == 0 && !leaves_outermost {
+            return self.asm.b_if(condition, to);
+        }
+        let stay = self.asm.new_label();
+        self.asm.b_if(opposite, stay);
+        if frames != 0 {
+            // The last frame has the registers of the loop that it comes to. The counter stays as it is.
+            let skipped = (frames - 1) * LOOP_FRAME;
+            self.asm.rri(ADD_X_IMM_LSL12, SP, SP, skipped >> 12);
+            self.asm.rri(ADD_X_IMM, SP, SP, skipped & 0xFFF);
+            self.asm.rr(MOV_X, SCRATCH, LOOP_COUNTER);
+            self.pop_frame(LOOP_REGISTERS);
+            self.asm.rr(MOV_X, LOOP_COUNTER, SCRATCH);
+        }
+        if leaves_outermost {
+            self.asm.movz(LOOP_LEFT, 0);
+        }
+        self.asm.b(to);
+        self.asm.bind(stay);
     }
 
     fn condition(&mut self, instruction: Instruction) {
@@ -358,7 +401,8 @@ impl Compiler<'_> {
         self.asm.rri(ADD_W_IMM, LOOP_LEFT, LOOP_LEFT, 1);
         let (start, done) = (self.asm.new_label(), self.asm.new_label());
         self.asm.bind(start);
-        self.scopes.push(Scope { end: instruction.target() + 1, kind: ScopeKind::Loop { start, done, saves } });
+        let kind = ScopeKind::Loop { begin: at as u32 + 1, start, done, saves };
+        self.scopes.push(Scope { end: instruction.target() + 1, kind });
     }
 
     /// Calls a function that takes the emitter and what `argument` puts into X1.

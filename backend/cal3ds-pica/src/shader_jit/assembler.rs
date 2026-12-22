@@ -83,6 +83,8 @@ pub const BR: u32 = 0xD61F_0000;
 /// d, n and an immediate of 12 bits.
 pub const ADD_W_IMM: u32 = 0x1100_0000;
 pub const ADD_X_IMM: u32 = 0x9100_0000;
+/// Of 12 bits with 12 zeroes behind them.
+pub const ADD_X_IMM_LSL12: u32 = 0x9140_0000;
 pub const SUB_W_IMM: u32 = 0x5100_0000;
 pub const SUBS_W_IMM: u32 = 0x7100_0000;
 pub const SUBS_X_IMM: u32 = 0xF100_0000;
@@ -216,7 +218,7 @@ impl Assembler {
         for (at, label) in std::mem::take(&mut self.branches) {
             let distance = self.place(label) as i64 - at as i64;
             let conditional = self.words[at] >> 24 == 0x54;
-            // The longest program stays below the 1 MiB that a condition reaches: 4096 instructions of 47 words.
+            // The longest program stays below the 1 MiB that a condition reaches: 4096 instructions of about 50 words.
             let (reach, shift) = if conditional { (1i64 << 18, 5) } else { (1 << 25, 0) };
             assert!((-reach..reach).contains(&distance), "a branch in a shader is too long");
             self.words[at] |= (distance & (2 * reach - 1)) as u32 * (1 << shift);

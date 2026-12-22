@@ -285,6 +285,73 @@ fn a_loop_may_call_a_loop() {
     assert_eq!(unit.address[2], 80, "of the loop that was called last, outside of any other");
 }
 
+/// Of a called loop, whose frame must not be what the end of the call finds.
+#[test]
+fn a_jump_leaves_a_called_loop() {
+    let add = |register: u32| arithmetic(0x00, 0x10 + register, 0x20 + 1, 0x10 + register);
+    let program = [
+        flow(0x24, 0, 3, 6), // Calls 3 to 8.
+        add(0),
+        END,
+        flow(0x29, 0, 6, 0),
+        add(1),
+        flow(0x2D, 5, 8, 0), // To 8.
+        NOP,
+        add(2),
+        add(3),
+        END,
+    ];
+    let mut setup = setup(&program, &[PLAIN]);
+    setup.uniforms.f[1] = [F24::ONE; 4];
+    setup.uniforms.i[0] = [3, 7, 2, 0];
+    for (jumps, expected) in [(0, [1.0, 4.0, 1.0, 1.0]), (1, [1.0, 1.0, 0.0, 1.0])] {
+        setup.write_bools(jumps << 5);
+        let engine = jit(&mut setup, 0);
+        let (mut got, mut interpreted) = (ShaderUnit::default(), ShaderUnit::default());
+        engine.run(&setup, &mut got, None);
+        Interpreter.run(&setup, &mut interpreted, None);
+        assert_eq!(first_difference(&got, &interpreted), None);
+        assert_eq!([0, 1, 2, 3].map(|i| got.temporary[i][0].get()), expected);
+    }
+}
+
+/// Out of two loops and out of three, into the one around them, which has all of its rounds. The interpreter still
+/// counts the loops that were left, so there is nothing to compare with.
+#[test]
+fn a_jump_leaves_inner_loops() {
+    let add = |register: u32| arithmetic(0x00, 0x10 + register, 0x20 + 1, 0x10 + register);
+    let program = |target| {
+        [
+            flow(0x24, 0, 3, 11), // Calls 3 to 13.
+            add(0),
+            END,
+            flow(0x29, 0, 12, 0),
+            flow(0x29, 1, 10, 0),
+            flow(0x29, 1, 8, 0),
+            add(1),
+            flow(0x2D, 5, target, 0),
+            NOP,
+            add(2),
+            NOP,
+            add(3),
+            NOP,
+            add(4),
+            END,
+        ]
+    };
+    // To behind the inner two, and to behind all.
+    for (target, expected) in [(11, [1.0, 5.0, 0.0, 5.0, 1.0]), (13, [1.0, 1.0, 0.0, 0.0, 1.0])] {
+        let mut setup = setup(&program(target), &[PLAIN]);
+        setup.uniforms.f[1] = [F24::ONE; 4];
+        setup.uniforms.i = [[4, 0, 0, 0], [2, 9, 1, 0], [0; 4], [0; 4]];
+        setup.write_bools(1 << 5);
+        let mut unit = ShaderUnit::default();
+        jit(&mut setup, 0).run(&setup, &mut unit, None);
+        assert_eq!([0, 1, 2, 3, 4].map(|i| unit.temporary[i][0].get()), expected);
+        assert_eq!(unit.address[2], 9, "as it was at the jump");
+    }
+}
+
 /// The rounds that the outer loop has left are what is on top of the stack, and no call.
 #[test]
 fn a_loop_count_is_not_a_return() {

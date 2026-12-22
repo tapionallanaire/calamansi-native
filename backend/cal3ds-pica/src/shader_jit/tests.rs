@@ -87,6 +87,7 @@ fn instructions() -> Vec<(&'static str, u32)> {
     add("br x2", &|asm| asm.rr(BR, 0, 2));
     add("add w1, w2, #4095", &|asm| asm.rri(ADD_W_IMM, 1, 2, 4095));
     add("mov x29, sp", &|asm| asm.rri(ADD_X_IMM, 29, SP, 0));
+    add("add sp, sp, #63, lsl #12", &|asm| asm.rri(ADD_X_IMM_LSL12, SP, SP, 63));
     add("sub w1, w2, #127", &|asm| asm.rri(SUB_W_IMM, 1, 2, 127));
     add("subs w1, w2, #1", &|asm| asm.rri(SUBS_W_IMM, 1, 2, 1));
     add("cmp w2, #256", &|asm| asm.cmp(SUBS_W_IMM, 2, 256));
@@ -127,11 +128,11 @@ const FROM_THE_NDK: &[u32] = &[
     0x6EF31C41, 0x1E332841, 0x1E333841, 0x1E330841, 0x1E331841, 0x1E334841, 0x1E335841, 0x0B130041, 0xAA130041,
     0x8B132041, 0x3CF37841, 0x6EA0F841, 0x4E219841, 0x4EA1B841, 0x7E30D841, 0x1E21C041, 0x1E270041, 0x1E260041,
     0x1E200041, 0x1E220041, 0xD2400041, 0x12001841, 0x12005841, 0x32091841, 0x53092041, 0xEA13005F, 0x1E332040,
-    0x1E202048, 0xAA1F0041, 0x4F03F60E, 0xD65F03C0, 0xD61F0040, 0x113FFC41, 0x910003FD, 0x5101FC41, 0x71000441,
-    0x7104005F, 0xF100045F, 0x39503441, 0x39103441, 0xB9440441, 0xB9040441, 0xF94003E1, 0xF90007E1, 0xBD03E841,
-    0xFD01F441, 0x3DC17C41, 0x3D817C41, 0xA9BF7BE4, 0xA8C17BFF, 0xD2821FC4, 0x92800004, 0x1A9F3144, 0x9A9F17ED,
-    0x9A9F07ED, 0x9A9F57ED, 0x9A9F87ED, 0x9A9FD7ED, 0x9A9FB7ED, 0x53105C41, 0x4E1C0441, 0x5E140441, 0x6E1C2441,
-    0x4E1C1FE1, 0x0E0C3C2B,
+    0x1E202048, 0xAA1F0041, 0x4F03F60E, 0xD65F03C0, 0xD61F0040, 0x113FFC41, 0x910003FD, 0x9140FFFF, 0x5101FC41,
+    0x71000441, 0x7104005F, 0xF100045F, 0x39503441, 0x39103441, 0xB9440441, 0xB9040441, 0xF94003E1, 0xF90007E1,
+    0xBD03E841, 0xFD01F441, 0x3DC17C41, 0x3D817C41, 0xA9BF7BE4, 0xA8C17BFF, 0xD2821FC4, 0x92800004, 0x1A9F3144,
+    0x9A9F17ED, 0x9A9F07ED, 0x9A9F57ED, 0x9A9F87ED, 0x9A9FD7ED, 0x9A9FB7ED, 0x53105C41, 0x4E1C0441, 0x5E140441,
+    0x6E1C2441, 0x4E1C1FE1, 0x0E0C3C2B,
 ];
 
 #[test]
@@ -186,6 +187,9 @@ fn every_program_compiles() {
     // The deepest and the longest: ifs in each other to the end of the memory, and MAD with an address.
     let deep = [0x28 << 26 | 0xFFF << 10 | 0xFF; PROGRAM_WORDS];
     check(&deep, &[0; PROGRAM_WORDS]);
+    // Loops in each other, and then jumps out of all of them.
+    let out = std::array::from_fn(|at| if at < PROGRAM_WORDS / 2 { 0x29 << 26 | 0xFFF << 10 } else { 0x2C << 26 });
+    check(&out, &[0; PROGRAM_WORDS]);
     let long = [0x38 << 26 | 1 << 22 | 0x20 << 10; PROGRAM_WORDS];
     assert!(check(&long, &[0b0101 | 1 << 4 | 1 << 13 | 1 << 22 | 0x1B << 6; PROGRAM_WORDS]) < 1 << 18);
 }
