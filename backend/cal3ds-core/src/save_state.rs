@@ -25,9 +25,9 @@ use cal3ds_net::room_member::RoomMember;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::system::{Backend, events};
+use crate::system::{Backend, events, regions};
 
 /// Goes up with every change of what a module writes.
 pub const VERSION: u32 = 1;
@@ -38,7 +38,6 @@ const MAGIC: [u8; 4] = *b"CNST";
 const HEADER_SIZE: usize = 256;
 const BUILD_SIZE: usize = 64;
 const COPY_SIZE: usize = 1 << 20;
-const OTHER_MODEL: StateError = StateError::Invalid("the state is of the other model of the console (Old or New 3DS)");
 
 #[derive(Clone, Debug)]
 pub struct StateInfo {
@@ -149,7 +148,30 @@ impl Console {
     }
 }
 
+/// How long each part of a load took, for the log.
+struct Phases {
+    since: Instant,
+    text: String,
+}
+impl Phases {
+    fn start() -> Self {
+        Self { since: Instant::now(), text: String::new() }
+    }
+    /// The part that ends now, and began when the last one ended.
+    fn end(&mut self, name: &str) {
+        let now = Instant::now();
+        let comma = if self.text.is_empty() { "" } else { ", " };
+        self.text += &format!("{comma}{name} {} ms", (now - self.since).as_millis());
+        self.since = now;
+    }
+}
+
 impl Backend {
+    /// The states of the title, or those of the movie that is open.
+    pub fn states(&self) -> Vec<StateInfo> {
+        list(&self.machine.dirs, self.machine.title_id, self.movie_id())
+    }
+
     /// Why no state can be taken now, or nothing. Work of the host in flight goes away by itself; the console's own
     /// DSP program and Artic sessions never save.
     pub fn save_blocker(&self) -> Option<&'static str> {
@@ -187,7 +209,7 @@ impl Backend {
         out.write_all(&(state.len() as u64).to_le_bytes())?;
         out.write_all(&state)?;
         let mut buffer = vec![0; COPY_SIZE];
-        for (_, region) in self.machine.mem.regions() {
+        for (_, region) in regions(&self.machine.mem, self.machine.kernel.memory.mode) {
             for at in (0..region.len()).step_by(COPY_SIZE) {
                 let part = &mut buffer[..COPY_SIZE.min(region.len() - at)];
                 assert!(region.copy_to(at, part));
@@ -237,8 +259,10 @@ impl Backend {
         match mode {
             StateMode::RunAhead => self.or_start_over(|backend| backend.roll_back(data)),
             StateMode::SaveState => {
+                let mut phases = Phases::start();
                 check_payload(&self.machine.mem, &mut &*data)?;
-                self.read_all(&mut &*data)
+                phases.end("check");
+                self.read_all(&mut &*data, &mut phases)
             }
         }
     }
@@ -265,20 +289,24 @@ impl Backend {
     }
 
     /// `check_payload` has seen it.
-    fn read_all(&mut self, data: &mut impl Read) -> Result<(), StateError> {
+    fn read_all(&mut self, data: &mut impl Read, phases: &mut Phases) -> Result<(), StateError> {
         let state = read_part(data)?;
         let mut r = StateReader::new(&state, StateMode::SaveState);
         let Console { mode, title_process, lle } = Console::read(&mut r)?;
         self.or_start_over(|backend| {
             let m = &backend.machine;
             let modules = m.ext.get::<LleModules>().map_or(&[][..], |lle| &lle.0);
-            if mode != m.kernel.memory.mode || lle.0 != modules {
+            let is_new = mode != m.kernel.memory.mode || lle.0 != modules;
+            if is_new {
                 backend.rebuild(Some((mode, lle))).map_err(|error| {
                     log::error!("Cannot make the console of the state: {error}");
                     StateError::Invalid("the console of the state cannot be made")
                 })?;
             }
-            backend.replace_console(&mut r, title_process, data)
+            phases.end(if is_new { "new console" } else { "same console" });
+            backend.replace_console(&mut r, title_process, data, phases)?;
+            log::info!("Load of a state: {}", phases.text);
+            Ok(())
         })
     }
 
@@ -288,6 +316,7 @@ impl Backend {
         r: &mut StateReader<'_>,
         title_process: u32,
         ram: &mut impl Read,
+        phases: &mut Phases,
     ) -> Result<(), StateError> {
         let modules: Vec<ModuleId> = self.machine.modules_by_id().map(|(id, _)| id).collect();
         // Nothing may be mixed from memory that is half replaced.
@@ -295,7 +324,9 @@ impl Backend {
         self.video.clear_all(false);
         self.machine.mem.reset_for_state_load();
         self.read_machine(r, &modules)?;
-        read_ram(&self.machine.mem, ram)?;
+        phases.end("kernel, services and GPU");
+        read_ram(&self.machine.mem, self.machine.kernel.memory.mode, ram)?;
+        phases.end("memory");
         let plays_movie = self.movie().is_some();
         self.machine.dsp.allow_mix_ahead(!plays_movie);
 
@@ -311,6 +342,7 @@ impl Backend {
         self.apply_plugin_settings();
         self.tell_notice();
         self.limiter.sync(self.machine.timing.global_time_us());
+        phases.end("rest");
         Ok(())
     }
 
@@ -374,6 +406,7 @@ impl Backend {
         if self.machine.ext.get::<Arc<RoomMember>>().is_some_and(|room| room.is_connected()) {
             return Err(StateError::Invalid("unable to load while connected to multiplayer"));
         }
+        let mut phases = Phases::start();
         let title_id = self.machine.title_id;
         let path = path(&self.machine.dirs, title_id, self.movie_id(), slot);
         if !files::exists(&path) {
@@ -383,7 +416,8 @@ impl Backend {
         // First all of it for the checksum: a damaged file must not cost the user the game that runs.
         check_payload(&self.machine.mem, &mut zstd_reader(&mut file).map_err(damaged)?)?;
         file.seek(SeekFrom::Start(HEADER_SIZE as u64)).map_err(damaged)?;
-        self.read_all(&mut zstd_reader(file).map_err(damaged)?)
+        phases.end("check of the file");
+        self.read_all(&mut zstd_reader(file).map_err(damaged)?, &mut phases)
     }
 }
 
@@ -424,18 +458,13 @@ fn check_payload(mem: &GuestMemory, data: &mut impl Read) -> Result<(), StateErr
     let state = read_part(data)?;
     let console = Console::read(&mut StateReader::new(&state, StateMode::SaveState))?;
     let ram = io::copy(data, &mut io::sink()).map_err(damaged)?;
-    let regions = mem.regions();
-    // Only a New 3DS has the extra memory.
-    if console.mode.is_new_3ds() != regions.iter().any(|(at, _)| at.0 == cal3ds_api::regions::N3DS_EXTRA_RAM_PADDR) {
-        return Err(OTHER_MODEL);
-    }
-    let size: usize = regions.iter().map(|(_, region)| region.len()).sum();
+    let size: usize = regions(mem, console.mode).iter().map(|(_, region)| region.len()).sum();
     if ram == size as u64 { Ok(()) } else { Err(StateError::Truncated) }
 }
 
-fn read_ram(mem: &GuestMemory, data: &mut impl Read) -> Result<(), StateError> {
+fn read_ram(mem: &GuestMemory, mode: MemoryMode, data: &mut impl Read) -> Result<(), StateError> {
     let mut buffer = vec![0; COPY_SIZE];
-    for (addr, region) in mem.regions() {
+    for (addr, region) in regions(mem, mode) {
         for at in (0..region.len()).step_by(COPY_SIZE) {
             let part = &mut buffer[..COPY_SIZE.min(region.len() - at)];
             data.read_exact(part).map_err(damaged)?;
