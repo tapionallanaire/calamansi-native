@@ -240,7 +240,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun titleName(): String = titleName
             override fun titleId(): String = titleId
             override fun driverLabel(): String =
-                if (customDriver.isNotBlank() && File(customDriver).isFile) File(customDriver).name
+                if (customDriver.isNotBlank() && File(customDriver).isFile) GpuDriverDownloader.labelOf(customDriver)
                 else "System Vulkan 1.3 (Adreno)"
             override fun saveRoot(): String = saveRoot
             override fun isDualScreen(): Boolean = bottomPresentation != null
@@ -370,6 +370,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         // Explicit 8 MiB native stack so recomp_abi::stack_limit() (1 MiB below SP) never underflows ART's 1 MiB default stack
         gameThread = Thread(null, {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            ShaderWarmup.apply(prefs, titleId)
             val startJson = NativeBridge.nativeStartSession(
                 buildDir,
                 saveRoot,
@@ -395,10 +396,18 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 lastStatsObj = startObj
                 hybridFramePace = startObj.optString("frame_pace", "hybrid") == "hybrid"
                 allowBgPause = startObj.optBoolean("bg_pause", true)
+                val driverWarning = startObj.optString("driver_warning", "")
+                if (driverWarning.isNotBlank()) {
+                    runOnUiThread {
+                        Toast.makeText(this, "$driverWarning. Using the system's driver.", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
             if (antiAliasing != 0) {
                 NativeBridge.nativeSetAntiAliasing(antiAliasing)
             }
+
+            ShaderWarmup.hold(this, { running.get() }) { buttonsMask.get() != 0 || touchPressed }
 
             // Lock-step 59.8312 Hz (60 FPS) 3DS VBlank pacing gated by CALAMANSI_FRAME_PACE
             // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).

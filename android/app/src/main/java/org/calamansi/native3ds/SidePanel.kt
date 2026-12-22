@@ -352,7 +352,10 @@ class SidePanel(
         shaderVal = null
 
         when (activeTab) {
-            TAB_PERF -> buildPerfTab()
+            TAB_PERF -> {
+                buildPerfTab()
+                buildNextStartRows()
+            }
             TAB_DISPLAY -> buildDisplayTab()
             TAB_CONTROLS -> buildControlsTab()
             TAB_GENERAL -> buildGeneralTab()
@@ -489,6 +492,11 @@ class SidePanel(
                 rebuild()
             }
         )
+    }
+
+    private fun buildNextStartRows() {
+        bodyBox.addView(sectionHeader("Next Start"))
+        ShaderWarmup.addRows(act, prefs, host.titleId(), bodyBox)
     }
 
     private fun buildDisplayTab() {

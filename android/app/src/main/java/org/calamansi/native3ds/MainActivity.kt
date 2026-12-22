@@ -1401,6 +1401,22 @@ class MainActivity : AppCompatActivity() {
             },
         )
 
+        // Shaders made ahead of play, and the switches for the next start
+        if (item.isBuilt) {
+            container.addView(
+                CalamansiTheme.settingRow(
+                    this,
+                    "Precompile Shaders",
+                    "Makes the shaders of earlier play for the current graphics driver",
+                    "RUN",
+                ) {
+                    dialog.dismiss()
+                    ShaderPrecompile.show(this, shaderJob(item.tid, item.name))
+                },
+            )
+        }
+        val refreshShaderRows = ShaderWarmup.addRows(this, prefs, item.tid, container)
+
         // Peanuts-style Profile & Baseline Gate summary + Reset to Tested Defaults
         val holdsNote = if (item.holds.isEmpty()) "" else " • Holds: ${item.holds.joinToString(", ")}"
         val envNote = if (item.envOverrides.isEmpty()) "" else " • Env: ${item.envOverrides.joinToString(" ") { "${it.first}=${it.second}" }}"
@@ -1417,6 +1433,8 @@ class MainActivity : AppCompatActivity() {
                     .remove("aa_${item.tid}")
                     .remove("swap_${item.tid}")
                     .apply()
+                ShaderWarmup.reset(prefs, item.tid)
+                refreshShaderRows()
                 resScale = item.defaultScale
                 antiAliasing = item.defaultAntiAliasing
                 swapScreens = item.defaultSwap
@@ -1563,6 +1581,7 @@ class MainActivity : AppCompatActivity() {
                         BottomDisplayHelper.ScreensOffOverlay.hide()
                         Toast.makeText(this, "$name ready in %.1fs (%d VS)!".format(secs, vs), Toast.LENGTH_SHORT).show()
                         refreshLibrary()
+                        ShaderPrecompile.enqueue(this, listOf(shaderJob(tid, name)))
                     }
                 }
             } catch (e: Exception) {
@@ -1589,12 +1608,13 @@ class MainActivity : AppCompatActivity() {
                 putExtra("title_name", name)
                 putExtra("build_dir", buildDir.absolutePath)
                 putExtra("save_root", saveRootDir().absolutePath)
-                putExtra("custom_driver", activeDriverPath())
+                putExtra("custom_driver", GpuDriverDownloader.libraryFor(this@MainActivity, activeDriverPath()))
                 putExtra("res_scale", resScale)
                 putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 3))
                 putExtra("swap_screens", swapScreens)
             }
-            startActivity(intent)
+            // a precompile still running holds the game's shader cache
+            ShaderPrecompile.stopThen { startActivity(intent) }
         }
     }
 
@@ -1833,6 +1853,22 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** What a shader precompile of the game needs, the same as its launch gets. */
+    private fun shaderJob(tid: String, name: String) = ShaderPrecompile.Game(
+        name = name,
+        buildDir = buildDirFor(tid).absolutePath,
+        saveRoot = saveRootDir().absolutePath,
+        customDriver = GpuDriverDownloader.libraryFor(this, activeDriverPath()),
+        switches = ShaderWarmup.switches(prefs, tid),
+    )
+
+    /** Another driver has no use for the shaders the last one made. */
+    private fun precompileBuiltGames() {
+        ShaderPrecompile.stopThen {
+            ShaderPrecompile.enqueue(this, allItems.filter { it.isBuilt }.map { shaderJob(it.tid, it.name) })
+        }
+    }
+
     private fun showDriverDialog() {
         val installed = GpuDriverDownloader.listInstalled(this)
         val labels = mutableListOf("System Vulkan 1.3 (Adreno Default)", "Download Turnip / Adreno Driver (GitHub)...")
@@ -1844,17 +1880,20 @@ class MainActivity : AppCompatActivity() {
                     0 -> {
                         prefs.edit().putString("custom_driver_path", "").apply()
                         refreshLibrary()
+                        precompileBuiltGames()
                     }
                     1 -> {
                         GpuDriverDownloader.showDownloadDialog(this) { installedDriver ->
                             prefs.edit().putString("custom_driver_path", installedDriver.zipFile.absolutePath).apply()
                             refreshLibrary()
+                            precompileBuiltGames()
                         }
                     }
                     else -> {
                         val file = installed[which - 2]
                         prefs.edit().putString("custom_driver_path", file.absolutePath).apply()
                         refreshLibrary()
+                        precompileBuiltGames()
                     }
                 }
             }
