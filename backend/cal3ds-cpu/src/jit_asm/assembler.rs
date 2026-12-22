@@ -191,17 +191,18 @@ fn cc(cond: u8) -> u32 {
     debug_assert!(cond < 16);
     (cond as u32) << 12
 }
+// An offset that does not fit would be an access somewhere else: these are checked in every build, as oaknut does.
 fn imm9(offset: i32) -> u32 {
-    debug_assert!((-256..256).contains(&offset));
+    assert!((-256..256).contains(&offset));
     (offset as u32 & 0x1FF) << 12
 }
 fn scaled12(scaled: u32) -> u32 {
-    debug_assert!(scaled < 4096);
+    assert!(scaled < 4096);
     scaled << 10
 }
 /// `offset` in units of `bytes`, which it has to be a multiple of.
 fn units(offset: u32, bytes: u32) -> u32 {
-    debug_assert!(offset.is_multiple_of(bytes));
+    assert!(offset.is_multiple_of(bytes));
     offset / bytes
 }
 
@@ -659,7 +660,7 @@ impl Assembler {
             PairOf::D => (0x6C00_0000, 8),
             PairOf::Q => (0xAC00_0000, 16),
         };
-        debug_assert!(offset % size == 0 && (-64..64).contains(&(offset / size)), "pair at {offset}");
+        assert!(offset % size == 0 && (-64..64).contains(&(offset / size)), "pair at {offset}");
         let mode = match indexing {
             Indexing::Post => 1,
             Indexing::Offset => 2,
@@ -1109,9 +1110,15 @@ mod tests {
                 assert_eq!(a.finish(), result);
             }
         }
-        let mut a = Assembler::default();
-        a.ldr_literal_w(0, 1);
-        a.code.resize(1 << 18, 0);
-        assert_eq!(a.finish(), Err(OutOfReach));
+        for (distance, result) in [((1 << 18) - 1, Ok(())), (1 << 18, Err(OutOfReach))] {
+            for write in [Assembler::ldr_literal_w, Assembler::ldr_literal_address] {
+                let mut a = Assembler::default();
+                write(&mut a, 0, 1);
+                a.code.resize(distance, 0);
+                assert_eq!(a.finish(), result);
+                // Forwards: the sign bit of the distance stays clear.
+                assert!(result.is_err() || a.code[0] & 0xFF_FFE0 == 0x7F_FFE0);
+            }
+        }
     }
 }
