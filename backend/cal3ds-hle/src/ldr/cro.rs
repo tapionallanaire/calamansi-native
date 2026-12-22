@@ -667,9 +667,13 @@ impl Module<'_> {
     /// the segment there, so the new one changes it in the file.
     pub fn link(self, crs: VAddr, data_in_file: bool) -> KResult {
         // The console takes segment 2 for the data segment, too. The C++ ends the program if it is another kind.
-        let data = (data_in_file && self.get(SEGMENTS + 1) >= 2)
-            .then(|| self.entry::<Segment>(2))
-            .filter(|segment| segment.kind == SEGMENT_DATA);
+        let data = (data_in_file && self.get(SEGMENTS + 1) >= 2).then(|| self.entry::<Segment>(2)).filter(|segment| {
+            let is_data = segment.kind == SEGMENT_DATA;
+            if !is_data {
+                log::error!(target: "Service.LDR", "Segment 2 of CRO \"{}\" is not its data", self.name());
+            }
+            is_data
+        });
         if let Some(data) = data {
             self.set_entry(2, Segment { offset: self.get(DATA), ..data });
         }
