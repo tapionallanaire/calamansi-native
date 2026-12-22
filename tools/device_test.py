@@ -12,7 +12,7 @@
 
 KEYs are the runtime's switches (docs/env_switches.tsv), res_scale, anti_aliasing and swap_screens. ab measures what the
 game shows on its own after the start (title screen or demo), --warmup seconds in, and puts the old settings back.
-ADB names the adb binary, ANDROID_SERIAL the device.
+ADB names the adb binary, ANDROID_SERIAL the device, CALAMANSI_PACKAGE the app (org.calamansi.native3ds.test for a test build).
 """
 import json
 import os
@@ -23,7 +23,8 @@ import subprocess
 import sys
 import time
 
-PKG = "org.calamansi.native3ds"
+CODE = "org.calamansi.native3ds"
+PKG = os.environ.get("CALAMANSI_PACKAGE", CODE)
 ADB = os.environ.get("ADB", "adb")
 UNFINISHED = 2**63 - 1
 
@@ -47,7 +48,7 @@ def broadcast_result(output):
 
 
 def ask(*extras):
-    command = f"am broadcast -n {PKG}/.DebugReceiver " + " ".join(shlex.quote(e) for e in extras)
+    command = f"am broadcast -n {PKG}/{CODE}.DebugReceiver " + " ".join(shlex.quote(e) for e in extras)
     try:
         return broadcast_result(shell(command))
     except ValueError as e:
@@ -71,7 +72,7 @@ def set_values(tid, values):
 def leave():
     """Closes the running game without asking and waits until its process is gone."""
     if running():
-        shell(f"am start -n {PKG}/.MainActivity --es action exit")
+        shell(f"am start -n {PKG}/{CODE}.MainActivity --es action exit")
         for _ in range(30):
             if not running():
                 return
@@ -81,7 +82,8 @@ def leave():
 
 def running():
     # a warmed-up or closed game leaves no window; the process alone may be an empty one
-    return f"{PKG}/.GameActivity" in shell("dumpsys activity activities")
+    # dumpsys leaves out the package where the class name repeats it
+    return f"{PKG}/{'' if PKG == CODE else CODE}.GameActivity" in shell("dumpsys activity activities")
 
 
 def launch(tid):
@@ -89,7 +91,7 @@ def launch(tid):
     # -T with a date would need the device's clock: a marker in the log says where this run begins
     marker = f"device_test {time.time_ns()}"
     shell(f"log -t CalamansiNative {shlex.quote(marker)}")
-    shell(f"am start -n {PKG}/.MainActivity --es action play --es title_id {tid} --ez no_prompt true")
+    shell(f"am start -n {PKG}/{CODE}.MainActivity --es action play --es title_id {tid} --ez no_prompt true")
     for _ in range(120):
         lines = log_after(marker)
         if any("SESSION_STARTED" in line for line in lines):
@@ -135,7 +137,7 @@ def latency_stats(samples):
 
 
 def latency(count):
-    layers = [line.strip() for line in shell("dumpsys SurfaceFlinger --list").splitlines() if f"{PKG}/{PKG}.GameActivity" in line]
+    layers = [line.strip() for line in shell("dumpsys SurfaceFlinger --list").splitlines() if f"{PKG}/{CODE}.GameActivity" in line]
     layer = next((name for name in layers if "BLAST" in name), None) or next(iter(layers), None)
     if not layer:
         sys.exit("the game has no layer on screen")

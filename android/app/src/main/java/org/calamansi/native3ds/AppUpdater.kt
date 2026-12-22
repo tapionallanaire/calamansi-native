@@ -104,6 +104,7 @@ object AppUpdater {
 
     /** At the launcher's start: once a day at most, and silent unless there is a newer release. */
     fun checkAtStart(activity: Activity) {
+        if (BuildConfig.TEST_BUILD) return // a release is another app's
         val prefs = appPrefs(activity)
         val now = System.currentTimeMillis()
         if (!prefs.getBoolean(AT_START, true) || now - prefs.getLong(CHECKED, 0) in 0 until DAY_MS) return

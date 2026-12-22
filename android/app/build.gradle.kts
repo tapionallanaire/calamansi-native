@@ -41,6 +41,10 @@ val fetchSyncthing = tasks.register("fetchSyncthing") {
     }
 }
 
+// -Pcalamansi.test: a build to try beside the installed app. Its own application ID (so its own data, processes and
+// provider), name, link scheme and ports, and it never looks for updates
+val testBuild = providers.gradleProperty("calamansi.test").isPresent
+
 android {
     namespace = "org.calamansi.native3ds"
     compileSdk = 35
@@ -66,6 +70,19 @@ android {
         targetSdk = 35
         versionCode = 200
         versionName = "0.2.0-pokemon-native"
+        if (testBuild) {
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+        }
+        val appName = if (testBuild) "Calamansi Native Test" else "Calamansi Native"
+        val linkScheme = if (testBuild) "calamansi3ds-test" else "calamansi3ds"
+        manifestPlaceholders += mapOf("appName" to appName, "linkScheme" to linkScheme)
+        buildConfigField("boolean", "TEST_BUILD", "$testBuild")
+        buildConfigField("String", "APP_NAME", "\"$appName\"")
+        buildConfigField("String", "LINK_SCHEME", "\"$linkScheme\"")
+        buildConfigField("int", "SYNC_GUI_PORT", if (testBuild) "18389" else "18388")
+        buildConfigField("int", "SYNC_LISTEN_PORT", if (testBuild) "22105" else "22104")
+        buildConfigField("int", "ROOM_PORT", if (testBuild) "24874" else "24873")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -79,6 +96,10 @@ android {
                 )
             }
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     androidResources {

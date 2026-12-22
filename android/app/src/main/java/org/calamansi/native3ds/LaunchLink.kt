@@ -13,7 +13,7 @@ import org.calamansi.native3ds.content.GameKey
  * launcher's own games. file:// links are refused, they would name this app's own files as easily.
  */
 object LaunchLink {
-    const val SCHEME = "calamansi3ds"
+    const val SCHEME = BuildConfig.LINK_SCHEME
     const val FILE_MAGIC = "CALAMANSI-LAUNCH-1\n"
     private const val HEAD_BYTES = 0x120
 

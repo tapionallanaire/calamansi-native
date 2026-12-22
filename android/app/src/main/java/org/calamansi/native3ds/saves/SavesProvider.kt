@@ -13,6 +13,7 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.util.Log
 import android.widget.Toast
+import org.calamansi.native3ds.BuildConfig
 import org.calamansi.native3ds.R
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.content.RomHacks
@@ -148,7 +149,7 @@ class SavesProvider : DocumentsProvider() {
 
     private companion object {
         const val ROOT = "saves"
-        const val TITLE = "Calamansi Native saves"
+        const val TITLE = BuildConfig.APP_NAME + " saves"
         val ROOT_COLUMNS = arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_FLAGS, Root.COLUMN_TITLE, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_ICON)
         val DOCUMENT_COLUMNS = arrayOf(
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,

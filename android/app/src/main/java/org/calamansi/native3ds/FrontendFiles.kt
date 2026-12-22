@@ -17,7 +17,7 @@ import java.io.IOException
 /** Starting games from outside the launcher: icons on the home screen, and launch files for frontends (LaunchLink). */
 object FrontendFiles {
     private const val ICON_PX = 192
-    private const val COMPONENT = "org.calamansi.native3ds/.MainActivity"
+    private const val COMPONENT = BuildConfig.APPLICATION_ID + "/org.calamansi.native3ds.MainActivity"
     private const val ARGUMENTS = "-n $COMPONENT\n-a android.intent.action.VIEW\n-d {file.uri}\n--grant-read-uri-permission\n"
     private const val HELP_HEAD = "Calamansi Native launch files\n\n"
     const val HELP = HELP_HEAD +
@@ -58,7 +58,7 @@ object FrontendFiles {
     /** A custom player in the platform format Cocoon publishes. */
     fun cocoonConfig(): String {
         val platform = JSONObject()
-            .put("name", "Calamansi Native (Nintendo 3DS)").put("uniqueId", "calamansi-native.n3ds").put("shortname", "n3ds")
+            .put("name", "${BuildConfig.APP_NAME} (Nintendo 3DS)").put("uniqueId", if (BuildConfig.TEST_BUILD) "calamansi-native-test.n3ds" else "calamansi-native.n3ds").put("shortname", "n3ds")
             .put("description", "Starts games built in Calamansi Native")
             .put("acceptedFilenameRegex", "^(?!(?:\\._|\\.).*).*\\.(?:c3ds|3ds|cci|cxi)$")
             .put("scraperSourceList", JSONArray().put("LIBRETRO:Nintendo - Nintendo 3DS"))
@@ -66,7 +66,7 @@ object FrontendFiles {
             .put("screenAspectRatioId", 0).put("useCustomScreenAspectRatio", false).put("customScreenAspectRatio", JSONObject.NULL)
             .put("retroAchievementsConsoleIdList", JSONArray()).put("extra", "")
         val player = JSONObject()
-            .put("name", "Calamansi Native").put("uniqueId", "3ds.org.calamansi.native3ds")
+            .put("name", BuildConfig.APP_NAME).put("uniqueId", "3ds." + BuildConfig.APPLICATION_ID)
             .put("description", "Starts a game built in Calamansi Native from its .c3ds launch file or your own dump.")
             .put("acceptedFilenameRegex", "(?i)^.*\\.(?:c3ds|3ds|cci|cxi)$").put("amStartArguments", ARGUMENTS)
             .put("killPackageProcesses", false).put("killPackageProcessesWarning", true).put("extra", "")

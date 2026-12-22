@@ -6,6 +6,7 @@ package org.calamansi.native3ds.sync
 
 import android.app.Activity
 import android.content.Context
+import org.calamansi.native3ds.BuildConfig
 import org.calamansi.native3ds.GameSession
 import org.calamansi.native3ds.NativeBridge
 import org.calamansi.native3ds.saves.SaveTransfer
@@ -15,8 +16,6 @@ import java.util.Locale
 
 object CalamansiNativeSaveSync {
     private const val CONSOLE_ID = "3ds"
-    private const val GUI_PORT = 18388
-    private const val LISTEN_PORT = 22104
 
     // Calamansi's 3ds/<hi>/<lo>/00000001 save directory. Its 00000001.metadata sibling travels with it (threeDsLinks).
     private val UNIT_REGEX = Regex("^([0-9a-fA-F]{8})/([0-9a-fA-F]{8})/00000001$")
@@ -34,9 +33,9 @@ object CalamansiNativeSaveSync {
         val app = context.applicationContext
         instance ?: SaveSync(
             context = app,
-            appName = "Calamansi Native",
-            guiPort = GUI_PORT,
-            listenPort = LISTEN_PORT,
+            appName = BuildConfig.APP_NAME,
+            guiPort = BuildConfig.SYNC_GUI_PORT,
+            listenPort = BuildConfig.SYNC_LISTEN_PORT,
             consoles = listOf(threeDsConsole(app)),
             playing = { if (GameSession.playing(app)) CONSOLE_ID else null },
             exitJob = CalamansiNativeSaveSyncJob::class.java,

@@ -1,4 +1,7 @@
-"""Build pure-Rust `libcalamansi_native.so` (arm64-v8a) and assemble `calamansi-native` APK."""
+"""Build pure-Rust `libcalamansi_native.so` (arm64-v8a) and assemble `calamansi-native` APK.
+
+  --test    an APK that installs beside the app, as org.calamansi.native3ds.test
+"""
 from pathlib import Path
 import os
 import shutil
@@ -21,6 +24,8 @@ def run(cmd, cwd, env=None):
 
 
 def main():
+    if sys.argv[1:] not in ([], ["--test"]):
+        sys.exit(__doc__)
     env = os.environ.copy()
     env.setdefault("ANDROID_HOME", r"C:\Users\slash\AppData\Local\Android\Sdk")
     env.setdefault("ANDROID_SDK_ROOT", env["ANDROID_HOME"])
@@ -72,7 +77,7 @@ def main():
 
     # 4. Assemble Android debug APK
     gradle = ROOT / "android" / "gradlew.bat"
-    run(["cmd", "/c", str(gradle), "assembleDebug"], cwd=ROOT / "android", env=env)
+    run(["cmd", "/c", str(gradle), "assembleDebug", *(["-Pcalamansi.test"] if "--test" in sys.argv else [])], cwd=ROOT / "android", env=env)
     apk = ROOT / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
     print(f"\nAPK ready: {apk} ({apk.stat().st_size / (1024 * 1024):.2f} MiB)")
 

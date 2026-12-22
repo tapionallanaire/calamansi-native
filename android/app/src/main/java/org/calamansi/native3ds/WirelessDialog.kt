@@ -32,6 +32,7 @@ class WirelessDialog(
     private val onPrepare: ((titleId: String, name: String, path: String) -> Unit)? = null,
 ) {
     companion object {
+        /** An address without a port means this one (zakuro_core::room::DEFAULT_PORT); a test build opens its rooms at another. */
         private const val DEFAULT_PORT = 24873
 
         /** This device's addresses on networks other players could be on. */
@@ -155,7 +156,7 @@ class WirelessDialog(
         }
         row("Open a Room", "On this device, for up to 16 players", "OPEN") {
             ask("Open a Room", listOf(Field("Room name", ""), Field("Password, or none", "", secret = true))) { (name, password) ->
-                work("Opening the room...") { NativeBridge.nativeWirelessHost(name, DEFAULT_PORT, password) }
+                work("Opening the room...") { NativeBridge.nativeWirelessHost(name, BuildConfig.ROOM_PORT, password) }
             }
         }
         programs()
