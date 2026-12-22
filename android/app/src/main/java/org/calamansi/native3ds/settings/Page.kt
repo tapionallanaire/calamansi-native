@@ -43,6 +43,9 @@ abstract class Page(protected val act: Activity) {
     private val body: FrameLayout
     protected val dialog: Dialog
     private var width = 0
+    /** The room of the system's bar at the bottom, which what scrolls goes under, and the scrolling parts with their own room there. */
+    private var under = 0
+    private val scrolling = ArrayList<Pair<View, Int>>()
     private var again = false
     /** The page comes up now; drawn again after a change it only stands there. */
     private var fresh = true
@@ -106,7 +109,9 @@ abstract class Page(protected val act: Activity) {
         frame.addView(body, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         ViewCompat.setOnApplyWindowInsetsListener(frame) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            body.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            body.setPadding(bars.left, bars.top, bars.right, 0)
+            under = bars.bottom
+            for ((view, own) in scrolling) view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, own + under)
             insets
         }
         dialog.setContentView(frame)
@@ -140,6 +145,7 @@ abstract class Page(protected val act: Activity) {
         width = act.resources.configuration.screenWidthDp
         val at = body.findFocus()?.let { PadFocus.focusables(body).indexOf(it) } ?: -1
         body.removeAllViews()
+        scrolling.clear()
         build(body)
         fresh = false
         if (keep && at > 0) body.post { PadFocus.focusables(body).let { all -> all.getOrNull(at.coerceAtMost(all.lastIndex))?.requestFocus() } }
@@ -149,17 +155,21 @@ abstract class Page(protected val act: Activity) {
     protected fun column(into: FrameLayout, width: Int = act.resources.configuration.screenWidthDp): LinearLayout {
         val side = Ui.dp(act, maxOf(if (width < 360) 16 else 20, (width - WIDTH_DP) / 2).toFloat())
         val column = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-        into.addView(scroller(column).apply { setPadding(side, Ui.dp(act, 8f), side, Ui.dp(act, 24f)) }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        into.addView(scroller(column, side, 8, side, 24), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (fresh) Motion.enterPage(column, 0)
         return column
     }
 
-    protected fun scroller(column: View) = ScrollView(act).apply {
+    /** [column] in a scroll with [left] and [right] pixels beside it, and [top] and [bottom] dp. */
+    protected fun scroller(column: View, left: Int, top: Int, right: Int, bottom: Int) = ScrollView(act).apply {
         isFillViewport = true
         isFocusable = false // or the first stop of a controller could be the whole page
         clipToPadding = false
         scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
         addView(column, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val own = Ui.dp(act, bottom.toFloat())
+        setPadding(left, Ui.dp(act, top.toFloat()), right, own + under)
+        scrolling += this to own
     }
 
     private fun lookOf(c: Context): String = listOf("calamansi_ui", "calamansi_custom")

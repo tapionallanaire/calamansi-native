@@ -21,6 +21,7 @@ import org.calamansi.native3ds.ui.Icons
 import org.calamansi.native3ds.ui.Motion
 import org.calamansi.native3ds.ui.PadFocus
 import org.calamansi.native3ds.ui.Rows
+import org.calamansi.native3ds.ui.RunningGame
 import org.calamansi.native3ds.ui.Seams
 import org.calamansi.native3ds.ui.ThemeParts
 import org.calamansi.native3ds.ui.Themes
@@ -77,7 +78,13 @@ enum class SettingsShape {
 }
 
 /** Settings: its sections and the rows of each, from [SettingsTable]. */
-class SettingsPage(act: Activity, section: String?, private var row: String?) : Page(act) {
+class SettingsPage(
+    act: Activity,
+    section: String?,
+    private var row: String?,
+    /** Opened at a section from elsewhere: Back leaves instead of going to the cards. */
+    private val direct: Boolean = SettingsSection[section.orEmpty()] != null,
+) : Page(act) {
     companion object {
         private const val SIDE_DP = 196
         private const val NOTE = "For every game. A game's own settings come first."
@@ -91,8 +98,8 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
     /** The open section, null while the cards or tiles show. */
     private var open: String? = section?.takeIf { SettingsSection[it] != null }
 
-    /** Opened at a section from elsewhere: Back leaves instead of going to the cards. */
-    private val direct = open != null
+    /** A phone was turned on its side at its cards, and no section was chosen since: upright it has them again. */
+    private var fromCards = false
     private var docked = false
     private var rows: Rows? = null
     private var changed = false
@@ -100,7 +107,7 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
     private lateinit var side: LinearLayout
     private var lastInPane: View? = null
 
-    override val reopen: (Activity) -> Unit = { SettingsPage(it, open, null).show() }
+    override val reopen: (Activity) -> Unit = { SettingsPage(it, open.takeUnless { fromCards }, null, direct).show() }
 
     /** The sections with something to set on this device, and About. */
     private fun sections(): List<SettingsSection> {
@@ -117,6 +124,8 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         LauncherBottomPresentation.browsing(true)
         rows?.closed()
         lastInPane = null
+        if (shape != SettingsShape.WIDE && fromCards) open = null
+        fromCards = shape == SettingsShape.WIDE && (fromCards || open == null)
         when (shape) {
             SettingsShape.WIDE -> wide(into)
             else -> open.let { if (it == null) hub(into, tiles = shape == SettingsShape.TABLET) else alone(into, it) }
@@ -133,11 +142,11 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         val left = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         left.addView(Ui.header(act, Ui.back(act) { back() }, "Settings", null), Ui.fill())
         side = Ui.listCard(act)
-        left.addView(scroller(FromSide().apply { addView(side) }).apply { setPadding(0, Ui.dp(act, 6f), 0, Ui.dp(act, 16f)) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        left.addView(scroller(FromSide().apply { addView(side) }, 0, 6, 0, 16), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         columns.addView(left, LinearLayout.LayoutParams(Ui.dp(act, SIDE_DP.toFloat()), MATCH_PARENT))
         pane = FromPane()
         columns.addView(
-            scroller(pane).apply { setPadding(gap, Ui.dp(act, 4f), 0, Ui.dp(act, 24f)) },
+            scroller(pane, gap, 4, 0, 24),
             LinearLayout.LayoutParams(0, MATCH_PARENT, 1f),
         )
         into.addView(columns, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -156,7 +165,7 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         side.removeAllViews()
         for (section in sections()) {
             val now = section.name == name
-            val entry = Ui.navItem(act, "", section.name, now) { choose(section.name) }.apply {
+            val entry = Ui.navItem(act, "", section.name, now) { fromCards = false; choose(section.name) }.apply {
                 text = section.name // without the emoji's room
                 tag = section.name
                 textSize = 14f
@@ -202,6 +211,7 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
             words.addView(Ui.heading(act, BuildConfig.APP_NAME))
             words.addView(Ui.small(act, "Version ${BuildConfig.VERSION_NAME}"))
             top.addView(words, Ui.weight())
+            top.addView(ImageView(act).apply { setImageDrawable(Ui.icon(act, R.drawable.ic_chevron, R.color.pn_text_2)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(Ui.dp(act, 20f), Ui.dp(act, 20f)))
             card.addView(top)
             Ui.focusCard(act, card) { enter(SettingsSection.ABOUT) }
             card.contentDescription = "About ${BuildConfig.APP_NAME}, version ${BuildConfig.VERSION_NAME}"
@@ -228,14 +238,16 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         card.setPadding(edge, edge, edge, edge)
         card.tag = section.name
         val icon = ImageView(act).apply { setImageDrawable(Icons.get(act, section.icon, Icons.Ink.NORMAL)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        val size = Ui.dp(act, if (tile) 32f else 24f)
+        val size = Ui.dp(act, 30f)
         val name = Ui.text(act, section.name, if (tile) 17f else 16f, R.color.pn_text, 700)
         if (tile) {
             card.addView(icon, LinearLayout.LayoutParams(size, size))
             Ui.add(card, name, 10)
         } else {
             val top = Ui.row(act)
-            top.addView(icon, LinearLayout.LayoutParams(size, size))
+            val face = FrameLayout(act).apply { background = ThemeParts.surface(act, ThemeParts.Part.TILE, Ui.col(act, R.color.pn_tint), Ui.dp(act, 11f).toFloat(), 0, 0) }
+            face.addView(icon, FrameLayout.LayoutParams(Ui.dp(act, 22f), Ui.dp(act, 22f), Gravity.CENTER))
+            top.addView(face, LinearLayout.LayoutParams(Ui.dp(act, 34f), Ui.dp(act, 34f)))
             top.addView(name.apply { setPadding(Ui.dp(act, 10f), 0, 0, 0) }, Ui.weight())
             card.addView(top)
         }
@@ -281,6 +293,7 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         if (step == 0 || open == null) return false
         val all = sections()
         val next = all[(all.indexOfFirst { it.name == open } + step).mod(all.size)].name
+        fromCards = false
         if (shape == SettingsShape.WIDE) {
             choose(next)
             entry(next)?.requestFocus()
@@ -300,11 +313,13 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
             else -> section.line
         }), Ui.fill())
         if (section.name == SettingsSection.ABOUT) return AboutPage.fill(act, column)
-        val rows = Rows(act, null, docked, null) { changed = true }
+        val rows = Rows(act, null, docked, null, ::changedRow)
         this.rows = rows
+        // the switch between the two sets stands over the first rows that have both
+        val twoSets = if (Seams.ready("dock_mode")) groups.entries.firstOrNull { (_, list) -> list.any { it.docked && rows.has(it) } }?.key else null
         for ((group, list) in groups) when {
             group == SettingsTable.ADVANCED -> if (list.any(rows::has)) column.card(group, listOf(line(act, "developer", group, "Leave these alone unless a game needs them.") { advanced(null) }))
-            group == "Picture" && Seams.ready("dock_mode") -> {
+            group == twoSets -> {
                 Ui.add(column, Ui.section(act, group), 14)
                 Ui.add(column, Ui.Segmented(act, arrayOf("Handheld", "Docked"), if (docked) 1 else 0) { docked = it == 1; draw() }, 6)
                 rows.addGroup(column, null, list)
@@ -328,7 +343,19 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         val light = GradientDrawable().apply { cornerRadius = Ui.dp(act, 12f).toFloat(); setColor((Ui.col(act, R.color.pn_primary) and 0xFFFFFF) or 0x40000000) }
         view.foreground = light
         view.postDelayed({ if (view.foreground === light) view.foreground = null }, 1200)
-        Seams.settings.explain(act, SettingsTable[id], null, docked) { rows?.refresh() }
+        explain(SettingsTable[id])
+    }
+
+    /** For a finger, which moves no focus: the bottom screen explains the row it was on. */
+    private fun explain(row: Row) = Seams.settings.explain(act, row, null, docked) {
+        changed = true
+        (act as? RunningGame)?.settingChanged(row)
+        rows?.refresh()
+    }
+
+    private fun changedRow(row: Row) {
+        changed = true
+        if (pane.isInTouchMode) explain(row)
     }
 
     private fun advanced(row: String?) {
@@ -367,6 +394,7 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
     private fun go(section: String, row: String?) {
         this.row = row
         open = section
+        fromCards = false
         last = section
         if (shape == SettingsShape.WIDE && row == null) { choose(section); entry(section)?.requestFocus() } else draw(keep = false)
     }
