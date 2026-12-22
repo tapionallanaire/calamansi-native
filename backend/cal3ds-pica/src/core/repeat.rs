@@ -156,6 +156,8 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
             self.repeat.note_not_put_back();
             return false;
         }
+        // All of the unit, as in the C++: a temporary that the list neither reads nor writes gets what it held when the
+        // picture was kept, not what it holds now. Only a program that reads one it never set could tell.
         if let Some(geometry) = &kept.geometry {
             self.state.gs.uniforms.b[15] = geometry.b15;
             self.state.gs.uniforms_dirty = true;

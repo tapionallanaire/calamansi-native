@@ -14,7 +14,7 @@ use crate::regs::{
 };
 use crate::shader::{AttributeBuffer, OutputVertex, ShaderUnit};
 use bytemuck::Zeroable;
-use cal3ds_api::{PAddr, State, StateMode, StateWriter};
+use cal3ds_api::{PAddr, State, StateMode, StateReader, StateWriter};
 use cal3ds_common::math::{Rect, hash_combine, hash64};
 use cal3ds_mem::{GpuUse, GuestMemory};
 use std::collections::BTreeMap;
@@ -340,7 +340,8 @@ enum Texture {
 struct Draw {
     /// Six vertices.
     quad: u32,
-    shift: f32,
+    /// `None` leaves the uniform as it is.
+    shift: Option<f32>,
     colour: u32,
     blends: bool,
     /// Test and write.
@@ -355,7 +356,7 @@ struct Draw {
 /// Covers everything, and makes depth over as well.
 const CLEAR: Draw = Draw {
     quad: 0,
-    shift: 0.0,
+    shift: Some(0.0),
     colour: 1,
     blends: false,
     depth: Some((CompareFunc::ALWAYS, true)),
@@ -465,10 +466,11 @@ fn add_draw(list: &mut Vec<u32>, target: usize, draw: &Draw) {
     put(0x25E, 0x25E);
     write(list, base::GS + 0x09, &[0x0800_0005, 0, 0x7654_3210, 0xFEDC_BA98, 3]);
     write(list, base::VS + 0x09, &[0xA000_0001, 0, 0x7654_3210, 0xFEDC_BA98, 3]);
-    write(list, base::VS + shader_id::UNIFORM_SETUP, &[0]);
-    // w z y x
-    let x = raw(draw.shift);
-    write(list, base::VS + shader_id::UNIFORM_VALUE, &[0, 0, x]);
+    if let Some(shift) = draw.shift {
+        write(list, base::VS + shader_id::UNIFORM_SETUP, &[0]);
+        // w z y x
+        write(list, base::VS + shader_id::UNIFORM_VALUE, &[0, 0, raw(shift)]);
+    }
     write(list, if draw.indexed { id::TRIGGER_DRAW_INDEXED } else { id::TRIGGER_DRAW }, &[1]);
 }
 fn finish(list: &mut Vec<u32>) {
@@ -545,6 +547,53 @@ fn a_geometry_shader_goes_by_what_was_left_there() {
     assert_eq!((figures.repeated[0], figures.different), (repeated, 1));
 }
 
+/// Of the unit's temporaries, those that the program reads before it writes them.
+#[test]
+fn only_what_is_read_of_a_geometry_unit_counts() {
+    let mut pair = pair();
+    let through = Draw { geometry: true, ..SMALL };
+    let list = list(0, &[CLEAR, SMALL, through, through, SMALL]);
+    let mut leave = |r1: f32, r2: f32| {
+        let before = pair.0[0].figures;
+        pair.both(|console| {
+            let geometry = &mut console.core.processor.geometry;
+            let mut state = Vec::new();
+            geometry.save(&mut StateWriter::new(&mut state, StateMode::RunAhead));
+            let unit = &mut state[..size_of::<ShaderUnit>()];
+            let mut its: ShaderUnit = bytemuck::pod_read_unaligned(unit);
+            (its.temporary[1], its.temporary[2]) = ([crate::F24::new(r1); 4], [crate::F24::new(r2); 4]);
+            unit.copy_from_slice(bytemuck::bytes_of(&its));
+            geometry.load(&mut StateReader::new(&state, StateMode::RunAhead)).unwrap();
+        });
+        // Not the states: a register that the list does not use is put back too, as in the C++.
+        pair.both(|console| console.send(LIST, &list));
+        assert!(pair.0[0].painter.pictures == pair.0[1].painter.pictures);
+        let after = pair.0[0].figures;
+        [after.repeated[0] - before.repeated[0], after.different - before.different]
+    };
+    (0..12).for_each(|_| _ = leave(0.5, 0.0));
+    assert_eq!(leave(0.5, 0.0), [1, 0]);
+    assert_eq!(leave(0.5, 0.25), [1, 0], "not read");
+    assert_eq!(leave(0.25, 0.25), [0, 1]);
+}
+
+/// A list that uses what was set before it, and sets something else for its later draws.
+#[test]
+fn a_different_list_begins_with_what_was_set_before_it() {
+    let mut pair = pair();
+    let mut before = Vec::new();
+    write(&mut before, base::VS + shader_id::UNIFORM_SETUP, &[0]);
+    write(&mut before, base::VS + shader_id::UNIFORM_VALUE, &[0, 0, raw(0.0)]);
+    let (as_it_is, moved) = (Draw { shift: None, ..SMALL }, Draw { shift: Some(0.25), ..SMALL });
+    let mut draws = [Draw { shift: None, ..CLEAR }, as_it_is, moved, SMALL, moved];
+    for colour in [1, 1, 1, 2] {
+        draws[4].colour = colour;
+        pair.send(LIST.offset(0x10_0000), &before);
+        pair.send(LIST, &list(0, &draws));
+    }
+    assert_eq!((pair.0[0].figures.repeated[0], pair.0[0].figures.different), (1, 1));
+}
+
 #[test]
 fn whatever_a_draw_goes_by_makes_it_different() {
     let base = [CLEAR, SMALL, Draw { texture: Texture::Memory(0), light: Some(5), ..SMALL }, SMALL, SMALL];
@@ -565,7 +614,7 @@ fn whatever_a_draw_goes_by_makes_it_different() {
     let changes: Vec<(bool, Change<'_>)> = vec![
         (true, sends(same.clone())),
         (false, sends(changed(3, Draw { colour: 9, ..SMALL }))),
-        (false, sends(changed(1, Draw { shift: 0.25, ..SMALL }))),
+        (false, sends(changed(1, Draw { shift: Some(0.25), ..SMALL }))),
         (false, sends(changed(1, Draw { scissor: Some([3, 3, 8, 8]), ..SMALL }))),
         (false, sends(changed(2, Draw { light: Some(6), ..base[2] }))),
         (false, sends(changed(2, Draw { texture: Texture::Memory(1), ..base[2] }))),
@@ -846,7 +895,7 @@ impl Game {
         let funcs = [CompareFunc::ALWAYS, CompareFunc::LESS_THAN];
         Draw {
             quad: self.below(6),
-            shift: if self.chance(4) { 0.25 } else { 0.0 },
+            shift: [Some(0.25), None, Some(0.0), Some(0.0)][self.below(4) as usize],
             colour: self.below(1000),
             blends: self.chance(2),
             depth: self.chance(2).then(|| (funcs[self.below(2) as usize], self.chance(2))),
