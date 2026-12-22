@@ -36,4 +36,14 @@ class ControlsTest {
         assertNull(Controls.keyFor(out, 9))
         assertNull(out[KeyEvent.KEYCODE_DPAD_UP]) // fixed keys are never stored
     }
+
+    @Test
+    fun clearingAndSwappingFaceButtonsKeepTheRest() {
+        val map = Controls.thorDefaults(nintendo = false) + (KeyEvent.KEYCODE_DPAD_UP to 6)
+        val cleared = Controls.cleared(map, 0)
+        assertNull(Controls.keyFor(cleared, 0))
+        assertEquals(Controls.thorDefaults(nintendo = false).size - 1, cleared.size)
+        assertEquals(Controls.thorDefaults(nintendo = true), Controls.faceSwapped(map))
+        assertEquals(emptyMap<Int, Int>(), Controls.parse(Controls.encode(emptyMap())))
+    }
 }
