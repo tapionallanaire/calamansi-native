@@ -412,6 +412,7 @@ public final class Glass {
                 node.setPosition(0, 0, pw, ph);
                 Canvas rc = node.beginRecording(pw, ph);
                 try {
+                    rc.drawColor(ctx.getColor(R.color.pn_bg));   // Paper and Contours paint only their lines, over the window's ground: without it the glass went black
                     Backdrop.paint(rc, ctx, Themes.current(ctx), (float) f[0] + (b.left - pad) / d, (float) f[1] + (b.top - pad) / d, (float) f[2], (float) f[3], (float) f[4], pw / d, ph / d, d, f[5]);
                 } finally { node.endRecording(); }
                 if (w != effectW || h != effectH || rad != effectR) {
