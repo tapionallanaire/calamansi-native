@@ -370,10 +370,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         touchControls = TouchControls(this, gameInput, appActions.keys, ::placeHud).also { root.addView(it) }
         pauseButton = CalamansiTheme.pillButton(
-            this, "Pause", 0xA80A120D.toInt(), CalamansiTheme.CITRUS_GOLD, CalamansiTheme.STROKE,
+            this, "Pause", CalamansiTheme.OVERLAY, CalamansiTheme.CITRUS_GOLD, CalamansiTheme.STROKE,
         ) { setPaused(!paused.get()) }.also { it.isFocusable = false } // the controller stays with the game
         touchScreenButton = CalamansiTheme.pillButton(
-            this, "Touch", 0xA80A120D.toInt(), CalamansiTheme.TEXT_PRIMARY, CalamansiTheme.STROKE, 99,
+            this, "Touch", CalamansiTheme.OVERLAY, CalamansiTheme.TEXT_PRIMARY, CalamansiTheme.STROKE, 99,
         ) { toggleScreens() }.also {
             it.isFocusable = false
             it.contentDescription = "Show or hide the 3DS touch screen"
