@@ -318,6 +318,9 @@ fn lists_and_transfers_are_armed_apart() {
     host.arm(transfer);
     assert_eq!([by_list, by_transfer, source, page(3)].map(|p| host.is_armed(p)), [false, true, true, true]);
     assert_eq!(*host.runs.lock(), [(by_transfer, 3 * PAGE_SIZE, true)], "marked in one run");
+    // The decoder has read none of it yet, and still a write there waits, while one beside it does not.
+    let waits = |offset, len| host.guard.write_wait_on_reference(source.offset(offset), len).is_some();
+    assert_eq!([waits(0xF00, 4), waits(0x10FC, 4), waits(0xEFC, 4), waits(0x1100, 4)], [true, true, false, false]);
     host.arm(list(2, 0));
     assert!(host.is_armed(by_list));
     // A read frees nothing that is only armed.

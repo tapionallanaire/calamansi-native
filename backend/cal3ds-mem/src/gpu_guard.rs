@@ -874,7 +874,12 @@ impl GpuGuard {
         }
         fresh.written_parts.into_iter().for_each(|part| self.add_gpu_written(part));
         if let Some((addr, len)) = request.source.filter(|_| request.for_transfer) {
-            fresh.transfer_reads.extend(page_parts(addr, len).map(|part| part.page as u32));
+            for part in page_parts(addr, len) {
+                // The decoder has not read there yet, so it did not note this: without it a write to what the transfer is
+                // still to read would pass for one beside it, and not wait. The C++ has that gap.
+                self.read_cells[part.page].fetch_or(part.cells(), Relaxed);
+                fresh.transfer_reads.push(part.page as u32);
+            }
         }
         for part in request.written.iter().flat_map(|&(addr, len)| page_parts(addr, len)) {
             self.add_gpu_written(part);
