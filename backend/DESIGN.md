@@ -7,7 +7,9 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** waves 1 and 2 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
+**State:** waves 1 to 3 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
+`pica-core` works but stays open: the bookkeeping of repeated lists in `pica_core.cpp` and `pica_core_internal.h` comes with
+`pica-list-repeat`, and `Facts` with `pica-draw-facts`. Who finishes the second of them marks `pica-core` done.
 
 ## 1. Crates
 
@@ -151,6 +153,13 @@ Threads:
   core reschedules.
 - State load: kernel and timing first, then `Kernel::after_load`, then the page table of each core again.
 - `apply_memory_layout` has no timing: its caller also calls `set_running_804mhz` on a New 3DS.
+- `init_memory(mode, Some(process::initial_time(&settings, movie_time)))`. A New 3DS is `MemoryMode::NewProd`. It is
+  `NewDev1` only if the title's own capability says `New3dsMemoryMode::Dev1` and nobody asked for a mode by a FIRM launch.
+- `Machine::start_shared_page` once after `register_kernel_events`. `Machine::pass_on_memory_changes` after each SVC and
+  before a core runs, or the JIT keeps code that is gone.
+- Work on `Lane::Files` that holds a `MappedBuffer` ends before `exit_process` or `terminate_process`. Late results of
+  `Lane::Net` are dropped.
+- Run-Ahead keeps `vm.areas()` and `vm.changes()`, and calls `vm.restore` only if the number changed.
 - `kernel-svc` waits with `wait_on` and `resolve_waitable`, and sets `limit` on each object it creates for a process.
 - Loaders use `create_main_thread`, `apply_app_max_cpu` and `set_process_on`. `MemoryState::extended_sleep` is only for
   `delay_start_for_lle_modules`.
@@ -176,6 +185,14 @@ Threads:
 - JIT: the state has r0 to r14 at most 204 bytes in, and S0 to S23 at most 164. `add_sub_imm` takes what
   `is_add_sub_imm` accepts. `Assembler::finish` comes last and may fail; NEON, CRC32 and exclusive bytes and halfwords are
   written with `Assembler::word`.
+- VFP: `ref_exec` calls `vfp::execute` for each `V*` handler after it tested the condition, with r15 at the instruction,
+  and moves r15 on itself. `None` for the system registers means user mode, `false` an undefined instruction. The top of
+  `softfloat.rs` has the few results that differ from the C++.
+- `arm-jit-runtime`: `translate` returns `Translated::Direct` or `Ir`. The runtime has a state of its own, with the upper half
+  of the `Location` behind the PC, and copies `CpuState` in and out. Offsets: PC a multiple of 4 up to 252, VFP registers
+  a multiple of 8, or of 4 up to 132. The table of blocks and the pointers for memory lie on the stack.
+  `Guest::read_only_word` gives the same answer during one translation. `alu_interworks` is on, as in the C++ build. The
+  runtime counts `STATISTICS.slow_accesses`, and places the cold part, `across` and the `otherwise` of a `BlockLink`.
 - `svcBreak` calls `hooks.guest_error` and returns `SvcExit::Stop`. The kernel does not know `cal3ds-cpu`, so `Backend`
   calls `ExceptionHandler::raise` before it reschedules.
 
@@ -188,6 +205,18 @@ Threads:
   checks them first and leaves the draw out.
 - `UniformSync::shaping_hash` comes before anyone clears the dirty bits. `analyze_vertex_array` gives `None` if nothing is
   to be drawn, which counts as drawn.
+- `Rasterizer::draw_triangles` may get no triangles. The Vulkan renderer ends the draw it put off there.
+- `pica-draw-facts` reads `PicaState::draw` and `draws_wide`. Nothing is known of the coverage while the assembler holds
+  vertices. Hints on blur, texels, culling and bounds are for accelerated draws only. It removes the stand-ins for
+  `cfg(test)` in `core/draw.rs` and writes `log_left_out_draw`.
+- `pica-list-repeat` may change its signatures and the places that call it; the top of `list_repeat.rs` says what is missing.
+- `video-root-gpu` calls `PicaCore::set_load_dir` before `load_wide_patch`, and hands `take_measures` to the hitch tracker.
+- Still a panic where the C++ ends the program: a geometry shader's `setemit` with vertex 3, and an immediate vertex with an
+  entry point past the program.
+- Shader JIT: `prepare` opens a hitch scope, a stub until `common-hitch-tracker`. The top of `compiler.rs` lists how it differs.
+- `VsConfig::new` leaves `wide_top_screen`, `used_attributes` and `attributes` at 0. The draw path fills them in before it
+  uses the config as a key. `pica-glsl-gen` gives the outer loop its counter back too (point 32).
+- Lighting tables are hashed again when `Luts::lighting_writes` changed.
 - `Gpu` calls `frame_state::on_vblank` and `on_game_start`, which call those of `logging::diagnostics`. Text about a draw
   comes from the functions `frame_state::line` and `draw`.
 
@@ -198,6 +227,20 @@ Threads:
   always, the rest only if something changed. `DrawAreas::written` is what `finish_draw` invalidates.
 - `create_buffer` for the host prefers cached memory. A stream buffer that should be the GPU's own and visible to the host
   chooses with `find_memory_type`.
+- Texture packs: `raster-cache-core` keeps its own hash in `UploadQueue<T>`, not the one of the material. `dump` takes the bytes
+  of the guest. Queue an upload if `decode` returns `false` or `decodes_async`. `take_ready` once per tick. A new
+  `TexturePack` when `custom_textures`, `dump_textures` or `async_custom_loading` changed.
+- Policies: `ScreenScales` goes `note_screens`, `screen_of`, then `note_use`, `scale_of` or `note_copied_out`, with a tick per
+  VBlank; a `TargetUseId` is good until the next `note_use` or tick. `SubpixelCull::cull` counts guest pixels.
+  `LateReadback` needs the reads of the guard exempted for `BecomesLate` and `Late`. `FrontBufferPacing` is in nanoseconds
+  of `CLOCK_MONOTONIC`. After `RenderPacing::end_period` comes `release_held`, and `clear_filled` if it gave nothing.
+- `Gfx::new(&Arc<Device>)`. `Gfx` waits for the GPU when it is dropped, so stream buffers, heaps, meters and `GuestBuffer`s
+  are dropped after it. Units above use `Gfx::{flush, flush_late, finish, wait, time_gpu_work}`; those of the `Scheduler` only
+  where no pass is open.
+- `Device::present_lock` guards the presentation queue. Who needs both takes `queue_lock` first.
+- `InPlaceWatch::bind` comes first; then the rasterizer calls `on_write`, `on_read`, `end_frame` and `reset`. The meters
+  measure when their owner says so (`count_fragments`), from `hitch_tracker::is_enabled`.
+- `vulkan-render-pass` adds a test of a `finish` during which a pass submits.
 - `Renderer::set_visible` has an empty default; the Vulkan renderer implements it, or the second window is always drawn.
 
 **Sound**
@@ -207,12 +250,39 @@ Threads:
 - `Source::tick_ahead` may decode a whole buffer and allocate. That is the exception to rule 8, as in the C++.
 - `Backend` gives `hitch_tracker::note_audio_output` to `output::on_report`, and tells `DspPort` of movies
   (`allow_mix_ahead`) and of the video dumper (`set_recording`).
+- `allow_mix_ahead(false)` before a state replaces guest memory, and back when all of it is loaded.
+- Who calls `DspPort::tick` gives it `Pacing::stable_frame_time_scale` and takes off how late it is. The first tick comes
+  1,310,720 cycles after the DSP was made or a state was loaded. `svc-a-csnd` ticks with the same scale.
 
 **Console files and keys** (`cal3ds-fs`)
 
 - At start: `init_keys`, then `UniqueData::load` before any NCCH is opened, and again after console files were installed.
 - There is no `generatorConstant` in the program: it comes from `keys.txt`, and without it only normal keys work.
 - `create_dir_all` makes the last part of a path too. Two threads must not replace the same file at once.
+- `am` loads `UniqueData` and passes it to `Ticket::is_personal` and `fix_up_title_key`, once, before it checks the signature.
+- `Cia::open` panics at an icon until `fs-ncch-container` has `Smdh::new`, which also takes the `ignore` off
+  `cia_with_an_icon`. `fs-writable-archives` does so for `whole_console`.
+- Run-Ahead: `core-root-run-ahead` calls `speculation::set_active` around a speculative frame and asks `take_abort` after it.
+  `fs-user-service` asks `is_active` on the emulation thread, before `run_async`. If it is, writing, resizing, creating,
+  deleting, renaming and formatting only note an abort and never reach the host. `ClientPort::connect` notes one at the
+  first session of a port. Mapping and unmapping memory does so by itself.
+- An open file in a state: its owner saves archive, path and mode, opens it again without creating it, then loads it.
+- `SaveDataArchive` has public fields, which extra save data sets to other values. `errors::TOO_LARGE` goes to the game as
+  it is. RomFS timing takes `DEBUG_ROMFS_NS_PER_BYTE`.
+- Archives: names in a loader's `TarArchive` are unique and at most 99 bytes. A damaged archive opens as an empty list.
+  Read a `ZstdReader` once past its end, which checks the sum. `decompress` does not take what `ZstdWriter` writes, and
+  `fd://` paths cannot be written to.
+
+**Settings** (`cal3ds-common`)
+
+- `hacks::is_listed`, not `hack_mode`, for the keys of `am`, the shader fixup and texture copy delay of `gsp`, and the friend
+  seed of `nwm`: the C++ passes `DISALLOW` as its default there.
+- `log_settings` at boot, and `log_storage` beside it.
+- A build that is not a release has no revision and no cache versions, so it keeps no such caches on disk. New files with
+  shaders or a recompiler in them go into the lists of `cal3ds-common/build.rs`, and so does the layout of the page table if
+  stored code has its offsets in it.
+- `rf-delta-settings` brings what the app adds: an empty text is the default, `use_frame_limit`, the keys `LLE\<module>`,
+  the cameras of Android, and numbers given as text.
 
 **The app's side**
 
@@ -349,6 +419,17 @@ Each point is what the C++ callers needed.
     compressed.
 34. The fast interpreter does not decode ahead into unmapped pages. The C++ does, and logs a fault that did not happen.
 35. The host hears when cameras are in use (`Host::camera_in_use`), which was the lifetime of an object in the C++.
+
+**Found in wave 3**
+
+36. Whether the console is a New 3DS is part of its `MemoryMode`, so `init_memory` has no second argument that could
+    contradict it.
+37. Speculation is in `cal3ds-common`: the kernel aborts it as well as the file system.
+38. The software renderer puts screenshots and videos together itself. In the C++ that was the work of its window.
+39. In a vertex shader made for Vulkan the outer loop gets its counter back after an inner one, and the shader JIT takes the
+    frame of a loop off the stack when a jump leaves it. The C++ does neither.
+40. The software renderer draws rows in order if they are wider than the target, so that overlapping ones come out the same
+    each time.
 
 **Not ported** (106 rows in `port_map.tsv`, each with its reason)
 

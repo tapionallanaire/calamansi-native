@@ -229,27 +229,27 @@ src/audio_core/CMakeLists.txt	-	-	excluded	C++ build files
 src/audio_core/audio_types.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	done	
 src/audio_core/codec.cpp	audio-dsp-hle-voices	backend/cal3ds-audio/src/codec.rs	done	
 src/audio_core/codec.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/codec.rs	done	
-src/audio_core/csnd.cpp	audio-csnd	backend/cal3ds-audio/src/csnd.rs	todo	
-src/audio_core/csnd.h	audio-csnd	backend/cal3ds-audio/src/csnd.rs	todo	
+src/audio_core/csnd.cpp	audio-csnd	backend/cal3ds-audio/src/csnd.rs	done	
+src/audio_core/csnd.h	audio-csnd	backend/cal3ds-audio/src/csnd.rs	done	
 src/audio_core/cubeb_input.cpp	audio-output	backend/cal3ds-audio/src/output.rs	done	
 src/audio_core/cubeb_input.h	audio-output	backend/cal3ds-audio/src/output.rs	done	
 src/audio_core/cubeb_sink.cpp	audio-output	backend/cal3ds-audio/src/output.rs	done	
 src/audio_core/cubeb_sink.h	audio-output	backend/cal3ds-audio/src/output.rs	done	
 src/audio_core/dsp_interface.cpp	audio-output	backend/cal3ds-audio/src/output.rs	done	
 src/audio_core/dsp_interface.h	audio-output	backend/cal3ds-audio/src/output.rs	done	
-src/audio_core/hle/aac_decoder.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
-src/audio_core/hle/aac_decoder.h	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
+src/audio_core/hle/aac_decoder.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	done	
+src/audio_core/hle/aac_decoder.h	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	done	
 src/audio_core/hle/common.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/dsp_memory.rs	done	
-src/audio_core/hle/decoder.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
-src/audio_core/hle/decoder.h	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	todo	
-src/audio_core/hle/effects.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
-src/audio_core/hle/effects.h	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
+src/audio_core/hle/decoder.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	done	
+src/audio_core/hle/decoder.h	audio-dsp-hle-core	backend/cal3ds-audio/src/aac.rs	done	
+src/audio_core/hle/effects.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	done	
+src/audio_core/hle/effects.h	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	done	
 src/audio_core/hle/filter.cpp	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	done	
 src/audio_core/hle/filter.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	done	
-src/audio_core/hle/hle.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/dsp_hle.rs	todo	
-src/audio_core/hle/hle.h	audio-dsp-hle-core	backend/cal3ds-audio/src/dsp_hle.rs	todo	
-src/audio_core/hle/mixers.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
-src/audio_core/hle/mixers.h	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	todo	
+src/audio_core/hle/hle.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/dsp_hle.rs	done	
+src/audio_core/hle/hle.h	audio-dsp-hle-core	backend/cal3ds-audio/src/dsp_hle.rs	done	
+src/audio_core/hle/mixers.cpp	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	done	
+src/audio_core/hle/mixers.h	audio-dsp-hle-core	backend/cal3ds-audio/src/mixers.rs	done	
 src/audio_core/hle/shared_memory.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/dsp_memory.rs	done	
 src/audio_core/hle/source.cpp	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	done	
 src/audio_core/hle/source.h	audio-dsp-hle-voices	backend/cal3ds-audio/src/source.rs	done	
@@ -324,14 +324,14 @@ src/common/dynamic_library.h	common-concurrency-host	backend/cal3ds-common/src/h
 src/common/error.cpp	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/error.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/expected.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/file_derived.cpp	common-container-files	backend/cal3ds-common/src/container.rs	todo	
-src/common/file_derived.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/file_derived.cpp	common-container-files	backend/cal3ds-common/src/container.rs	done	
+src/common/file_derived.h	common-container-files	backend/cal3ds-common/src/container.rs	done	
 src/common/file_util.cpp	common-files	backend/cal3ds-common/src/files.rs	done	
 src/common/file_util.h	common-files	backend/cal3ds-common/src/files.rs	done	
-src/common/hacks/hack_list.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/hacks/hack_list.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/hacks/hack_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/hacks/hack_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/hacks/hack_list.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
+src/common/hacks/hack_list.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
+src/common/hacks/hack_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
+src/common/hacks/hack_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
 src/common/hash.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/hitch_tracker.cpp	common-hitch-tracker	backend/cal3ds-common/src/hitch_tracker.rs	todo	
 src/common/hitch_tracker.h	common-hitch-tracker	backend/cal3ds-common/src/hitch_tracker.rs	todo	
@@ -362,15 +362,15 @@ src/common/microprofileui.h	-	-	excluded	vendored C++ profiler
 src/common/optional_helper.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/param_package.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/param_package.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
-src/common/play_time_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/play_time_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/play_time_manager.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
+src/common/play_time_manager.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
 src/common/polyfill_thread.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/precompiled_headers.h	-	-	excluded	C++ build files
 src/common/quaternion.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/resolution_scale.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/ring_buffer.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
-src/common/scm_rev.cpp.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/scm_rev.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/scm_rev.cpp.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
+src/common/scm_rev.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
 src/common/scope_exit.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/serialization/atomic.h	common-base-types	backend/cal3ds-api/src/state.rs	done	a field written with StateWriter::pod
 src/common/serialization/boost_discrete_interval.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
@@ -379,17 +379,17 @@ src/common/serialization/boost_interval_set.hpp	common-base-types	-	excluded	boo
 src/common/serialization/boost_small_vector.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
 src/common/serialization/boost_std_variant.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
 src/common/serialization/boost_vector.hpp	common-base-types	-	excluded	boost archives; states have a new format (cal3ds-api, state.rs)
-src/common/setting_keys.h.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/settings.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
-src/common/settings.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	todo	
+src/common/setting_keys.h.in	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
+src/common/settings.cpp	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
+src/common/settings.h	common-settings-hacks	backend/cal3ds-common/src/settings.rs	done	
 src/common/slot_vector.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/static_lru_cache.h	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
 src/common/string_literal.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
 src/common/string_util.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/string_util.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/swap.h	common-base-types	backend/cal3ds-common/src/base.rs	done	the standard library where base.rs has nothing
-src/common/tar_file.cpp	common-container-files	backend/cal3ds-common/src/container.rs	todo	
-src/common/tar_file.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/tar_file.cpp	common-container-files	backend/cal3ds-common/src/container.rs	done	
+src/common/tar_file.h	common-container-files	backend/cal3ds-common/src/container.rs	done	
 src/common/texture.cpp	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/texture.h	common-math-strings	backend/cal3ds-common/src/math.rs	done	
 src/common/thread.cpp	common-concurrency-host	backend/cal3ds-common/src/host.rs	done	
@@ -410,8 +410,8 @@ src/common/x64/cpu_detect.cpp	-	-	excluded	x86-64 host; the PC build uses the in
 src/common/x64/cpu_detect.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
 src/common/x64/xbyak_abi.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
 src/common/x64/xbyak_util.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
-src/common/zstd_compression.cpp	common-container-files	backend/cal3ds-common/src/container.rs	todo	
-src/common/zstd_compression.h	common-container-files	backend/cal3ds-common/src/container.rs	todo	
+src/common/zstd_compression.cpp	common-container-files	backend/cal3ds-common/src/container.rs	done	
+src/common/zstd_compression.h	common-container-files	backend/cal3ds-common/src/container.rs	done	
 src/core/3ds.h	core-root-system	backend/cal3ds-hle/src/loader_api.rs backend/cal3ds-core/src/system.rs	todo	
 src/core/CMakeLists.txt	-	-	excluded	C++ build files
 src/core/arm/arm_interface.h	arm-interface-state	backend/cal3ds-cpu/src/interface.rs	done	
@@ -477,13 +477,13 @@ src/core/arm/skyeye_common/armstate.cpp	arm-ref-interp-decode	backend/cal3ds-cpu
 src/core/arm/skyeye_common/armstate.h	arm-ref-interp-decode	backend/cal3ds-cpu/src/ref_decode.rs	done	
 src/core/arm/skyeye_common/armsupp.cpp	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
 src/core/arm/skyeye_common/armsupp.h	arm-ref-interp-exec	backend/cal3ds-cpu/src/ref_exec.rs	todo	
-src/core/arm/skyeye_common/vfp/asm_vfp.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
-src/core/arm/skyeye_common/vfp/vfp.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
-src/core/arm/skyeye_common/vfp/vfp.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
-src/core/arm/skyeye_common/vfp/vfp_helper.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
-src/core/arm/skyeye_common/vfp/vfpdouble.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
-src/core/arm/skyeye_common/vfp/vfpinstr.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
-src/core/arm/skyeye_common/vfp/vfpsingle.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	todo	
+src/core/arm/skyeye_common/vfp/asm_vfp.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	done	
+src/core/arm/skyeye_common/vfp/vfp.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	done	
+src/core/arm/skyeye_common/vfp/vfp.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	done	
+src/core/arm/skyeye_common/vfp/vfp_helper.h	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	done	
+src/core/arm/skyeye_common/vfp/vfpdouble.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	done	
+src/core/arm/skyeye_common/vfp/vfpinstr.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	done	
+src/core/arm/skyeye_common/vfp/vfpsingle.cpp	arm-vfp-softfloat	backend/cal3ds-cpu/src/vfp.rs	done	
 src/core/cheats/cheat_base.cpp	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
 src/core/cheats/cheat_base.h	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
 src/core/cheats/cheats.cpp	core-root-cheats-movie-y2r	backend/cal3ds-core/src/cheats.rs	todo	
@@ -500,8 +500,8 @@ src/core/dumping/ffmpeg_backend.cpp	applets-misc-dumping	backend/cal3ds-core/src
 src/core/dumping/ffmpeg_backend.h	applets-misc-dumping	backend/cal3ds-core/src/dumping.rs	todo	
 src/core/file_sys/archive_artic.cpp	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
 src/core/file_sys/archive_artic.h	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
-src/core/file_sys/archive_backend.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
-src/core/file_sys/archive_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/archive_backend.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
+src/core/file_sys/archive_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
 src/core/file_sys/archive_extsavedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/ext_save.rs	todo	
 src/core/file_sys/archive_extsavedata.h	fs-writable-archives	backend/cal3ds-fs/src/ext_save.rs	todo	
 src/core/file_sys/archive_nand.cpp	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	todo	
@@ -526,47 +526,47 @@ src/core/file_sys/artic_cache.cpp	fs-artic	backend/cal3ds-fs/src/artic.rs	todo
 src/core/file_sys/artic_cache.h	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
 src/core/file_sys/bundled_mods.cpp	fs-boot-mods-plugins	backend/cal3ds-hle/src/bundled_mods.rs	todo	
 src/core/file_sys/bundled_mods.h	fs-boot-mods-plugins	backend/cal3ds-hle/src/bundled_mods.rs	todo	
-src/core/file_sys/certificate.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/certificate.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/cia_container.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/cia_container.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/delay_generator.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
-src/core/file_sys/delay_generator.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
-src/core/file_sys/directory_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
-src/core/file_sys/disk_archive.cpp	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
-src/core/file_sys/disk_archive.h	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
-src/core/file_sys/errors.h	fs-archive-base	backend/cal3ds-fs/src/errors.rs	todo	
-src/core/file_sys/file_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/certificate.cpp	fs-title-formats	backend/cal3ds-fs/src/title/certificate.rs	done	
+src/core/file_sys/certificate.h	fs-title-formats	backend/cal3ds-fs/src/title/certificate.rs	done	
+src/core/file_sys/cia_container.cpp	fs-title-formats	backend/cal3ds-fs/src/title/cia.rs	done	
+src/core/file_sys/cia_container.h	fs-title-formats	backend/cal3ds-fs/src/title/cia.rs	done	
+src/core/file_sys/delay_generator.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
+src/core/file_sys/delay_generator.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
+src/core/file_sys/directory_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
+src/core/file_sys/disk_archive.cpp	fs-archive-base	backend/cal3ds-fs/src/disk.rs	done	
+src/core/file_sys/disk_archive.h	fs-archive-base	backend/cal3ds-fs/src/disk.rs	done	
+src/core/file_sys/errors.h	fs-archive-base	backend/cal3ds-fs/src/errors.rs	done	
+src/core/file_sys/file_backend.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
 src/core/file_sys/ivfc_archive.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
 src/core/file_sys/ivfc_archive.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
 src/core/file_sys/layered_fs.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/layered.rs	todo	
 src/core/file_sys/layered_fs.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/layered.rs	todo	
 src/core/file_sys/ncch_container.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	todo	
 src/core/file_sys/ncch_container.h	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	todo	
-src/core/file_sys/otp.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/otp.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/otp.cpp	fs-title-formats	backend/cal3ds-fs/src/title/otp.rs	done	
+src/core/file_sys/otp.h	fs-title-formats	backend/cal3ds-fs/src/title/otp.rs	done	
 src/core/file_sys/patch.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/patch.rs	todo	
 src/core/file_sys/patch.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/patch.rs	todo	
-src/core/file_sys/path_parser.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
-src/core/file_sys/path_parser.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	todo	
+src/core/file_sys/path_parser.cpp	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
+src/core/file_sys/path_parser.h	fs-archive-base	backend/cal3ds-fs/src/archive.rs	done	
 src/core/file_sys/plugin_3gx.cpp	fs-boot-mods-plugins	backend/cal3ds-hle/src/plugin_3gx.rs	todo	
 src/core/file_sys/plugin_3gx.h	fs-boot-mods-plugins	backend/cal3ds-hle/src/plugin_3gx.rs	todo	
 src/core/file_sys/plugin_3gx_bootloader.h	fs-boot-mods-plugins	backend/cal3ds-hle/src/plugin_3gx.rs	todo	
 src/core/file_sys/romfs_reader.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
 src/core/file_sys/romfs_reader.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
-src/core/file_sys/savedata_archive.cpp	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
-src/core/file_sys/savedata_archive.h	fs-archive-base	backend/cal3ds-fs/src/disk.rs	todo	
+src/core/file_sys/savedata_archive.cpp	fs-archive-base	backend/cal3ds-fs/src/disk.rs	done	
+src/core/file_sys/savedata_archive.h	fs-archive-base	backend/cal3ds-fs/src/disk.rs	done	
 src/core/file_sys/secure_value_backend.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
 src/core/file_sys/secure_value_backend.h	fs-writable-archives	backend/cal3ds-fs/src/save.rs	todo	
 src/core/file_sys/secure_value_backend_artic.cpp	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
 src/core/file_sys/secure_value_backend_artic.h	fs-artic	backend/cal3ds-fs/src/artic.rs	todo	
-src/core/file_sys/seed_db.cpp	fs-title-formats	backend/cal3ds-fs/src/seed.rs	todo	
-src/core/file_sys/seed_db.h	fs-title-formats	backend/cal3ds-fs/src/seed.rs	todo	
-src/core/file_sys/signature.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/ticket.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/ticket.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/title_metadata.cpp	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
-src/core/file_sys/title_metadata.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	todo	
+src/core/file_sys/seed_db.cpp	fs-title-formats	backend/cal3ds-fs/src/seed.rs	done	
+src/core/file_sys/seed_db.h	fs-title-formats	backend/cal3ds-fs/src/seed.rs	done	
+src/core/file_sys/signature.h	fs-title-formats	backend/cal3ds-fs/src/title.rs	done	
+src/core/file_sys/ticket.cpp	fs-title-formats	backend/cal3ds-fs/src/title/ticket.rs	done	
+src/core/file_sys/ticket.h	fs-title-formats	backend/cal3ds-fs/src/title/ticket.rs	done	
+src/core/file_sys/title_metadata.cpp	fs-title-formats	backend/cal3ds-fs/src/title/tmd.rs	done	
+src/core/file_sys/title_metadata.h	fs-title-formats	backend/cal3ds-fs/src/title/tmd.rs	done	
 src/core/frontend/applets/default_applets.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
 src/core/frontend/applets/default_applets.h	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
 src/core/frontend/applets/mii_selector.cpp	applets-misc-hle-applets	backend/cal3ds-hle/src/applets.rs	todo	
@@ -612,8 +612,8 @@ src/core/hle/kernel/client_port.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	
 src/core/hle/kernel/client_port.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
 src/core/hle/kernel/client_session.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
 src/core/hle/kernel/client_session.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
-src/core/hle/kernel/config_mem.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
-src/core/hle/kernel/config_mem.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/config_mem.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
+src/core/hle/kernel/config_mem.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
 src/core/hle/kernel/errors.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/errors.rs	done	
 src/core/hle/kernel/event.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/event.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
@@ -627,14 +627,14 @@ src/core/hle/kernel/ipc_debugger/recorder.cpp	kernel-ipc	backend/cal3ds-kernel/s
 src/core/hle/kernel/ipc_debugger/recorder.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
 src/core/hle/kernel/kernel.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/kernel.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
-src/core/hle/kernel/memory.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
-src/core/hle/kernel/memory.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/memory.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
+src/core/hle/kernel/memory.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
 src/core/hle/kernel/mutex.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/mutex.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/object.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/object.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
-src/core/hle/kernel/process.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
-src/core/hle/kernel/process.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/process.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
+src/core/hle/kernel/process.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
 src/core/hle/kernel/resource_limit.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/resource_limit.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/semaphore.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
@@ -645,10 +645,10 @@ src/core/hle/kernel/server_session.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.
 src/core/hle/kernel/server_session.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
 src/core/hle/kernel/session.cpp	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
 src/core/hle/kernel/session.h	kernel-ipc	backend/cal3ds-kernel/src/ipc.rs	todo	
-src/core/hle/kernel/shared_memory.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
-src/core/hle/kernel/shared_memory.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
-src/core/hle/kernel/shared_page.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
-src/core/hle/kernel/shared_page.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/shared_memory.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
+src/core/hle/kernel/shared_memory.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
+src/core/hle/kernel/shared_page.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
+src/core/hle/kernel/shared_page.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
 src/core/hle/kernel/svc.cpp	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
 src/core/hle/kernel/svc.h	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
 src/core/hle/kernel/svc_wrapper.h	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
@@ -656,8 +656,8 @@ src/core/hle/kernel/thread.cpp	kernel-core-objects-scheduler	backend/cal3ds-kern
 src/core/hle/kernel/thread.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/timer.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/timer.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
-src/core/hle/kernel/vm_manager.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
-src/core/hle/kernel/vm_manager.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	todo	
+src/core/hle/kernel/vm_manager.cpp	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
+src/core/hle/kernel/vm_manager.h	kernel-memory-process	backend/cal3ds-kernel/src/process.rs	done	
 src/core/hle/kernel/wait_object.cpp	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/wait_object.h	kernel-core-objects-scheduler	backend/cal3ds-kernel/src/objects.rs	done	
 src/core/hle/kernel/wait_trace.cpp	kernel-svc	backend/cal3ds-kernel/src/svc.rs	todo	
@@ -1077,12 +1077,12 @@ src/tests/video_core/shader.cpp	rf-delta-tests-shader	backend/cal3ds-pica/tests/
 src/tests/video_core/surface_scale.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
 src/tests/video_core/work_rules.cpp	rf-delta-tests-video-policies	backend/cal3ds-vulkan/tests/video_policies.rs	todo	
 src/video_core/CMakeLists.txt	-	-	excluded	C++ build files
-src/video_core/custom_textures/custom_format.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
-src/video_core/custom_textures/custom_format.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
-src/video_core/custom_textures/custom_tex_manager.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
-src/video_core/custom_textures/custom_tex_manager.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
-src/video_core/custom_textures/material.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
-src/video_core/custom_textures/material.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	todo	
+src/video_core/custom_textures/custom_format.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	done	
+src/video_core/custom_textures/custom_format.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	done	
+src/video_core/custom_textures/custom_tex_manager.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	done	
+src/video_core/custom_textures/custom_tex_manager.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	done	
+src/video_core/custom_textures/material.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	done	
+src/video_core/custom_textures/material.h	raster-cache-codec-packs	backend/cal3ds-video/src/custom_textures.rs	done	
 src/video_core/debug_utils/debug_utils.cpp	-	-	excluded	GPU debugger of the Qt front end
 src/video_core/debug_utils/debug_utils.h	-	-	excluded	GPU debugger of the Qt front end
 src/video_core/frame_liveness.cpp	video-root-liveness	backend/cal3ds-video/src/frame_liveness.rs	todo	
@@ -1096,16 +1096,16 @@ src/video_core/gpu.cpp	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo
 src/video_core/gpu.h	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo	
 src/video_core/gpu_debugger.h	-	-	excluded	GPU debugger of the Qt front end
 src/video_core/gpu_impl.h	video-root-gpu	backend/cal3ds-video/src/gpu.rs	todo	
-src/video_core/heuristics/blur_target_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/downscaled_target_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/front_buffer_pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/late_readback_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/low_latency_pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/resolution_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/blur_target_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
+src/video_core/heuristics/downscaled_target_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
+src/video_core/heuristics/front_buffer_pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
+src/video_core/heuristics/late_readback_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
+src/video_core/heuristics/low_latency_pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
+src/video_core/heuristics/pacing_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
+src/video_core/heuristics/resolution_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
 src/video_core/heuristics/run_ahead_gpu_skip_policy.h	raster-cache-liveness	backend/cal3ds-video/src/liveness.rs	done	
-src/video_core/heuristics/scale_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
-src/video_core/heuristics/subpixel_cull_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	todo	
+src/video_core/heuristics/scale_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
+src/video_core/heuristics/subpixel_cull_policy.h	raster-cache-policies	backend/cal3ds-pica/src/policies.rs backend/cal3ds-video/src/policies.rs	done	
 src/video_core/host_shaders/CMakeLists.txt	-	-	excluded	C++ build files
 src/video_core/host_shaders/StringShaderHeader.cmake	-	-	excluded	C++ build files
 src/video_core/host_shaders/format_reinterpreter/d24s8_to_rgba8.frag	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
@@ -1215,10 +1215,10 @@ src/video_core/rasterizer_cache/surface_base.h	raster-cache-surface-model	backen
 src/video_core/rasterizer_cache/surface_params.cpp	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	done	
 src/video_core/rasterizer_cache/surface_params.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	done	
 src/video_core/rasterizer_cache/surface_scale.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	done	
-src/video_core/rasterizer_cache/texture_codec.h	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	todo	
+src/video_core/rasterizer_cache/texture_codec.h	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	done	
 src/video_core/rasterizer_cache/texture_cube.h	raster-cache-surface-model	backend/cal3ds-video/src/surface.rs	done	
-src/video_core/rasterizer_cache/utils.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	todo	
-src/video_core/rasterizer_cache/utils.h	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	todo	
+src/video_core/rasterizer_cache/utils.cpp	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	done	
+src/video_core/rasterizer_cache/utils.h	raster-cache-codec-packs	backend/cal3ds-video/src/codec.rs	done	
 src/video_core/rasterizer_interface.h	video-root-rasterizer-base	backend/cal3ds-pica/src/rasterizer.rs	done	
 src/video_core/renderer_base.cpp	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
 src/video_core/renderer_base.h	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
@@ -1254,22 +1254,22 @@ src/video_core/renderer_opengl/post_processing_opengl.cpp	-	-	excluded	OpenGL re
 src/video_core/renderer_opengl/post_processing_opengl.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
 src/video_core/renderer_opengl/renderer_opengl.cpp	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
 src/video_core/renderer_opengl/renderer_opengl.h	-	-	excluded	OpenGL renderer; Vulkan and software cover Android and the PC (owner to confirm)
-src/video_core/renderer_software/renderer_software.cpp	pica-software-renderer	backend/cal3ds-video/src/frame_output.rs	todo	
-src/video_core/renderer_software/renderer_software.h	pica-software-renderer	backend/cal3ds-video/src/frame_output.rs	todo	
-src/video_core/renderer_software/sw_blitter.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_blitter.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_clipper.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_clipper.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_framebuffer.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_framebuffer.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_lighting.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_lighting.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_proctex.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_proctex.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_rasterizer.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_rasterizer.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_texturing.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
-src/video_core/renderer_software/sw_texturing.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	todo	
+src/video_core/renderer_software/renderer_software.cpp	pica-software-renderer	backend/cal3ds-video/src/frame_output/software.rs	done	
+src/video_core/renderer_software/renderer_software.h	pica-software-renderer	backend/cal3ds-video/src/frame_output/software.rs	done	
+src/video_core/renderer_software/sw_blitter.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_blitter.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_clipper.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_clipper.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_framebuffer.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_framebuffer.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_lighting.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_lighting.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_proctex.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_proctex.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_rasterizer.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_rasterizer.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_texturing.cpp	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
+src/video_core/renderer_software/sw_texturing.h	pica-software-renderer	backend/cal3ds-pica/src/software.rs	done	
 src/video_core/renderer_vulkan/librashader/librashader.h	vulkan-shader-preset	backend/cal3ds-vulkan/src/shader_preset.rs	todo	
 src/video_core/renderer_vulkan/librashader/librashader_ld.h	vulkan-shader-preset	backend/cal3ds-vulkan/src/shader_preset.rs	todo	
 src/video_core/renderer_vulkan/pica_to_vk.h	vulkan-device	backend/cal3ds-vulkan/src/formats.rs	done	
@@ -1282,22 +1282,22 @@ src/video_core/renderer_vulkan/vk_common.cpp	vulkan-device	backend/cal3ds-vulkan
 src/video_core/renderer_vulkan/vk_common.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
 src/video_core/renderer_vulkan/vk_depth_first.h	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/depth_first.rs	todo	
 src/video_core/renderer_vulkan/vk_depth_first_policy.h	vulkan-rasterizer-policies	backend/cal3ds-vulkan/src/depth_first.rs	todo	
-src/video_core/renderer_vulkan/vk_descriptor_update_queue.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/descriptors.rs	todo	
-src/video_core/renderer_vulkan/vk_descriptor_update_queue.h	vulkan-scheduler	backend/cal3ds-vulkan/src/descriptors.rs	todo	
+src/video_core/renderer_vulkan/vk_descriptor_update_queue.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/descriptors.rs	done	
+src/video_core/renderer_vulkan/vk_descriptor_update_queue.h	vulkan-scheduler	backend/cal3ds-vulkan/src/descriptors.rs	done	
 src/video_core/renderer_vulkan/vk_draw_reuse_policy.h	vulkan-rasterizer	backend/cal3ds-vulkan/src/rasterizer.rs	todo	
 src/video_core/renderer_vulkan/vk_front_buffer.cpp	vulkan-present	backend/cal3ds-vulkan/src/front_buffer.rs	todo	
 src/video_core/renderer_vulkan/vk_front_buffer.h	vulkan-present	backend/cal3ds-vulkan/src/front_buffer.rs	todo	
 src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
 src/video_core/renderer_vulkan/vk_graphics_pipeline.h	vulkan-pipelines	backend/cal3ds-vulkan/src/pipelines.rs	todo	
-src/video_core/renderer_vulkan/vk_guest_memory.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
-src/video_core/renderer_vulkan/vk_guest_memory.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_guest_memory.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	done	
+src/video_core/renderer_vulkan/vk_guest_memory.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	done	
 src/video_core/renderer_vulkan/vk_image_memory.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
 src/video_core/renderer_vulkan/vk_image_memory.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
-src/video_core/renderer_vulkan/vk_in_place_policy.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_in_place_policy.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	done	
 src/video_core/renderer_vulkan/vk_instance.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
 src/video_core/renderer_vulkan/vk_instance.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
-src/video_core/renderer_vulkan/vk_master_semaphore.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
-src/video_core/renderer_vulkan/vk_master_semaphore.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
+src/video_core/renderer_vulkan/vk_master_semaphore.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	done	
+src/video_core/renderer_vulkan/vk_master_semaphore.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	done	
 src/video_core/renderer_vulkan/vk_memory_budget_policy.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
 src/video_core/renderer_vulkan/vk_memory_util.cpp	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
 src/video_core/renderer_vulkan/vk_memory_util.h	vulkan-device	backend/cal3ds-vulkan/src/device.rs	done	
@@ -1317,10 +1317,10 @@ src/video_core/renderer_vulkan/vk_rasterizer_stand_in.cpp	vulkan-stand-in	backen
 src/video_core/renderer_vulkan/vk_render_manager.cpp	vulkan-render-pass	backend/cal3ds-vulkan/src/render_pass.rs	todo	
 src/video_core/renderer_vulkan/vk_render_manager.h	vulkan-render-pass	backend/cal3ds-vulkan/src/render_pass.rs	todo	
 src/video_core/renderer_vulkan/vk_render_pass_policy.h	vulkan-render-pass	backend/cal3ds-vulkan/src/render_pass.rs	todo	
-src/video_core/renderer_vulkan/vk_resource_pool.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs backend/cal3ds-vulkan/src/descriptors.rs	todo	
-src/video_core/renderer_vulkan/vk_resource_pool.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs backend/cal3ds-vulkan/src/descriptors.rs	todo	
-src/video_core/renderer_vulkan/vk_scheduler.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
-src/video_core/renderer_vulkan/vk_scheduler.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	todo	
+src/video_core/renderer_vulkan/vk_resource_pool.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs backend/cal3ds-vulkan/src/descriptors.rs	done	
+src/video_core/renderer_vulkan/vk_resource_pool.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs backend/cal3ds-vulkan/src/descriptors.rs	done	
+src/video_core/renderer_vulkan/vk_scheduler.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	done	
+src/video_core/renderer_vulkan/vk_scheduler.h	vulkan-scheduler	backend/cal3ds-vulkan/src/scheduler.rs	done	
 src/video_core/renderer_vulkan/vk_shader_disk_cache.cpp	vulkan-shader-disk-cache	backend/cal3ds-vulkan/src/disk_cache.rs	todo	
 src/video_core/renderer_vulkan/vk_shader_disk_cache.h	vulkan-shader-disk-cache	backend/cal3ds-vulkan/src/disk_cache.rs	todo	
 src/video_core/renderer_vulkan/vk_shader_preset.cpp	vulkan-shader-preset	backend/cal3ds-vulkan/src/shader_preset.rs	todo	
@@ -1331,8 +1331,8 @@ src/video_core/renderer_vulkan/vk_shader_util.h	vulkan-pipelines	backend/cal3ds-
 src/video_core/renderer_vulkan/vk_stand_in.cpp	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
 src/video_core/renderer_vulkan/vk_stand_in.h	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
 src/video_core/renderer_vulkan/vk_stand_in_config.h	vulkan-stand-in	backend/cal3ds-vulkan/src/stand_in.rs	todo	
-src/video_core/renderer_vulkan/vk_stream_buffer.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
-src/video_core/renderer_vulkan/vk_stream_buffer.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	todo	
+src/video_core/renderer_vulkan/vk_stream_buffer.cpp	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	done	
+src/video_core/renderer_vulkan/vk_stream_buffer.h	vulkan-scheduler	backend/cal3ds-vulkan/src/buffers.rs	done	
 src/video_core/renderer_vulkan/vk_swapchain.cpp	vulkan-present	backend/cal3ds-vulkan/src/present.rs	todo	
 src/video_core/renderer_vulkan/vk_swapchain.h	vulkan-present	backend/cal3ds-vulkan/src/present.rs	todo	
 src/video_core/renderer_vulkan/vk_texture_runtime.cpp	vulkan-texture-runtime	backend/cal3ds-vulkan/src/texture_runtime.rs	todo	
@@ -1348,29 +1348,29 @@ src/video_core/shader/generator/glsl_shader_gen.cpp	pica-glsl-gen	backend/cal3ds
 src/video_core/shader/generator/glsl_shader_gen.h	pica-glsl-gen	backend/cal3ds-pica/src/glsl.rs	todo	
 src/video_core/shader/generator/pica_fs_config.cpp	pica-fs-spirv	backend/cal3ds-pica/src/fs_config.rs	todo	
 src/video_core/shader/generator/pica_fs_config.h	pica-fs-spirv	backend/cal3ds-pica/src/fs_config.rs	todo	
-src/video_core/shader/generator/profile.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
-src/video_core/shader/generator/shader_gen.cpp	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
-src/video_core/shader/generator/shader_gen.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
-src/video_core/shader/generator/shader_uniforms.cpp	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
-src/video_core/shader/generator/shader_uniforms.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	todo	
+src/video_core/shader/generator/profile.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	done	
+src/video_core/shader/generator/shader_gen.cpp	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	done	
+src/video_core/shader/generator/shader_gen.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	done	
+src/video_core/shader/generator/shader_uniforms.cpp	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	done	
+src/video_core/shader/generator/shader_uniforms.h	pica-vs-spirv	backend/cal3ds-pica/src/shader_gen.rs	done	
 src/video_core/shader/generator/spv_fs_shader_gen.cpp	pica-fs-spirv	backend/cal3ds-pica/src/fs_spirv.rs	todo	
 src/video_core/shader/generator/spv_fs_shader_gen.h	pica-fs-spirv	backend/cal3ds-pica/src/fs_spirv.rs	todo	
-src/video_core/shader/generator/spv_vs_shader_gen.cpp	pica-vs-spirv	backend/cal3ds-pica/src/vs_spirv.rs	todo	
-src/video_core/shader/generator/spv_vs_shader_gen.h	pica-vs-spirv	backend/cal3ds-pica/src/vs_spirv.rs	todo	
+src/video_core/shader/generator/spv_vs_shader_gen.cpp	pica-vs-spirv	backend/cal3ds-pica/src/vs_spirv.rs	done	
+src/video_core/shader/generator/spv_vs_shader_gen.h	pica-vs-spirv	backend/cal3ds-pica/src/vs_spirv.rs	done	
 src/video_core/shader/shader.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	done	
 src/video_core/shader/shader.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	done	
 src/video_core/shader/shader_interpreter.cpp	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	done	
 src/video_core/shader/shader_interpreter.h	pica-shader-exec	backend/cal3ds-pica/src/shader.rs	done	
-src/video_core/shader/shader_jit.cpp	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
-src/video_core/shader/shader_jit.h	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
-src/video_core/shader/shader_jit_a64_compiler.cpp	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
-src/video_core/shader/shader_jit_a64_compiler.h	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	todo	
+src/video_core/shader/shader_jit.cpp	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	done	
+src/video_core/shader/shader_jit.h	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	done	
+src/video_core/shader/shader_jit_a64_compiler.cpp	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	done	
+src/video_core/shader/shader_jit_a64_compiler.h	pica-shader-jit-a64	backend/cal3ds-pica/src/shader_jit.rs	done	
 src/video_core/shader/shader_jit_x64_compiler.cpp	-	-	excluded	x86-64 host; the PC build uses the interpreters
 src/video_core/shader/shader_jit_x64_compiler.h	-	-	excluded	x86-64 host; the PC build uses the interpreters
-src/video_core/texture/etc1.cpp	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
-src/video_core/texture/etc1.h	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
-src/video_core/texture/texture_decode.cpp	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
-src/video_core/texture/texture_decode.h	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	todo	
+src/video_core/texture/etc1.cpp	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	done	
+src/video_core/texture/etc1.h	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	done	
+src/video_core/texture/texture_decode.cpp	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	done	
+src/video_core/texture/texture_decode.h	pica-software-renderer	backend/cal3ds-pica/src/texture.rs	done	
 src/video_core/utils.h	video-root-rasterizer-base	backend/cal3ds-pica/src/accelerated.rs	done	
 src/video_core/video_core.cpp	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
 src/video_core/video_core.h	video-root-frame-output	backend/cal3ds-video/src/frame_output.rs	todo	
@@ -1401,9 +1401,9 @@ externals/dynarmic/src/dynarmic/backend/arm64/a32_core.h	arm-jit-runtime	backend
 externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_assembler.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	done	
 externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_decode.cpp	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	done	
 externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_decode.h	arm-jit-decode-asm	backend/cal3ds-cpu/src/jit_asm.rs	done	
-externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_statistics.h	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	todo	
-externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_translator.cpp	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	todo	
-externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_translator.h	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	todo	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_statistics.h	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	done	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_translator.cpp	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	done	
+externals/dynarmic/src/dynarmic/backend/arm64/a32_direct_translator.h	arm-jit-direct-translator	backend/cal3ds-cpu/src/jit_direct.rs	done	
 externals/dynarmic/src/dynarmic/backend/arm64/a32_interface.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
 externals/dynarmic/src/dynarmic/backend/arm64/a32_jitstate.cpp	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
 externals/dynarmic/src/dynarmic/backend/arm64/a32_jitstate.h	arm-jit-runtime	backend/cal3ds-cpu/src/jit_runtime.rs	todo	
