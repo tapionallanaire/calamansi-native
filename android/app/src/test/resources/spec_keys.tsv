@@ -1,0 +1,196 @@
+# Every row of the settings table in the design of the app's pages: group, name, keys. SettingsTableTest checks that the code has them.
+Library > Folders	Game folder	dump_<tid>,game_folders
+Library > Folders	Rescan	
+Library > Folders	Dump to use	dump_<tid>
+Library > Folders	Save folder	
+Library > Folders	Frontend files	
+Library > Space	Storage	
+Library > Space	Compress installed content	compress_cia_installs
+Console > System files	Console keys	
+Console > System files	Mii and font files	
+Console > System files	Install system titles	setup_system_files
+Console > Owner	Name	console_name
+Console > Owner	Birthday	console_birth_month,console_birth_day
+Console > Owner	Your Mii	console_mii
+Console > Owner	Play Coins	
+Console > Owner	Steps per hour	steps_per_hour
+Console > Language and region	Language	console_language,language_<tid>
+Console > Language and region	Country	console_country
+Console > Language and region	Region	region_<tid>,region_value
+Console > Language and region	Play games from any region	apply_region_free_patch
+Console > Clock	Time in games	init_clock
+Console > Clock	Fixed time	init_time
+Console > Console details	New 3DS features	new3ds_<tid>,is_new_3ds
+Console > Console details	New console number	wireless_console_id
+Console > Console details	New network address	
+Graphics > Driver	Graphics driver	custom_driver_path
+Graphics > Picture	Console mode	dock_mode,dock_mode_<tid>
+Graphics > Picture	Resolution	scale_<tid>,resolution_factor,scale
+Graphics > Picture	Bottom screen resolution	half_bottom_<tid>,bottom_resolution_factor
+Graphics > Picture	Anti-aliasing	aa_<tid>,screen_supersampling
+Graphics > Picture	Upscaler	aa_<tid>,screen_upscaling,filter_mode,upscaler,upscaler_<tid>
+Graphics > Picture	Upscaler sharpness	screen_upscaling_sharpness
+Graphics > Picture	Upscale the bottom screen	screen_upscaling_bottom
+Graphics > Picture	HD textures	custom_textures,textures,textures_<tid>
+Graphics > Picture	Load HD textures	async_custom_loading,preload_textures
+Graphics > Speed	Speed	speed_limit_<tid>,frame_limit,use_frame_limit
+Graphics > Speed	Fast forward speed	fast_forward_max,turbo_limit
+Graphics > Speed	Fast forward button	fast_forward_mode
+Graphics > Speed	Frame rate cap	frame_cap_<tid>
+Graphics > Speed	Smooth motion	interpolate_<tid>
+Graphics > Speed	Frame generation	fg_<tid>,fg
+Graphics > Speed	Motion detail	fg_flow_<tid>,fg_flow
+Graphics > Speed	Frame generation files	
+Graphics > Speed	Finish shaders before start	warm_hold_<tid>
+Graphics > Speed	On-screen numbers	hud_mode,performance_overlay_enable,hitch_overlay_enable
+Graphics > Speed	Numbers to show	performance_overlay_show_fps,performance_overlay_show_frame_time,performance_overlay_show_speed,performance_overlay_show_app_ram_usage,performance_overlay_show_available_ram,performance_overlay_show_battery_temp,hud_items
+Graphics > Speed	Place of the numbers	performance_overlay_position,hud_place
+Graphics > Speed	Dark strip behind the numbers	performance_overlay_background,hud_back
+Graphics > Speed	Time and battery	device_bar
+Sound > Sound	Volume	audio_volume,volume
+Sound > Sound	Mute	audio_muted
+Sound > Sound	Faster sound	audio_low_latency
+Sound > Sound	Sound type	console_sound
+Sound > Sound	Headphones plugged in	simulate_headphones_plugged
+Sound > Sound	When the game slows down	enable_realtime_audio,enable_audio_stretching
+Sound > Microphone and camera	Microphone	microphone,input_type
+Sound > Microphone and camera	Camera	camera,camera_inner_name,camera_inner_config,camera_outer_left_name,camera_outer_left_config,camera_outer_right_name,camera_outer_right_config
+Sound > Microphone and camera	Mirror the camera	camera_inner_flip,camera_outer_left_flip,camera_outer_right_flip
+Controls > Controllers	Button layout	controls_layout,controls_layout_<tid>
+Controls > Controllers	Button mapping	controls_map,controls_map_<tid>,button_a,button_b,button_x,button_y,button_l,button_r,button_zl,button_zr,button_start,button_select,button_home,dpad_up,dpad_down,dpad_left,dpad_right,circlepad_up,circlepad_down,circlepad_left,circlepad_right,cstick_up,cstick_down,cstick_left,cstick_right
+Controls > Controllers	Shortcuts	controls_map,fast_forward_key,hotkey_enable,hotkey_swap,hotkey_pause_resume,hotkey_quicksave,hotkey_quickload,hotkey_turbo_toggle,hotkey_turbo_hold,hotkey_close,hotkey_cycle_layout,hotkey_combo_button,hotkey_swap_left_stick_dpad
+Controls > Controllers	Several buttons at once	combo_button_buttons,controls_map
+Controls > Controllers	Swap A and B, X and Y	controls_map
+Controls > Controllers	Reset controls	controls_map,controls_sticks
+Controls > Controllers	Own controls for this game	controls_own_<tid>
+Controls > Sticks	Stick dead zone	controls_sticks,controls_sticks_<tid>,dead_zone
+Controls > Sticks	Swap left stick and D-pad	controls_sticks,left_dpad,swap_left_stick_dpad
+Controls > Sticks	Right stick is a touch pointer	controls_sticks,right_cursor
+Controls > Sticks	Pointer speed	controls_sticks,cursor_speed
+Controls > Motion	Motion controls	controls_sticks,motion
+Controls > Motion	Motion strength	controls_sticks,gyro_sensitivity
+Controls > Motion	Turn motion around	controls_sticks,invert_pitch,invert_yaw,invert_roll
+Controls > Motion	Tilt with the right stick	controls_sticks,stick_motion
+Controls > Motion	Stick tilt strength	controls_sticks,stick_motion_sensitivity
+Controls > Motion	Turn stick tilt around	controls_sticks,reverse_tilt_x,reverse_tilt_y
+Controls > Motion	Centre motion	
+Controls > Touch	Touch buttons	touch_controls
+Controls > Touch	Touch button layout	touch_preset_sideways,touch_preset_upright,touch_places_sideways,touch_places_upright,touch_hidden_sideways,touch_hidden_upright
+Controls > Touch	Touch button strength	touch_opacity
+Controls > Touch	Vibrate on touch	touch_haptics
+Controls > Touch	Menu button on the screen	pause_button
+Screens > Layout	Layout	screens_<tid>,layout,one_screen_<tid>,layout_option,screens
+Screens > Layout	Layout when upright	screens_<tid>,portrait_layout,portrait_layout_option
+Screens > Layout	Small screen size	screens_<tid>,pip_size,large_screen_proportion
+Screens > Layout	Small screen place	screens_<tid>,pip_place,small_screen_position
+Screens > Layout	Touch screen size	screens_<tid>,popup_size,popup_size
+Screens > Layout	Touch screen place	screens_<tid>,popup_place,popup_place
+Screens > Layout	Gap between the screens	screen_gap
+Screens > Layout	Custom layout	custom_top_x,custom_top_y,custom_top_width,custom_top_height,custom_bottom_x,custom_bottom_y,custom_bottom_width,custom_bottom_height,custom_portrait_top_x,custom_portrait_top_y,custom_portrait_top_width,custom_portrait_top_height,custom_portrait_bottom_x,custom_portrait_bottom_y,custom_portrait_bottom_width,custom_portrait_bottom_height,screens
+Screens > Layout	See-through second screen	custom_second_layer_opacity,screens
+Screens > Layout	Layouts to step through	layouts_to_cycle,layout_cycle
+Screens > Layout	Swap screens	swap_<tid>,swap_screen
+Screens > Layout	Turn with the device	screens_<tid>,orientation,screen_orientation,upright_screen
+Screens > Layout	Top screen shape	screens_<tid>,top_width,enhancements_<tid>,wide_top_screen,aspect_ratio
+Screens > Layout	Fill the display	screens_<tid>,stretch,aspect_ratio
+Screens > Layout	Fill the second display	screens_<tid>,second_stretch
+Screens > Layout	Whole pixels only	screens_<tid>,integer_scale,use_integer_scaling
+Screens > Layout	Colour around the picture	bg_red,bg_green,bg_blue,border_colour
+Screens > Layout	Use the area beside the camera hole	expand_to_cutout_area,cutout
+Screens > Second screen	Use the second screen	enable_secondary_display,second_screen
+Screens > Second screen	What the second screen shows	secondary_display_layout,screens
+Screens > Second screen	Dim the bottom screen	bottom_dim
+Screens > Second screen	Screens off	
+Screens > TV	TV and monitors	tv_play
+Screens > TV	The touch screen while on a TV	screens
+Screens > 3D	3D picture	screens_<tid>,stereo,render_3d
+Screens > 3D	3D depth	screens_<tid>,slider_3d,factor_3d
+Screens > 3D	Swap eyes	screens_<tid>,stereo_swap,swap_eyes_3d
+Screens > 3D	3D on which screen	render_3d_which_display
+Screens > 3D	Headset picture size	cardboard_screen_size
+Screens > 3D	Headset picture place	cardboard_x_shift,cardboard_y_shift
+Emulation > When it is used	How to play	route
+Emulation > When it is used	Play this game with	route_<tid>
+Emulation > Better picture	Sharper textures	texture_filter
+Emulation > Better picture	Texture smoothing	texture_sampling
+Emulation > Better picture	Screen effect	pp_shader_name,shader_preset,anaglyph_shader_name
+Emulation > Smoother play	Dynamic resolution	dynamic_resolution
+Emulation > Smoother play	Draw size	output_resolution
+Emulation > Smoother play	Prepare shaders in the background	async_shader_compilation
+Emulation > Smoother play	Fill in while shaders load	stand_in_shaders
+Emulation > Smoother play	Keep shaders for next time	use_disk_shader_cache
+Emulation > Smoother play	Skip the second eye	disable_right_eye_render
+Emulation > Smoother play	Skip repeated frames	use_skip_duplicate_frames
+Emulation > Smoother play	Even frame timing	use_vsync
+Emulation > Smoother play	Load files in the background	async_fs_operations
+Emulation > Faster response	Input delay	latency_mode
+Emulation > Faster response	Run ahead	run_ahead_frames
+Emulation > Faster response	Don't work ahead	use_limit_frames_ahead_of_gpu
+Emulation > Mods for emulation	Included mods	fps_mod
+Emulation > Mods for emulation	Your mods	external_mods
+Emulation > Mods for emulation	Plugins	plugin_loader
+Emulation > Mods for emulation	Let homebrew turn plugins on	allow_plugin_loader
+Emulation > Playing online	Public room list	web_api_url
+Emulation > Playing online	Room token	network_token
+Emulation > Playing online	Use the 3DS as the controller	use_artic_base_controller
+Emulation > Advanced (its own page)	Console speed	cpu_clock_percentage
+Emulation > Advanced (its own page)	Exact colour maths	shaders_accurate_mul
+Emulation > Advanced (its own page)	Real graphics timing	simulate_3ds_gpu_timings
+Emulation > Advanced (its own page)	Slow the game's drawing	delay_game_render_thread_us
+Emulation > Advanced (its own page)	Game card speed	game_card_read_timing
+Emulation > Advanced (its own page)	Run code directly	use_native_execution
+Emulation > Advanced (its own page)	Fast processor mode	use_cpu_jit
+Emulation > Advanced (its own page)	Quick interpreter	use_fastinterp
+Emulation > Advanced (its own page)	Shaders on the graphics chip	use_hw_shader
+Emulation > Advanced (its own page)	Fast shader mode	use_shader_jit
+Emulation > Advanced (its own page)	Direct shader format	spirv_shader_gen
+Emulation > Advanced (its own page)	Skip shader clean-up	disable_spirv_optimizer
+Emulation > Advanced (its own page)	Use the console's own menus	lle_applets
+Emulation > Advanced (its own page)	Online system modules	enable_required_online_lle_modules
+Emulation > Advanced (its own page)	Wait for system modules	delay_start_for_lle_modules
+Emulation > Advanced (its own page)	Act as the other console type	toggle_unique_data_console_type
+Emulation > Advanced (its own page)	Save the game's textures	dump_textures
+Emulation > Advanced (its own page)	Repeatable timing	deterministic_async_operations
+Emulation > Advanced (its own page)	Graphics fault log	renderer_debug
+Emulation > Advanced (its own page)	Write the log at once	instant_debug_log
+Emulation > Advanced (its own page)	Remote memory access	enable_rpc_server
+Emulation > Advanced (its own page)	Reset emulation settings	
+Saves > Save Sync	Save Sync	save_sync,api_key,hub,hub_name,configured,console
+Saves > Backups	Export saves	save_sheet,title,name
+Saves > Backups	Bring in a save	saves,extdata_<tid>
+App > Look	Theme	theme
+App > Look	Home view	home_view
+App > Look	Order of games	last_played_<tid>,home_sort
+App > Look	Buzz and movement	ui_haptics,ui_motion
+App > Updates	Look for updates	update_check_at_start,update_refused,update_checked_ms,check_for_update_on_start
+App > Updates	Updates to get	update_check_channel,update_channel
+App > Settings file	Export and import settings	
+App > Settings file	Hide 3DS pictures from the gallery	android_hide_images,hide_images
+Help > Logs	Save log	
+Help > Logs	Questions and answers	
+Help > Developer	Active switches	
+Game page > Graphics (only what the lists above do not have)	Enhancements	enhancements_<tid>
+Game page > Graphics (only what the lists above do not have)	60 FPS	native60_<tid>
+Game page > Graphics (only what the lists above do not have)	Skip the intro	start_skip_<tid>
+Game page > Graphics (only what the lists above do not have)	Older Qualcomm fix	tu_sysmem_<tid>
+Game page > Graphics (only what the lists above do not have)	Prepare shaders now	
+Game page > Mods, content and cheats	Updates and DLC	
+Game page > Mods, content and cheats	Mods	
+Game page > Mods, content and cheats	HD texture packs	
+Game page > Mods, content and cheats	HD movies	
+Game page > Mods, content and cheats	Extras	nagas_tear,feet,bonus_box
+Game page > Mods, content and cheats	Cheats	
+Game page > Build and files	Build for native play	
+Game page > Build and files	Remove build	
+Game page > Build and files	Add to home screen	
+Game page > Build and files	Clear shader cache	
+Game page > Local play	Nickname	wireless_nickname,console_name
+Game page > Local play	Rooms	wireless_address
+Game page > Local play	Download Play	
+In-game menu only	Pause	
+In-game menu only	Quick save and Quick load	
+In-game menu only	Saved moments	
+In-game menu only	Record buttons	
+In-game menu only	Scan amiibo	menu_emulation_amiibo_load
+In-game menu only	Restart game	
+In-game menu only	Stop game	

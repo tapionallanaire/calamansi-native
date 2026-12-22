@@ -17,10 +17,11 @@ import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import org.calamansi.native3ds.R
+import org.calamansi.native3ds.settings.SettingsTable
 
 /**
  * Debug builds only: every interface part on one page, to look at a theme and to copy from when a screen is built. Extras: theme (a Themes key),
- * glass (true or false), page (settings, parts, icons, start, sheet, danger, note, themes: the Theme page, custom: its Custom page), scroll (dp)
+ * glass (true or false), page (settings, parts, icons, rows: every row of the settings table that shows in Settings, docked with docked=true, start, sheet, danger, note, themes: the Theme page, custom: its Custom page), scroll (dp)
  */
 class GalleryActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
@@ -48,7 +49,7 @@ class GalleryActivity : Activity() {
             return
         }
         val content = Ui.page(this, frame, if (page == "settings") 1000 else 900)
-        when (page) { "parts" -> parts(content); "icons" -> icons(content); else -> settings(content) }
+        when (page) { "parts" -> parts(content); "icons" -> icons(content); "rows" -> rows(content); else -> settings(content) }
         val scroll = intent.getStringExtra("scroll")?.toFloat() ?: 0f
         (content.parent as View).post { (content.parent as View).scrollTo(0, Ui.dp(this, scroll)) }
         when (page) {
@@ -56,6 +57,15 @@ class GalleryActivity : Activity() {
             "danger" -> frame.post { Ui.confirmDanger(this, "Delete the build?", "The game goes back to emulation until you build it again. Its saves stay.", "Delete") {} }
             "note" -> frame.post { Toasts.makeText(this, "Resolution set to 3x", 1).show() }
         }
+    }
+
+    private fun rows(content: LinearLayout) {
+        val rows = Rows(this, tid = null, docked = intent.getStringExtra("docked") == "true", way = null)
+        for (section in SettingsTable.SECTIONS) {
+            content.addView(Ui.heading(this, section))
+            for ((group, list) in SettingsTable.section(section)) rows.addGroup(content, group, list)
+        }
+        intent.getStringExtra("row")?.let { id -> rows.focus(id); if (intent.getStringExtra("edit") == "true") content.post { rows.edit(SettingsTable[id]) } }
     }
 
     private fun settings(content: LinearLayout) {
