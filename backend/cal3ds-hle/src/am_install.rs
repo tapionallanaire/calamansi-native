@@ -23,8 +23,8 @@
 //! - No certificates come with the program. The C++ has those of the shop in it; here they come from the first CIA with a
 //!   valid chain, or through `am:net`.
 //! - After an update all contents that only the old version had are deleted. The C++ stops at the first that both have.
-//! - An update that is imported piece by piece takes the place of the old version when it is done. In the C++ the old
-//!   metadata stays, and with it the old version.
+//! - An update that is imported piece by piece takes the place of the old version when it is done and has all it
+//!   needs. In the C++ the old metadata stays, and with it the old version.
 //! - Contents that are imported piece by piece may take turns, and one that was cancelled can be imported again. The C++
 //!   starts the file anew at each change, but goes on counting.
 //! - An error of the host while it writes ends the installation. The C++ does not look.

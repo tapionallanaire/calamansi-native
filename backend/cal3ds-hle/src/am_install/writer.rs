@@ -540,6 +540,10 @@ impl CiaWriter {
         if index >= self.contents.len() || self.closed.is_some() {
             return;
         }
+        // The title may have had this content before, and nothing has come to replace it.
+        if self.contents[index].writer.is_none() {
+            return;
+        }
         let key = self.title_key;
         self.start_over(index, key.as_ref());
         let path = &self.contents[index].path;
@@ -586,10 +590,10 @@ impl CiaWriter {
         self.closed = Some(installed);
         // Windows does not delete open files.
         self.contents.iter_mut().for_each(|content| content.writer = None);
-        if installed {
-            self.remove_old_version()
-        } else {
+        if !installed {
             self.remove_contents()
+        } else if self.is_usable() {
+            self.remove_old_version()
         }
         installed
     }
@@ -599,6 +603,17 @@ impl CiaWriter {
         if self.close() { Ok(()) } else { Err(codes::INVALID_IMPORT_STATE) }
     }
 
+    /// Whether the new version can take the place of the old one. `am` can call an import done whose metadata was refused,
+    /// or that is without a content it needs. Then the old version stays, as it always does in the C++.
+    fn is_usable(&self) -> bool {
+        let Some(tmd) = self.tmd.as_ref().filter(|_| self.is_ready) else { return false };
+        self.contents.iter().zip(&tmd.contents).all(|(content, info)| {
+            info.is_optional()
+                || content.written >= content.size
+                // Both versions have it.
+                || content.written == 0 && files::exists(&content.path)
+        })
+    }
     fn remove_contents(&self) {
         log::error!("The installation was not completed");
         let (Some(tmd), Some(_), false) = (&self.tmd, &self.metadata_path, self.is_additional) else { return };

@@ -655,7 +655,8 @@ fn title_in_pieces() {
     let path = folder.file("old.cia", &cia(GAME, 1, &[part(3, old)]));
     assert_eq!(install(&dirs, &path), InstallStatus::Success);
 
-    let parts = [part(4, new.clone()), part(5, new.clone()), part(6, new.clone())];
+    let optional = Part { kind: Content::OPTIONAL, ..part(6, new.clone()) };
+    let parts = [part(4, new.clone()), part(5, new.clone()), optional];
     let ticket = Ticket::parse(&ticket_bytes(GAME, TITLE_KEY, 0)).unwrap();
     let session: ImportSession = Arc::new(Mutex::new(CiaWriter::with_keys(&dirs, MediaType::Sdmc, true, keys())));
     let content = content_file(session.clone(), 0);
@@ -722,11 +723,54 @@ fn title_in_pieces() {
     drop(writer);
     assert_eq!(installed_files(&dirs, GAME), ["00000001.tmd", "00000004.app", "00000005.app", "00000006.app"]);
 
+    // Cancelled before anything came: what the title has of it stays.
+    let mut writer = CiaWriter::with_keys(&dirs, MediaType::Sdmc, true, keys());
+    writer.set_ticket(&ticket).unwrap();
+    writer.apply_additional_content(prepared()).unwrap();
+    writer.discard_content(1);
+    drop(writer);
+    assert!(installed(&dirs, GAME, "00000005.app") == new);
+
     // A new version that is given up takes the title with it.
     let mut writer = CiaWriter::with_keys(&dirs, MediaType::Sdmc, true, keys());
     writer.set_metadata(&tmd.to_bytes()).unwrap();
     drop(writer);
     assert!(installed_files(&dirs, GAME).is_empty());
+}
+
+/// The program can say that it is done although it is not.
+#[test]
+fn unusable_update_in_pieces() {
+    let folder = Folder::new();
+    let dirs = folder.dirs();
+    let (old, new) = (ncch(GAME, 0, 1), ncch(GAME, 0, 2));
+    let path = folder.file("old.cia", &cia(GAME, 1, &[part(3, old.clone()), part(4, old.clone())]));
+    assert_eq!(install(&dirs, &path), InstallStatus::Success);
+    let version = || metadata(&dirs, MediaType::Sdmc, GAME, false).unwrap().title_version;
+    let import = |parts: &[Part], sent: &[u16]| {
+        let mut writer = CiaWriter::with_keys(&dirs, MediaType::Sdmc, true, keys());
+        writer.set_ticket(&Ticket::parse(&ticket_bytes(GAME, TITLE_KEY, 0)).unwrap()).unwrap();
+        let result = writer.set_metadata(&tmd_bytes(GAME, 2, parts));
+        sent.iter().for_each(|index| assert_eq!(writer.write_content(*index, 0, &new), Ok(new.len())));
+        writer.set_done();
+        writer.close();
+        result
+    };
+    // Metadata that is refused.
+    let encrypted = Part { kind: Content::ENCRYPTED, ..part(5, new.clone()) };
+    assert_eq!(import(&[encrypted], &[]), Err(codes::NOT_AUTHORIZED));
+    assert!(version() == 1 && installed(&dirs, GAME, "00000003.app") == old);
+    // A content is missing.
+    let parts = [part(4, old.clone()), part(5, new.clone())];
+    assert_eq!(import(&parts, &[]), Ok(()));
+    assert!(version() == 1 && installed(&dirs, GAME, "00000003.app") == old);
+    // The other one is there from the old version.
+    assert_eq!(import(&parts, &[1]), Ok(()));
+    assert_eq!(
+        (version(), installed_files(&dirs, GAME)),
+        (2, ["00000001.tmd", "00000004.app", "00000005.app"].map(String::from).to_vec())
+    );
+    assert!(installed(&dirs, GAME, "00000004.app") == old);
 }
 
 #[test]
