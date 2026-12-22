@@ -8,13 +8,17 @@
 
 mod column_use;
 mod memory_ranges;
+mod run_ahead;
 mod solver;
+mod trust;
 
 pub use column_use::{ColumnUseTracker, DepthUseTracker, DrawKey};
 pub use memory_ranges::{
     LayoutKind, LinePattern, MemoryLayout, MemoryRange, MemoryRanges, cut_out_range, layout_pixels, make_layout,
 };
+pub use run_ahead::{RunAheadSkip, SkipStats};
 pub use solver::{Edge, Link, Look, Outcome, ShownPlace, Solver, StaleRows, Step, StepKind, mix_hash};
+pub use trust::{Judgement, Leaving, Trust};
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
