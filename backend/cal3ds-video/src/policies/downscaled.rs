@@ -56,6 +56,11 @@ pub struct DownscaledTargets(Vec<Target>);
 impl DownscaledTargets {
     const MAX: usize = 8;
 
+    /// Nothing was ever halved, so that draws need not be looked at.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// A display transfer reads the surface and halves these axes. `true` if targets that were looked up before have to
     /// be looked up again.
     pub fn note_transfer(&mut self, source: &SurfaceParams, halved: (bool, bool)) -> bool {

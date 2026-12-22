@@ -129,9 +129,10 @@ fn downscaled_targets() {
     let target = surface(0x1800_0000, 480, 400, 480);
     let (full, small) = (viewport(480, 400), viewport(240, 320));
     assert_eq!(targets.halves(&target, &full), None);
-    assert!(!targets.note_full_size_use(&target));
+    assert!(!targets.note_full_size_use(&target) && targets.is_empty());
 
     assert!(targets.note_transfer(&target, (true, false)));
+    assert!(!targets.is_empty());
     assert!(!targets.note_transfer(&target, (true, false)));
     assert_eq!(targets.halves(&target, &full), Some((true, false)));
     // Another stride is something else at the same place (Luigi's Mansion 2).
