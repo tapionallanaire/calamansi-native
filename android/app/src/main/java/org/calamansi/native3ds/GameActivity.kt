@@ -37,6 +37,7 @@ import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -54,6 +55,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private val running = AtomicBoolean(false)
     private val paused = AtomicBoolean(false)
     private val backgroundPaused = AtomicBoolean(false)
+    private val stateHeld = AtomicBoolean(false)
+    private val gameThreadJobs = ConcurrentLinkedQueue<() -> Unit>()
     private val sessionStarted = AtomicBoolean(false)
     private val keyboardShowing = AtomicBoolean(false)
     private val buttonsMask = AtomicInteger(0)
@@ -87,6 +90,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var gameThread: Thread? = null
     private var hudView: TextView? = null
     private var sidePanel: SidePanel? = null
+    private var stateMenu: StateMenu? = null
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private var bottomPresentation: BottomScreenPresentation? = null
@@ -210,6 +214,17 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         root.addView(topSurface)
+        stateMenu = StateMenu(this, topSurface, StateFiles(File(saveRoot), titleId), object : StateMenu.Host {
+            override fun holdGame(held: Boolean) = stateHeld.set(held)
+            override fun onGameThread(job: () -> Unit) {
+                gameThreadJobs.add(job)
+            }
+            override fun stateLoaded() {
+                releaseInputs()
+                paused.set(false)
+                bottomPresentation?.updateStripButtons(paused.get(), swapScreens, bottomDimmed)
+            }
+        })
 
         hudView = TextView(this).apply {
             text = "● Pre-warming ${resScale}x Vulkan shaders..."
@@ -258,6 +273,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 }
             }
             override fun saveSyncStatus(): String = CalamansiNativeSaveSync.get(this@GameActivity).statusBadgeText()
+            override fun stateRows(close: () -> Unit): List<View> = stateMenu?.rows(close).orEmpty()
             override fun isPaused(): Boolean = paused.get()
             override fun setPaused(p: Boolean) {
                 paused.set(p)
@@ -289,15 +305,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 hudView?.visibility = if (hudMode == 2) View.GONE else View.VISIBLE
             }
             override fun readStats(): JSONObject? = lastStatsObj
-            override fun releaseGameInputs() {
-                buttonsMask.set(0)
-                latchedButtonsMask.set(0)
-                stickX = 0f
-                stickY = 0f
-                cstickX = 0f
-                cstickY = 0f
-                touchPressed = false
-            }
+            override fun releaseGameInputs() = releaseInputs()
             override fun controlsChanged() {
                 keyMap = Controls.load(prefs)
             }
@@ -366,6 +374,16 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         super.onStop()
     }
 
+    private fun releaseInputs() {
+        buttonsMask.set(0)
+        latchedButtonsMask.set(0)
+        stickX = 0f
+        stickY = 0f
+        cstickX = 0f
+        cstickY = 0f
+        touchPressed = false
+    }
+
     private fun startNativeSessionAndLoop(surface: Surface, width: Int, height: Int) {
         // Explicit 8 MiB native stack so recomp_abi::stack_limit() (1 MiB below SP) never underflows ART's 1 MiB default stack
         gameThread = Thread(null, {
@@ -404,7 +422,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).
             var nextFrameNs = System.nanoTime()
             while (running.get()) {
-                if (paused.get() || (allowBgPause && backgroundPaused.get())) {
+                gameThreadJobs.poll()?.let { job ->
+                    job()
+                    nextFrameNs = System.nanoTime()
+                }
+                if (paused.get() || stateHeld.get() || (allowBgPause && backgroundPaused.get())) {
                     try { Thread.sleep(16) } catch (_: InterruptedException) {}
                     nextFrameNs = System.nanoTime()
                     continue

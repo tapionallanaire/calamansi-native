@@ -6,6 +6,7 @@ pub mod gates;
 pub mod profiles;
 pub mod run_inputs;
 pub mod saves;
+pub mod states;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
@@ -13,6 +14,7 @@ use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
 use crate::profiles::profile_for_title;
 use crate::run_inputs::RunInputs;
 use crate::saves::maybe_import_existing_save;
+use crate::states::StateFiles;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use std::ffi::c_void;
@@ -133,6 +135,7 @@ impl NativeTitleSession {
         std::fs::create_dir_all(data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;
         maybe_import_existing_save(manifest.info.title_id, data_dir);
+        StateFiles::new(data_dir, manifest.info.title_id).recover();
 
         // Create shared Vulkan 1.3 presenter if primary ANativeWindow is already available
         let mut presenter = if !primary_window.is_null() && primary_w > 0 && primary_h > 0 {

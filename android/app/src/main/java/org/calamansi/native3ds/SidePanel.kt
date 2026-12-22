@@ -36,6 +36,7 @@ class SidePanel(
         fun setBottomDimmed(dimmed: Boolean)
         fun texturePackStatus(): String
         fun saveSyncStatus(): String
+        fun stateRows(close: () -> Unit): List<View>
         fun isPaused(): Boolean
         fun setPaused(paused: Boolean)
         fun currentResScale(): Int
@@ -627,6 +628,9 @@ class SidePanel(
     }
 
     private fun buildGeneralTab() {
+        bodyBox.addView(sectionHeader("Save States"))
+        host.stateRows(::close).forEach { bodyBox.addView(it) }
+
         bodyBox.addView(sectionHeader("Active Session"))
         bodyBox.addView(CalamansiTheme.settingRow(act, "Title", "${host.titleName()} (${host.titleId()})"))
         bodyBox.addView(CalamansiTheme.settingRow(act, "Vulkan Driver", host.driverLabel()))
