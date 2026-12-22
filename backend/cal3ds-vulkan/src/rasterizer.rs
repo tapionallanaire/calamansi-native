@@ -601,6 +601,7 @@ impl Rasterizer for VulkanRasterizer {
         self.sites = Default::default();
         self.targets = Default::default();
         self.last_textures = None;
+        self.runtime.gfx.depth_first.reset();
     }
     fn wants_depth_resets(&self, stencil_too: bool) -> bool {
         const STENCIL_FORGOTTEN_AFTER: u64 = 600;
@@ -649,13 +650,12 @@ impl Rasterizer for VulkanRasterizer {
     fn set_accurate_mul(&mut self, on: bool) {
         self.accurate_mul = on;
     }
-    fn apply_settings(&mut self, settings: &Settings) {
-        let settings = Arc::new(settings.clone());
+    fn apply_settings(&mut self, settings: &Arc<Settings>) {
         // Surfaces may be written back.
         self.settle_in_place();
         self.end_target_run();
-        self.runtime.apply_settings(&settings);
-        self.cache.apply_settings(&mut self.runtime, &settings);
+        self.runtime.apply_settings(settings);
+        self.cache.apply_settings(&mut self.runtime, settings);
         self.hardware_lod = settings.resolution_factor != 1.0;
     }
 }

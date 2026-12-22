@@ -21,6 +21,7 @@ use crate::Gfx;
 use crate::depth_first::DepthFirst;
 use crate::descriptors::DescriptorUpdates;
 use crate::device::Device;
+use crate::pipelines::BoundPipeline;
 use crate::render_pass::RenderPasses;
 use ash::vk;
 use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
@@ -363,6 +364,7 @@ impl Gfx {
         scheduler.before_dispatch(updates.writer());
         Self {
             depth_first: DepthFirst::default(),
+            bound: BoundPipeline::default(),
             passes: RenderPasses::new(device),
             updates,
             scheduler,

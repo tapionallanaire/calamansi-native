@@ -15,6 +15,7 @@ use cal3ds_pica::shader::OutputVertex;
 use parking_lot::{Mutex, MutexGuard};
 use std::cell::Cell;
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 struct Lent<'a>(Mutex<&'a mut dyn Rasterizer>);
@@ -130,7 +131,7 @@ impl Rasterizer for &Lent<'_> {
     fn set_accurate_mul(&mut self, on: bool) {
         self.take().set_accurate_mul(on);
     }
-    fn apply_settings(&mut self, settings: &Settings) {
+    fn apply_settings(&mut self, settings: &Arc<Settings>) {
         self.take().apply_settings(settings);
     }
 }

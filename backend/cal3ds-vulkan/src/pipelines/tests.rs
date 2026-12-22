@@ -357,7 +357,7 @@ impl Scene {
     }
     /// All of the target at this depth. False if there is no pipeline.
     fn draw(&mut self, state: &StaticPipelineState, dynamic: &DynamicState, depth: f32, build: BuildFor) -> bool {
-        let Some((pipeline, _)) = self.cache.find(state, build) else { return false };
+        let Some((pipeline, _)) = self.cache.find(&self.gfx, state, build) else { return false };
         if build != BuildFor::WaitingDraw && !pipeline.is_ready() {
             return false;
         }
@@ -371,7 +371,7 @@ impl Scene {
         let pass = self.gfx.passes.get(&self.pass);
         let framebuffer = self.framebuffer;
         self.gfx.begin_raw_pass(&PassBegin { framebuffer, pass, area, clears: Default::default(), clear_count: 0 });
-        self.cache.bind(&mut self.gfx, &pipeline, dynamic, &self.bindings, 4);
+        self.gfx.bind_draw(&pipeline, dynamic, &self.bindings, 4);
         let buffer = self.buffer.handle;
         self.gfx.scheduler.record(move |device, commands| {
             // SAFETY: the buffer lives as long as the scene, and has the vertices. Its first bytes are 0.
@@ -544,9 +544,9 @@ fn a_draw_that_cannot_wait_is_left_out_until_it_is_built() {
     let again = scene.builds().shader_in_background(9, FRAGMENT, || panic!("there is one"));
     assert!(Arc::ptr_eq(&shader, &again));
     let (state, all) = (scene.state(9), scene.dynamic());
-    let found = scene.cache.find(&state, BuildFor::Draw).unwrap();
+    let found = scene.cache.find(&scene.gfx, &state, BuildFor::Draw).unwrap();
     assert!(found.1 && !found.0.is_ready(), "new, and not built");
-    assert!(scene.cache.find(&state, BuildFor::Draw).is_none());
+    assert!(scene.cache.find(&scene.gfx, &state, BuildFor::Draw).is_none());
     assert!(!scene.draw(&state, &all, 0.5, BuildFor::Draw));
     assert_eq!(scene.pixel(), [0; 4]);
     go.send(()).unwrap();
@@ -574,9 +574,9 @@ fn a_shader_that_is_missing_draws_nothing() {
     }
     // One asked for ahead of any draw is noted for the disk, once.
     let ahead = StaticPipelineState { color_write_mask: 1, ..scene.state(2) };
-    assert!(scene.cache.find(&ahead, BuildFor::Background).unwrap().1);
+    assert!(scene.cache.find(&scene.gfx, &ahead, BuildFor::Background).unwrap().1);
     scene.builds().workers.wait_idle();
-    assert!(!scene.cache.find(&ahead, BuildFor::Draw).unwrap().1);
+    assert!(!scene.cache.find(&scene.gfx, &ahead, BuildFor::Draw).unwrap().1);
     // One that nobody ever made.
     assert!(!scene.draw(&scene.state(12), &all, 0.5, DRAW));
     assert_eq!(scene.builds().build_stored(&scene.state(12)), Err(MissingShader(FRAGMENT)));
@@ -599,7 +599,7 @@ fn pipelines_of_the_session_before() {
     });
     scene.cache.finish_builds();
     assert!(!flag.exists());
-    let (pipeline, is_new) = scene.cache.find(&state, BuildFor::Draw).unwrap();
+    let (pipeline, is_new) = scene.cache.find(&scene.gfx, &state, BuildFor::Draw).unwrap();
     assert!(pipeline.is_ready() && !is_new, "it came from the disk");
     assert!(scene.draw(&state, &all, 0.5, BuildFor::Draw));
     assert_eq!(scene.pixel(), RED);
@@ -623,7 +623,7 @@ fn pipelines_of_the_session_before() {
     assert!(names.iter().any(|name| name.starts_with("0000000000000005-") && name.ends_with(".bin")), "{names:?}");
     // Another title has none of its pipelines.
     next.finish_builds();
-    let _before = next.replace_builds(None);
+    let _before = next.replace_builds(&mut scene.gfx, None);
     assert!(next.builds.pipelines.lock().built.is_empty());
     assert_no_misuse();
 }

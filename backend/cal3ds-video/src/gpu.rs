@@ -46,9 +46,9 @@ use cal3ds_api::host::{Display, NativeWindow};
 use cal3ds_api::pacing::Pacing;
 use cal3ds_api::settings::GraphicsApi;
 use cal3ds_api::{KResult, PAddr, Settings, State, StateError, StateMode, StateReader, StateWriter, VAddr};
+use cal3ds_common::checked_role;
 use cal3ds_common::logging::{Experiment, PROFILING, trace_markers};
 use cal3ds_common::settings::{Hack, HackMode, hack_mode, with_hack};
-use cal3ds_common::{checked_role, hitch_tracker};
 use cal3ds_mem::{ArmRequest, GuestMemory};
 use cal3ds_pica::core::Luts;
 use cal3ds_pica::facts::DrawJudge;
@@ -550,12 +550,6 @@ impl Front {
 
     fn set_buffer_swap(&self, screen: u32, info: &FramebufferInfo) {
         let suppressed = self.suppressed.load(Relaxed);
-        // The frames of a replay are not counted, so that rolling back does not show as more frames than there are.
-        let count_frame = || {
-            if !suppressed {
-                hitch_tracker::note_game_frame();
-            }
-        };
         if self.decoder == Decoder::Early {
             let mut emulation = self.emulation.lock();
             // What the pacing goes by is kept where the game is told "done": here.
@@ -565,8 +559,7 @@ impl Front {
                     pace.note_shown(left);
                     pace.stride = info.stride;
                 }
-                // The game's frame ends here, whenever the decoder gets to it.
-                count_frame();
+                // The game's frame ends here, whenever the decoder gets to it. `gsp` counts it.
                 emulation.ordinal = 0;
             }
             // The transfer that fills the buffer may still be on its way through the decoder: the swap keeps its place
@@ -578,7 +571,6 @@ impl Front {
         let shown = self.idle(GpuWait::BufferSwap, |core| core.swap(screen, info, self.game_frame()));
         if let Some(left) = shown.filter(|_| screen == 0) {
             self.pace.lock().note_shown(left);
-            count_frame();
             self.emulation.lock().ordinal = 0;
         }
     }

@@ -3,9 +3,9 @@
 //! (`renderer_base.h`). `cal3ds-core` makes one and hands it to `Gpu::new`.
 
 use crate::frame_output::{EmulationTimes, FrameState};
+use cal3ds_api::Settings;
 use cal3ds_api::gpu::Screenshot;
 use cal3ds_api::host::{Display, NativeWindow};
-use cal3ds_api::{PAddr, Settings};
 use cal3ds_mem::GuestMemory;
 use cal3ds_pica::regs::{FramebufferConfig, LcdRegs};
 use cal3ds_pica::{PicaState, Rasterizer};
@@ -25,9 +25,7 @@ pub trait Renderer: Send {
     fn rasterizer(&mut self) -> &mut dyn Rasterizer;
     /// Composes the frame and queues it for presentation.
     fn present(&mut self, memory: &GuestMemory, pica: &PicaState, source: &FrameSource);
-    /// `present` for a frame of a Run-Ahead replay that is not shown: keeps the caches in step only.
-    fn skip_present(&mut self, source: &FrameSource) {}
-    /// After `present` or `skip_present`, on the same thread (`EndGpuFrame`): waits for the host GPU where it is too far
+    /// After `present`, on the same thread (`EndGpuFrame`): waits for the host GPU where it is too far
     /// behind and governs the resolution. `vblank` is the one of the `FrameSource`.
     fn end_frame(&mut self, vblank: u64, times: &EmulationTimes) {}
     /// Layouts, screenshots and scale, for a renderer with windows. `Gpu` tells it what changed on the screens.
@@ -56,8 +54,6 @@ pub trait Renderer: Send {
         Duration::ZERO
     }
     fn want_gpu_time(&mut self, on: bool) {}
-    /// Pages that Run-Ahead put back.
-    fn invalidate_pages(&mut self, pages: &[PAddr]) {}
     /// Waits for the host GPU.
     fn wait_idle(&mut self) {}
 }

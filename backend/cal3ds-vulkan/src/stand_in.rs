@@ -10,7 +10,6 @@ use bytemuck::{Pod, Zeroable};
 use cal3ds_pica::fs_config::FsConfig;
 use cal3ds_pica::shader_gen::FsUniforms;
 use std::sync::Arc;
-use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
@@ -59,10 +58,7 @@ pub fn configure(
     todo!("vulkan-stand-in")
 }
 
-pub struct StandIn {
-    /// Time of shading vertices on the CPU that is left in this frame.
-    pub cpu_budget: Duration,
-}
+pub struct StandIn {}
 impl StandIn {
     pub fn new(gfx: &mut Gfx, fast: bool) -> Self {
         todo!("vulkan-stand-in")
@@ -70,14 +66,7 @@ impl StandIn {
     pub fn shader(&self, variant: u32) -> Arc<Shader> {
         todo!("vulkan-stand-in")
     }
-    /// Builds the pipelines for the usual render states before they are needed.
-    pub fn warm(&mut self, gfx: &mut Gfx, rate_log2: u32, wide: bool) {
-        todo!("vulkan-stand-in")
-    }
-    /// Whether this draw's vertices may be shaded on the CPU, so that no vertex shader is missing.
-    pub fn shades_on_cpu(&mut self, vertices: u32) -> bool {
-        todo!("vulkan-stand-in")
-    }
+    /// Every frame. The cache of the driver is stored only now and then (every 512 frames in the C++).
     pub fn end_frame(&mut self) {
         todo!("vulkan-stand-in")
     }

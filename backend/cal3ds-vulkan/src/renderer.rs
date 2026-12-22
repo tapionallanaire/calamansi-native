@@ -7,10 +7,10 @@
 use crate::present::PresentWindow;
 use crate::rasterizer::VulkanRasterizer;
 use crate::shader_preset::ShaderPreset;
+use cal3ds_api::Settings;
 use cal3ds_api::gpu::Screenshot;
 use cal3ds_api::host::{Display, NativeWindow};
 use cal3ds_api::pacing::Pacing;
-use cal3ds_api::{PAddr, Settings};
 use cal3ds_common::files::UserDirs;
 use cal3ds_mem::GuestMemory;
 use cal3ds_pica::{PicaState, Rasterizer};
@@ -50,9 +50,6 @@ impl Renderer for VulkanRenderer {
     fn present(&mut self, memory: &GuestMemory, pica: &PicaState, source: &FrameSource) {
         todo!("vulkan-renderer")
     }
-    fn skip_present(&mut self, source: &FrameSource) {
-        todo!("vulkan-renderer")
-    }
     fn end_frame(&mut self, vblank: u64, times: &EmulationTimes) {
         todo!("vulkan-renderer")
     }
@@ -90,9 +87,6 @@ impl Renderer for VulkanRenderer {
         todo!("vulkan-renderer")
     }
     fn want_gpu_time(&mut self, on: bool) {
-        todo!("vulkan-renderer")
-    }
-    fn invalidate_pages(&mut self, pages: &[PAddr]) {
         todo!("vulkan-renderer")
     }
     fn wait_idle(&mut self) {

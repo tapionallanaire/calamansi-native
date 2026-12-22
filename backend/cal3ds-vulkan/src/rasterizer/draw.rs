@@ -6,10 +6,13 @@
 use super::VulkanRasterizer;
 use super::textures::{OwnTarget, is_cube};
 use super::vertices::{software_layout, upload_size};
-use crate::clear_substitution::{constant_colour, draw_as_clear, draw_as_depth_clear};
-use crate::depth_first::HeldDraw;
+use crate::Gfx;
+use crate::clear_substitution::{DepthClear, constant_colour, draw_as_clear, draw_as_depth_clear};
+use crate::depth_first::{DepthFirstPipelines, HeldDraw};
 use crate::disk_cache::{FragmentOptions, VertexShader};
-use crate::pipelines::{BuildFor, DepthStencil, DynamicState, Rasterization, Shader, StaticPipelineState};
+use crate::pipelines::{
+    BuildFor, DepthStencil, DynamicState, PipelineCache, Rasterization, Shader, StaticPipelineState,
+};
 use crate::render_pass::PassKey;
 
 use ash::vk;
@@ -319,13 +322,16 @@ fn writes_all(regs: &RegsInternal) -> bool {
         && regs.rasterizer.scissor_test().mode() != ScissorMode::EXCLUDE
 }
 /// Whether the stencil a draw leaves is one value: the reference, where every fragment replaces all of its bits.
-fn leaves_one_stencil(regs: &RegsInternal) -> bool {
+fn one_stencil_left(regs: &RegsInternal) -> Option<u8> {
     let stencil = regs.framebuffer.output_merger().stencil_test();
-    !regs.framebuffer.has_stencil()
-        || stencil.enable()
-            && stencil.func() == CompareFunc::ALWAYS
-            && stencil.action_depth_pass() == StencilAction::REPLACE
-            && stencil.write_mask() == 0xFF
+    if !regs.framebuffer.has_stencil() {
+        return Some(0);
+    }
+    let replaces_all = stencil.enable()
+        && stencil.func() == CompareFunc::ALWAYS
+        && stencil.action_depth_pass() == StencilAction::REPLACE
+        && stencil.write_mask() == 0xFF;
+    replaces_all.then(|| stencil.reference_value() as u8)
 }
 
 impl VulkanRasterizer {
@@ -762,7 +768,8 @@ impl VulkanRasterizer {
         // pass begins with: a GPU that renders in tiles then has the depth from the start, to cull hidden geometry with, and
         // does not draw the quad.
         if hints.overwrites_depth
-            && hints.vertex_depth.is_some()
+            && let Some(depth) = hints.vertex_depth
+            && let Some(stencil) = one_stencil_left(regs)
             && writes.depth
             && writes.needs_depth
             && params.depth_level == 0
@@ -770,20 +777,21 @@ impl VulkanRasterizer {
             && pass.depth != PixelFormat::Invalid
             && self.runtime.gfx.passes.open_framebuffer() != Some(framebuffer.handle)
             && writes_all(regs)
-            && leaves_one_stencil(regs)
         {
-            let has_colour = replaces_colour && constant_colour(regs, hints, true).is_ok();
-            if (has_colour || !writes.needs_colour) && area.area() != 0 {
-                if has_colour && params.colour.is_some() {
+            let colour = if replaces_colour { constant_colour(regs, hints, true).ok() } else { None };
+            // A colour that has no surface to go to is left to the draw.
+            let is_known = if writes.needs_colour { colour.is_some() && params.colour.is_some() } else { true };
+            if is_known && area.area() != 0 {
+                if colour.is_some() {
                     // All of the colour there is replaced: a target whose picture waits to be copied out leaves its image to
                     // that copy and goes on in another, before anything of the clear is recorded.
                     self.runtime.note_overwritten(&mut self.cache.surfaces[params.colour], &area);
                     self.cache.refresh_target(&mut self.runtime, target);
                 }
                 let framebuffer = &self.cache.framebuffers[target.framebuffer];
-                if draw_as_depth_clear(&mut self.runtime.gfx, framebuffer, area, regs, hints) {
-                    return true;
-                }
+                let clear = DepthClear { area, depth, stencil, colour };
+                draw_as_depth_clear(&mut self.runtime, &mut self.cache.surfaces, framebuffer, &clear);
+                return true;
             }
         }
 
@@ -806,7 +814,7 @@ impl VulkanRasterizer {
             self.runtime.note_written(surface, &area);
             self.cache.refresh_target(&mut self.runtime, target);
         }
-        draw_as_clear(&mut self.runtime.gfx, &self.cache.framebuffers[target.framebuffer], area, colour);
+        draw_as_clear(&mut self.runtime.gfx, &self.cache.framebuffers[target.framebuffer], draw, area, colour);
         true
     }
 
@@ -1138,7 +1146,7 @@ impl VulkanRasterizer {
             vertex_offset,
             reads_target: self.draw.own_pixel != 0,
         };
-        self.hand_over(draw);
+        self.hand_over(&pica.regs.internal, draw);
         Outcome::Drawn
     }
     fn without_pipeline(&mut self, pica: &mut PicaState, indexed: bool, waits_for: &str, why: u32) -> Outcome {
@@ -1218,17 +1226,20 @@ impl VulkanRasterizer {
                 let (offset, _) = self.stream.map(&mut self.runtime.gfx, len, VERTEX.into());
                 self.stream.data(offset, len).copy_from_slice(bytes);
                 self.stream.commit(&self.runtime.gfx.scheduler, len);
-                self.hand_over(HeldDraw {
-                    pipeline: pipeline.clone(),
-                    first: None,
-                    dynamic: self.draw.dynamic,
-                    bindings,
-                    vertex_buffers: vec![(self.stream.handle(), offset.into())],
-                    index: None,
-                    count: part.len() as u32,
-                    vertex_offset: 0,
-                    reads_target: self.draw.own_pixel != 0,
-                });
+                self.hand_over(
+                    &pica.regs.internal,
+                    HeldDraw {
+                        pipeline: pipeline.clone(),
+                        first: None,
+                        dynamic: self.draw.dynamic,
+                        bindings,
+                        vertex_buffers: vec![(self.stream.handle(), offset.into())],
+                        index: None,
+                        count: part.len() as u32,
+                        vertex_offset: 0,
+                        reads_target: self.draw.own_pixel != 0,
+                    },
+                );
             }
             self.batch = batch;
         }
@@ -1243,7 +1254,7 @@ impl VulkanRasterizer {
             self.runtime.gfx.passes.note_draw_reads(&self.draw.reads);
         }
     }
-    fn hand_over(&mut self, draw: HeldDraw) {
+    fn hand_over(&mut self, regs: &RegsInternal, draw: HeldDraw) {
         // Uploading indices or uniforms may have submitted, and that ends the pass.
         if self.runtime.gfx.passes.open_framebuffer().is_none()
             && let Some(target) = self.draw.target
@@ -1256,34 +1267,51 @@ impl VulkanRasterizer {
             self.end_preparation();
         }
         self.renew_in_place();
-        #[cfg(not(test))]
-        self.runtime.gfx.hold_or_record(draw);
-        // Tests see to it that a draw is right by itself, whatever `depth_first` makes of several.
-        #[cfg(test)]
-        self.record_at_once(draw);
+        let Self { runtime, pipelines, draw: own, frame, .. } = self;
+        // The stand-in's, if it is drawn with that.
+        let state = draw.pipeline.state;
+        let mut make = |gfx: &mut Gfx| depth_first_pipelines(pipelines, gfx, regs, &state, own);
+        runtime.gfx.hold_or_record(draw, &own.facts, *frame, &mut make);
     }
-    #[cfg(test)]
-    fn record_at_once(&mut self, draw: HeldDraw) {
-        let gfx = &mut self.runtime.gfx;
-        if draw.reads_target {
-            gfx.color_input_barrier();
-        }
-        self.pipelines.bind_draw(gfx, &draw.pipeline, &draw.dynamic, &draw.bindings, draw.count);
-        gfx.scheduler.record(move |device, commands| {
-            let (buffers, offsets): (Vec<_>, Vec<_>) = draw.vertex_buffers.into_iter().unzip();
-            // SAFETY: the pipeline is bound inside a pass that fits it, and the buffers outlive the commands.
-            unsafe {
-                device.cmd_bind_vertex_buffers(commands, 0, &buffers, &offsets);
-                match draw.index {
-                    Some((buffer, offset, kind)) => {
-                        device.cmd_bind_index_buffer(commands, buffer, offset, kind);
-                        device.cmd_draw_indexed(commands, draw.count, 1, 0, draw.vertex_offset, 0);
-                    }
-                    None => device.cmd_draw(commands, draw.count, 1, 0, 0),
-                }
-            }
-        });
+}
+
+/// `MakeDepthFirst`. `None` if they are not built yet: the draw is then drawn as it is this time, which is as right.
+fn depth_first_pipelines(
+    pipelines: &mut PipelineCache,
+    gfx: &mut Gfx,
+    regs: &RegsInternal,
+    state: &StaticPipelineState,
+    draw: &DrawState,
+) -> Option<DepthFirstPipelines> {
+    // For its depth alone: no colour written, and the fragment shader that goes with that.
+    let mut first = *state;
+    first.color_write_mask = 0;
+    let FragmentOptions { host_scissor, hardware_lod, .. } = draw.options;
+    let depth_only = FragmentOptions {
+        depth_from_viewport: true,
+        host_scissor,
+        color_unused: true,
+        hardware_lod,
+        ..Default::default()
+    };
+    // Kept while its pipeline is looked for.
+    let shader = (!Experiment::DepthFirstOwnShader.on()).then(|| pipelines.disk.fragment_shader(regs, &depth_only));
+    if let Some(shader) = &shader {
+        first.shaders[FS] = shader.hash;
     }
+    let first = pipelines.find(gfx, &first, &draw.pass, BuildFor::Background);
+    // In its place in the order: shaded where it is what the depth drawn first left. Its own test, "less or equal" with the
+    // depth written again, lets through the same pixels (its depth is there already) and needs no pipeline of its own, but
+    // writing the depth a second time costs: Monster Hunter's scene pass 5.83 ms at "equal" against 5.99 (Adreno 650, 7x).
+    let mut then = *state;
+    if !Experiment::DepthFirstKeepsTest.on() {
+        let mut depth = then.depth();
+        depth.set_depth_compare(CompareFunc::EQUAL.0);
+        depth.set_depth_write(0);
+        then.depth_stencil = depth.0;
+    }
+    let then = pipelines.find(gfx, &then, &draw.pass, BuildFor::Background);
+    Some(DepthFirstPipelines { first: first?, then: then? })
 }
 
 /// Lights that add no colour, to see what leaving their lookups out would come to.

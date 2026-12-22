@@ -38,6 +38,7 @@ pub struct Gfx {
     /// Draws held back so that their depth comes first. They must be recorded before a pass ends, and
     /// passes end in many places, so they are here and not in the rasterizer.
     pub depth_first: depth_first::DepthFirst,
+    pub bound: pipelines::BoundPipeline,
     pub passes: render_pass::RenderPasses,
     pub updates: descriptors::DescriptorUpdates,
     pub scheduler: scheduler::Scheduler,

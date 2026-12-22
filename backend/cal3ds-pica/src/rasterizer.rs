@@ -110,7 +110,7 @@ pub trait Rasterizer: Send {
     fn set_free_camera(&mut self, matrix: &[f32; 16], skip_2d: bool) {}
     fn set_accurate_mul(&mut self, on: bool) {}
     /// Takes over changed settings.
-    fn apply_settings(&mut self, settings: &cal3ds_api::Settings) {}
+    fn apply_settings(&mut self, settings: &std::sync::Arc<cal3ds_api::Settings>) {}
 }
 
 /// Pictures of command lists that were seen before, by slot.

@@ -571,19 +571,27 @@ impl<T> Titles<T> {
     }
 }
 
-/// What was last bound.
 struct LastBound {
     pipeline: Arc<Pipeline>,
     dynamic: DynamicState,
+}
+/// What was last bound, and how often that changed. In [`Gfx`], because draws that were held back are recorded where a
+/// pass ends.
+pub struct BoundPipeline {
+    last: Option<LastBound>,
+    counts: SwitchCounts,
+    counted: StaticPipelineState,
+}
+impl Default for BoundPipeline {
+    fn default() -> Self {
+        Self { last: None, counts: SwitchCounts::default(), counted: Zeroable::zeroed() }
+    }
 }
 /// [`PipelineCache`] without what belongs to the disk cache.
 struct Cache {
     builds: Arc<Builds>,
     /// Of the three sets.
     heaps: [DescriptorHeap; 3],
-    last: Option<LastBound>,
-    counts: SwitchCounts,
-    counted: StaticPipelineState,
     /// Pipelines that came up since the driver's cache was last stored, and when the first of them did.
     unsaved: Option<(u32, Instant)>,
     /// Where the load flags are, if anything is kept on disk.
@@ -606,20 +614,17 @@ impl Cache {
         Self {
             builds: Arc::new(Builds::new(core, device.profile(settings))),
             heaps,
-            last: None,
-            counts: SwitchCounts::default(),
-            counted: Zeroable::zeroed(),
             unsaved: None,
             flags: keep.then(|| driver_cache::folder(dirs)),
             flagged: HashSet::new(),
         }
     }
 
-    fn find(&mut self, state: &StaticPipelineState, build: BuildFor) -> Option<(Arc<Pipeline>, bool)> {
+    fn find(&mut self, gfx: &Gfx, state: &StaticPipelineState, build: BuildFor) -> Option<(Arc<Pipeline>, bool)> {
         // Most draws ask for the pipeline of the draw before them. Its state is at hand, and comparing with it is less than
         // hashing all of this one's and looking that up. Only a pipeline that is built: one that is not has to be asked
         // for, to get on with it.
-        let last = self.last.as_ref().map(|last| &last.pipeline);
+        let last = gfx.bound.last.as_ref().map(|last| &last.pipeline);
         let (pipeline, is_new) = match last.filter(|last| last.state == *state && last.is_ready()) {
             Some(last) => (last.clone(), false),
             None => {
@@ -673,57 +678,6 @@ impl Cache {
         workers.pipelines.queue(move || core.driver.save());
     }
 
-    fn bind(
-        &mut self,
-        gfx: &mut Gfx,
-        pipeline: &Arc<Pipeline>,
-        now: &DynamicState,
-        bindings: &Bindings,
-        vertices: u32,
-    ) {
-        let last = self.last.take().filter(|_| !gfx.scheduler.is_dirty(Bound::Pipeline));
-        let changes = last.as_ref().is_none_or(|last| !Arc::ptr_eq(&last.pipeline.built, &pipeline.built));
-        self.counts.draws += 1;
-        if changes {
-            self.counts.note(&self.counted, &pipeline.state);
-            self.counted = pipeline.state;
-        }
-        let was = last.map(|last| (last.dynamic, last.pipeline.state.raster(), last.pipeline.state.depth()));
-        let (built, now, bindings) = (pipeline.built.clone(), *now, *bindings);
-        let (raster, depth) = (pipeline.state.raster(), pipeline.state.depth());
-        gfx.scheduler.record(move |device, commands| {
-            let core = built.core();
-            set_dynamic(device, commands, &now, was.as_ref().map(|(dynamic, ..)| dynamic));
-            if let Some(functions) = &core.dynamic_state {
-                set_extended(functions, commands, raster, depth, was.map(|(_, raster, depth)| (raster, depth)));
-            }
-            if changes {
-                if !built.is_ready() {
-                    let _trace = trace("Vulkan::WaitPipeline");
-                    let _hitch = hitch_scope(Category::ShaderCompile, ScopeMode::AnyThread);
-                    let start = Instant::now();
-                    let how = if built.build_now_or_wait() { "built on the render thread" } else { "a worker had it" };
-                    let waited = start.elapsed().as_secs_f64() * 1000.0;
-                    if waited >= 4.0 {
-                        log::info!(
-                            target: "Render.Vulkan",
-                            "A draw of {vertices} vertices waited {waited:.1} ms for its pipeline ({how})"
-                        );
-                    }
-                }
-                // SAFETY: it is built now, and kept until the GPU is done with it (`PipelineCache::switch_title`).
-                unsafe { device.cmd_bind_pipeline(commands, vk::PipelineBindPoint::GRAPHICS, built.handle()) };
-            }
-            let Bindings { sets, offsets } = &bindings;
-            let graphics = vk::PipelineBindPoint::GRAPHICS;
-            // SAFETY: the sets are of the heaps the layout was made with, one offset for each dynamic buffer.
-            unsafe { device.cmd_bind_descriptor_sets(commands, graphics, core.layout, 0, sets, offsets) };
-        });
-        self.last = Some(LastBound { pipeline: pipeline.clone(), dynamic: now });
-        gfx.scheduler.mark_clean(Bound::Pipeline);
-        gfx.scheduler.mark_clean(Bound::DescriptorSets);
-    }
-
     fn flag(&self, title: u64) -> Option<PathBuf> {
         Some(self.flags.as_ref()?.join(format!("{title:016X}-loading.flag")))
     }
@@ -767,10 +721,60 @@ impl Cache {
     }
     /// The builds of a title that has none yet take the place of the ones in use, which are returned. No command may be
     /// under way that draws with those once they are dropped.
-    fn replace_builds(&mut self, builds: Option<Arc<Builds>>) -> Arc<Builds> {
-        self.last = None;
+    fn replace_builds(&mut self, gfx: &mut Gfx, builds: Option<Arc<Builds>>) -> Arc<Builds> {
+        gfx.bound.last = None;
         let builds = builds.unwrap_or_else(|| Arc::new(self.builds.for_another_title()));
         std::mem::replace(&mut self.builds, builds)
+    }
+}
+impl Gfx {
+    /// `vertices` is for the log: what a draw that had to wait was.
+    pub fn bind_draw(&mut self, pipeline: &Arc<Pipeline>, now: &DynamicState, bindings: &Bindings, vertices: u32) {
+        let last = self.bound.last.take().filter(|_| !self.scheduler.is_dirty(Bound::Pipeline));
+        let changes = last.as_ref().is_none_or(|last| !Arc::ptr_eq(&last.pipeline.built, &pipeline.built));
+        self.bound.counts.draws += 1;
+        if changes {
+            self.bound.counts.note(&self.bound.counted, &pipeline.state);
+            self.bound.counted = pipeline.state;
+        }
+        let was = last.map(|last| (last.dynamic, last.pipeline.state.raster(), last.pipeline.state.depth()));
+        let (built, now, bindings) = (pipeline.built.clone(), *now, *bindings);
+        let (raster, depth) = (pipeline.state.raster(), pipeline.state.depth());
+        self.scheduler.record(move |device, commands| {
+            let core = built.core();
+            set_dynamic(device, commands, &now, was.as_ref().map(|(dynamic, ..)| dynamic));
+            if let Some(functions) = &core.dynamic_state {
+                set_extended(functions, commands, raster, depth, was.map(|(_, raster, depth)| (raster, depth)));
+            }
+            if changes {
+                if !built.is_ready() {
+                    let _trace = trace("Vulkan::WaitPipeline");
+                    let _hitch = hitch_scope(Category::ShaderCompile, ScopeMode::AnyThread);
+                    let start = Instant::now();
+                    let how = if built.build_now_or_wait() { "built on the render thread" } else { "a worker had it" };
+                    let waited = start.elapsed().as_secs_f64() * 1000.0;
+                    if waited >= 4.0 {
+                        log::info!(
+                            target: "Render.Vulkan",
+                            "A draw of {vertices} vertices waited {waited:.1} ms for its pipeline ({how})"
+                        );
+                    }
+                }
+                // SAFETY: it is built now, and kept until the GPU is done with it (`PipelineCache::switch_title`).
+                unsafe { device.cmd_bind_pipeline(commands, vk::PipelineBindPoint::GRAPHICS, built.handle()) };
+            }
+            let Bindings { sets, offsets } = &bindings;
+            let graphics = vk::PipelineBindPoint::GRAPHICS;
+            // SAFETY: the sets are of the heaps the layout was made with, one offset for each dynamic buffer.
+            unsafe { device.cmd_bind_descriptor_sets(commands, graphics, core.layout, 0, sets, offsets) };
+        });
+        self.bound.last = Some(LastBound { pipeline: pipeline.clone(), dynamic: now });
+        self.scheduler.mark_clean(Bound::Pipeline);
+        self.scheduler.mark_clean(Bound::DescriptorSets);
+    }
+    /// Since the last call.
+    pub fn take_switch_counts(&mut self) -> SwitchCounts {
+        std::mem::take(&mut self.bound.counts)
     }
 }
 impl Drop for Cache {
@@ -928,7 +932,7 @@ impl PipelineCache {
         self.cache.finish_builds();
         if self.loaded {
             gfx.finish();
-            self.cache.replace_builds(None);
+            self.cache.replace_builds(gfx, None);
             self.disk = disk_of(&self.cache.builds, &self.dirs, self.title);
         }
         self.others = Titles { first: self.title, others: Vec::new() };
@@ -962,7 +966,7 @@ impl PipelineCache {
             let builds = Arc::new(self.cache.builds.for_another_title());
             (disk_of(&builds, &self.dirs, title_id), builds)
         });
-        let was = (std::mem::replace(&mut self.disk, disk), self.cache.replace_builds(Some(builds)));
+        let was = (std::mem::replace(&mut self.disk, disk), self.cache.replace_builds(gfx, Some(builds)));
         let was = (std::mem::replace(&mut self.title, title_id), was);
         if self.loaded {
             self.others.keep(was, title_id);
@@ -1014,7 +1018,7 @@ impl PipelineCache {
     /// Records nothing. `pass` is any that the draw could be in: the state says the rest.
     pub fn find(
         &mut self,
-        _gfx: &mut Gfx,
+        gfx: &mut Gfx,
         state: &StaticPipelineState,
         pass: &PassKey,
         build: BuildFor,
@@ -1024,30 +1028,12 @@ impl PipelineCache {
             (state.attachments[0], state.attachments[1], state.samples, state.colour_input),
             "the pipeline is for another pass"
         );
-        let (pipeline, is_new) = self.cache.find(state, build)?;
+        let (pipeline, is_new) = self.cache.find(gfx, state, build)?;
         if is_new {
             log::info!(target: "Render.Vulkan", "New Pipeline {:016X}", state.hash64());
             self.disk.note_pipeline(state);
         }
         (build == BuildFor::WaitingDraw || pipeline.is_ready()).then_some(pipeline)
-    }
-    pub fn bind(&mut self, gfx: &mut Gfx, pipeline: &Arc<Pipeline>, dynamic: &DynamicState, bindings: &Bindings) {
-        self.bind_draw(gfx, pipeline, dynamic, bindings, 0);
-    }
-    /// `vertices` is for the log: what a draw that had to wait was.
-    pub fn bind_draw(
-        &mut self,
-        gfx: &mut Gfx,
-        pipeline: &Arc<Pipeline>,
-        dynamic: &DynamicState,
-        bindings: &Bindings,
-        vertices: u32,
-    ) {
-        self.cache.bind(gfx, pipeline, dynamic, bindings, vertices);
-    }
-    /// Since the last call.
-    pub fn take_switch_counts(&mut self) -> SwitchCounts {
-        std::mem::take(&mut self.cache.counts)
     }
     /// Whether the fragment shader has to blend colour and alpha itself: with minimum or maximum.
     pub fn blend_emulation(&self, regs: &RegsInternal) -> [bool; 2] {
