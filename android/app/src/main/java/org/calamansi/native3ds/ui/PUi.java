@@ -563,8 +563,6 @@ public final class PUi {
             t.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(t);
             value = small(c, "");
-            value.setMaxLines(2);
-            value.setEllipsize(TextUtils.TruncateAt.END);
             value.setVisibility(View.GONE);   // shown by value(…) when there is one
             col.addView(value);
             view.addView(col, weight());
