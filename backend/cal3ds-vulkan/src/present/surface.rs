@@ -70,6 +70,19 @@ impl Trouble {
             _ => fatal(what, error),
         }
     }
+    /// Drivers have answers of their own for a window that is being taken away. None of them ends the program: another
+    /// window helps, unless the device is lost.
+    fn of_acquire(error: vk::Result) -> Self {
+        match error {
+            vk::Result::ERROR_SURFACE_LOST_KHR | vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_DEVICE_LOST => {
+                Self::of(error, "The display gives no image")
+            }
+            _ => {
+                cal3ds_common::log_critical!(target: "Render.Vulkan", "Swapchain acquire returned unknown result {error}");
+                Self::Lost
+            }
+        }
+    }
 }
 
 /// The display hardware makes a picture larger that is smaller than its window. Windows has no such thing.
@@ -490,7 +503,7 @@ impl Swapchain {
             // One that only suits the display less well is an image too.
             Ok((image, _)) => Acquired::Image(image as usize),
             Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => Acquired::None,
-            Err(error) => Acquired::Trouble(Trouble::of(error, "The display gives no image")),
+            Err(error) => Acquired::Trouble(Trouble::of_acquire(error)),
         }
     }
     /// The semaphore for the next `acquire` of an image that is copied into.
@@ -659,6 +672,15 @@ mod tests {
         };
         let unknown = new(&unknown, false);
         assert_eq!((unknown.extent, unknown.alpha), (size(600, 480), vk::CompositeAlphaFlagsKHR::INHERIT));
+    }
+    #[test]
+    fn a_window_that_goes_away_does_not_end_the_program() {
+        assert_eq!(Trouble::of_acquire(vk::Result::ERROR_OUT_OF_DATE_KHR), Trouble::Outdated);
+        for error in
+            [vk::Result::ERROR_SURFACE_LOST_KHR, vk::Result::ERROR_UNKNOWN, vk::Result::ERROR_OUT_OF_HOST_MEMORY]
+        {
+            assert_eq!(Trouble::of_acquire(error), Trouble::Lost, "{error:?}");
+        }
     }
     #[test]
     fn the_format_is_one_we_can_draw() {

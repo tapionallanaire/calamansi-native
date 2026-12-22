@@ -93,6 +93,8 @@ pub struct PresentWindow {
     presenter: Option<Presenter>,
     window: Option<NonNull<c_void>>,
     last_present_id: u32,
+    /// Frames given out by `acquire` that did not come back through `present`.
+    in_hand: u32,
 }
 // SAFETY: the pointer is only compared.
 unsafe impl Send for PresentWindow {}
@@ -155,6 +157,7 @@ impl PresentWindow {
             presenter: Some(presenter),
             window: Some(handle),
             last_present_id: 0,
+            in_hand: 0,
         };
         if !direct {
             let count = match (has_front_buffer, main) {
@@ -241,6 +244,7 @@ impl PresentWindow {
                     shared.pipe.bind_late(&target, generation);
                 });
             }
+            self.in_hand += 1;
             return Some(Frame::new(target, self.direct_passes?, shape.extent, shape.pre_rotation, late));
         };
         let shown = *shared.shown.lock();
@@ -250,11 +254,13 @@ impl PresentWindow {
         }
         let picture = shared.pipe.acquire()?.target.get()?;
         let picture = copies.prepare(picture, extent);
+        self.in_hand += 1;
         Some(Frame::new(Target::of(picture), self.passes, extent, shown.pre_rotation, None))
     }
 
     /// Submits what was recorded for the frame and passes it on to the display. `vblank`: the one whose picture it is.
     pub fn present(&mut self, gfx: &mut Gfx, frame: Frame, vblank: u64) {
+        self.in_hand -= 1;
         let Frame { target, late, .. } = frame;
         let late = late.is_some();
         // Of a frame that gets its image on the render thread they are not known yet.
@@ -410,7 +416,7 @@ impl Drop for PresentWindow {
         let shared = &self.shared;
         // The render thread may be waiting for an image for a frame.
         shared.pipe.close();
-        shared.pipe.wait_until_unused();
+        shared.pipe.wait_until_unused(self.in_hand != 0);
         // It may be after an image, or wait for a surface that does not come any more. A panic there has ended the program.
         let presenter = self.thread.take().and_then(|thread| thread.join().ok()).or(self.presenter.take());
         drop(presenter);

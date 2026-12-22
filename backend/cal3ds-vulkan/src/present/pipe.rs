@@ -404,11 +404,15 @@ impl Pipe {
         self.notify();
     }
     /// After [`Self::close`]: waits for the render thread to be through with every frame, so that what they are drawn into can
-    /// go. A frame that was taken and never presented would hold this up for ever.
-    pub fn wait_until_unused(&self) {
+    /// go. That takes as long as it takes, as when a driver compiles shaders for seconds. `forgotten`: a frame was taken and
+    /// never presented, which would hold this up for ever.
+    pub fn wait_until_unused(&self, forgotten: bool) {
         let mut state = self.state.lock();
-        if self.changed.wait_while_for(&mut state, |state| state.in_use(), Duration::from_secs(2)).timed_out() {
+        if forgotten {
             log::error!(target: "Render.Vulkan", "A window goes away with a frame that was never presented");
+            self.changed.wait_while_for(&mut state, |state| state.in_use(), Duration::from_secs(2));
+        } else {
+            self.changed.wait_while(&mut state, |state| state.in_use());
         }
     }
     /// Frames whose picture was waited for on the render thread, and for how long in all, since the last call.
@@ -561,11 +565,27 @@ mod tests {
         });
         sleep(SOON);
         pipe.close();
-        pipe.wait_until_unused();
+        pipe.wait_until_unused(false);
         assert!(binding.is_finished() || taken_is_over(&pipe));
         assert!(surface.join().unwrap());
         assert_eq!(pipe.next_job(Duration::ZERO), Job::Stop);
         binding.join().unwrap();
+    }
+    #[test]
+    fn the_end_waits_for_a_slow_render_thread() {
+        let pipe = direct();
+        pipe.add_free(picture(0));
+        let taken = pipe.acquire().unwrap();
+        pipe.close();
+        let end = spawn({
+            let pipe = pipe.clone();
+            move || pipe.wait_until_unused(false)
+        });
+        // Longer than a frame that was forgotten is waited for.
+        sleep(Duration::from_millis(2300));
+        assert!(!end.is_finished(), "what the frame is drawn into would go under its hands");
+        pipe.hand_over(&taken.target, false, stamp(1));
+        end.join().unwrap();
     }
     fn taken_is_over(pipe: &Pipe) -> bool {
         !pipe.state().in_use()
