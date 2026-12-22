@@ -8,7 +8,7 @@
 
 use super::frames::{self, EapolLogoff, EapolStart, SecureData};
 use super::{BROADCAST_NODE, CLIENT, Nwm, Peer, SPECTATOR, beacon, network_status as status};
-use super::{HOST_NODE, NodeInfo, REASON_ESTABLISHED};
+use super::{HOST_NODE, MAX_NODES, NodeInfo, REASON_ESTABLISHED};
 use cal3ds_api::KRef;
 use cal3ds_kernel::Machine;
 use cal3ds_net::room::{BROADCAST_MAC, MacAddress};
@@ -102,7 +102,9 @@ impl Nwm {
         let nodes = frames::parse_node_map(&packet.data)?;
         if !self.is_host() {
             let peer = |node_id| Peer { connected: true, spectator: false, node_id };
-            self.peers = nodes.into_iter().map(|(mac, node_id)| (mac, peer(node_id))).collect();
+            // Ids that no client can have would take the host's place, or none, if we host later. The C++ takes them.
+            let clients = nodes.into_iter().filter(|(_, id)| (HOST_NODE + 1..=MAX_NODES as u16).contains(id));
+            self.peers = clients.map(|(mac, node_id)| (mac, peer(node_id))).collect();
         }
         Some(())
     }
@@ -180,7 +182,7 @@ impl Nwm {
                 log::error!(target: "Service.NWM", "Client tried connecting with unknown connection type: {kind:#x}")
             }
         }
-        let mut nodes = [NodeInfo::default(); super::MAX_NODES];
+        let mut nodes = [NodeInfo::default(); MAX_NODES];
         nodes.iter_mut().zip(&self.nodes).for_each(|(out, node)| *out = *node);
         let answer = EapolLogoff {
             assigned_id: node.network_node_id,
@@ -213,7 +215,7 @@ impl Nwm {
         self.status.total_nodes = answer.total_nodes;
 
         let mut present = 0;
-        self.nodes = vec![NodeInfo::default(); usize::from(self.network.max_nodes).min(super::MAX_NODES)];
+        self.nodes = vec![NodeInfo::default(); usize::from(self.network.max_nodes).min(MAX_NODES)];
         for node in answer.nodes {
             // 0 is a free place. The C++ writes beside the list for an id that is too high.
             let index = usize::from(node.network_node_id).wrapping_sub(1);

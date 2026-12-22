@@ -809,6 +809,26 @@ fn a_state_keeps_the_connection() {
     }
 }
 
+/// Who is in the node map of another network is a peer still when we host. Only ids that a client can have may get there.
+#[test]
+fn a_node_map_from_before_we_host() {
+    let mut console = Console::new(None);
+    console.initialize("Anna");
+    let packet =
+        |kind, from, data| WifiPacket { kind, data, from: [from; 6], to: BROADCAST_MAC, channel: DEFAULT_CHANNEL };
+    let ids = [(3, 0), (4, 1), (5, 2), (6, 16), (7, 17), (8, 0xFFFF)];
+    let map = frames::node_map(&ids.map(|(mac, id)| ([mac; 6], id)));
+    console.nwm(|nwm, m| nwm.handle(m, packet(WifiPacketType::NodeMap, 9, map)));
+    let known: Vec<_> = console.nwm(|nwm, _| nwm.peers.values().map(|peer| peer.node_id).collect());
+    assert_eq!(known, [2, 16]);
+    console.host(4);
+    for (mac, _) in ids {
+        console.nwm(|nwm, m| nwm.handle(m, packet(WifiPacketType::Deauthentication, mac, Vec::new())));
+    }
+    let status = console.status();
+    assert_eq!((status.total_nodes, status.node_bitmask, status.nodes[0]), (1, 1, HOST_NODE));
+}
+
 /// Frames at random, and good ones with damage, in every state of the connection. Nothing may panic or change what holds.
 #[test]
 fn what_strangers_send() {
@@ -830,7 +850,7 @@ fn what_strangers_send() {
         EapolStart { association_id: 1, kind: SPECTATOR, node: node("Eve") }.frame(),
         EapolLogoff { assigned_id: 2, total_nodes: 2, max_nodes: 16, nodes }.frame(),
         data(1, 2, 1, b"data"),
-        frames::node_map(&[([1; 6], 2), ([2; 6], 3)]),
+        frames::node_map(&[([1; 6], 2), ([2; 6], 3), ([3; 6], 0)]),
         Vec::new(),
     ];
     use WifiPacketType::*;
@@ -840,7 +860,6 @@ fn what_strangers_send() {
         if round % 50 == 0 {
             console.nwm(|nwm, m| {
                 nwm.uds_initialize(m, 0, 0, &node("Anna")).unwrap();
-                nwm.peers.clear();
                 let network = NetworkInfo { max_nodes: 2 + random(15) as u8, ..NetworkInfo::default() };
                 match random(3) {
                     0 => {}
@@ -874,8 +893,9 @@ fn what_strangers_send() {
             if status.status == status::HOST {
                 assert_eq!(u32::from(status.total_nodes), status.node_bitmask.count_ones());
                 assert_eq!(status.total_nodes, nwm.network.total_nodes);
-                let players = nwm.peers.values().filter(|peer| peer.connected && !peer.spectator).count();
-                assert_eq!(players + 1, usize::from(status.total_nodes));
+                // The peers may have some of another network as well, of which we heard before this one.
+                let present = nwm.nodes.iter().filter(|node| node.network_node_id != 0).count();
+                assert_eq!(present, usize::from(status.total_nodes));
                 nwm.broadcast_beacon(m, 0);
             }
         });
