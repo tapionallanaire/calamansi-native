@@ -290,6 +290,8 @@ fn input_is_held() {
     assert_eq!(held(&mut console), input);
     assert_eq!(console.ask(11, &[0; 4]), NONE);
     assert_eq!(held(&mut console), InputOverride::default());
+    // The software renderer has no use for a camera, but the client gets its reply.
+    assert_eq!(console.ask(8, &[0; 18]), NONE);
 }
 
 #[test]
@@ -332,15 +334,33 @@ fn states() {
     assert_eq!(console.ask(10, &[10, 0]), [1, 0, 0, 0]);
     console.backend.run_frame();
     assert!(console.word(COUNTER) < later);
+}
 
-    // A wish for the other kind in the same frame is refused; another slot takes the place of the first.
-    let mut server = console.backend.rpc.take().unwrap();
-    let mut state = None;
-    for (load, slot) in [(false, 1), (false, 2), (true, 3)] {
-        let packet = Packet::State { load, slot };
-        console.backend.serve(&mut server, envelope(VERSION, 9), packet, &mut state);
-    }
-    assert_eq!(state, Some((false, 2)));
+/// What is asked for after a state happens after it, also where the script does not wait for the reply.
+#[test]
+fn requests_wait_for_the_state() {
+    let mut console = Console::new("order");
+    let mut other = Client::of(console.backend.rpc.as_ref().unwrap());
+    let marker = COUNTER + 0x100;
+    let mut state_then_write = |console: &mut Console, kind: u32, value: u32| {
+        other.send(kind, &[1, 0], &[]);
+        console.ask(2, &[marker, 4, value]);
+        assert_eq!(other.reply(), [1, 0, 0, 0]);
+        assert_eq!(console.word(marker), value);
+    };
+    console.ask(2, &[marker, 4, 1]);
+    state_then_write(&mut console, 9, 2);
+    // The load does not take the write back.
+    state_then_write(&mut console, 10, 3);
+    // The write after the save is not in the state.
+    assert_eq!(console.ask(10, &[1, 0]), [1, 0, 0, 0]);
+    assert_eq!(console.word(marker), 1);
+
+    // One after the other, not one instead of the other.
+    other.send(9, &[2, 0], &[]);
+    assert_eq!(console.ask(10, &[2, 0]), [1, 0, 0, 0]);
+    assert_eq!(other.reply(), [1, 0, 0, 0]);
+    assert!(crate::save_state::path(&console.backend.machine.dirs, 0, None, 2).exists());
 }
 
 #[test]

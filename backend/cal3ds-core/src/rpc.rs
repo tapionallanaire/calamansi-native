@@ -70,6 +70,8 @@ pub struct RpcServer {
     requests: Receiver<(Envelope, Packet)>,
     /// Whose memory is read and written. `None`: of the one that runs.
     selected: Option<u32>,
+    /// A state was asked for at the last poll. It is saved or loaded right after the next one.
+    waits_for_state: bool,
     listener: Option<JoinHandle<()>>,
     encoder: Option<JoinHandle<()>>,
 }
@@ -93,7 +95,7 @@ impl RpcServer {
             move || link.receive(&sender)
         })?;
         log::info!("RPC server started");
-        Ok(Self { link, requests, selected: None, listener: Some(listener), encoder: None })
+        Ok(Self { link, requests, selected: None, waits_for_state: false, listener: Some(listener), encoder: None })
     }
 
     fn space(&self, kernel: &Kernel, cores: usize) -> Option<AddressSpace> {
@@ -255,13 +257,16 @@ impl Backend {
             self.machine.ext.insert(Served);
             rpc.selected = None;
         }
-        // Whether to load, and the slot.
-        let mut state = None;
+        // What comes after a state is served once that is done: a load would undo it, and a save would have it in it.
+        if std::mem::take(&mut rpc.waits_for_state) {
+            self.rpc = Some(rpc);
+            return;
+        }
         let start = Instant::now();
         let mut last: Option<Instant> = None;
         loop {
             if let Ok((envelope, packet)) = rpc.requests.try_recv() {
-                self.serve(&mut rpc, envelope, packet, &mut state);
+                self.serve(&mut rpc, envelope, packet);
                 last = Some(Instant::now());
             } else if last.is_none_or(|last| last.elapsed() > LINGER) {
                 break;
@@ -269,18 +274,14 @@ impl Backend {
                 // Not a sleep, which can take a whole frame on Windows.
                 thread::yield_now();
             }
-            if start.elapsed() > BUDGET {
+            if rpc.waits_for_state || start.elapsed() > BUDGET {
                 break;
             }
-        }
-        if let Some((load, slot)) = state {
-            let command = if load { HostCommand::LoadState(slot) } else { HostCommand::SaveState(slot) };
-            _ = self.sender.send(command);
         }
         self.rpc = Some(rpc);
     }
 
-    fn serve(&mut self, rpc: &mut RpcServer, envelope: Envelope, packet: Packet, state: &mut Option<(bool, u32)>) {
+    fn serve(&mut self, rpc: &mut RpcServer, envelope: Envelope, packet: Packet) {
         let (m, cores) = (&mut self.machine, self.cores.len());
         let data = match packet {
             Packet::ReadMemory { addr, len } => match rpc.space(&m.kernel, cores) {
@@ -324,10 +325,11 @@ impl Backend {
                 Vec::new()
             }
             Packet::State { load, slot } => {
-                // One can still take the place of another of its kind.
-                let accepted = slot < 11 && state.is_none_or(|(loads, _)| loads == load);
+                let accepted = slot < 11;
                 if accepted {
-                    *state = Some((load, slot));
+                    let command = if load { HostCommand::LoadState } else { HostCommand::SaveState };
+                    _ = self.sender.send(command(slot));
+                    rpc.waits_for_state = true;
                 }
                 u32::from(accepted).to_le_bytes().into()
             }
