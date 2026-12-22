@@ -1,0 +1,13 @@
+[package]
+name = "cal3ds-kernel"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-common.workspace = true
+cal3ds-mem.workspace = true
+log.workspace = true
+parking_lot.workspace = true

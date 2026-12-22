@@ -1,0 +1,21 @@
+[package]
+name = "cal3ds-cpu"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-common.workspace = true
+cal3ds-mem.workspace = true
+log.workspace = true
+memmap2.workspace = true
+parking_lot.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[[bin]]
+name = "cal3ds-jitfuzz"
+path = "src/bin/jitfuzz.rs"

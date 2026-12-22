@@ -10,6 +10,21 @@ members = [
     "recompiler",
     "crates/ctr-runtime",
     "crates/ctr-android",
+    "backend/cal3ds-api",
+    "backend/cal3ds-common",
+    "backend/cal3ds-mem",
+    "backend/cal3ds-cpu",
+    "backend/cal3ds-nce-runner",
+    "backend/cal3ds-kernel",
+#    "backend/cal3ds-fs",
+#    "backend/cal3ds-net",
+#    "backend/cal3ds-pica",
+#    "backend/cal3ds-video",
+#    "backend/cal3ds-vulkan",
+#    "backend/cal3ds-audio",
+#    "backend/cal3ds-hle",
+#    "backend/cal3ds-core",
+#    "backend/cal3ds-android",
 ]
 
 [workspace.package]
@@ -25,6 +40,21 @@ zakuro-gpu    = { path = "engine/gpu" }
 zakuro-core   = { path = "engine/core" }
 recomp-abi    = { path = "recompiler/abi" }
 recomp3ds     = { path = "recompiler" }
+
+cal3ds-api      = { path = "backend/cal3ds-api" }
+cal3ds-common   = { path = "backend/cal3ds-common" }
+cal3ds-mem      = { path = "backend/cal3ds-mem" }
+cal3ds-cpu      = { path = "backend/cal3ds-cpu" }
+cal3ds-kernel   = { path = "backend/cal3ds-kernel" }
+cal3ds-fs       = { path = "backend/cal3ds-fs" }
+cal3ds-net      = { path = "backend/cal3ds-net" }
+cal3ds-pica     = { path = "backend/cal3ds-pica" }
+cal3ds-video    = { path = "backend/cal3ds-video" }
+cal3ds-vulkan   = { path = "backend/cal3ds-vulkan" }
+cal3ds-audio    = { path = "backend/cal3ds-audio" }
+cal3ds-hle      = { path = "backend/cal3ds-hle" }
+cal3ds-core     = { path = "backend/cal3ds-core" }
+cal3ds-android  = { path = "backend/cal3ds-android" }
 
 anyhow = "1.0"
 bitflags = { version = "2", features = ["serde"] }

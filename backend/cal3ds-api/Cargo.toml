@@ -1,0 +1,10 @@
+[package]
+name = "cal3ds-api"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Contracts of the Calamansi 3DS backend"
+
+[dependencies]
+bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
+thiserror.workspace = true

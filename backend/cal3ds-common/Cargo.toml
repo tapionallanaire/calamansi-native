@@ -1,0 +1,21 @@
+[package]
+name = "cal3ds-common"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+libloading.workspace = true
+log.workspace = true
+memmap2.workspace = true
+parking_lot.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+zstd = { version = "0.13", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
