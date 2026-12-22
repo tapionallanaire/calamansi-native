@@ -5,11 +5,13 @@
 
 use std::sync::{Arc, OnceLock};
 
+pub mod memory_view;
 mod queue;
 mod store;
 mod sync;
 mod worker;
 
+pub use memory_view::{AddressSpaceView, SharedBacking};
 pub use queue::{Queue, RingBuffer, ThreadQueueList};
 pub use store::{LruCache, SlotId, SlotVector};
 pub use sync::{Barrier, Event, StopHook, StopThread, StopToken, spawn_detached, wait_detached, wait_or_stop};
