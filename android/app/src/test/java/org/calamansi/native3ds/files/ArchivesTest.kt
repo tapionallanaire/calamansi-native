@@ -98,6 +98,37 @@ class ArchivesTest {
     }
 
     @Test
+    fun aPictureIsKnownByWhatTheRuntimeReads() {
+        val key = PackMerge.key("a/tex1_64x64_00000000000000AB_13.png")
+        for (same in listOf("tex1_128x128_ab_12.png", "b/tex1_64x64_0xAB_13_mip0.png")) assertEquals(key, PackMerge.key(same))
+        for (other in listOf("tex1_64x64_AC_13.png", "tex1_64x64_AB.png", "a/ab.png")) assertFalse(key == PackMerge.key(other))
+    }
+
+    /** Folders such as "Misc." are fine on the device, and one with a name now refused may be in an older pack. */
+    @Test
+    fun namesOnlyAPcRefusesAreKept() {
+        val pack = File(tmp.root, "mods/textures")
+        assertEquals("Misc./a.png", TexturePackManager.relativeTarget("Misc./a.png", ""))
+        val beside = pack.parentFile!!
+        pack.mkdirs()
+        File(pack, "aux.x.png").writeText("old")
+        File(beside, ".textures.staging").mkdirs()
+        File(beside, ".textures.adding").writeText("-aux.x.png\nend")
+        assertTrue(PackMerge.unfinished(pack))
+        PackMerge.recover(pack)
+        assertFalse(File(pack, "aux.x.png").exists() || PackMerge.unfinished(pack))
+
+        // a removed pack doesn't come back from what an install left
+        File(beside, ".textures.staging").mkdirs()
+        File(beside, ".textures.staging/b.png").writeText("b")
+        File(beside, ".textures.adding").writeText("+b.png\nend")
+        pack.deleteRecursively()
+        PackMerge.forget(pack)
+        PackMerge.recover(pack)
+        assertFalse(pack.exists())
+    }
+
+    @Test
     fun aKillLeavesAWholePack() {
         val pack = File(tmp.root, "mods/textures")
         val beside = pack.parentFile!!

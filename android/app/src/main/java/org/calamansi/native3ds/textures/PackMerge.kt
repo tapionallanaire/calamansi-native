@@ -17,7 +17,8 @@ object PackMerge {
     /** Held by an install; [recover] leaves the folders of one that is running alone. */
     val lock = ReentrantLock()
 
-    private val hashed = Regex("tex1_\\d+x\\d+_([0-9a-f]{16}_.+)\\.[a-z0-9]+", RegexOption.IGNORE_CASE)
+    /** The runtime's own rule (`name_hash` in engine/gpu/src/pack.rs): it takes one picture for a hash, whatever follows. */
+    private val hashed = Regex("tex1_\\d+x\\d+_(?:0[xX])?([0-9a-fA-F]+)_\\d.*")
 
     fun staging(pack: File) = File(pack.parentFile, ".${pack.name}.staging")
     private fun old(pack: File) = File(pack.parentFile, ".${pack.name}.old")
@@ -26,11 +27,19 @@ object PackMerge {
     /** What a file replaces: the game's texture its name gives the hash of, wherever it lies, or else its path. */
     fun key(path: String): String {
         val name = path.substringAfterLast('/')
-        return (hashed.matchEntire(name)?.groupValues?.get(1) ?: path).lowercase(Locale.ROOT)
+        val hash = hashed.matchEntire(name)?.groupValues?.get(1)?.trimStart('0')?.takeIf { it.length <= 16 }
+        // no path has a colon first
+        return (if (hash != null) ":$hash" else path).lowercase(Locale.ROOT)
     }
 
     private fun files(dir: File): List<String> =
         dir.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).path.replace('\\', '/') }.toList()
+
+    /** Whether an install was cut short, or is still running. */
+    fun unfinished(pack: File) = journal(pack).exists() || staging(pack).exists() || old(pack).exists()
+
+    /** Drops what an install left, along with the pack it was for. */
+    fun forget(pack: File) = listOf(journal(pack), staging(pack), old(pack)).forEach { it.deleteRecursively() }
 
     /** Finishes or undoes what a kill cut short. */
     fun recover(pack: File) {
@@ -68,6 +77,7 @@ object PackMerge {
         val replace = if (clashes == 0) true else overwrite(clashes) ?: throw IOException("Cancelled")
         val moving = coming.filter { replace || it == metaFile || key(it) !in has }
         val displaced = moving.flatMap { has[key(it)].orEmpty() }.distinct()
+        if ((displaced + moving).any { '\n' in it }) throw IOException("The texture pack holds a file whose name can't be used")
         val lines = displaced.map { "-$it" } + moving.map { "+$it" } + "end"
         old(pack).deleteRecursively()
         val partial = File(journal(pack).path + ".partial")
@@ -86,7 +96,9 @@ object PackMerge {
         val steps = journal(pack).readText().split('\n')
         if (steps.lastOrNull() != "end") throw IOException("The list of textures being added is damaged")
         for (step in steps.dropLast(1)) {
-            val path = TexturePackManager.relativeTarget(step.drop(1), "") ?: throw IOException("The list of textures being added is damaged")
+            // names already in the pack may be ones an archive's are refused for now
+            val path = step.drop(1)
+            if (path.split('/').any { it.isEmpty() || it == "." || it == ".." }) throw IOException("The list of textures being added is damaged")
             val (from, to) = if (step[0] == '-') File(pack, path) to File(old(pack), path) else File(staging(pack), path) to File(pack, path)
             if (step[0] == '-' && to.exists() || !from.exists()) continue
             to.parentFile?.mkdirs()

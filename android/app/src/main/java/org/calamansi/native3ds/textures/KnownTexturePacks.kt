@@ -62,6 +62,15 @@ object KnownTexturePacks {
         "0004000000179400" to 6285L, // Fire Emblem Fates: Birthright
         "0004000000179600" to 6285L, // Fire Emblem Fates: Conquest
         "00040000001B4000" to 8191L, // Fire Emblem Echoes: Shadows of Valentia
+        "000400000007AE00" to 7101L, // New Super Mario Bros. 2
+        "00040000000A5E00" to 6571L, // Paper Mario: Sticker Star
+        "000400000010BF00" to 7079L, // Kirby: Triple Deluxe
+        "0004000000113200" to 22668L, // Fantasy Life
+        "0004000000132700" to 6572L, // Mario & Luigi: Paper Jam
+        "000400000018EF00" to 23925L, // Dragon Quest VII: Fragments of the Forgotten Past
+        "000400000018F100" to 18820L, // Dragon Quest VIII (3DS)
+        "00040000001BB200" to 17976L, // Metroid: Samus Returns
+        "00040000001CD900" to 16124L, // Radiant Historia: Perfect Chronology
     )
 
     val CATALOG: List<PackEntry> = listOf(

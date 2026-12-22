@@ -52,11 +52,14 @@ object Archives {
         }
     }
 
+    /** Whether a name stays in its folder and can be made in the app's own storage, which takes more than a PC's does. */
+    fun ownName(segment: String): Boolean =
+        segment.isNotEmpty() && segment != "." && segment != ".." && segment.toByteArray().size <= 255 &&
+            segment.none { it < ' ' || it == '\\' } && !reserved.matches(segment)
+
     /** Whether a file or folder may be made under this name: nothing that leads elsewhere or that some storage refuses. */
     fun safeName(segment: String): Boolean =
-        segment.isNotEmpty() && segment != "." && segment != ".." && segment.length <= 255 &&
-            segment.none { it < ' ' || it in "\\:*?\"<>|" } && !segment.endsWith('.') && !segment.endsWith(' ') &&
-            !reserved.matches(segment)
+        ownName(segment) && segment.none { it in ":*?\"<>|" } && !segment.endsWith('.') && !segment.endsWith(' ')
 
     fun isArchive(file: File): Boolean {
         val head = ByteArray(6)

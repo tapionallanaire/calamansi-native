@@ -172,6 +172,7 @@ object TexturePackManager {
         val tid = GameKey.normalize(titleIdHex)
         val a = activeDir(context, tid).deleteRecursively()
         val d = disabledDir(context, tid).deleteRecursively()
+        PackMerge.forget(activeDir(context, tid))
         return a || d
     }
 
@@ -276,7 +277,7 @@ object TexturePackManager {
         if (path.endsWith("/") || path.startsWith("/") || !path.startsWith(root)) return null
         if ("__MACOSX" in path.split('/')) return null
         val rel = path.substring(root.length)
-        if (!rel.split('/').all(Archives::safeName)) return null
+        if (!rel.split('/').all(Archives::ownName)) return null
         return rel
     }
 
@@ -571,7 +572,7 @@ object TexturePackManager {
                 destDir = activeDir(context, tid),
                 packName = packName,
                 author = author,
-                preferredTitleId = tid,
+                preferredTitleId = GameKey.programId(tid),
                 cancelled = cancelled,
             ) { pct, msg ->
                 onProgress((70 + pct * 30 / 100).coerceIn(70, 99), msg)
@@ -606,7 +607,7 @@ object TexturePackManager {
             packName = packName,
             author = author,
             mergeIntoExisting = mergeIntoExisting,
-            preferredTitleId = tid,
+            preferredTitleId = GameKey.programId(tid),
             overwrite = overwrite,
             cancelled = cancelled,
             onProgress = onProgress,

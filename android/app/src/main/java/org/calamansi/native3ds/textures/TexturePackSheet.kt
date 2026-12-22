@@ -21,6 +21,7 @@ import org.calamansi.native3ds.CalamansiTheme
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -42,8 +43,23 @@ object TexturePackSheet {
         titleName: String,
         onImportLocalRequested: (mergeIntoExisting: Boolean) -> Unit,
         onChanged: () -> Unit,
+        recovered: Boolean = false,
     ) {
-        PackMerge.recover(TexturePackManager.activeDir(activity, titleIdHex))
+        val pack = TexturePackManager.activeDir(activity, titleIdHex)
+        if (!recovered && PackMerge.unfinished(pack)) {
+            // may have a whole pack to move or delete
+            val wait = showSimpleWait(activity, "HD Texture Packs", "Finishing the last install…")
+            io.execute {
+                val failed = runCatching { PackMerge.recover(pack) }.exceptionOrNull()
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (wait.isShowing) wait.dismiss()
+                    if (failed != null) Toast.makeText(activity, "The last install could not be finished: ${failed.message}", Toast.LENGTH_LONG).show()
+                    show(activity, titleIdHex, titleName, onImportLocalRequested, onChanged, recovered = true)
+                }
+            }
+            return
+        }
         val installed = TexturePackManager.inspect(activity, titleIdHex)
         val known = KnownTexturePacks.packsFor(titleIdHex)
 
@@ -841,7 +857,8 @@ object TexturePackSheet {
                 .setOnDismissListener { answered.countDown() }
                 .show()
         }
-        answered.await()
+        // a window that goes with its activity says nothing of it
+        while (!answered.await(1, TimeUnit.SECONDS)) if (activity.isDestroyed) break
         if (answer == null) cancelled.set(true)
         return answer
     }
