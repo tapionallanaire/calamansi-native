@@ -50,6 +50,8 @@ use std::time::Duration;
 
 mod cia;
 mod import;
+#[cfg(test)]
+mod tests;
 mod tickets;
 mod titles;
 

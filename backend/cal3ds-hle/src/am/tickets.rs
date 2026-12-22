@@ -331,3 +331,58 @@ impl Am {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aes::cipher::BlockDecryptMut;
+    use cal3ds_fs::ecc::{PrivateKey, Signature};
+    use num_bigint::BigUint;
+
+    #[test]
+    fn a_wrapped_ticket_can_be_opened_with_the_private_key() {
+        // 2^521 - 1 and 2^607 - 1 are primes.
+        let one = BigUint::from(1u8);
+        let (p, q) = ((&one << 521u32) - &one, (&one << 607u32) - &one);
+        let exponent = BigUint::from(65537u32);
+        let private = exponent.modinv(&((&p - &one) * (&q - &one))).unwrap();
+        // The key is stored with more room than it needs.
+        let modulus = [vec![0; 3], (&p * &q).to_bytes_be()].concat();
+        let key = RsaKey { modulus, exponent: exponent.to_bytes_be(), private: None };
+
+        let ticket = Ticket::parse(&super::super::tests::ticket(0x0004_0000_0F70_0A00, 5, 3)).unwrap();
+        let (mut data, wrapped) = wrap(&ticket, &key).unwrap();
+        assert_eq!((data.len(), wrapped.len()), (ticket.to_bytes().len().next_multiple_of(16), 141));
+        let message = BigUint::from_bytes_be(&wrapped).modpow(&private, &(p * q)).to_bytes_be();
+        // The leading zero is lost in a number.
+        let (padding, key_and_iv) = message.split_at(message.len() - 0x20);
+        assert_eq!(padding, [vec![1], vec![0xFF; 141 - 3 - 0x20], vec![0]].concat());
+        let (aes_key, iv) = key_and_iv.split_at(0x10);
+        let cipher = cbc::Decryptor::<Aes128>::new(aes_key.into(), iv.into());
+        let plain = cipher.decrypt_padded_mut::<NoPadding>(&mut data).unwrap();
+        assert_eq!(plain[..ticket.to_bytes().len()], ticket.to_bytes());
+
+        let short = RsaKey { modulus: vec![0xFF; 34], exponent: vec![3], private: None };
+        assert_eq!(wrap(&ticket, &short), Err(ResultCode::UNKNOWN));
+    }
+
+    #[test]
+    fn a_title_signs_with_a_certificate_of_the_console() {
+        let field = |text: &str| {
+            let mut out = [0; 0x40];
+            out[..text.len()].copy_from_slice(text.as_bytes());
+            out
+        };
+        // Any certificate with a private key can stand for that of the console.
+        let unsigned = Signature::from_bytes(&[0; 0x3C]);
+        let (issuer, name) = (field("Nintendo CA - G3_NintendoCTR2prod"), field("CT1234-0"));
+        let console = Certificate::from_private_key(issuer, name, 0, PrivateKey::generate(), unsigned);
+        let (signature, certificate) = sign(&console, 0x0004_0000_0F70_0A00, b"data").unwrap();
+        // Written with the signed part at 0x80, but read with it at 0x40, both as in the C++.
+        let (certificate, _) = Certificate::parse(&[&certificate[..0x40], &certificate[0x80..]].concat()).unwrap();
+        assert_eq!(certificate.name_text(), "AP000400000f700a00");
+        assert_eq!(certificate.issuer_text(), "Nintendo CA - G3_NintendoCTR2prod-CT1234-0");
+        assert!(certificate.verify_issued_by(&console));
+        assert!(certificate.verify(b"data", &Signature::from_bytes(signature.as_slice().try_into().unwrap())));
+    }
+}
