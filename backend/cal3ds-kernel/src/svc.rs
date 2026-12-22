@@ -21,6 +21,8 @@
 mod info;
 mod memory;
 mod objects;
+#[cfg(test)]
+mod tests;
 mod threads;
 pub mod wait_trace;
 
