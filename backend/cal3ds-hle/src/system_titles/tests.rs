@@ -203,3 +203,24 @@ fn stops_going_in_circles() {
     assert_eq!(download_from(&host, "/file"), None);
     assert_eq!(server.join().unwrap().len(), 21);
 }
+
+#[test]
+fn gives_up_on_a_server_that_goes_silent() {
+    let start = response("200 OK", BINARY, b"0123456789");
+    // Before the answer, and in the middle of the file.
+    for sent in [0, start.len() - 1] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let start = start[..sent].to_vec();
+        let server = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap().0;
+            stream.write_all(&start).unwrap();
+            // Until the client hangs up.
+            let _ = stream.read_to_end(&mut Vec::new());
+        });
+        let begin = std::time::Instant::now();
+        assert_eq!(download_from(&host, "/file"), None);
+        assert!((4..20).contains(&begin.elapsed().as_secs()), "{sent}: {:?}", begin.elapsed());
+        server.join().unwrap();
+    }
+}
