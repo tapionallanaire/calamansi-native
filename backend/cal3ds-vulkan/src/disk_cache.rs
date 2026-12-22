@@ -52,7 +52,7 @@ mod load;
 mod relax;
 mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 const LOG: &str = "Render.Vulkan";
 
@@ -165,7 +165,8 @@ impl<S: Send + Sync + 'static> DiskCache<S> {
             title_id,
             dirs,
             profile,
-            version: SHADER_CACHE_VERSION,
+            // A build for development knows none, which would leave the tests without files.
+            version: SHADER_CACHE_VERSION.or(cfg!(test).then_some("tests")),
             make: None,
             vertex: HashKeyMap::default(),
             vertex_sources: Arc::default(),

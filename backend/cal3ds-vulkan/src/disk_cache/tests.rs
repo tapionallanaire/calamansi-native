@@ -144,7 +144,7 @@ impl Session {
         self.compiler.compiled.swap(0, SeqCst)
     }
 }
-fn layout() -> VertexLayout {
+pub(crate) fn layout() -> VertexLayout {
     let mut layout = VertexLayout::zeroed();
     layout.attribute_count = 1;
     // Location 0, four floats.
@@ -152,7 +152,7 @@ fn layout() -> VertexLayout {
     layout
 }
 /// Draws with lighting. The program copies `v0` to `outputs` outputs.
-fn pica(outputs: u32) -> PicaCore {
+pub(crate) fn pica(outputs: u32) -> PicaCore {
     let mut core = PicaCore::new(GuestMemory::new(false).unwrap());
     let regs = &mut core.state.regs.internal;
     regs.vs.set_output_mask((1 << outputs) - 1);

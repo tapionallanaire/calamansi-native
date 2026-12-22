@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::device::{Buffer, Image};
+use crate::disk_cache::VertexShader;
 use crate::render_pass::PassBegin;
 use crate::scheduler::tests::{assert_no_misuse, device};
 use bytemuck::bytes_of;
@@ -620,7 +621,7 @@ fn pipelines_of_the_session_before() {
     let files = std::fs::read_dir(driver_cache::folder(&dirs)).unwrap();
     let names: Vec<_> = files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
     assert!(names.iter().any(|name| name.starts_with("0000000000000005-") && name.ends_with(".bin")), "{names:?}");
-    // Another title has none of its pipelines, and all of its shaders.
+    // Another title has none of its pipelines.
     next.finish_builds();
     let _before = next.replace_builds(None);
     assert!(next.builds.pipelines.lock().built.is_empty());
@@ -643,4 +644,72 @@ fn what_vertex_shaders_do_for_the_device() {
     assert_eq!(extra.load_flags[1], bytes | zero);
     config.lighting_disable = 1;
     assert!(!builds.vs_extra(&config).geometry_shader);
+}
+
+/// Everything together: shaders and pipelines of one session are there in the next, and each title has its own.
+#[test]
+fn the_disk_cache_and_the_pipelines_go_together() {
+    const OTHER: u64 = 6;
+    let Some(device) = gpu() else { return };
+    let (folder, mut gfx, settings) = (Folder::new("together"), Gfx::new(&device), Arc::new(Settings::default()));
+    let mut pica = crate::disk_cache::tests::pica(1);
+    let (stop, progress) = (AtomicBool::new(false), |_: LoadStage, _: usize, _: usize, _: &str| {});
+    let pass = PassKey::new(PixelFormat::Rgba8, PixelFormat::D24S8, 1);
+    let mut layout = crate::disk_cache::tests::layout();
+    layout.binding_count = 1;
+    let mut binding = VertexBinding(0);
+    binding.set_byte_count(16);
+    layout.bindings[0] = binding.0;
+    let mut shaders_of = |cache: &mut PipelineCache| {
+        let VertexShader::Ready(vertex) = cache.disk.vertex_shader(&mut pica.state, &layout, false, false) else {
+            panic!("no vertex shader");
+        };
+        let regs = &pica.state.regs.internal;
+        let (geometry, _) = cache.disk.geometry_shader(regs).unwrap();
+        let fragment = cache.disk.fragment_shader(regs, &Default::default());
+        let state = StaticPipelineState {
+            shaders: [vertex.hash, geometry, fragment.hash],
+            attachments: [pass.colour as u32, pass.depth as u32],
+            color_write_mask: 15,
+            vertex: layout,
+            samples: 1,
+            ..Zeroable::zeroed()
+        };
+        (vertex, fragment, state)
+    };
+    for session in 0..2 {
+        let mut cache = PipelineCache::new(&mut gfx, Arc::new(folder.dirs()), &settings, 5);
+        cache.set_accurate_mul(true);
+        cache.load(&mut gfx, &stop, &progress);
+        cache.builds().workers.wait_idle();
+        assert_eq!(cache.builds().pipelines.lock().by_state.len(), session);
+        let (vertex, fragment, state) = shaders_of(&mut cache);
+        if session == 0 {
+            let pipeline = cache.find(&mut gfx, &state, &pass, BuildFor::WaitingDraw).unwrap();
+            cache.builds().workers.wait_idle();
+            assert!(pipeline.is_ready() && fragment.is_usable());
+        }
+        assert!(cache.find(&mut gfx, &state, &pass, BuildFor::Draw).is_some());
+
+        // The same draws in a title that multiplies in another way.
+        cache.set_accurate_mul(false);
+        cache.switch_title(&mut gfx, OTHER, &stop, &progress);
+        assert_eq!(cache.builds().pipelines.lock().by_state.len(), session);
+        let (others, _, same) = shaders_of(&mut cache);
+        assert!(same == state && !Arc::ptr_eq(&vertex, &others));
+        assert!(cache.find(&mut gfx, &state, &pass, BuildFor::WaitingDraw).is_some());
+
+        // Back again nothing is made.
+        cache.set_accurate_mul(true);
+        cache.switch_title(&mut gfx, 5, &stop, &progress);
+        assert!(Arc::ptr_eq(&vertex, &shaders_of(&mut cache).0));
+        assert!(cache.find(&mut gfx, &state, &pass, BuildFor::Draw).is_some());
+        gfx.finish();
+    }
+    // With the setting off nothing is read, and nothing written.
+    let off = Arc::new(Settings { use_disk_shader_cache: false, ..Settings::default() });
+    let mut cache = PipelineCache::new(&mut gfx, Arc::new(folder.dirs()), &off, 5);
+    cache.load(&mut gfx, &stop, &progress);
+    assert!(cache.builds().pipelines.lock().by_state.is_empty());
+    assert_no_misuse();
 }

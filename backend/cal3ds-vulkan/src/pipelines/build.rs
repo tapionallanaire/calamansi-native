@@ -133,7 +133,7 @@ impl Shader {
         true
     }
     /// `None` if it cannot be compiled.
-    fn wait(&self) -> Option<vk::ShaderModule> {
+    pub(super) fn wait(&self) -> Option<vk::ShaderModule> {
         if !self.is_ready() {
             let _trace = trace("Vulkan::WaitShader");
             self.compile_if_unclaimed();

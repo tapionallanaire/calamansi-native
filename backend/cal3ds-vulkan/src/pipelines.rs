@@ -19,7 +19,7 @@ pub use build::Shader;
 use crate::Gfx;
 use crate::descriptors::DescriptorHeap;
 use crate::device::Device;
-use crate::disk_cache::DiskCache;
+use crate::disk_cache::{DiskCache, MakeShader, MakeSpirv, WIDE_TRIVIAL_VERTEX_SHADER};
 use crate::render_pass::PassKey;
 use crate::scheduler::{Bound, fatal};
 use crate::{formats, scheduler::Ticks};
@@ -248,9 +248,11 @@ pub enum SetKind {
     Utility,
 }
 
-/// Shaders of all titles, for as long as somebody has them.
-struct Shaders {
-    all: Mutex<HashMap<(u64, vk::ShaderStageFlags), Weak<Shader>>>,
+/// Shaders for as long as somebody has them, by hash and stage.
+type Shaders = Mutex<HashMap<(u64, vk::ShaderStageFlags), Weak<Shader>>>;
+/// Shaders that do not depend on the title: those of the stand-in, and those that pass vertices on.
+struct CommonShaders {
+    all: Shaders,
     /// By whether the top screen has another shape.
     trivial: [Arc<Shader>; 2],
 }
@@ -269,7 +271,9 @@ struct TitlePipelines {
 pub struct Builds {
     core: Arc<Core>,
     workers: Arc<Workers>,
-    shaders: Arc<Shaders>,
+    common: Arc<CommonShaders>,
+    /// The title's own. They are not shared: a title keeps on disk what it makes, and its settings are in them.
+    shaders: Shaders,
     parts: Arc<Parts>,
     profile: Arc<Mutex<Profile>>,
     pipelines: Mutex<TitlePipelines>,
@@ -295,18 +299,20 @@ impl Builds {
         Self {
             core: Arc::new(core),
             workers,
-            shaders: Arc::new(Shaders { all: Mutex::new(all), trivial }),
+            common: Arc::new(CommonShaders { all: Mutex::new(all), trivial }),
+            shaders: Default::default(),
             parts: Arc::new(Parts::new(&device)),
             profile: Arc::new(Mutex::new(profile)),
             pipelines: Default::default(),
         }
     }
-    /// With the same workers and shaders, and no pipelines yet.
+    /// With the same workers, and no shaders and pipelines yet.
     fn for_another_title(&self) -> Self {
         Self {
             core: self.core.clone(),
             workers: self.workers.clone(),
-            shaders: self.shaders.clone(),
+            common: self.common.clone(),
+            shaders: Default::default(),
             parts: Arc::new(Parts::new(&self.core.device)),
             profile: self.profile.clone(),
             pipelines: Default::default(),
@@ -324,7 +330,7 @@ impl Builds {
     }
 
     fn insert(&self, hash: u64, stage: vk::ShaderStageFlags, make: impl FnOnce() -> Shader) -> (Arc<Shader>, bool) {
-        let mut all = self.shaders.all.lock();
+        let mut all = self.shaders_with(hash, stage).lock();
         if let Some(shader) = all.get(&(hash, stage)).and_then(Weak::upgrade) {
             return (shader, false);
         }
@@ -333,11 +339,19 @@ impl Builds {
         (shader, true)
     }
     pub fn find_shader(&self, hash: u64, stage: vk::ShaderStageFlags) -> Option<Arc<Shader>> {
-        self.shaders.all.lock().get(&(hash, stage))?.upgrade()
+        self.shaders_with(hash, stage).lock().get(&(hash, stage))?.upgrade()
+    }
+    fn shaders_with(&self, hash: u64, stage: vk::ShaderStageFlags) -> &Shaders {
+        let is_common = match stage {
+            vk::ShaderStageFlags::VERTEX => hash <= WIDE_TRIVIAL_VERTEX_SHADER,
+            vk::ShaderStageFlags::FRAGMENT => is_stand_in(hash),
+            _ => false,
+        };
+        if is_common { &self.common.all } else { &self.shaders }
     }
     /// Passes on vertices that the CPU shaded.
     pub fn trivial_vertex_shader(&self, wide: bool) -> Arc<Shader> {
-        self.shaders.trivial[usize::from(wide)].clone()
+        self.common.trivial[usize::from(wide)].clone()
     }
     /// From SPIR-V of the generators or of the disk cache. One with that hash is given again as long as it is in use.
     pub fn shader(&self, hash: u64, stage: vk::ShaderStageFlags, spirv: Vec<u32>) -> Arc<Shader> {
@@ -464,6 +478,27 @@ impl Builds {
             }
         }
         extra
+    }
+}
+
+/// The disk cache makes its shaders with this. It does not own the builds, because jobs of the workers have it.
+struct ForDisk(Weak<Builds>);
+impl ForDisk {
+    fn builds(&self) -> Arc<Builds> {
+        self.0.upgrade().expect("the workers are done before the builds of a title go")
+    }
+}
+impl MakeShader for ForDisk {
+    fn compile(&self, hash: u64, stage: vk::ShaderStageFlags, spirv: &[u32]) -> Option<Arc<Shader>> {
+        let shader = self.builds().shader(hash, stage, spirv.to_vec());
+        // Another worker may be at the same one.
+        shader.wait().is_some().then_some(shader)
+    }
+    fn compile_later(&self, hash: u64, stage: vk::ShaderStageFlags, make: MakeSpirv) -> Arc<Shader> {
+        self.builds().shader_in_background(hash, stage, make)
+    }
+    fn queue(&self, job: Box<dyn FnOnce() + Send>) {
+        self.builds().in_background(job);
     }
 }
 
@@ -877,7 +912,7 @@ impl PipelineCache {
     pub fn new(gfx: &mut Gfx, dirs: Arc<UserDirs>, settings: &Arc<Settings>, title_id: u64) -> Self {
         let cache = Cache::new(gfx, &dirs, settings);
         Self {
-            disk: DiskCache::new(dirs.clone(), title_id, cache.builds.profile()),
+            disk: disk_of(&cache.builds, &dirs, title_id),
             cache,
             bindings: Bindings::default(),
             dirs,
@@ -894,16 +929,16 @@ impl PipelineCache {
         if self.loaded {
             gfx.finish();
             self.cache.replace_builds(None);
-            self.disk = self.new_disk(self.title);
+            self.disk = disk_of(&self.cache.builds, &self.dirs, self.title);
         }
         self.others = Titles { first: self.title, others: Vec::new() };
         self.generation += 1;
         self.loaded = true;
         let Self { cache, disk, .. } = self;
-        cache.load(self.title, progress, |_| disk.load(gfx, stop, progress));
+        cache.load(self.title, progress, |cache| load_disk(cache, disk, gfx, stop, progress));
     }
     /// Takes the caches of another title. Those of the one before are kept if that comes back: a game after an applet.
-    pub fn switch_title(&mut self, gfx: &mut Gfx, title_id: u64) {
+    pub fn switch_title(&mut self, gfx: &mut Gfx, title_id: u64, stop: &AtomicBool, progress: LoadProgress<'_>) {
         if self.loaded && self.title == title_id {
             log::debug!(
                 target: "Render.Vulkan",
@@ -923,32 +958,31 @@ impl PipelineCache {
         }
         let known = self.others.take(title_id);
         let is_known = known.is_some();
-        let (disk, builds) =
-            known.map_or_else(|| (self.new_disk(title_id), None), |(disk, builds)| (disk, Some(builds)));
-        let was = (std::mem::replace(&mut self.disk, disk), self.cache.replace_builds(builds));
+        let (disk, builds) = known.unwrap_or_else(|| {
+            let builds = Arc::new(self.cache.builds.for_another_title());
+            (disk_of(&builds, &self.dirs, title_id), builds)
+        });
+        let was = (std::mem::replace(&mut self.disk, disk), self.cache.replace_builds(Some(builds)));
         let was = (std::mem::replace(&mut self.title, title_id), was);
         if self.loaded {
             self.others.keep(was, title_id);
         } else {
             self.others.first = title_id;
         }
-        self.cache.builds.shaders.all.lock().retain(|_, shader| shader.strong_count() != 0);
+        self.cache.builds.shaders.lock().retain(|_, shader| shader.strong_count() != 0);
         self.generation += 1;
         self.loaded = true;
 
         let Self { cache, disk, .. } = self;
         cache.load(title_id, &|_, _, _, _| {}, |cache| {
             if !is_known {
-                disk.load(gfx, &AtomicBool::new(false), &|_, _, _, _| {});
+                load_disk(cache, disk, gfx, stop, progress);
             }
             // The title's stored pipelines are put together from their parts before the game goes on (nothing is held back
             // meanwhile). The optimizer is not waited for: it would take a tenth of a second and more over each of them,
             // with nothing drawn until it was through its list, as often as a save state was loaded.
             cache.builds.workers.wait_idle();
         });
-    }
-    fn new_disk(&self, title: u64) -> DiskCache {
-        DiskCache::new(self.dirs.clone(), title, self.cache.builds.profile())
     }
     /// The driver crashed while it read this title's cache the last time.
     pub fn load_crashed(&self, title_id: u64) -> bool {
@@ -966,7 +1000,7 @@ impl PipelineCache {
     pub fn builds(&self) -> &Arc<Builds> {
         &self.cache.builds
     }
-    /// For vertex shaders made from now on.
+    /// A setting of the title that [`Self::load`] or [`Self::switch_title`] is called for next.
     pub fn set_accurate_mul(&mut self, on: bool) {
         self.cache.builds.profile.lock().accurate_mul = on;
     }
@@ -1031,6 +1065,24 @@ impl PipelineCache {
         generate: Box<dyn FnOnce() -> Option<Vec<u32>> + Send>,
     ) -> Arc<Shader> {
         self.cache.builds.shader_in_background(hash, stage, generate)
+    }
+}
+fn disk_of(builds: &Arc<Builds>, dirs: &Arc<UserDirs>, title: u64) -> DiskCache {
+    let mut disk = DiskCache::new(dirs.clone(), title, builds.profile());
+    disk.connect(Arc::new(ForDisk(Arc::downgrade(builds))));
+    disk
+}
+/// Has everything built that the title used before.
+fn load_disk(cache: &Cache, disk: &mut DiskCache, gfx: &mut Gfx, stop: &AtomicBool, progress: LoadProgress<'_>) {
+    disk.set_accurate_mul(cache.builds.profile().accurate_mul);
+    if cache.flags.is_none() {
+        return;
+    }
+    disk.load(gfx, stop, progress);
+    for stored in disk.take_stored_pipelines() {
+        if let Err(MissingShader(stage)) = cache.builds.build_stored(&stored.state) {
+            log::error!(target: "Render.Vulkan", "The {stage:?} shader of a stored pipeline is gone");
+        }
     }
 }
 fn blend_emulation(regs: &RegsInternal, profile: &Profile) -> [bool; 2] {
