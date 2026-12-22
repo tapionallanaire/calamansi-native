@@ -1087,3 +1087,54 @@ impl Apt {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::testing::Rig;
+    use cal3ds_api::VAddr;
+    use cal3ds_kernel::ipc::{copy_handles, header, static_buffer};
+
+    const APPLICATION: u32 = 0x300;
+    const REQUEST: u32 = SignalType::Request as u32;
+
+    #[test]
+    fn an_application_registers_is_woken_and_gets_its_parameters_once() {
+        let mut rig = Rig::new();
+        cal3ds_kernel::framework::install::<Apt>(&mut rig.m);
+        let apt = rig.connect("APT:U").unwrap();
+        let at = rig.memory();
+        let registered = |rig: &mut Rig| rig.call(&apt, &[header(9, 1, 0), APPLICATION])[1..3].to_vec();
+        assert_eq!(registered(&mut rig), [0, 0]);
+
+        let reply = rig.call(&apt, &[header(2, 2, 0), APPLICATION, 0]);
+        assert_eq!((reply[1], reply[2]), (0, copy_handles(2)), "{reply:08X?}");
+        assert!(reply[3] != 0 && reply[4] != 0 && reply[3] != reply[4]);
+        assert_eq!(registered(&mut rig), [0, 1]);
+        assert_ne!(rig.call(&apt, &[header(2, 2, 0), APPLICATION, 0])[1], 0, "the slot is taken");
+
+        // The first one to register is woken by the module itself. A glance leaves the parameter there.
+        let out = VAddr(at.0 + 0x800);
+        rig.receive_static(0, 0x20, out);
+        for command in [0xE, 0xE, 0xD] {
+            let reply = rig.call(&apt, &[header(command, 2, 0), APPLICATION, 0x20]);
+            assert_eq!(reply[1..5], [0, 0, SignalType::Wakeup as u32, 0], "{command:X}");
+        }
+        assert_ne!(rig.call(&apt, &[header(0xD, 2, 0), APPLICATION, 0x20])[1], 0, "it was received");
+
+        // The reply has the size asked for, and says how much of it was sent.
+        rig.space().write_block(at, &[0xAB; 16]);
+        rig.space().write_block(out, &[0xFF; 0x20]);
+        let message = [header(0xC, 4, 4), APPLICATION, APPLICATION, REQUEST, 16, copy_handles(1), 0];
+        let send = [&message[..], &[static_buffer(16, 0), at.0]].concat();
+        assert_eq!(rig.call(&apt, &send)[1], 0);
+        assert_ne!(rig.call(&apt, &send)[1], 0, "one waits already");
+        let reply = rig.call(&apt, &[header(0xD, 2, 0), APPLICATION, 0x20]);
+        assert_eq!(reply[1..5], [0, APPLICATION, REQUEST, 16]);
+        let mut data = [0; 0x20];
+        rig.space().read_block(out, &mut data);
+        assert_eq!((data[..16].to_vec(), data[16..].to_vec()), (vec![0xAB; 16], vec![0; 16]));
+        let unknown = [&[message[0], APPLICATION, APPLICATION, 0x99], &send[4..]].concat();
+        assert_eq!(rig.call(&apt, &unknown)[1], INVALID_ARGUMENT.0);
+    }
+}

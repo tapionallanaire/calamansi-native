@@ -7,18 +7,19 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** waves 1 to 6 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
-Five units of these waves work but stay open. The first three each wait for a part of a later unit, which marks both done;
-the last two wait for the owner (section 9):
+**State:** waves 1 to 7 are merged, and the backend boots games (section 4). What is left is `todo!("<unit id>")`;
+`port_map.tsv` says which files are done. These units of the finished waves work but stay open:
 
-- `arm-jit-runtime`: the order of the passes, the regions that are translated ahead and `VerifyTaken`, with
-  `arm-jit-glue-ahead`. (Of the pass over comparison flags the form that uses the host's flags as they are is not here. It
-  would save an instruction, in `jit_ops`.)
-- `rf-delta-jit-fuzz`: programs that run while another thread translates ahead, with the store of `arm-jit-glue-ahead`. The
-  fuzzer then gets an engine for `JitCore`.
+- `rf-delta-jit-fuzz`: programs that run while another thread translates ahead. The fuzzer needs an engine for `JitCore`.
+- `arm-jit-glue-ahead`: aids of profiling builds only: the watch on a guest address (`SetDebugWatch`), and the experiments
+  `PreciseMemoryHalts`, `CountGuestInstructions` and `LegacySliceTicks`.
+- `core-root-system`: a state of the other model of the console (Old or New 3DS), or that change at a reset, is refused. The
+  C++ makes everything anew. Native execution comes with `arm-nce-host`; until then its setting takes the JIT.
+- `svc-b-http`: TLS 1.0, TLS 1.1 and the exchange of keys with RSA, which `rustls` does not have, so old servers are out of
+  reach; `$MATCH` and the like in a URL replacement; and the certificate below.
 - `fs-romfs-layered-patch`: the reader of a RomFS over Artic, with `fs-artic`.
-- `fs-ncch-container`: the font data that the C++ has built in for the shared font archives.
-- `svc-a-am-install`: the three certificates of the console that the C++ has built in.
+- `fs-ncch-container`: the font data that the C++ has built in for the shared font archives. It waits for the owner (section 9).
+- `svc-a-am-install` and `svc-b-http`: the certificates of the console that the C++ has built in. They wait for the owner too.
 
 ## 1. Crates
 
@@ -148,8 +149,8 @@ Threads:
 - `FrameLimiter::configure` at boot and after each change of the settings; `wait_once` after a state was saved or
   loaded; frame advance off before shutdown.
 - The presenter writes `Pacing::pacing_scale` and `Pacing::pacing_active`.
-- `hitch_tracker`: the thread that emulates is the one that calls `end_period`. `Backend` calls `set_enabled` for the overlay,
-  shows `take_report`, and calls `note_paused`. Before `Machine::end_frame` it hands over `GuestMemory::take_announced`
+- `hitch_tracker`: the thread that emulates is the one that calls `end_period`. The session of the app calls `set_enabled` for the overlay
+  and shows `take_report`; `Backend` calls `note_paused`. Before `Machine::end_frame` it hands over `GuestMemory::take_announced`
   (`note_gpu_calls`), and `Gpu` what `PicaCore::take_measures` has (`note_called_lists`, `note_draw_sites`).
 - Around each `GpuPort::vblank`, replays of Run-Ahead included: `Gsp::show_framebuffers` right before it, or what a game
   swaps through shared memory appears a frame late, and `Machine::pump_ports` right after it.
@@ -444,7 +445,41 @@ Threads:
   once it is empty. A host without dialogs answers with `applets::default_reply`. The game goes on while a dialog is open.
 - At process exit `plgldr` frees `memory_block` in the region that it lies in, and reads `plugin_3gx::LAUNCH_STATUS_ADDRESS`.
 
+- `svc-a-apt-ipc`: `apt.rs` was written for the first boot and answers all the commands of the C++. Left: compare it with the
+  C++ once more, and tests; so far one covers registration and parameters. An event that fires while `Apt` is taken out of
+  the machine is lost.
+- `svc-a-cam-y2r`: `y2r.rs` is complete, with one test. `cam` and `dlp` only start and have an empty state. `plgldr` starts
+  and keeps its context; without its hooks no plugin loads.
+- `svc-b-dlp`: packets of UDS come with a timing event each millisecond, so a wait for the status becomes a state machine.
+  Call `uds_signal_when_connected` after `uds_connect`. `uds_status` does not reset `changed_nodes`.
+- `boss` reads all files of SpotPass, the C++ stops after 32.
+
+**The session** (`cal3ds-core`)
+
+- `Backend::write_state` needs `Backend::is_settled`: with work of the host in flight, a program would wait for ever after the
+  load. `cal3ds-run` goes on frame by frame until then, and Run-Ahead has to look at it before each state.
+- `core-root-run-ahead`: not while a room is connected, a movie is active or `AppletManager::has_active_applet()`. Call
+  `Hid::sample` only, then `Hid::freeze` and `Ir::freeze`.
+- `applets-misc-gdbstub` owns the watch handler of a page table while it is on, so it reports unmapped accesses as `SIGSEGV`.
+- `AppLoader::load` is also called for a state that needs a console of its own; the state replaces the process it makes.
+  `dump_romfs` and `dump_update_romfs` are methods of `NcchLoader`.
+- `rf-delta-jni-session`: the hitch overlay is its own (`set_enabled`, `take_report`). `Am::register_bundle` takes tar bundles
+  only, so loose files are installed by the app. A nickname in a room has 4 to 20 characters. `HostEvent::ShaderCacheCrash`
+  asks whether to go on; the title has ended by then.
+- `rf-delta-host-devices`: `ptm` calls `Host::battery` from its first event on, which is still a `todo!` there. The host calls
+  `front_buffer::set_display_rates`.
+- `vulkan-shader-preset`: until it is there, a `shader_preset` in the settings panics.
+- To have two runs the same: `init_clock` and `init_ticks_type` fixed, `deterministic_async_operations`, no
+  `enable_realtime_audio`, no `async_shader_compilation`, and the same user folder, because a new one gets a console id at
+  random. `disable_right_eye_render` learns while the game runs: the pictures stay the same, the image of the right eye in
+  memory does not. `cal3ds-run` sets all of this but the folder.
+- The interpreter and the JIT count ticks differently, as in the C++, so the same frame number is not the same moment.
+- A screenshot of Vulkan is composed when it is asked for, one of the software renderer is that of the last VBlank.
+
 **Video, sound, files**
+
+- The software renderer's picture is one row lower than Vulkan's, and has a wrong pixel at the top right of each screen, as in
+  the C++. Text on a plate at the same depth loses pixels to rounding there, also as in the C++.
 
 - `DepthFormat`, `PixelFormat` and `LightingConfig` helpers panic on values that do not exist, where the C++ ends the
   program. A game can write such values: check them first where the port is to go on.
@@ -494,6 +529,19 @@ A unit starts after the units it uses. Where the C++ has a cycle, code against t
 | 7 | core-root-system, fs-app-loaders, svc-a-apt-manager, arm-jit-glue-ahead, vulkan-stand-in, vulkan-rasterizer-policies, vulkan-renderer, svc-a-cecd, svc-a-boss, svc-a-am-ipc, core-root-cheats-movie-y2r, svc-c-nwm, svc-c-ir-mic, svc-b-http, svc-c-nfc, svc-d-system | **first boot** with `cal3ds-run`: a 3DSX and a retail title, first interpreter and software, then JIT and Vulkan, the same hash twice; then a state round trip |
 | 8 | svc-a-apt-ipc, svc-a-cam-y2r, svc-b-dlp, svc-d-plgldr, fs-artic, core-root-run-ahead, core-root-system-titles, applets-misc-gdbstub, applets-misc-rpc, applets-misc-dumping, rf-delta-bundled-mods, rf-delta-android-runtime, rf-delta-host-devices, vulkan-shader-preset, rf-delta-tests-video-policies | the app plays a title without a profile on a handheld; Run-Ahead on and off give the same hash |
 | 9 | rf-delta-jni-session, rf-delta-external-mods, rf-delta-shader-presets, rf-delta-tests-core, rf-delta-device-regression, arm-nce-host, arm-nce-runner | regression script, then 10 minutes of real play per title with the sound in sync |
+
+**The first boot** (wave 7, `cal3ds-run`, pictures looked at)
+
+| title | interpreter + software, PC | interpreter + Vulkan, PC | JIT + software, arm64 under QEMU |
+|---|---|---|---|
+| a small 3DSX that draws two screens by itself | same as Vulkan but for the row below | right | right |
+| Fire Emblem Fates (retail, decrypted) | to the making of a character | the same scenes | to the title screen |
+| Radiant Historia (retail, decrypted) | to the first scenes of the story | the same scenes | to the choice of a mode |
+
+Each run twice gave the same pictures. A state that is loaded twice and played on for up to 120 frames gave the same memory
+and pictures in each of the three. Not tried: a handheld, Vulkan together with the JIT, sound (nobody listened), titles that ask
+for the shared font, encrypted titles. QEMU shows that instructions do the right thing, not memory ordering, the
+maintenance of caches or speed.
 
 ## 5. Where the port differs from the first design
 
@@ -617,6 +665,18 @@ Each point is what the C++ callers needed.
     suffers in a game, `Lane::Other` in `file_read` gives the way of the C++.
 56. Without the console's files the serial number and friend code seed of `cfg` are errors. The C++ answers with success and
     zeros.
+
+**Found in wave 7**
+
+57. A session gets its room, movie, game card and runner in the `OpenRequest`. The C++ has them in globals.
+58. Loaders get the settings, and the memory mode with `set_memory_mode`. What a chainload hands on is taken from `Apt` and
+    `Plgldr`, not from the `Chainload`.
+59. One recompiler serves all cores. `CpuCore::code_loaded` says of each area whether the process can write there; loads from
+    the others become constants.
+60. A stream buffer that gets no memory of the GPU falls back to that of the processor.
+61. With `deterministic_async_operations` the software renderer does not decode on a thread, because the end of its work
+    follows the host's time. The C++ does so all the same.
+62. The licences of amiitool and SGSR are in `THIRD_PARTY_LICENSES.txt`.
 
 **Not ported** (109 rows in `port_map.tsv`, each with its reason)
 

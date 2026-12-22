@@ -14,7 +14,7 @@ fn function(n: u32) -> Location {
     location(CODE + n * 0x20)
 }
 fn copy_of(words: Vec<u32>) -> Request {
-    Request::Copy(Arc::new(CodeCopy::new(CODE, words)))
+    Request::Copy(Arc::new(CodeCopy::new(CODE, words, true)))
 }
 /// The functions of a chain that there is code for.
 fn functions(worker: &Worker, kind: u32) -> Vec<u32> {
@@ -27,8 +27,8 @@ fn finish(worker: &mut Worker) {
 #[test]
 fn copies() {
     let mut copies = Copies::default();
-    copies.add(Arc::new(CodeCopy::new(0x1000, vec![1, 2, 3, 4])));
-    copies.add(Arc::new(CodeCopy::new(0x1010, vec![5])));
+    copies.add(Arc::new(CodeCopy::new(0x1000, vec![1, 2, 3, 4], true)));
+    copies.add(Arc::new(CodeCopy::new(0x1010, vec![5], true)));
     assert_eq!(
         [0xFFC, 0x1000, 0x100C, 0x1010, 0x1014].map(|at| copies.read(at)),
         [None, Some(1), Some(4), Some(5), None]
@@ -39,7 +39,7 @@ fn copies() {
         [false, true, true, false, false]
     );
     // One that overlaps takes the place of the other.
-    copies.add(Arc::new(CodeCopy::new(0x1008, vec![7])));
+    copies.add(Arc::new(CodeCopy::new(0x1008, vec![7], true)));
     assert_eq!([0x1004, 0x1008, 0x1010].map(|at| copies.read(at)), [None, Some(7), Some(5)]);
 }
 
@@ -111,7 +111,7 @@ fn guesses_that_are_not_covered() {
 #[test]
 fn the_store() {
     let mut copies = Copies::default();
-    copies.add(Arc::new(CodeCopy::new(CODE, chain(3))));
+    copies.add(Arc::new(CodeCopy::new(CODE, chain(3), true)));
     let store = Store::default();
     assert!(!store.is_ready() && store.translate(function(0), &copies).is_none());
     let kind = store.configure(&config());

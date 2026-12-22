@@ -249,9 +249,8 @@ impl Guest for Copied<'_> {
     fn read_code(&self, addr: VAddr) -> Option<u32> {
         self.copies.read(addr.0)
     }
-    /// Only memory that nothing writes is copied.
     fn read_only_word(&self, addr: VAddr) -> Option<u32> {
-        self.copies.read(addr.0)
+        self.copies.read_constant(addr.0)
     }
     fn is_known(&self, location: Location) -> bool {
         self.store.kept.lock().by_entry.contains_key(&location)

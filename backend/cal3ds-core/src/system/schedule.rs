@@ -372,13 +372,14 @@ impl Backend {
         Some(ran)
     }
 
-    /// Tells the core which memory of the process has code or constants that nothing writes: the title's own, and that of
-    /// the modules it has loaded.
+    /// Tells the core which memory of the process has code or constants: the title's own, and that of the modules it has
+    /// loaded. Homebrew may write to its code.
     fn announce_code(&mut self, core: usize, process: ObjId) {
         let Some(process) = self.machine.kernel.get::<Process>(process) else { return };
         for area in process.vm.areas() {
-            if area.state == VmaState::Code && area.permissions & perm::WRITE == 0 {
-                self.cores[core].cpu.code_loaded(&process.vm.space, area.base, area.size);
+            let read_only = area.state == VmaState::Code && area.permissions & perm::WRITE == 0;
+            if area.backing.is_some() && (read_only || area.permissions & perm::EXECUTE != 0) {
+                self.cores[core].cpu.code_loaded(&process.vm.space, area.base, area.size, read_only);
             }
         }
     }

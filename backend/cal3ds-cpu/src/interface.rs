@@ -47,8 +47,9 @@ pub trait CpuCore: Send {
     fn clear_code(&mut self);
     /// Another process runs from now on. Cores that keep code per process look it up here.
     fn switch_process(&mut self, _process_id: u32, _space: &AddressSpace) {}
-    /// Code pages were loaded for the first time: a JIT may translate them ahead on its workers.
-    fn code_loaded(&mut self, _space: &AddressSpace, _addr: VAddr, _len: u32) {}
+    /// Code pages were loaded for the first time: a JIT may translate them ahead on its workers. `read_only`: the
+    /// process cannot write there, so that what is loaded from there is known.
+    fn code_loaded(&mut self, _space: &AddressSpace, _addr: VAddr, _len: u32, _read_only: bool) {}
     /// Run-Ahead was switched on or off while a game runs. It protects pages of the address space, so code that goes
     /// around them must be translated again. `true` if code was dropped, and the next frame is a slow one.
     fn set_run_ahead(&mut self, _on: bool) -> bool {

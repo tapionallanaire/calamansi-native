@@ -15,10 +15,10 @@
 //! - All cores of a console run on one recompiler: make one [`JitCore`] and give each core a clone. What is said to one
 //!   of them (code that changed, Run-Ahead) is said to all; saying it to each does no harm.
 //! - [`JitCore::for_title`] before the first run, or nothing is kept or translated ahead.
-//! - [`CpuCore::code_loaded`] for each area of a process that holds its code or the constants loaded with it **and that
-//!   the process cannot write** (`VmaState::Code` without `perm::WRITE`), once it is mapped and filled: at the start of a
-//!   process, after a module was loaded, and after a state was, for it makes new page tables. Loads from there become
-//!   constants. The same area again is passed over.
+//! - [`CpuCore::code_loaded`] for each area of a process that holds its code or the constants loaded with it, once it is
+//!   mapped and filled: at the start of a process, after a module was loaded, and after a state was, for it makes new page
+//!   tables. The same area again is passed over. Loads from an area that is `read_only` become constants, so that is for
+//!   those that **the process cannot write** (`VmaState::Code` without `perm::WRITE`).
 //! - After that, [`CpuCore::invalidate_code`] for whatever is patched there. A range of whole pages may also mean that the
 //!   process can write there now, or that a module is gone, so nothing is made of its words any more until it is
 //!   announced again: first all of `Kernel::code_changes`, then `code_loaded` for the areas there are.
@@ -81,6 +81,8 @@ struct Process {
     table: Weak<PageTable>,
     runtime: JitRuntime,
     areas: Areas,
+    /// Where else code is.
+    written: Areas,
     /// Which translations of the store are of use to it, see [`store::Store::configure`].
     kind: Option<u32>,
     /// What of the runtime's counters is in the store's figures.
@@ -125,7 +127,7 @@ impl Title {
     }
 }
 
-/// Memory of a process that nothing writes: first address and the one after the last. They do not overlap.
+/// Memory of a process: first address and the one after the last. They do not overlap.
 #[derive(Default)]
 struct Areas(Vec<Range<u32>>);
 
@@ -264,6 +266,7 @@ impl Glue {
             table: Arc::downgrade(&space.table),
             runtime: runtime.expect("no memory for translated code"),
             areas: Areas::default(),
+            written: Areas::default(),
             kind: None,
             counted: Counters::default(),
         });
@@ -273,9 +276,9 @@ impl Glue {
     fn enter(&mut self, state: &mut CpuState, cx: &mut RunContext<'_>, step: bool) -> Halt {
         self.select(cx.space);
         let Self { processes, current, title, run_ahead, options, figures, .. } = self;
-        let Process { runtime, areas, kind, counted, .. } = &mut processes[*current];
+        let Process { runtime, areas, written, kind, counted, .. } = &mut processes[*current];
         let mut translate = |cx: &TranslateContext<'_>, location: Location| {
-            Translation { title, areas, kind, options, run_ahead: *run_ahead }.make(cx, location)
+            Translation { title, areas, written, kind, options, run_ahead: *run_ahead }.make(cx, location)
         };
         let mut enter = |cx: &mut RunContext<'_>| match step {
             true => runtime.step(state, cx, &mut translate),
@@ -328,6 +331,7 @@ impl CpuCore for JitCore {
             process.runtime.invalidate(addr, len);
             if whole_pages && !everything {
                 process.areas.cut(addr.0..addr.0.saturating_add(len));
+                process.written.cut(addr.0..addr.0.saturating_add(len));
             }
         }
     }
@@ -339,13 +343,20 @@ impl CpuCore for JitCore {
     fn switch_process(&mut self, _process_id: u32, space: &AddressSpace) {
         self.glue().select(space);
     }
-    fn code_loaded(&mut self, space: &AddressSpace, addr: VAddr, len: u32) {
+    fn code_loaded(&mut self, space: &AddressSpace, addr: VAddr, len: u32, read_only: bool) {
         let glue = &mut *self.glue();
         let area = addr.0..addr.0.saturating_add(len & !3);
-        if glue.select(space).areas.add(area.clone())
+        let process = glue.select(space);
+        let (areas, others) = if read_only {
+            (&mut process.areas, &mut process.written)
+        } else {
+            (&mut process.written, &mut process.areas)
+        };
+        others.cut(area.clone());
+        if areas.add(area.clone())
             && let Some(ahead) = &mut glue.title.ahead
         {
-            ahead.begin(space, area);
+            ahead.begin(space, area, read_only);
         }
     }
     /// While it is on nothing is taken from what is kept or was translated ahead, and nothing is added.
@@ -452,6 +463,7 @@ fn is_checked(region: &Region, guest: &dyn Guest) -> bool {
 struct Translation<'a> {
     title: &'a mut Title,
     areas: &'a Areas,
+    written: &'a Areas,
     kind: &'a mut Option<u32>,
     options: &'a Options,
     run_ahead: bool,
@@ -552,7 +564,8 @@ impl Translation<'_> {
                 if !is_checked(&region, guest) {
                     store.keep(kept, kind);
                 }
-                ahead.note_on_demand(cx.space, self.areas.of_word(location.pc().0).cloned(), location);
+                let of = |areas: &Areas, read_only| Some((areas.of_word(location.pc().0)?.clone(), read_only));
+                ahead.note_on_demand(cx.space, of(self.areas, true).or_else(|| of(self.written, false)), location);
                 region
             }
         };

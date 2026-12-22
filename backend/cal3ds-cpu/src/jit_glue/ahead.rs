@@ -39,18 +39,20 @@ pub struct CodeCopy {
     base: u32,
     end: u32,
     words: Vec<u32>,
+    /// The title cannot write there, so a word is a constant.
+    read_only: bool,
     taken: Instant,
 }
 
 impl CodeCopy {
-    pub fn new(base: u32, words: Vec<u32>) -> Self {
-        Self { base, end: base + words.len() as u32 * 4, words, taken: Instant::now() }
+    pub fn new(base: u32, words: Vec<u32>, read_only: bool) -> Self {
+        Self { base, end: base + words.len() as u32 * 4, words, read_only, taken: Instant::now() }
     }
     /// The area is that of whole words.
-    fn take(space: &AddressSpace, area: Range<u32>) -> Self {
+    fn take(space: &AddressSpace, area: Range<u32>, read_only: bool) -> Self {
         let mut words = vec![0u32; area.len() / 4];
         space.read_block(VAddr(area.start), bytemuck::cast_slice_mut(&mut words));
-        Self::new(area.start, words)
+        Self::new(area.start, words, read_only)
     }
     fn overlaps(&self, other: &Self) -> bool {
         self.base < other.end && other.base < self.end
@@ -72,6 +74,9 @@ impl Copies {
     }
     pub fn read(&self, addr: u32) -> Option<u32> {
         self.0.iter().find_map(|(copy, _)| Some(copy.words[copy.index(addr)?]))
+    }
+    pub fn read_constant(&self, addr: u32) -> Option<u32> {
+        self.0.iter().filter(|(copy, _)| copy.read_only).find_map(|(copy, _)| Some(copy.words[copy.index(addr)?]))
     }
     fn is_covered(&self, addr: u32) -> bool {
         self.0.iter().find_map(|(copy, covered)| Some(covered[copy.index(addr)?])).unwrap_or(false)
@@ -146,25 +151,26 @@ impl AheadTranslation {
     }
 
     /// Code was loaded and is about to run.
-    pub fn begin(&mut self, space: &AddressSpace, area: Range<u32>) {
-        let copy = self.copy(space, area);
+    pub fn begin(&mut self, space: &AddressSpace, area: Range<u32>, read_only: bool) {
+        let copy = self.copy(space, area, read_only);
         self.shared.want(|wanted| wanted.requests.push_back(Request::Copy(copy)));
     }
-    fn copy(&mut self, space: &AddressSpace, area: Range<u32>) -> Arc<CodeCopy> {
-        let copy = Arc::new(CodeCopy::take(space, area));
+    fn copy(&mut self, space: &AddressSpace, area: Range<u32>, read_only: bool) -> Arc<CodeCopy> {
+        let copy = Arc::new(CodeCopy::take(space, area, read_only));
         self.copied.retain(|other| !other.overlaps(&copy));
         self.copied.push(copy.clone());
         copy
     }
 
-    /// Code was translated there because it was asked for. `area` is what it is in.
-    pub fn note_on_demand(&mut self, space: &AddressSpace, area: Option<Range<u32>>, location: Location) {
+    /// Code was translated there because it was asked for. `area` is what it is in, and
+    /// whether that is read-only.
+    pub fn note_on_demand(&mut self, space: &AddressSpace, area: Option<(Range<u32>, bool)>, location: Location) {
         let pc = location.pc();
-        let (Some(area), Some(first_word)) = (area, space.try_read(pc)) else { return };
+        let (Some((area, read_only)), Some(first_word)) = (area, space.try_read(pc)) else { return };
         // Is it part of what was copied, and as it was then?
         let known = self.copied.iter().find_map(|copy| Some((copy, copy.words[copy.index(pc.0)?])));
         let copy_it = known.is_none_or(|(copy, word)| word != first_word && copy.taken.elapsed() >= COPY_INTERVAL);
-        let copy = copy_it.then(|| self.copy(space, area));
+        let copy = copy_it.then(|| self.copy(space, area, read_only));
         self.shared.want(|wanted| {
             wanted.requests.extend(copy.map(Request::Copy));
             wanted.requests.push_back(Request::OnDemand(Entry { location, first_word }));

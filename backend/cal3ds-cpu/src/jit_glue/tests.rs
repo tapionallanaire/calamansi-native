@@ -222,7 +222,7 @@ mod runs {
             state.ctx.r[0]
         }
         fn announce(&mut self) {
-            self.core.code_loaded(&self.space, VAddr(CODE), 0x2000);
+            self.core.code_loaded(&self.space, VAddr(CODE), 0x2000, true);
         }
         fn figures(&self) -> [u64; 4] {
             let glue = self.core.glue();
@@ -312,6 +312,28 @@ mod runs {
         assert_eq!(machine.call(0), 8);
         write(&machine.space, LITERALS, &[9]);
         assert_eq!(machine.call(0), 9, "it is read from memory now");
+    }
+
+    #[test]
+    fn code_that_can_be_written_is_translated_ahead_without_constants() {
+        // The first function of a chain, and what loads a word: ldr r0, [pc, #0xEF8]; bx lr
+        let mut machine = Machine::titled(None, &chain(6));
+        write(&machine.space, CODE + 0x100, &[0xE59F_0EF8, BX_LR]);
+        write(&machine.space, LITERALS, &[7]);
+        machine.core.code_loaded(&machine.space, VAddr(CODE), 0x2000, false);
+        assert_eq!(machine.call(0), 6);
+        machine.wait_for(|store| store.size().regions >= 4);
+        machine.core.clear_code();
+        assert_eq!(machine.call(0), 6);
+        assert_ne!(machine.figures()[0], 0, "it was there already");
+
+        let mut load = machine.state(0);
+        load.ctx.r[15] = CODE + 0x100;
+        for value in [7, 8] {
+            write(&machine.space, LITERALS, &[value]);
+            let mut core = machine.core.clone();
+            assert_eq!(machine.call_on(&mut core, load.clone()).1.ctx.r[0], value);
+        }
     }
 
     #[test]
