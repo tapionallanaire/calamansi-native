@@ -34,7 +34,10 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import org.calamansi.native3ds.saves.SaveTransfer
+import org.calamansi.native3ds.saves.SaveVault
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.json.JSONObject
@@ -90,6 +93,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var titleName = "Calamansi Native"
     private var buildDir = ""
     private var saveRoot = ""
+    @Volatile private var saveGuard: SaveVault.Guard? = null
     private var customDriver = ""
     private var resScale = 2
     private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
@@ -268,6 +272,14 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
             override fun onGameThread(job: () -> Unit) {
                 gameThreadJobs.add(job)
+            }
+            override fun beforeLoad() {
+                // A save made in the game after this replaces the one there is, which may be newer than the state.
+                try {
+                    SaveTransfer.backup(applicationContext, titleId)
+                } catch (e: Exception) {
+                    Log.w(TAG, "The in-game save was not copied before loading a state", e)
+                }
             }
             override fun stateLoaded() {
                 paused.set(false)
@@ -514,14 +526,33 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     /** Starts the game (again) on the game thread. False when it could not, which the player is told. */
     private fun launchGame(clearShaders: Boolean): Boolean {
+        // Before the engine opens any save: hold them for this game, also over a restart, until endGame.
+        if (saveGuard == null) {
+            try {
+                val (guard, note) = SaveTransfer.openForGame(applicationContext, titleId)
+                saveGuard = guard
+                if (note != null) runOnUiThread { Toast.makeText(this, note, Toast.LENGTH_LONG).show() }
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot open saves", e)
+                runOnUiThread { showStopped("The saves could not be opened. ${e.message}", false) }
+                return false
+            }
+        }
         if (clearShaders) NativeBridge.nativeClearShaderCache(buildDir)
-        val startJson = NativeBridge.nativeStartSession(
-            buildDir,
-            saveRoot,
-            customDriver,
-            resScale,
-            swapScreens,
-        )
+        // One step with endGame's stop: a game must never start after its hold on the saves is gone.
+        val startJson = synchronized(running) {
+            if (!running.get()) {
+                saveGuard?.close()
+                return false
+            }
+            NativeBridge.nativeStartSession(
+                buildDir,
+                saveRoot,
+                customDriver,
+                resScale,
+                swapScreens,
+            )
+        }
         val startObj = try { JSONObject(startJson) } catch (_: Exception) { null }
         val err = if (startObj == null) "The game could not start." else startObj.optString("error", "")
         if (startObj == null || err.isNotBlank()) {
@@ -1120,7 +1151,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         try { gameThread?.join(2000) } catch (_: InterruptedException) {}
         try { bottomPresentation?.dismiss() } catch (_: RuntimeException) {}
         bottomPresentation = null
-        NativeBridge.nativeStopSession()
+        synchronized(running) {
+            NativeBridge.nativeStopSession()
+            saveGuard?.close()
+        }
         CalamansiNativeSaveSync.gameEnded(applicationContext)
     }
 

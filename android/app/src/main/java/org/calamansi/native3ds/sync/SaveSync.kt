@@ -30,6 +30,7 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
+import org.calamansi.native3ds.saves.SaveVault
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -52,22 +53,24 @@ class SyncConsole(
     val units: (synced: List<String>) -> Map<String, File>,
     /** The game's name for a unit, when this app knows it (shown in the conflict dialog). */
     val name: (unit: String) -> String? = { null },
+    val links: UnitLinks = UnitLinks(),
 )
 
+/** One game's save that changed on both sides: [unit] names it, [units] are all its parts and where they are here. */
 class Conflict(
     val console: SyncConsole,
     val unit: String,
-    val local: File,
-    val remote: File,
+    val units: Map<String, File>,
+    remoteRoot: File,
 ) {
-    class Details(file: File) {
+    class Details(files: Collection<File>) {
         var modified = 0L
             private set
         var bytes = 0L
             private set
 
         init {
-            if (file.exists()) {
+            for (file in files) if (file.exists()) {
                 file.walkTopDown().filter { it.isFile && !isSyncthingFile(it.name) }.forEach {
                     modified = maxOf(modified, it.lastModified())
                     bytes += it.length()
@@ -76,8 +79,8 @@ class Conflict(
         }
     }
 
-    val here = Details(local)
-    val there = Details(remote)
+    val here = Details(units.values)
+    val there = Details(units.keys.map { File(remoteRoot, it) })
 }
 
 class SaveSync(
@@ -314,19 +317,38 @@ class SaveSync(
     fun reconcile(console: SyncConsole): List<Conflict> {
         if (playing() == console.id) return emptyList()
         val remoteRoot = File(synced, console.id)
-        val units = console.units(listUnits(remoteRoot, console.depth))
-        val (conflicts, pushed) = reconcileUnits(units, remoteRoot, File(backups, console.id), db.of(console.id)) {
-            Log.i(TAG, "${console.id} $it")
+        // Held against a game, a restore or a save editor that has the saves open.
+        return SaveVault(context.filesDir).lock(LOCK_WAIT_MS).use {
+            val units = console.units(listUnits(remoteRoot, console.depth))
+            val (conflicts, pushed) =
+                reconcileUnits(units, remoteRoot, File(backups, console.id), db.of(console.id), console.links) {
+                    Log.i(TAG, "${console.id} $it")
+                }
+            if (pushed) rescan()
+            conflicts.map { group ->
+                Conflict(console, group, units.filterKeys { console.links.group(it) == group }, remoteRoot)
+            }
         }
-        if (pushed) rescan()
-        return conflicts.map { unit ->
-            Conflict(console, unit, units.getValue(unit), File(remoteRoot, unit))
+    }
+
+    /**
+     * [files] were restored or imported, under the save lock. That counts as a change made here even when they are what
+     * was synced last: without this, a newer save in the synced folder would replace them without asking.
+     */
+    fun replacedHere(consoleId: String, files: Collection<File>) {
+        val console = consoles.first { it.id == consoleId }
+        val state = db.of(consoleId)
+        for ((unit, file) in console.units(listUnits(File(synced, consoleId), console.depth))) {
+            if (file in files && state.base(unit) != null && hash(file) == state.base(unit)) db.forgetBase(consoleId, unit)
         }
     }
 
     @Synchronized
     fun resolve(c: Conflict, keepLocal: Boolean) {
-        resolveConflict(c.unit, c.local, c.remote, File(backups, c.console.id), keepLocal, db.of(c.console.id))
+        val id = c.console.id
+        SaveVault(context.filesDir).lock(LOCK_WAIT_MS).use {
+            resolveGroup(c.units, File(synced, id), File(backups, id), keepLocal, db.of(id), c.console.links)
+        }
         forget(c)
         if (keepLocal) rescan()
     }
@@ -762,6 +784,9 @@ class SaveSync(
             ContentValues().apply { put("base", hash); put("state", state); put("synced_at", System.currentTimeMillis()) },
         )
 
+        fun forgetBase(console: String, unit: String) =
+            update(console, unit, ContentValues().apply { putNull("base") })
+
         fun state(console: String, unit: String, state: String) =
             update(console, unit, ContentValues().apply { put("state", state) })
 
@@ -798,6 +823,7 @@ class SaveSync(
         private const val TAG = "SaveSync"
         private const val HUB_GUIDE = "https://github.com/tapionallanaire/save-sync-hub"
         const val FOLDER = "calamansi-saves"
+        private const val LOCK_WAIT_MS = 5_000L
         private const val EXIT_JOB_ID = 0x5a5e0100
         private const val PERIODIC_JOB_ID = 0x5a5e01ff
         const val EVERY = "*"

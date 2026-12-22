@@ -39,6 +39,9 @@ class StateMenu(
         /** Run [job] on the game thread between two frames, paused or not. */
         fun onGameThread(job: () -> Unit)
 
+        /** A state is about to replace the game. On the game thread. */
+        fun beforeLoad()
+
         /** A state replaced the game: run on even if it was paused. */
         fun stateLoaded()
     }
@@ -125,6 +128,7 @@ class StateMenu(
     private fun load(slot: Int, previous: Boolean = false, anyway: Boolean = false) {
         hold()
         host.onGameThread {
+            host.beforeLoad()
             val result = JSONObject(NativeBridge.nativeLoadState(slot, previous, anyway))
             val error = result.optString("error")
             val changed = result.optString("files_changed")
@@ -166,7 +170,7 @@ class StateMenu(
     }
 
     private fun loses(entry: StateFiles.Entry) =
-        "Saved ${savedAt(entry)}. Progress since then is lost, and saving in the game afterwards replaces a newer in-game save."
+        "Saved ${savedAt(entry)}. Progress since then is lost, and saving in the game afterwards replaces a newer in-game save (a copy is kept in its backups)."
 
     private fun askLoadAnyway(slot: Int, previous: Boolean, why: String) = show(
         MaterialAlertDialogBuilder(act)

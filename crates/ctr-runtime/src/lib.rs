@@ -10,7 +10,6 @@ pub mod performance;
 mod presentation;
 pub mod profiles;
 pub mod run_inputs;
-pub mod saves;
 pub mod states;
 pub mod title_code;
 pub mod toolchain;
@@ -23,7 +22,6 @@ pub use crate::presentation::clear_shader_cache;
 use crate::presentation::{cpu_pixels, rebuild, CpuImage, Repeats};
 use crate::profiles::profile_for_title;
 use crate::run_inputs::RunInputs;
-use crate::saves::maybe_import_existing_save;
 use crate::states::StateFiles;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
@@ -176,7 +174,10 @@ impl NativeTitleSession {
 
         std::fs::create_dir_all(data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;
-        maybe_import_existing_save(manifest.info.title_id, data_dir);
+        // The app brings in another emulator's save before this, under its save lock (SaveTransfer.kt).
+        let save_dir = data_dir.join(format!("user/savedata/{:016X}", manifest.info.title_id));
+        std::fs::create_dir_all(&save_dir)
+            .with_context(|| format!("create save dir {}", save_dir.display()))?;
         StateFiles::new(data_dir, manifest.info.title_id).recover();
 
         let short_vsync = std::env::var("CALAMANSI_SHORT_VSYNC").is_ok_and(|v| v == "1");
