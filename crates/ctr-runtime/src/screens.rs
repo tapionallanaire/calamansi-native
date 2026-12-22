@@ -146,8 +146,8 @@ impl ScreenSettings {
         settings.popup_size = settings.popup_size.clamp(50, 100);
         settings.pip_size = settings.pip_size.clamp(25, 60);
         settings.large_size = settings.large_size.clamp(25, 100);
-        settings.screen_gap = settings.screen_gap.clamp(0, 120);
-        settings.second_opacity = settings.second_opacity.clamp(20, 100);
+        settings.screen_gap = settings.screen_gap.clamp(0, 480);
+        settings.second_opacity = settings.second_opacity.clamp(0, 100);
         settings.top_width = settings.top_width.clamp(320.0, 800.0);
         settings.slider_3d = settings.slider_3d.clamp(0.0, 1.0);
         Ok(settings)
