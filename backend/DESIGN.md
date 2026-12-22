@@ -7,9 +7,13 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** waves 1 to 3 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
-`pica-core` works but stays open: the bookkeeping of repeated lists in `pica_core.cpp` and `pica_core_internal.h` comes with
-`pica-list-repeat`, and `Facts` with `pica-draw-facts`. Who finishes the second of them marks `pica-core` done.
+**State:** waves 1 to 4 are merged. What is left is `todo!("<unit id>")`; `port_map.tsv` says which files are done.
+Three units of these waves work but stay open, each for a part that belongs to a later one. That one marks both done:
+
+- `pica-core`: the bookkeeping of repeated lists in `pica_core.cpp` and `pica_core_internal.h`, with `pica-list-repeat`.
+- `arm-jit-runtime`: the IR pass over comparison flags with `arm-jit-ir-regalloc`; the order of the passes, the regions that
+  are translated ahead and `VerifyTaken` with `arm-jit-glue-ahead`.
+- `fs-romfs-layered-patch`: the reader of a RomFS over Artic, with `fs-artic`.
 
 ## 1. Crates
 
@@ -131,13 +135,16 @@ Threads:
 
 - Each module registers each event once, in `create`. `Machine::register_event` stops at a second one of the same name.
 - After a state was loaded the kernel calls `Timing::set_804mhz`: the clock is not in the state.
-- Per VBlank, in this order: `PerfStats::note_presented`, `end_system_frame`, the wait for the GPU,
-  `FrameLimiter::limit` in a hitch scope `Limiter`, `Timing::govern_clock` with `last_interval` and the limit over 100,
-  the HID pad's restart, `begin_system_frame`.
+- Per VBlank the run loop calls `Machine::end_frame` after `GpuPort::vblank`. It has the whole order: figures,
+  `GpuPort::end_frame`, the limiter, the clock, `Hooks::frame_begin` (`hid` restarts its pad updates there).
+- A core looks at `Kernel::code_changes` and at the page table only when it is run, so `CpuEnv::svc` returns
+  `SvcExit::Stop` when the call changed either.
 - `FrameLimiter::configure` at boot and after each change of the settings; `wait_once` after a state was saved or
   loaded; frame advance off before shutdown.
 - The presenter writes `Pacing::pacing_scale` and `Pacing::pacing_active`.
-- The limiter reports to `hitch_tracker`, which is a stub until wave 4: nothing may run the limiter before that.
+- `hitch_tracker`: the thread that emulates is the one that calls `end_period`. `Backend` calls `set_enabled` for the overlay,
+  shows `take_report`, and calls `note_paused`. Before `Machine::end_frame` it hands over `GuestMemory::take_announced`
+  (`note_gpu_calls`), and `Gpu` what `PicaCore::take_measures` has (`note_called_lists`, `note_draw_sites`).
 - `Settings::frame_limit` is the limit in force. For turbo the host sends settings with the turbo speed in it.
   `svcKernelSetState` sets `Machine::frame_limit_override`, which `Backend` puts into the settings between frames.
 
@@ -145,9 +152,11 @@ Threads:
 
 - Boot: `Kernel::new`, `init_memory`, `init_resource_limits`, then `Machine::register_kernel_events` once, before a
   service registers an event. Timers and sleeps panic without it.
-- A core's turn: `set_running_core`, its events, `run_deferred`, `reschedule`, the slice, and `reschedule` again right
-  after it, before any event and any other core. `run_deferred` also after each SVC. In another order a woken thread loses
-  its result registers.
+- A core's turn: `set_running_core`, its events, `deliver_wakes`, `reschedule`, the slice, and `reschedule` again right
+  after it, before any event and any other core. `deliver_wakes` also after each SVC; it does `run_deferred`. In another
+  order a woken thread loses its result registers, or goes on without its reply.
+- IPC: `Machine::collect` after service calls and at VBlank. The framework calls `Request::note_command` with the command it
+  found. A module that opens a session to itself does not hear of it through `connected`, since it is on the stack.
 - After every `reschedule`, whatever it returns, clear the reservation of the core. `process_on(core)` gives the page
   table. The kernel only sets the flag `Kernel::reschedule`; the run loop clears it. After `set_unscheduled` sets it, every
   core reschedules.
@@ -178,6 +187,9 @@ Threads:
   that writes the PC ends a block (`ldrb pc`, SVC), so look whether it changed. The first half of a Thumb `bl` has 0 ticks.
   `lsr` and `asr` by 32 arrive as 32, which a Rust shift cannot do. An undefined instruction faults only if its condition
   holds.
+- `fast_exec_arm/tests/lockstep.rs` runs random programs on both interpreters. `is_defined` there is what an ARMv6K says of
+  an instruction; outside of it each goes its own way, as in the C++. `arm-fastinterp-exec-thumb` adds Thumb to it, and the
+  fuzzer can take programs from there. The cores pass on different parts of an SVC's number (8 bits, 16, or all 24).
 - Fast interpreter: `FastOp::ticks` counts from the start of the block, so only the op where the block is left adds them.
   The table on `FastOp` says what each handler finds in the fields. Its ticks are those of the C++ fast interpreter, not of
   the table the other cores share: compare registers and memory between the cores, not ticks. The ARMv6 instructions it
@@ -193,6 +205,9 @@ Threads:
   a multiple of 8, or of 4 up to 132. The table of blocks and the pointers for memory lie on the stack.
   `Guest::read_only_word` gives the same answer during one translation. `alu_interworks` is on, as in the C++ build. The
   runtime counts `STATISTICS.slow_accesses`, and places the cold part, `across` and the `otherwise` of a `BlockLink`.
+- `arm-jit-glue-ahead`: one `JitRuntime` per process, and code for one page table at a time. The glue wraps its `Guest` for
+  `read_only_word`, compares kept regions with memory and says so with `is_checked`. `run` does not ask for breakpoints:
+  with a debugger attached the interpreter runs.
 - `svcBreak` calls `hooks.guest_error` and returns `SvcExit::Stop`. The kernel does not know `cal3ds-cpu`, so `Backend`
   calls `ExceptionHandler::raise` before it reschedules.
 
@@ -206,14 +221,19 @@ Threads:
 - `UniformSync::shaping_hash` comes before anyone clears the dirty bits. `analyze_vertex_array` gives `None` if nothing is
   to be drawn, which counts as drawn.
 - `Rasterizer::draw_triangles` may get no triangles. The Vulkan renderer ends the draw it put off there.
-- `pica-draw-facts` reads `PicaState::draw` and `draws_wide`. Nothing is known of the coverage while the assembler holds
-  vertices. Hints on blur, texels, culling and bounds are for accelerated draws only. It removes the stand-ins for
-  `cfg(test)` in `core/draw.rs` and writes `log_left_out_draw`.
+- One `ShaderEngine` serves the draws and `draw_facts`, which borrows it for each call. Nothing is known of the coverage
+  while the assembler holds vertices. Hints on blur, texels, culling and bounds are for accelerated draws only.
+- Fragment shaders: the caller sets `texture.set_hardware_lod(resolution_factor != 1.0)`, `depth_from_viewport`,
+  `rows_from_top` and `own_pixel` in the `FsConfig`, then calls `fold_flat_tables`, and `keep_depth_only` for a pass
+  without colour, before it uses it as a key. The arguments `half_combiners` and `light_blocks` belong into the key as well. The
+  cache on disk does not store shaders with a `custom_normal`.
 - `pica-list-repeat` may change its signatures and the places that call it; the top of `list_repeat.rs` says what is missing.
-- `video-root-gpu` calls `PicaCore::set_load_dir` before `load_wide_patch`, and hands `take_measures` to the hitch tracker.
+- `video-root-gpu` calls `PicaCore::set_load_dir` before `load_wide_patch`.
+- `video-root-gpu` looks up the hacks of a title in `apply_settings`: the right eye goes to `RightEyeDisabler::enabled` and
+  `FrameLiveness::set_allowed`, `REQUIRES_SHADER_FIXUP` (`is_listed`) to both shader setups.
 - Still a panic where the C++ ends the program: a geometry shader's `setemit` with vertex 3, and an immediate vertex with an
   entry point past the program.
-- Shader JIT: `prepare` opens a hitch scope, a stub until `common-hitch-tracker`. The top of `compiler.rs` lists how it differs.
+- The top of `shader_jit`'s `compiler.rs` lists how the shader JIT differs.
 - `VsConfig::new` leaves `wide_top_screen`, `used_attributes` and `attributes` at 0. The draw path fills them in before it
   uses the config as a key. `pica-glsl-gen` gives the outer loop its counter back too (point 32).
 - Lighting tables are hashed again when `Luts::lighting_writes` changed.
@@ -225,6 +245,14 @@ Threads:
 - `raster-cache-core` owns `validity_epoch` and counts it beside each `mark_*` call and each change of `invalid`. For
   `InvalidateRows` it uses `Regions::of_rows` with `set_all`, `remove_all` and `insert_all`: the owner's tick counts
   always, the rest only if something changed. `DrawAreas::written` is what `finish_draw` invalidates.
+- `RasterizerCache`: `set_scales` and `set_screens` before the transfers of a frame, `note_cpu_read` before the `flush` that
+  a read of the CPU causes, `draw_target` before the textures of a draw, and `clear_all(runtime, false)` before it is
+  dropped. The texture runtime gives retired framebuffers the same wait as surfaces; `Runtime::submit` does not wait.
+- `FrameLiveness`: `apply_settings` at boot and with new settings, `note_screens` at each swap before the end of the frame
+  (also of one Run-Ahead does not show) and after a state was loaded. A rule makes no game access.
+- `Gpu` calls `Renderer::end_frame` with `EmulationTimes::of(&pacing)` after each image, and tells `Renderer::frame_state`
+  of changes on the screens. `FrameFigures` answers without the lock of the GPU. The presenter puts its wait for an image
+  between `begin_image_wait` and `end_image_wait`, and `set_shader_preset_folder` comes at start.
 - `create_buffer` for the host prefers cached memory. A stream buffer that should be the GPU's own and visible to the host
   chooses with `find_memory_type`.
 - Texture packs: `raster-cache-core` keeps its own hash in `UploadQueue<T>`, not the one of the material. `dump` takes the bytes
@@ -240,7 +268,8 @@ Threads:
 - `Device::present_lock` guards the presentation queue. Who needs both takes `queue_lock` first.
 - `InPlaceWatch::bind` comes first; then the rasterizer calls `on_write`, `on_read`, `end_frame` and `reset`. The meters
   measure when their owner says so (`count_fragments`), from `hitch_tracker::is_enabled`.
-- `vulkan-render-pass` adds a test of a `finish` during which a pass submits.
+- Render passes: `vulkan-rasterizer` says with `note_draw_reads` what each draw samples. Everything that is not a draw goes
+  through `Gfx::end_pass`, and so do the copies, blits and uploads of the texture runtime.
 - `Renderer::set_visible` has an empty default; the Vulkan renderer implements it, or the second window is always drawn.
 
 **Sound**
@@ -250,8 +279,9 @@ Threads:
 - `Source::tick_ahead` may decode a whole buffer and allocate. That is the exception to rule 8, as in the C++.
 - `Backend` gives `hitch_tracker::note_audio_output` to `output::on_report`, and tells `DspPort` of movies
   (`allow_mix_ahead`) and of the video dumper (`set_recording`).
-- `allow_mix_ahead(false)` before a state replaces guest memory, and back when all of it is loaded.
-- Who calls `DspPort::tick` gives it `Pacing::stable_frame_time_scale` and takes off how late it is. The first tick comes
+- `allow_mix_ahead(false)` before a state replaces guest memory, and back when all of it is loaded. A state is saved with
+  the DSP before guest memory, because its thread may be a slice ahead and still write.
+- Who calls `DspPort::tick` gives it `Pacing::stable_frame_time_scale` and takes off how late it is, down to 0. The first tick comes
   1,310,720 cycles after the DSP was made or a state was loaded. `svc-a-csnd` ticks with the same scale.
 
 **Console files and keys** (`cal3ds-fs`)
@@ -261,7 +291,11 @@ Threads:
 - `create_dir_all` makes the last part of a path too. Two threads must not replace the same file at once.
 - `am` loads `UniqueData` and passes it to `Ticket::is_personal` and `fix_up_title_key`, once, before it checks the signature.
 - `Cia::open` panics at an icon until `fs-ncch-container` has `Smdh::new`, which also takes the `ignore` off
-  `cia_with_an_icon`. `fs-writable-archives` does so for `whole_console`.
+  `cia_with_an_icon`.
+- Archives are made by `save::factories`, `system_save::factory_with_artic` and `sdmc::available_factory`. `ext_save::create`
+  and `delete` serve `fs`. `SelfNcch` and the NCCH archive share one `AtomicBool`: whether RomFS reads take the time of a
+  game card, which is asked when a RomFS is opened.
+- The NCCH container checks `patch::ips_ranges` against the stretches of its bundled patches before it applies an IPS file.
 - Run-Ahead: `core-root-run-ahead` calls `speculation::set_active` around a speculative frame and asks `take_abort` after it.
   `fs-user-service` asks `is_active` on the emulation thread, before `run_async`. If it is, writing, resizing, creating,
   deleting, renaming and formatting only note an abort and never reach the host. `ClientPort::connect` notes one at the
@@ -281,8 +315,8 @@ Threads:
 - A build that is not a release has no revision and no cache versions, so it keeps no such caches on disk. New files with
   shaders or a recompiler in them go into the lists of `cal3ds-common/build.rs`, and so does the layout of the page table if
   stored code has its offsets in it.
-- `rf-delta-settings` brings what the app adds: an empty text is the default, `use_frame_limit`, the keys `LLE\<module>`,
-  the cameras of Android, and numbers given as text.
+- The app: `reset_native_execution_once` before the settings are first read. `input_lines` gives the lines that `HostInput`
+  takes, and `needs_restart` says whether a change waits for the next start.
 
 **The app's side**
 
@@ -430,6 +464,21 @@ Each point is what the C++ callers needed.
     frame of a loop off the stack when a jump leaves it. The C++ does neither.
 40. The software renderer draws rows in order if they are wider than the target, so that overlapping ones come out the same
     each time.
+
+**Found in wave 4**
+
+41. The end of a frame is cut in two: `Machine::end_frame` has what the emulation does, `Renderer::end_frame` what the GPU
+    does. In the C++ one function does both, and is called twice where the decoder thread composes.
+42. The fast interpreter keeps the carry that the offset of a load or store takes with `rrx`. The C++ drops it if a later
+    instruction of the block sets the flags anew.
+43. An exclusive store succeeds whatever its size, if the address is reserved. The fast interpreter of the C++ wants the
+    size of the load; the monitor of dynarmic does not look at it either.
+44. A surface with several levels only stands in for what lies in one of them, `interval_of_rect` takes the height of the level,
+    and a fill never stands in for ETC1A4. The C++ copies from beside the image in the first case, and claims the memory
+    behind a small level in the second.
+45. The cache can blit between two levels of one surface, and gives framebuffers back to the runtime, which knows when the
+    GPU is through with them.
+46. The archive NAND RO cannot be written to. In the C++ as it is built it can.
 
 **Not ported** (106 rows in `port_map.tsv`, each with its reason)
 
