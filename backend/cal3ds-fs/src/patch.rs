@@ -106,13 +106,16 @@ pub fn bps(patch: &[u8], target: &mut Vec<u8>) -> Result<(), PatchError> {
         log::error!("BPS patch with metadata, which is not supported");
         return Err(PatchError::Damaged);
     }
+    // As in the C++ the target grows first, so a patch made for data with zeros behind it fits data without them.
+    let mut source = target.clone();
+    source.resize(target.len().max(target_size), 0);
     // A source shorter than the patch wants cannot be the one it was made for.
-    let source = target.get(..source_size).ok_or(PatchError::WrongSource)?;
-    if crc32(source) != u32::from_le_bytes(*source_checksum) {
+    let original = source.get(..source_size).ok_or(PatchError::WrongSource)?;
+    if crc32(original) != u32::from_le_bytes(*source_checksum) {
         return Err(PatchError::WrongSource);
     }
-    let mut out = vec![0; target.len().max(target_size)];
-    patch.run(target, &mut out).ok_or_else(damaged)?;
+    let mut out = vec![0; source.len()];
+    patch.run(&source, &mut out).ok_or_else(damaged)?;
     if crc32(&out[..target_size]) != u32::from_le_bytes(*target_checksum) {
         return Err(PatchError::Damaged);
     }
@@ -319,6 +322,13 @@ pub(crate) mod tests {
         let mut data = b"0123456789+".to_vec();
         assert!(apply_bps(&make_bps(source, b"01", &[command(0, 2)]), &mut data));
         assert_eq!(data, [b"01".as_slice(), &[0; 9]].concat());
+        // Made for a dump with zeros up to the end of its page.
+        let mut data = source.to_vec();
+        let padded = [source.as_slice(), &[0; 6]].concat();
+        let target = [b"x123456789".as_slice(), &[0; 6]].concat();
+        let commands = [[command(1, 1), b"x".to_vec()].concat(), command(0, 15)];
+        assert_eq!(bps(&make_bps(&padded, &target, &commands), &mut data), Ok(()));
+        assert_eq!(data, target);
     }
 
     #[test]
