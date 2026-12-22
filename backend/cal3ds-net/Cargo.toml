@@ -1,0 +1,18 @@
+[package]
+name = "cal3ds-net"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cal3ds-api.workspace = true
+cal3ds-common.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+rusty_enet = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+socket2 = "0.6"
+# HTTPS for the room list and login; `http:C` and the system title download use it too.
+ureq = { version = "3", default-features = false, features = ["rustls"] }

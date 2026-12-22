@@ -6,5 +6,5 @@ license.workspace = true
 description = "Contracts of the Calamansi 3DS backend"
 
 [dependencies]
-bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
+bytemuck = { workspace = true, features = ["extern_crate_alloc", "min_const_generics"] }
 thiserror.workspace = true
