@@ -359,7 +359,12 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     /** Another window (a dialog, the system's) took the input: what was held is let go of there. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars() else releaseGameInputs()
+        if (hasFocus) {
+            hideSystemBars()
+            gameInput.focusBack()
+        } else {
+            releaseGameInputs()
+        }
     }
 
     override fun onPause() {
@@ -485,6 +490,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun setPaused(pause: Boolean) {
+        if (!pause) {
+            gameInput.dropTaps()
+            touchLatchFrames = 0
+        }
         paused.set(pause)
         pauseButton?.text = if (pause) "Resume" else "Pause"
         bottomPresentation?.updateStripButtons(pause, swapScreens, bottomDimmed)
@@ -869,12 +878,15 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             if ((event?.repeatCount ?: 0) == 0) sidePanel?.toggle()
             return true
         }
-        if (touchEditor == null && gameInput.keyDown(keyCode, event?.repeatCount ?: 0)) return true
+        if (touchEditor == null) {
+            // an unbound button taken by nobody comes back from Android as Back or D-pad centre (3DS A)
+            if (gameInput.keyDown(keyCode, event?.repeatCount ?: 0) || KeyEvent.isGamepadButton(keyCode)) return true
+        }
         return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        if (gameInput.keyUp(keyCode)) return true
+        if (gameInput.keyUp(keyCode) || (touchEditor == null && KeyEvent.isGamepadButton(keyCode))) return true
         return super.onKeyUp(keyCode, event)
     }
 

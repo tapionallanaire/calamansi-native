@@ -101,8 +101,13 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
 
     private fun axis(code: Int, values: PadAxes, live: Boolean): Pair<AppAction, Boolean>? {
         if (values.holds(code, code in axes || code in staleAxes)) {
+            if (code in axes || code in staleAxes) return null
+            if (!live) {
+                staleAxes += code // the menu's press, not the game's once it closes
+                return null
+            }
             val target = map[code]
-            if (!live || target == null || code in axes || code in staleAxes || code in staleKeys) return null
+            if (target == null || code in staleKeys) return null
             return press(axes, code, target)?.let { it to true }
         }
         staleAxes.remove(code)
@@ -137,6 +142,22 @@ class GameInput(private val onAction: (AppAction, Boolean) -> Unit) {
             held
         }
         for (action in actions) onAction(action, false)
+    }
+
+    /**
+     * The window has the input again. The D-pad may have been let go of unseen, and as it jumps straight to its next
+     * press, that one would be taken for the old. (A trigger is seen on its way there.)
+     */
+    @Synchronized
+    fun focusBack() {
+        staleAxes.removeAll { it != KeyEvent.KEYCODE_BUTTON_L2 && it != KeyEvent.KEYCODE_BUTTON_R2 }
+    }
+
+    /** Forgets short presses no frame took, as those made while the game was paused. */
+    @Synchronized
+    fun dropTaps() {
+        latch.fill(0)
+        gap = 0
     }
 
     private fun holds(target: Int) = keys.containsValue(target) || axes.containsValue(target)

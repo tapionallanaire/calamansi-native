@@ -83,6 +83,29 @@ class GameInputTest {
     }
 
     @Test
+    fun aDpadLetGoOfUnseenPressesAgainOnceTheWindowIsBack() {
+        input.configure(map, InputSettings())
+        input.axes(PadAxes(hatY = 1f), true)
+        input.releaseAll()
+        input.focusBack()
+        input.axes(PadAxes(hatY = 1f), true)
+        assertEquals(1 shl 6, input.step().buttons)
+    }
+
+    @Test
+    fun whatAMenuOrAPauseTookDoesNotReachTheGame() {
+        input.configure(map, InputSettings())
+        input.axes(PadAxes(hatY = 1f, rightTrigger = 1f), false) // pressed in the menu, held as it closes
+        input.axes(PadAxes(hatY = 1f, rightTrigger = 1f), true)
+        assertEquals(0, input.step().buttons)
+        input.axes(PadAxes(), true)
+        input.keyDown(a, 0)
+        input.keyUp(a)
+        input.dropTaps()
+        assertEquals(0, input.step().buttons)
+    }
+
+    @Test
     fun releasingEverythingEndsAHeldAction() {
         input.configure(emptyMap(), InputSettings())
         input.touchButton(AppAction.FAST_FORWARD.target, true)

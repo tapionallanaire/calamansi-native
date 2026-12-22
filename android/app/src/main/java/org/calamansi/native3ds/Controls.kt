@@ -68,11 +68,15 @@ object Controls {
     fun scopedKey(prefs: SharedPreferences, titleId: String, base: String): String =
         if (ownScope(prefs, titleId)) "${base}_$titleId" else base
 
-    /** Gives the game controls of its own, which start as the shared ones, or puts it back on those. */
+    /**
+     * Gives the game controls of its own, or puts it back on the shared ones. Its own start as the shared ones and
+     * are kept while it is back on those.
+     */
     fun setOwnScope(prefs: SharedPreferences, titleId: String, own: Boolean) {
         val edit = prefs.edit().putBoolean("controls_own_$titleId", own)
-        for (base in listOf(KEY_MAP, KEY_LAYOUT, InputSettings.KEY)) {
-            edit.putString("${base}_$titleId", if (own) prefs.getString(base, null) else null)
+        val bases = listOf(KEY_MAP, KEY_LAYOUT, InputSettings.KEY)
+        if (own && bases.none { prefs.contains("${it}_$titleId") }) {
+            for (base in bases) edit.putString("${base}_$titleId", prefs.getString(base, null))
         }
         edit.apply()
     }

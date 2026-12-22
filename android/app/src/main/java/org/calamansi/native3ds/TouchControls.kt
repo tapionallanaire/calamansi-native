@@ -113,6 +113,9 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
     /** The buttons and actions held, and where the stick's knob is (x right, y down, -1..1). */
     private var held: Set<Int> = emptySet()
     private var stickPointer = -1
+
+    /** Let go of under a finger: nothing presses until a finger comes down anew. */
+    private var letGo = false
     private var knobX = 0f
     private var knobY = 0f
 
@@ -204,6 +207,8 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
             return true
         }
         val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) letGo = false
+        if (letGo) return true
         val lifting = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
         val now = HashSet<Int>()
         if (action != MotionEvent.ACTION_CANCEL) {
@@ -280,6 +285,7 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
 
     /** Lets go of everything, as when the controls hide under a finger. */
     fun release() {
+        letGo = true
         if (stickPointer >= 0) letGoOfStick()
         hold(emptySet())
     }
