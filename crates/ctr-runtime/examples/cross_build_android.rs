@@ -53,8 +53,7 @@ fn main() -> Result<()> {
         std::env::set_var("RECOMP_JOBS", jobs.max(1).to_string());
     }
 
-    let overrides_dir = titles_dir.join(&info.title_id_hex).join("overrides");
-    let resolved_overrides = overrides_dir.is_dir().then_some(overrides_dir);
+    let resolved_overrides = ctr_runtime::awakening::overrides(&titles_dir, info.title_id, &work_dir).map_err(anyhow::Error::msg)?;
 
     let gen_files = AtomicUsize::new(0);
     let gen_bytes = AtomicUsize::new(0);

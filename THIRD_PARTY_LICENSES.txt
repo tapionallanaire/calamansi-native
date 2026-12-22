@@ -37,3 +37,16 @@ Third-Party Licenses
    https://github.com/syncthing/syncthing
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
+
+5. 3comp (MIT License)
+   Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky
+   https://github.com/teton-dev/3comp
+   Fire Emblem Awakening's Recall Fate, Naga's Tear, feet and Bonus Box
+   (crates/awakening-mods, crates/ctr-runtime/src/recall.rs and recall_pages.rs,
+   titles/00040000000A0500/overrides). Terms as in 2.
+
+6. fe-awakening-recomp 1.0.17 (MIT License)
+   Copyright (c) 2026 the authors of the Fire Emblem: Awakening recompilation project
+   https://github.com/Zelkin1/fe-awakening-recomp
+   The feet mod's model builder and foot placement, and the LZ code
+   (crates/awakening-mods, see its NOTICE.md). Terms as in 2.

@@ -6,12 +6,16 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+awakening-mods = { path = "../awakening-mods" }
 libloading.workspace = true
 log.workspace = true
+lz4_flex = "0.14.0"
 parking_lot.workspace = true
+rayon.workspace = true
 recomp3ds.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zakuro-common.workspace = true
 zakuro-core.workspace = true
+zakuro-fs.workspace = true
 zakuro-gpu = { workspace = true, features = ["vulkan"] }

@@ -161,9 +161,10 @@ where
     }
 
     // Resolve per-title overrides (e.g. Pokemon Omega Ruby's LZ10/LZ11 decompressor override)
-    let resolved_overrides = overrides_dir
-        .map(|d| d.join(&info.title_id_hex).join("overrides"))
-        .filter(|p| p.is_dir());
+    let resolved_overrides = match overrides_dir {
+        Some(dir) => crate::awakening::overrides(dir, info.title_id, &work_dir).map_err(|e| anyhow!(e))?,
+        None => None,
+    };
 
     on_progress(BuildProgress {
         pct: 8,

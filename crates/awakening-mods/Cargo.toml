@@ -1,0 +1,12 @@
+[package]
+name = "awakening-mods"
+description = "Fire Emblem Awakening's feet models and Naga's Tear files, built from the player's own copy, and its overrides' addresses in each release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cityhasher = "0.1"
+log.workspace = true
+png = "0.18.1"
+zakuro-fs.workspace = true

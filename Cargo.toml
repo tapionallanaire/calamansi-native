@@ -8,6 +8,7 @@ members = [
     "engine/core",
     "recompiler/abi",
     "recompiler",
+    "crates/awakening-mods",
     "crates/ctr-runtime",
     "crates/ctr-android",
 ]

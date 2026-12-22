@@ -1,0 +1,103 @@
+# Fire Emblem Awakening USA rev0 -> EUR rev0 addresses, from tools/relocate-eur.py --table (Awakening-Port)
+# <USA> <EUR> <how it was found>
+00100000 00100000 code, verified (+0x0)  same 2594 words, first return at 16
+0015C4D0 0015C4D0 code, verified (+0x0)  same 4096 words, first return at 1
+0015C4D4 0015C4D4 code, verified (+0x0)  same 4096 words, first return at 11
+0015C500 0015C500 code, verified (+0x0)  same 4096 words, first return at 30
+0015C5C0 0015C5C0 code, verified (+0x0)  same 4096 words, first return at 251
+0015CB48 0015CB48 code, verified (+0x0)  same 4096 words, first return at 123
+0015CB5C 0015CB5C code, verified (+0x0)  same 4096 words, first return at 118
+0015CD40 0015CD40 code, verified (+0x0)  same 4096 words, first return at 120
+00175E48 00175E70 code, verified (+0x28)  same 4096 words, first return at 133
+0018B7D4 0018B79C code, verified (-0x38)  same 4096 words, first return at 14
+00192704 001926CC code, verified (-0x38)  same 4096 words, first return at 2
+00192730 001926F8 code, verified (-0x38)  same 4096 words, first return at 2
+0019D958 0019D8BC code, verified (-0x9c)  same 641 words, first return at 346
+001C925C 001C9488 code, verified (+0x22c)  same 234 words, first return at 7
+001C92CC 001C94F8 code, verified (+0x22c)  same 206 words, first return at 15
+001C9310 001C953C code, verified (+0x22c)  same 189 words, first return at 11
+001C9340 001C956C code, verified (+0x22c)  same 177 words, first return at 8
+001C9358 001C9584 code, verified (+0x22c)  same 171 words, first return at 2
+001C9360 001C958C code, verified (+0x22c)  same 169 words, first return at 19
+001C93CC 001C95F8 code, verified (+0x22c)  same 142 words, first return at 293; reviewed 2026-12-05: differs only in a text x offset (84 vs 100), the override only wraps it
+001CA714 001CA940 code, verified (+0x22c)  same 4096 words, first return at 86
+001CA898 001CAAC4 code, verified (+0x22c)  same 4096 words, first return at 22
+001CE024 001CE250 code, verified (+0x22c)  same 1246 words, first return at 156
+001CE2C0 001CE4EC code, verified (+0x22c)  same 1079 words, first return at 2
+001DB668 001DBA24 code, verified (+0x3bc)  same 4096 words, first return at 11
+001DB954 001DBD10 code, verified (+0x3bc)  same 4096 words, first return at 11
+001DBB6C 001DBF28 code, verified (+0x3bc)  same 3963 words, first return at 26
+001DBC68 001DC024 code, verified (+0x3bc)  same 3900 words, first return at 25
+001DBD6C 001DC128 code, verified (+0x3bc)  same 3835 words, first return at 26
+001DBE10 001DC1CC code, verified (+0x3bc)  same 3794 words, first return at 25
+001DC0D0 001DC48C code, verified (+0x3bc)  same 3618 words, first return at 40
+001DC234 001DC5F0 code, verified (+0x3bc)  same 3529 words, first return at 31
+001DC39C 001DC758 code, verified (+0x3bc)  same 3439 words, first return at 26
+001DC6F4 001DCAB0 code, verified (+0x3bc)  same 3225 words, first return at 26
+001DE408 001DE7C4 code, verified (+0x3bc)  same 1364 words, first return at 10
+001E1800 001E1B20 code, verified (+0x320)  same 4096 words, first return at 8
+001EDD44 001EDFFC code, verified (+0x2b8)  same 447 words, first return at 4
+001F837C 001F85E0 code, verified (+0x264)  same 3477 words, first return at 2
+001F8384 001F85E8 code, verified (+0x264)  same 3475 words, first return at 40
+0026029C 002607C8 code, verified (+0x52c)  same 4096 words, first return at 7
+002602A0 002607CC code, verified (+0x52c)  same 4096 words, first return at 6
+002607CC 00260CF8 code, verified (+0x52c)  same 4096 words, first return at 88
+002BF4D4 002BFA10 code, verified (+0x53c)  same 4096 words, first return at 122
+002C5BA0 002C60DC code, verified (+0x53c)  same 3899 words, first return at 70
+002C6904 002C6E40 code, verified (+0x53c)  same 3042 words, first return at 18
+002C785C 002C7D98 code, verified (+0x53c)  same 2060 words, first return at 32
+002E0DA8 002E140C code, verified (+0x664)  same 4096 words, first return at 117
+002E1CF8 002E235C code, verified (+0x664)  same 4096 words, first return at 112
+002E2150 002E27B4 code, verified (+0x664)  same 4096 words, first return at 25
+002E23B8 002E2A1C code, verified (+0x664)  same 4096 words, first return at 21
+002E7C08 002E826C code, verified (+0x664)  same 4096 words, first return at 48
+002E7C68 002E82CC code, verified (+0x664)  same 4096 words, first return at 24
+002EE3B4 002EEA18 code, verified (+0x664)  same 4096 words, first return at 7
+002EE3DC 002EEA40 code, verified (+0x664)  same 4096 words, first return at 61
+002EE3E4 002EEA48 code, verified (+0x664)  same 4096 words, first return at 59
+002EE4D8 002EEB3C code, verified (+0x664)  same 4096 words, first return at 13
+002EE514 002EEB78 code, verified (+0x664)  same 4096 words, first return at 13
+002EE550 002EEBB4 code, verified (+0x664)  same 4096 words, first return at 45
+002EE944 002EEFA8 code, verified (+0x664)  same 4096 words, first return at 9
+002EE960 002EEFC4 code, verified (+0x664)  same 4096 words, first return at 2
+002EE964 002EEFC8 code, verified (+0x664)  same 4096 words, first return at 1
+002F19D0 002F2034 code, verified (+0x664)  same 4096 words, first return at 12
+002F4E70 002F54D4 code, verified (+0x664)  same 4096 words, first return at 11
+002F4F4C 002F55B0 code, verified (+0x664)  same 4096 words, first return at 30
+002F4F9C 002F5600 code, verified (+0x664)  same 4096 words, first return at 10
+002F501C 002F5680 code, verified (+0x664)  same 4096 words, first return at 37
+002F50E4 002F5748 code, verified (+0x664)  same 4096 words, first return at 13
+002F614C 002F67B0 code, verified (+0x664)  same 4096 words, first return at 65
+002F663C 002F6CA0 code, verified (+0x664)  same 4096 words, first return at 22
+0030071C 00300D80 code, verified (+0x664)  same 187 words, first return at 32
+00306300 00306964 code, verified (+0x664)  same 4096 words, first return at 57
+00306964 00306FC8 code, verified (+0x664)  same 4096 words, first return at 65
+003124C4 00312B28 code, verified (+0x664)  same 160 words, first return at 39
+00313EDC 0031457C code, verified (+0x6a0)  same 215 words, first return at 28
+0031521C 003158BC code, verified (+0x6a0)  same 1001 words, first return at 34
+00391754 00392148 code, verified (+0x9f4)  same 4096 words, first return at 173
+00392B18 0039350C code, verified (+0x9f4)  same 4096 words, first return at 15
+00392C20 00393614 code, verified (+0x9f4)  same 4096 words, first return at 43
+003B47C8 003B51BC code, verified (+0x9f4)  same 4096 words, first return at 9
+003B6A94 003B7488 code, verified (+0x9f4)  same 4096 words, first return at 14
+003D7BE8 003D85E0 code, verified (+0x9f8)  same 4096 words, first return at 63
+003D7CE4 003D86DC code, verified (+0x9f8)  same 4096 words, first return at 36
+003D8070 003D8A68 code, verified (+0x9f8)  same 4096 words, first return at 19
+003D81A0 003D8B98 code, verified (+0x9f8)  same 4096 words, first return at 31
+003D8460 003D8E58 code, verified (+0x9f8)  same 4096 words, first return at 190
+0048FCDC 00490D60 literal (80 pools)  vtable-like words agreeing: 40
+0049D5E0 0049E664 literal (11 pools)  vtable-like words agreeing: 40
+0049D6A8 0049E72C literal (8 pools)  vtable-like words agreeing: 40
+0049D734 0049E7B8 literal (20 pools)  vtable-like words agreeing: 40
+0049DBE4 0049EC68 literal (8 pools)  vtable-like words agreeing: 40
+0049DC70 0049ECF4 literal (8 pools)  vtable-like words agreeing: 40
+0049FD48 004A0DCC rodata, literal+0x64 (base 0x49fce4->0x4a0d68, 1 pools)  vtable-like words agreeing: 40; reviewed 2026-12-05: in a comment only; the same +0x1084 as 0x4A060C, verified
+004A060C 004A1690 literal (7 pools)  vtable-like words agreeing: 40
+004D1100 004D2100 literal (933 pools)
+004D1104 004D2104 literal (12 pools)
+004D1120 004D2120 literal (5388 pools)
+004D1850 004D2850 literal (2342 pools)
+004D56AC 004D6774 literal (678 pools)
+004D5E10 004D6ED8 literal (573 pools)
+004D5E2C 004D6EF4 literal (3118 pools)
+005078F8 005088E4 literal (2083 pools)

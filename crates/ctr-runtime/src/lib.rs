@@ -1,10 +1,14 @@
 //! `ctr-runtime`: Standalone Calamansi Native 3DS AOT + Vulkan 1.3 + Dual-Screen + AAudio runtime.
 
 pub mod audio;
+pub mod awakening;
 pub mod builder;
 pub mod gates;
 pub mod profiles;
+pub mod recall;
+mod recall_pages;
 pub mod saves;
+pub mod title_host;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
@@ -69,6 +73,9 @@ pub struct RuntimeStats {
     pub frame_pace: String,
     pub bg_pause: bool,
     pub active_switches: Vec<ResolvedSwitch>,
+    /// How many messages Recall Fate has had for the player, and the last one.
+    pub recall_messages: u32,
+    pub recall_message: String,
 }
 
 /// Active Play session for an AOT-recompiled 3DS title.
@@ -92,6 +99,9 @@ pub struct NativeTitleSession {
     last_present_ms: f32,
     backend_label: String,
     pending_second: Option<(*mut c_void, u32, u32)>,
+    recall: Option<recall::Recall>,
+    recall_messages: u32,
+    recall_message: String,
 }
 
 // SAFETY: Session is accessed exclusively under a mutex from the game thread / JNI surface lifecycle.
@@ -184,6 +194,19 @@ impl NativeTitleSession {
         let mut system = zakuro_core::loader::load(&manifest.dump_path, config)
             .map_err(|e| anyhow!("load title {}: {e}", manifest.dump_path))?;
 
+        // The game's handwritten overrides get what they call here, before any of its code runs
+        awakening::launch(data_dir, manifest.info.title_id);
+        if system.recompiled.is_some() {
+            match title_host::bind(Path::new(&manifest.library_path)) {
+                Ok(0) => {}
+                Ok(bound) => log::info!("{bound} functions given to the game's overrides"),
+                Err(error) => log::warn!("the game's overrides get no functions, {error}"),
+            }
+        }
+        let recall = awakening::is_on(data_dir, manifest.info.title_id, awakening::Extra::NagasTear)
+            .then(|| recall::Recall::new(manifest.info.title_id, &system))
+            .flatten();
+
         // No screen of ours shows the right eye
         system.gpu.right_eye_shown = !switched("ZAKURO_RIGHT_EYE", "0");
 
@@ -235,6 +258,9 @@ impl NativeTitleSession {
             last_present_ms: 0.0,
             backend_label,
             pending_second: None,
+            recall,
+            recall_messages: 0,
+            recall_message: String::new(),
         })
     }
 
@@ -390,6 +416,10 @@ impl NativeTitleSession {
         });
 
         let outcome = self.system.run_frame();
+        if let Some(message) = self.recall.as_mut().and_then(|recall| recall.after_frame(&mut self.system)) {
+            self.recall_messages += 1;
+            self.recall_message = message;
+        }
         self.last_emu_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
         // Feed DSP audio to AAudio + WSOLA thread
@@ -526,6 +556,8 @@ impl NativeTitleSession {
             frame_pace: self.resolved_env.frame_pace.clone(),
             bg_pause: self.resolved_env.bg_pause,
             active_switches: self.resolved_env.active_switches.clone(),
+            recall_messages: self.recall_messages,
+            recall_message: self.recall_message.clone(),
         }
     }
 }
