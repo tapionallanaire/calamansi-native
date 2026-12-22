@@ -78,6 +78,7 @@ object BuildJob {
         wakeLock?.acquire(60 * 60 * 1000L)
         var done: JSONObject? = null
         val problem = try {
+            removeLeftovers(buildDir.parentFile)
             spaceProblem(app.filesDir.usableSpace) ?: run {
                 done = JSONObject(build(app, state, dumpPath, buildDir))
                 done?.optString("error", "")?.takeIf { it.isNotBlank() }
@@ -135,6 +136,14 @@ object BuildJob {
                 }
             },
         )
+    }
+
+    /**
+     * Removes what builds that Android ended left in their work folders (builder.rs WORK_DIR), any game's: up to
+     * a gigabyte each, which would otherwise count against the space the next one needs. Objects are kept elsewhere.
+     */
+    fun removeLeftovers(builds: File?) {
+        builds?.listFiles()?.forEach { File(it, ".work").deleteRecursively() }
     }
 
     /** Why a build doesn't fit, or null when it does. */

@@ -228,10 +228,13 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     text.unwrap_or("no reason given").to_owned()
 }
 
+fn disk_full(text: &str) -> bool {
+    ["No space left on device", "os error 28", "os error 112"].iter().any(|sign| text.contains(sign))
+}
+
 /// Says a full disk plainly, however deep in a compiler's complaint it is.
 fn explain(error: anyhow::Error) -> anyhow::Error {
-    let text = format!("{error:#}");
-    if ["No space left on device", "os error 28", "os error 112"].iter().any(|sign| text.contains(sign)) {
+    if disk_full(&format!("{error:#}")) {
         return anyhow!("the device ran out of storage. Free about 1 GB and build again; it goes on from what is already compiled");
     }
     error
@@ -358,8 +361,9 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
     };
     let library = staged.join(&library_name);
     if let Err(e) = compile::shared(&compiler, &objects, &library) {
-        // a kept object that a power cut left empty would fail every build from here on
-        let _ = fs::remove_dir_all(&cache_dir);
+        if blames_kept_objects(reused, &e) {
+            let _ = fs::remove_dir_all(&cache_dir);
+        }
         return Err(failed(e));
     }
     if let Err(e) = cache.keep(&c.dir, &c.sources, &plan.keys) {
@@ -410,12 +414,24 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
         sources,
         identity,
     };
+    // the vertex list too is on the disk before the manifest names it
+    write_out_files();
     // the one step that puts the new build in the old one's place
-    save_build_manifest(request.out_dir, &manifest)?;
+    if let Err(e) = save_build_manifest(request.out_dir, &manifest) {
+        let _ = fs::remove_dir_all(request.out_dir.join(&code_dir));
+        return Err(e);
+    }
     remove_other_code(request.out_dir, &code_dir, &library_name);
 
     say(100, format!("Build complete in {:.1}s ({vertex_shaders_extracted} vertex shaders extracted)!", manifest.build_secs));
     Ok(manifest)
+}
+
+/// Whether a failed link can be a kept object's fault: one that a power cut left empty would fail every
+/// build from here on. A full disk isn't, and neither is anything when all of them were compiled just now
+/// (Android ending the linker for memory), so those stay for the next build.
+fn blames_kept_objects(reused: usize, error: &str) -> bool {
+    reused > 0 && !disk_full(error)
 }
 
 /// What decides an object besides its C, for the cache's keys.
@@ -651,6 +667,13 @@ mod tests {
         let deep = anyhow!("AOT build failed: 1 failed to compile, code001.c (error: unable to open output file: 'No space left on device')");
         assert!(explain(deep).to_string().contains("ran out of storage"));
         assert_eq!(explain(anyhow!("something else")).to_string(), "something else");
+    }
+
+    #[test]
+    fn only_a_reused_object_can_make_the_cache_bad() {
+        assert!(blames_kept_objects(3, "linking failed (exit code: 1): x.o: unknown file type"));
+        assert!(!blames_kept_objects(0, "linking failed (signal: 9)"));
+        assert!(!blames_kept_objects(3, "linking failed: No space left on device"));
     }
 
     #[test]

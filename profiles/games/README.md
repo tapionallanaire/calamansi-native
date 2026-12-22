@@ -29,7 +29,7 @@ Every runtime switch registered in [docs/env_switches.tsv](../../docs/env_switch
 | `swap_screens` | no | no | Tested default top/bottom swap (`0` or `1`) |
 | `texture_packs` | no | no | Tested default custom HD texture pack toggle (`0` or `1`) |
 | `env` | no | yes | Per-game `KEY=VALUE` switch override (must be registered in `docs/env_switches.tsv`) |
-| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/` |
+| `overrides` | no | no | Space-separated native C override files under `titles/<title_id>/overrides/<build>/` (`titles/README.md`) |
 | `search_tokens` | no | no | Space-separated tokens used to match ROM filenames on storage |
 | `notes` | no | no | Short summary of profile characteristics and verification notes |
 
