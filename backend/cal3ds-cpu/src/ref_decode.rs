@@ -4,6 +4,7 @@
 //! Decoder of the reference interpreter. The JIT fuzzer and the debugger use it too.
 
 mod operands;
+pub mod state;
 mod table;
 mod thumb;
 
