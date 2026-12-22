@@ -85,10 +85,9 @@ class SaveMergeTest {
         assertEquals(listOf("00040000/0011c400/00000001"), conflicts2)
         assertFalse(pushed2)
 
-        resolveConflict(
-            "00040000/0011c400/00000001",
-            localOr,
-            File(remoteRoot, "00040000/0011c400/00000001"),
+        resolveGroup(
+            mapOf("00040000/0011c400/00000001" to localOr),
+            remoteRoot,
             backups,
             keepLocal = false,
             state = state,
@@ -97,5 +96,79 @@ class SaveMergeTest {
         val backupDirs = File(backups, "00040000/0011c400/00000001").listFiles().orEmpty()
         assertEquals(1, backupDirs.size)
         assertEquals("omega-ruby-local-edit", File(backupDirs[0], "main").readText())
+    }
+
+    @Test
+    fun replaceCutShortBetweenItsRenamesKeepsTheSave() {
+        val save = File(tmp.newFolder("user"), "save")
+        val old = File(save.path + ".old").apply { mkdirs() }
+        File(old, "main").writeText("only copy")
+        // The next start made the folder again, empty, before anything could put the save back.
+        save.mkdirs()
+        val from = tmp.newFolder("from")
+        File(from, "main").writeText("new")
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { replaceSave(from, save, expected = "another hash") }
+        assertEquals("only copy", File(save, "main").readText())
+        replaceSave(from, save)
+        assertEquals("new", File(save, "main").readText())
+        assertFalse(old.exists())
+    }
+
+    @Test
+    fun sameBackupIsKeptOnce() {
+        val save = tmp.newFolder("save")
+        val dir = tmp.newFolder("backups")
+        for (text in listOf("1", "2", "2", "2", "2")) {
+            File(save, "main").writeText(text)
+            backupSave(save, dir)
+        }
+        assertEquals(listOf("1", "2"), dir.listFiles()!!.sortedBy { it.name }.map { File(it, "main").readText() })
+    }
+
+    @Test
+    fun extraDataAndFormatRecordsTravelWithTheirSave() {
+        val user = tmp.newFolder("user")
+        val remote = tmp.newFolder("3ds")
+        val backups = tmp.newFolder("backups")
+        val state = MemState()
+        val links = CalamansiNativeSaveSync.threeDsLinks(user) { mapOf("000400000011C400" to "00000000000011C4") }
+        fun put(root: File, path: String, text: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText(text) }
+        fun units() = CalamansiNativeSaveSync.threeDsUnits(user, listUnits(remote, 3))
+        fun sync() = reconcileUnits(units(), remote, backups, state, links)
+        val group = "00040000/0011c400/00000001"
+
+        put(user, "savedata/000400000011C400/main", "s1")
+        put(user, "savedata/000400000011C400.format", "f1")
+        put(user, "extdata/00000000000011C4/box", "e1")
+        put(user, "extdata/00000000000011C4.format", "g1")
+        put(user, "extdata/shared/00000000F000000B/gamecoin.dat", "coins")
+        assertEquals(emptyList<String>() to true, sync())
+        assertEquals("s1", File(remote, "$group/main").readText())
+        assertEquals("f1", File(remote, "$group.metadata").readText())
+        assertEquals("e1", File(remote, "extdata/00000000/000011C4/user/box").readText())
+        assertEquals("g1", File(remote, "extdata/00000000/000011C4/metadata").readText())
+        assertEquals(setOf(group, "extdata/00000000/000011C4/user"), units().keys)
+        assertEquals(emptyList<String>() to false, sync())
+
+        // The save moved on here and its extra data there: one conflict over both, and nothing is touched.
+        put(user, "savedata/000400000011C400/main", "s2")
+        put(remote, "extdata/00000000/000011C4/user/box", "e2")
+        assertEquals(listOf(group) to false, sync())
+        assertEquals("e1", File(user, "extdata/00000000000011C4/box").readText())
+        assertEquals("s1", File(remote, "$group/main").readText())
+
+        resolveGroup(units(), remote, backups, keepLocal = true, state = state, links = links)
+        assertEquals("s2", File(remote, "$group/main").readText())
+        assertEquals("e1", File(remote, "extdata/00000000/000011C4/user/box").readText())
+        // What the answer replaced in the synced folder is kept.
+        assertEquals("e2", File(backups, "extdata/00000000/000011C4/user").listFiles()!!.single().let { File(it, "box").readText() })
+        assertEquals(emptyList<String>() to false, sync())
+
+        // Another device gets all of it, records included.
+        user.deleteRecursively()
+        assertEquals(emptyList<String>() to false, sync())
+        assertEquals("s2", File(user, "savedata/000400000011C400/main").readText())
+        assertEquals("f1", File(user, "savedata/000400000011C400.format").readText())
+        assertEquals("g1", File(user, "extdata/00000000000011C4.format").readText())
     }
 }
