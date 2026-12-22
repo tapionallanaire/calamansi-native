@@ -32,6 +32,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import kotlin.concurrent.thread
 
 private val ANY = arrayOf("*/*")
@@ -40,7 +41,8 @@ private val ANY = arrayOf("*/*")
 internal fun <I, O> pick(act: Activity, contract: ActivityResultContract<I, O>, input: I, then: (O) -> Unit) {
     val registry = (act as? ComponentActivity)?.activityResultRegistry ?: return
     var launcher: ActivityResultLauncher<I>? = null
-    launcher = registry.register("settings-page", contract) {
+    // a key of its own each time: what was picked for a screen that Android ended meanwhile must not answer another question
+    launcher = registry.register("settings-${UUID.randomUUID()}", contract) {
         launcher?.unregister()
         then(it)
     }
@@ -119,7 +121,14 @@ internal object AppFiles {
                     if (uri != null) background(act, {
                         val text = read(act, uri, KEYS_MOST_BYTES)
                         if (!hasKeys(text)) throw IOException("That file is not an aes_keys.txt.")
-                        file.writeText(text)
+                        // whole or not at all: the keys that were there stay when the storage is full
+                        val new = File(file.path + ".new")
+                        try {
+                            new.writeText(text)
+                            if (!new.renameTo(file)) throw IOException("The keys could not be kept.")
+                        } finally {
+                            new.delete()
+                        }
                     }) { say(act, "Console keys added."); changed() }
                 }
             }
