@@ -52,7 +52,7 @@ object AzaharSaves {
         val queue = ArrayDeque(listOf(Triple(root, root.name, 0)))
         var visited = 0
         while (queue.isNotEmpty()) {
-            if (++visited > SaveBudget.MAX_ENTRIES) throw IOException("That folder is too big to search. Choose the emulator's sdmc folder.")
+            if (++visited > SaveBudget.MAX_ENTRIES) throw IOException("That folder is too big to search. Choose the sdmc folder in it.")
             val (node, where, depth) = queue.removeFirst()
             val isTitle = node.name.equals("title", ignoreCase = true)
             // Other apps' folders on the way may be closed to this one; the chosen folder itself has to open.
@@ -133,8 +133,8 @@ object AzaharSaves {
 
     /** This game's saves in the emulators' usual folders. */
     fun installed(storage: File, title: String): List<Found> = listOf("citra-emu", "Azahar", "Calamansi").flatMap { name ->
-        val profile = File(storage, "$name/sdmc/Nintendo 3DS/$NO_ID/$NO_ID")
-        if (File(profile, "title/${title.take(8)}/${title.drop(8)}/data/00000001".lowercase()).isDirectory) {
+        val profile = File(storage, "$name/$PROFILE")
+        if (File(storage, "$name/${folderOf(title)}").isDirectory) {
             find(SaveNode.of(profile), title).map { Found(name, it.save, it.metadata, it.extdata) }
         } else {
             emptyList()
@@ -142,6 +142,10 @@ object AzaharSaves {
     }
 
     private const val NO_ID = "00000000000000000000000000000000"
+    private const val PROFILE = "sdmc/Nintendo 3DS/$NO_ID/$NO_ID"
+
+    /** Where a game's save is in the emulators' own folder. */
+    fun folderOf(title: String) = "$PROFILE/" + "title/${title.take(8)}/${title.drop(8)}/data/00000001".lowercase()
 }
 
 /** One save file from a dump, an editor or another emulator, put in place of one the game already made. */

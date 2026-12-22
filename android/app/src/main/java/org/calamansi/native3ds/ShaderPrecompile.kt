@@ -1,7 +1,6 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
@@ -19,11 +18,10 @@ import android.os.Process
 import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.game.toast
+import org.calamansi.native3ds.game.working
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -123,51 +121,21 @@ object ShaderPrecompile {
         queue.execute { ui.post(then) }
     }
 
-    /** Makes one game's shaders with a progress dialog the player can stop. */
+    /** Makes one game's shaders behind a sheet the player can stop. */
     fun show(activity: Activity, game: Game) {
         val asked = stops.get()
-        val stopped = AtomicBoolean(false)
-        val pad = CalamansiTheme.dp(activity, 20)
-        val message = TextView(activity).apply { text = "Starting the graphics driver..." }
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            progressDrawable = CalamansiTheme.makeHorizontalProgressDrawable(activity)
-        }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("Precompiling ${game.name}")
-            .setView(
-                LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(pad, pad / 2, pad, 0)
-                    addView(message)
-                    addView(bar)
-                },
-            )
-            .setCancelable(false)
-            .setNegativeButton("Stop") { _, _ -> stopped.set(true) }
-            .create()
-        dialog.show()
-        val cancelled = { stopped.get() || stops.get() != asked }
-        queue.execute {
-            val said = try {
-                run(activity.applicationContext, game, cancelled) { done, total ->
-                    ui.post {
-                        message.text = "$done of $total shaders"
-                        bar.isIndeterminate = false
-                        bar.max = total
-                        bar.progress = done
-                    }
-                }
-            } catch (e: IOException) {
-                Log.w(TAG, "SHADERS ${game.name}: ${e.message}")
-                if (cancelled()) "Stopped. The shaders made so far are kept." else e.message
+        working(activity, "Preparing shaders", job = { state ->
+            state.say("Starting the graphics driver…")
+            val done = LinkedBlockingQueue<Result<String>>()
+            val cancelled = { state.cancelled || stops.get() != asked }
+            queue.execute {
+                done.add(runCatching { run(activity.applicationContext, game, cancelled) { at, total -> state.progress(at * 100 / total, "$at of $total shaders") } })
             }
-            ui.post {
-                if (activity.isFinishing || activity.isDestroyed) return@post
-                runCatching { dialog.dismiss() }
-                Toast.makeText(activity, said, Toast.LENGTH_LONG).show()
+            done.take().getOrElse {
+                Log.w(TAG, "SHADERS ${game.name}: ${it.message}")
+                if (cancelled()) "Stopped. The shaders made so far are kept." else throw it
             }
-        }
+        }) { toast(activity, it) }
     }
 
     /** Blocking. One sentence for the player; an IOException with one when it fails or stops. */

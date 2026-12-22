@@ -237,7 +237,7 @@ object KnownTexturePacks {
             approxBytes = 0L,
             source = SourceKind.BROWSER_LINK,
             pageUrl = "https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k",
-            notes = "Opens author page (download PNG zip from Drive, then use Import Local Archive).",
+            notes = "Opens author page with the download. Bring the .zip in with From a file.",
         ),
 
         // ---- Super Mario 3D Land ----
@@ -264,7 +264,7 @@ object KnownTexturePacks {
             approxBytes = 0L,
             source = SourceKind.BROWSER_LINK,
             pageUrl = "https://www.henrikomagnifico.com/super-mario-3d-land-hd",
-            notes = "Opens author page (download PNG zip from Drive, then use Import Local Archive).",
+            notes = "Opens author page with the download. Bring the .zip in with From a file.",
         ),
 
         // ---- Mario & Luigi: Paper Jam ----
