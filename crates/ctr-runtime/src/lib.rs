@@ -4,12 +4,14 @@ pub mod audio;
 pub mod builder;
 pub mod gates;
 pub mod profiles;
+pub mod run_inputs;
 pub mod saves;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
 use crate::profiles::profile_for_title;
+use crate::run_inputs::RunInputs;
 use crate::saves::maybe_import_existing_save;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
@@ -92,6 +94,7 @@ pub struct NativeTitleSession {
     last_present_ms: f32,
     backend_label: String,
     pending_second: Option<(*mut c_void, u32, u32)>,
+    run_inputs: RunInputs,
 }
 
 // SAFETY: Session is accessed exclusively under a mutex from the game thread / JNI surface lifecycle.
@@ -162,7 +165,9 @@ impl NativeTitleSession {
                 enhancements.insert(manifest.info.title_id, names);
             }
         }
+        let (run_inputs, clock) = RunInputs::from_env(data_dir);
         let config = Config {
+            clock,
             model: ConsoleModel::New3ds,
             new3ds: true,
             // a library this engine can't run stops the launch with why (loader::load),
@@ -235,6 +240,7 @@ impl NativeTitleSession {
             last_present_ms: 0.0,
             backend_label,
             pending_second: None,
+            run_inputs,
         })
     }
 
@@ -378,7 +384,7 @@ impl NativeTitleSession {
             buttons.insert(PadState::C_STICK_DOWN);
         }
 
-        self.system.set_input(InputState {
+        let input = self.run_inputs.next(InputState {
             buttons,
             circle_x: input.stick_x.clamp(-1.0, 1.0),
             circle_y: input.stick_y.clamp(-1.0, 1.0),
@@ -388,6 +394,7 @@ impl NativeTitleSession {
             tilt: [input.tilt_x, input.tilt_y],
             motion: None,
         });
+        self.system.set_input(input);
 
         let outcome = self.system.run_frame();
         self.last_emu_ms = t0.elapsed().as_secs_f32() * 1000.0;
