@@ -24,14 +24,21 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "org.calamansi.native3ds"
 PAGE = 16384
 
-LIBS = {"lib/arm64-v8a/libcalamansi_native.so", "lib/arm64-v8a/libsyncthing.so"}
-# Everything of ours an APK may carry. A new asset is added here on purpose, so no key, dump or local file slips in.
-ASSETS = [
-    r"assets/llvm-18\.1\.8-android\.zip",
-    r"assets/titles/[0-9A-F]{16}/overrides/[\w.-]+",
-    r"assets/licenses/(THIRD_PARTY_LICENSES|RUST-CRATES)\.txt",
-]
-REQUIRED = LIBS | {"assets/llvm-18.1.8-android.zip", "assets/licenses/THIRD_PARTY_LICENSES.txt", "assets/licenses/RUST-CRATES.txt"}
+# ours, Save Sync's, FFmpeg's (tools/build_ffmpeg.py) and libadrenotools with its hooks
+LIBS = {f"lib/arm64-v8a/lib{name}.so" for name in (
+    "calamansi_native", "syncthing",
+    "avcodec", "avfilter", "avformat", "avutil", "swscale",
+    "adrenotools", "hook_impl", "main_hook", "file_redirect_hook", "gsl_alloc_hook",
+)}
+# Everything of ours an APK carries. A new asset is added here on purpose, so no key, dump or local file slips in.
+ASSETS = {
+    "assets/llvm-18.1.8-android.zip",
+    "assets/android-sysroot.zip",
+    "assets/licenses/THIRD_PARTY_LICENSES.txt",
+    "assets/licenses/RUST-CRATES.txt",
+    "assets/licenses/FFMPEG.txt",
+}
+REQUIRED = LIBS | ASSETS
 NEVER = re.compile(r"\.(3ds|cci|cxi|cia|app|jks|keystore|p12|pem|sav)$|(^|/)(aes_keys|seeddb|boot9|boot11|prod\.keys)", re.I)
 
 
@@ -43,7 +50,7 @@ def content_problems(names):
             problems.append(f"must not ship: {n}")
         elif n.startswith("lib/") and n not in LIBS:
             problems.append(f"unknown library: {n}")
-        elif n.startswith("assets/") and not n.endswith("/") and not any(re.fullmatch(a, n) for a in ASSETS):
+        elif n.startswith("assets/") and not n.endswith("/") and n not in ASSETS:
             # dexopt profiles are the Android build's own
             if not n.startswith("assets/dexopt/"):
                 problems.append(f"asset not on the list: {n}")
@@ -141,7 +148,7 @@ def release(tag):
 
 
 def self_test():
-    good = REQUIRED | {"assets/titles/000400000011C400/overrides/lz.c", "classes.dex", "assets/dexopt/baseline.prof"}
+    good = REQUIRED | {"classes.dex", "assets/dexopt/baseline.prof"}
     assert content_problems(good) == []
     assert content_problems(good - {"assets/licenses/RUST-CRATES.txt"}) == ["missing assets/licenses/RUST-CRATES.txt"]
     for bad in ("assets/aes_keys.txt", "assets/game.3ds", "assets/titles/x/notes.txt", "lib/arm64-v8a/libother.so", "res/raw/release.jks"):
