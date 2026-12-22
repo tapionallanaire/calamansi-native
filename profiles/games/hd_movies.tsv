@@ -1,0 +1,6 @@
+# Titles whose own movies the HD movie import knows (crates/hd-movies) and engine/gpu/src/movie.rs recognises on screen:
+# 400x240 moflex movies under romfs movie/, converted through y2r into 512x256 textures. title_id<TAB>name
+00040000000A0500	Fire Emblem: Awakening (USA)
+000400000009F100	Fire Emblem: Awakening (Europe)
+0004000000179800	Fire Emblem Fates: Special Edition (USA)
+00040000001B4000	Fire Emblem Echoes: Shadows of Valentia (USA)
