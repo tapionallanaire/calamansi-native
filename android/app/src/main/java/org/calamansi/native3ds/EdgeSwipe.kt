@@ -4,14 +4,14 @@ import android.view.MotionEvent
 import kotlin.math.abs
 
 /**
- * A swipe inward from the left or right edge of the bottom screen, which opens the side panel. A touch that starts
+ * A swipe inward from the left or right edge of a screen, which opens a menu. A touch that starts
  * at an edge is held back until it is a swipe or not, and then still reaches the game: as a [Touch.TAP] when it was
  * short, or from [Touch.GAME] on when it moves another way or stays put ([stillThere]).
  */
-class EdgeSwipe(density: Float, private val open: () -> Unit) {
+class EdgeSwipe(density: Float, private val open: (fromLeft: Boolean) -> Unit) {
     enum class Touch { GAME, HELD, TAP }
 
-    private val edge = 24 * density
+    private val edge = EDGE_DP * density
     private val travel = 64 * density
     private val slop = 12 * density
     private var tracking = false
@@ -68,11 +68,12 @@ class EdgeSwipe(density: Float, private val open: () -> Unit) {
 
     private fun fire(): Touch {
         fired = true
-        open()
+        open(inward > 0)
         return Touch.HELD
     }
 
     companion object {
         const val HOLD_MS = 150L
+        const val EDGE_DP = 24
     }
 }

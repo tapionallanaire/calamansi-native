@@ -4,20 +4,20 @@ import android.content.SharedPreferences
 import kotlin.math.roundToInt
 
 /** The groups of on-screen controls, each with its size at scale 1, in dp. */
-enum class TouchPart(val widthDp: Int, val heightDp: Int) {
-    CIRCLE_PAD(140, 140),
-    DPAD(150, 150),
-    FACE(160, 160),
-    C_STICK(92, 92),
-    L(78, 44),
-    ZL(78, 44),
-    R(78, 44),
-    ZR(78, 44),
-    START_SELECT(140, 42),
+enum class TouchPart(val widthDp: Int, val heightDp: Int, val label: String) {
+    CIRCLE_PAD(140, 140, "Circle Pad"),
+    DPAD(150, 150, "D-pad"),
+    FACE(160, 160, "A, B, X and Y"),
+    C_STICK(92, 92, "C-Stick"),
+    L(78, 44, "L"),
+    ZL(78, 44, "ZL"),
+    R(78, 44, "R"),
+    ZR(78, 44, "ZR"),
+    START_SELECT(140, 42, "Select and Start"),
 
-    /** The app's own: side panel, swap screens, pause. */
-    APP(150, 42),
-    FAST_FORWARD(78, 44),
+    /** The app's own. */
+    APP(150, 42, "Menu, swap screens and pause"),
+    FAST_FORWARD(78, 44, "Fast forward"),
 }
 
 /** Where a group sits: its centre as a share of the window (held upright, of the space under the screens), and its size. */

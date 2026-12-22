@@ -46,8 +46,6 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
         val FRAME_CAPS = intArrayOf(60, 30, 20)
         private const val CONSOLE_FRAME_NS = 16_713_680L
 
-        fun speedLabel(speed: Int) = if (speed == 0) "NO LIMIT" else "$speed%"
-
         /** The time one frame has at [speed] percent; without a limit, aim for four times the normal speed. */
         fun frameNs(speed: Int): Long = CONSOLE_FRAME_NS * 100 / (if (speed == 0) 400 else speed)
 
@@ -59,24 +57,10 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
     private val fastForward = FastForward()
     @Volatile private var changed = true
 
-    var speedLimit: Int
-        get() = value("speed_limit_$titleId", "CALAMANSI_SPEED_LIMIT", 100)
-        set(v) = save("speed_limit_$titleId", v)
-    var frameCap: Int
-        get() = value("frame_cap_$titleId", "CALAMANSI_FRAME_CAP", 60)
-        set(v) = save("frame_cap_$titleId", v)
-    var interpolate: Boolean
-        get() = value("interpolate_$titleId", "CALAMANSI_INTERPOLATE", 0) == 1
-        set(v) = save("interpolate_$titleId", if (v) 1 else 0)
-    var fastForwardMax: Int
-        get() = fastForward.max
-        set(v) = save("fast_forward_max", v)
-    var fastForwardHold: Boolean
-        get() = fastForward.hold
-        set(v) = save("fast_forward_mode", if (v) 1 else 0)
-    var deviceBar: Boolean
-        get() = value("device_bar", "CALAMANSI_DEVICE_BAR", 0) == 1
-        set(v) = save("device_bar", if (v) 1 else 0)
+    val speedLimit: Int get() = value("speed_limit_$titleId", "CALAMANSI_SPEED_LIMIT", 100)
+    private val frameCap: Int get() = value("frame_cap_$titleId", "CALAMANSI_FRAME_CAP", 60)
+    private val interpolate: Boolean get() = value("interpolate_$titleId", "CALAMANSI_INTERPOLATE", 0) == 1
+    val deviceBar: Boolean get() = value("device_bar", "CALAMANSI_DEVICE_BAR", 0) == 1
 
     val fastForwardLevel: Int get() = fastForward.level
 
@@ -103,6 +87,9 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
         changed = true
     }
 
+    /** A tap on something that can't be held: starts and stops fast forward in both ways of working. */
+    fun step() = if (fastForward.hold && fastForward.level > 1) release() else press()
+
     fun slower() {
         fastForward.slower()
         changed = true
@@ -124,11 +111,6 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
         prefs.contains(pref) -> prefs.getInt(pref, default)
         prefs.contains(pref.removeSuffix("_$titleId")) -> prefs.getInt(pref.removeSuffix("_$titleId"), default) // for all games
         else -> profile[switch] ?: default
-    }
-
-    private fun save(pref: String, value: Int) {
-        prefs.edit().putInt(pref, value).apply()
-        configure()
     }
 
     private fun configure() {

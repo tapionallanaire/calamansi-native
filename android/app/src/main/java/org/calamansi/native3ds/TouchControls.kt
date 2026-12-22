@@ -13,24 +13,25 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.graphics.ColorUtils
+import org.calamansi.native3ds.ui.Ui
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
 /**
  * The 3DS's buttons and sticks on the screen, for playing without a controller. Touches beside a group go through
- * to the game's touch screen. [actions] are the app's own actions that have something to do them.
+ * to the game's touch screen.
  */
 @SuppressLint("ViewConstructor")
 class TouchControls(
     context: Context,
     private val input: GameInput,
-    private val actions: Set<AppAction>,
     private val onVisible: (Boolean) -> Unit,
 ) : ViewGroup(context), InputManager.InputDeviceListener {
     private val prefs get() = appPrefs(context)
     private val inputManager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
-    private val parts = shownParts(actions).map { TouchPartView(context, it, input) }
+    private val parts = TouchPart.entries.map { TouchPartView(context, it, input) }
     private var layout = TouchLayout.load(prefs, upright = false)
 
     /** The editor is open and draws the groups itself. */
@@ -89,9 +90,6 @@ class TouchControls(
     }
 
     companion object {
-        fun shownParts(actions: Set<AppAction>): List<TouchPart> =
-            TouchPart.entries.filter { it != TouchPart.FAST_FORWARD || AppAction.FAST_FORWARD in actions }
-
         private fun controllerConnected(): Boolean = InputDevice.getDeviceIds().any { id ->
             val device = InputDevice.getDevice(id)
             device != null && !device.isVirtual &&
@@ -119,13 +117,15 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
     private var knobX = 0f
     private var knobY = 0f
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = androidx.core.graphics.ColorUtils.setAlphaComponent(CalamansiTheme.SURFACE, 0x99) }
-    private val pressed = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CalamansiTheme.LIME }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorUtils.setAlphaComponent(Ui.col(context, R.color.pn_card), 0x99) }
+    private val pressed = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.col(context, R.color.pn_primary) }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = CalamansiTheme.dpF(context, 1.5f)
-        color = CalamansiTheme.LIME_DEEP
+        strokeWidth = Ui.dp(context, 1.5f).toFloat()
+        color = Ui.col(context, R.color.pn_primary_deep)
     }
+    private val word = Ui.col(context, R.color.pn_text) // with the fill's colour: the theme may turn dark or light during a game
+    private val pressedWord = Ui.col(context, R.color.pn_on_primary)
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
@@ -133,7 +133,7 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
     private val box = RectF()
 
     init {
-        contentDescription = part.name.replace('_', ' ').lowercase()
+        contentDescription = part.label
     }
 
     fun place(frame: IntArray) {
@@ -195,7 +195,7 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
 
     private fun write(c: Canvas, name: String, x: Float, y: Float, size: Float, down: Boolean) {
         label.textSize = size
-        label.color = if (down) CalamansiTheme.ON_LIME else CalamansiTheme.TEXT_PRIMARY
+        label.color = if (down) pressedWord else word
         c.drawText(name, x, y - (label.descent() + label.ascent()) / 2f, label)
     }
 
@@ -304,7 +304,7 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
             TouchPart.ZR to listOf(15 to "ZR"),
             TouchPart.START_SELECT to listOf(2 to "Select", 3 to "Start"),
             TouchPart.APP to listOf(
-                AppAction.PANEL.target to "☰",
+                AppAction.MENU.target to "☰",
                 AppAction.SWAP_SCREENS.target to "⇅",
                 AppAction.PAUSE.target to "❚❚",
             ),

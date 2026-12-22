@@ -1,21 +1,24 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.calamansi.native3ds.ingame.MenuKeys
+import org.calamansi.native3ds.ui.Icons
+import org.calamansi.native3ds.ui.PadFocus
+import org.calamansi.native3ds.ui.Sheet
+import org.calamansi.native3ds.ui.Toasts
+import org.calamansi.native3ds.ui.Ui
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -46,40 +49,26 @@ class StateMenu(
         fun stateLoaded()
     }
 
-    private val prefs get() = appPrefs(act)
     private var holds = 0
     private val dates = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-
-    /** The rows of the side panel. [close] puts the panel away first, so a question has the screen to itself. */
-    fun rows(close: () -> Unit): List<View> {
-        fun row(title: String, subtitle: String, onClick: () -> Unit) =
-            CalamansiTheme.settingRow(act, title, subtitle) {
-                close()
-                onClick()
-            }
-        val quick = files.slot(StateFiles.QUICK)
-        return listOf(
-            row("Quick Save", if (quick.exists) "Last saved ${savedAt(quick)}" else "No quick save yet") { quickSave() },
-            row("Quick Load", "Go back to the quick save, or the one before it") { quickLoad() },
-            row("Save to Slot", "Nine slots, asked before one is overwritten") { ifFree { slots(saving = true) } },
-            row("Load from Slot", "Load or delete a saved slot") { ifFree { slots(saving = false) } },
-        )
-    }
 
     fun quickSave() = ifFree { save(StateFiles.QUICK) }
 
     fun quickLoad() = ifFree { askQuickLoad(older = false) }
+
+    /** Saved moments: the quick state and the nine slots. */
+    fun open() = ifFree(::list)
 
     /** A second press while one is under way is left out: a double quick save would write over the older state too. */
     private fun ifFree(action: () -> Unit) {
         if (holds == 0) action()
     }
 
-    private fun name(slot: Int) = if (slot == StateFiles.QUICK) "Quick state" else "Slot $slot"
+    private fun name(slot: Int) = if (slot == StateFiles.QUICK) "Quick save" else "Slot $slot"
 
     private fun savedAt(entry: StateFiles.Entry): String = dates.format(Date(entry.state.lastModified()))
 
-    private fun toast(text: String) = Toast.makeText(act, text, Toast.LENGTH_LONG).show()
+    private fun toast(text: String) = Toasts.makeText(act, text, Toast.LENGTH_LONG).show()
 
     /** Copies the game screen, then saves on the game thread. The save takes the picture along. */
     private fun save(slot: Int) {
@@ -151,123 +140,125 @@ class StateMenu(
         val quick = files.slot(StateFiles.QUICK)
         val previous = files.previousQuick()
         if (!quick.exists && !previous.exists) {
-            toast("No quick save yet")
+            toast("There is no quick save yet")
             return
         }
         val showOlder = previous.exists && (older || !quick.exists)
         val shown = if (showOlder) previous else quick
         val other = if (showOlder) quick else previous
-        val question = MaterialAlertDialogBuilder(act)
-            .setTitle("Load quick state?")
+        val question = Sheet(act)
+            .setTitle("Load the quick save?")
             .setMessage(loses(shown))
             .setPositiveButton("Load") { _, _ -> load(StateFiles.QUICK, previous = showOlder) }
             .setNegativeButton("Cancel", null)
         if (other.exists) {
-            question.setNeutralButton("Use the one from ${savedAt(other)}") { _, _ -> askQuickLoad(!showOlder) }
+            question.setNeutralButton(if (showOlder) "The newer one" else "The one before") { _, _ -> askQuickLoad(!showOlder) }
         }
         picture(shown, 220)?.let { question.setView(it) }
         show(question)
     }
 
     private fun loses(entry: StateFiles.Entry) =
-        "Saved ${savedAt(entry)}. Progress since then is lost, and saving in the game afterwards replaces a newer in-game save (a copy is kept in its backups)."
+        "Saved ${savedAt(entry)}. Loading it loses what you did since. If you then save in the game, a newer save of the game is replaced; a copy of it is kept."
 
     private fun askLoadAnyway(slot: Int, previous: Boolean, why: String) = show(
-        MaterialAlertDialogBuilder(act)
+        Sheet(act)
             .setTitle("${name(slot)} was saved with other game files")
             .setMessage(
                 "The game, update, DLC or mods changed since this state was saved: $why.\n\n" +
-                    "Loading it anyway may crash the game or make it act strangely until you load an in-game save. " +
-                    "Your in-game saves are not changed unless you save.",
+                    "Loading it anyway may crash the game or make it act strangely until you go back to a save of the game. " +
+                    "The game's own saves are not changed unless you save.",
             )
             .setPositiveButton("Load anyway") { _, _ -> load(slot, previous, anyway = true) }
             .setNegativeButton("Cancel", null),
     )
 
-    private fun slots(saving: Boolean) {
-        val shown = StateFiles.NUMBERED.filter { saving || files.slot(it).exists }
-        if (shown.isEmpty()) {
-            toast("No saved slots yet")
-            return
-        }
-        val list = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = CalamansiTheme.dp(act, 16)
-            setPadding(p, p, p, p)
-        }
+    private fun list() {
+        val list = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         var dialog: AlertDialog? = null
-        for (slot in shown) {
+        for (slot in listOf(StateFiles.QUICK) + StateFiles.NUMBERED) {
             val entry = files.slot(slot)
-            val row = CalamansiTheme.settingRow(act, "Slot $slot", if (entry.exists) savedAt(entry) else "Empty") {
+            val row = Ui.Setting(act, "", name(slot)) {
                 dialog?.dismiss()
-                if (entry.exists) askSlot(slot, entry, saving) else save(slot)
+                when {
+                    slot == StateFiles.QUICK && (entry.exists || files.previousQuick().exists) -> askQuickLoad(older = false)
+                    entry.exists -> askSlot(slot, entry)
+                    else -> save(slot)
+                }
             }
-            picture(entry, 54)?.let { row.addView(it, 0) }
-            list.addView(row)
+            row.value(if (entry.exists) savedAt(entry) else "Empty. Choose it to save here.").chevron(act)
+            val shot = picture(entry, 44)
+            if (shot != null) {
+                row.tile.visibility = View.GONE
+                row.view.addView(shot, 0)
+            } else {
+                Icons.tile(row.tile, if (entry.exists) "history" else "add")
+            }
+            list.addView(row.view, Ui.fill())
         }
         dialog = show(
-            MaterialAlertDialogBuilder(act)
-                .setTitle(if (saving) "Save to slot" else "Load from slot")
-                .setView(ScrollView(act).apply { addView(list) })
-                .setNegativeButton("Cancel", null),
+            Ui.sheet(act, "Saved moments", list)
+                .setMessage("Each is the exact moment you saved, and works only in the way of playing it was made in.")
+                .setNegativeButton("Close", null),
             focus = list.getChildAt(0),
         )
     }
 
-    private fun askSlot(slot: Int, entry: StateFiles.Entry, saving: Boolean) {
-        val question = MaterialAlertDialogBuilder(act)
-            .setTitle(if (saving) "Overwrite slot $slot?" else "Load slot $slot?")
-            .setMessage(if (saving) "It holds the state saved ${savedAt(entry)}." else loses(entry))
-            .setPositiveButton(if (saving) "Overwrite" else "Load") { _, _ -> if (saving) save(slot) else load(slot) }
-            .setNeutralButton("Delete") { _, _ -> askDelete(slot, entry) }
-            .setNegativeButton("Cancel", null)
-        picture(entry, 220)?.let { question.setView(it) }
-        show(question)
+    private fun askSlot(slot: Int, entry: StateFiles.Entry) {
+        val choices = listOf<Pair<String, () -> Unit>>(
+            "Load" to { load(slot) },
+            "Save over it" to { askOver(slot, entry) },
+            "Delete" to { askDelete(slot, entry) },
+        )
+        val column = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        picture(entry, 180)?.let { column.addView(it) }
+        var dialog: AlertDialog? = null
+        for ((words, run) in choices) {
+            Ui.add(column, Ui.button(act, words, if (words == "Delete") Ui.Kind.DANGER else Ui.Kind.TONAL) { dialog?.dismiss(); run() }, 8)
+        }
+        dialog = show(Ui.sheet(act, name(slot), column).setMessage(loses(entry)).setNegativeButton("Cancel", null))
+    }
+
+    private fun askOver(slot: Int, entry: StateFiles.Entry) {
+        show(
+            Sheet(act).setTitle("Save over ${name(slot).lowercase()}?").setMessage("The moment saved ${savedAt(entry)} is replaced.")
+                .setPositiveButton("Save") { _, _ -> save(slot) }
+                .setNegativeButton("Cancel", null),
+        )
     }
 
     private fun askDelete(slot: Int, entry: StateFiles.Entry) {
-        val question = MaterialAlertDialogBuilder(act)
-            .setTitle("Delete slot $slot?")
-            .setMessage("The state saved ${savedAt(entry)} is removed. This cannot be undone.")
-            .setPositiveButton("Delete") { _, _ ->
-                toast(if (files.delete(slot)) "Slot $slot deleted" else "Could not delete slot $slot")
-            }
-            .setNegativeButton("Cancel", null)
-        show(question)
+        show(
+            Sheet(act).setTitle("Delete ${name(slot).lowercase()}?").setMessage("The moment saved ${savedAt(entry)} is removed. This can't be undone.")
+                .setPositiveButton("Delete") { _, _ -> toast(if (files.delete(slot)) "${name(slot)} deleted" else "${name(slot)} could not be deleted") }
+                .setNegativeButton("Cancel", null),
+        )
     }
 
     private fun picture(entry: StateFiles.Entry, heightDp: Int): ImageView? {
         val shot = BitmapFactory.decodeFile(entry.picture.path) ?: return null
-        val height = CalamansiTheme.dp(act, heightDp)
+        val height = Ui.dp(act, heightDp.toFloat())
         return ImageView(act).apply {
             setImageBitmap(shot)
             adjustViewBounds = true
             maxHeight = height
             contentDescription = "The game when it was saved"
             layoutParams = LinearLayout.LayoutParams(height * shot.width / shot.height, height).apply {
-                rightMargin = CalamansiTheme.dp(act, 12)
+                rightMargin = Ui.dp(act, 12f)
             }
         }
     }
 
     /**
-     * Shows [question] with the game held behind it. The mapped 3DS A and B confirm and cancel, as in the
-     * side panel. Only a fresh press counts: the release of the key that opened it must not.
-     * [focus] is what A picks at first, Cancel if null: pressing A twice must not lose progress or a state.
+     * Shows [question] with the game held behind it. [focus] is what a controller picks at first, Cancel if null:
+     * pressing A twice must not lose progress or a state.
      */
-    private fun show(question: MaterialAlertDialogBuilder, focus: View? = null): AlertDialog {
+    private fun show(question: Sheet, focus: View? = null): AlertDialog {
         hold()
-        val dialog = question.create()
+        val dialog = question.setOnKeyListener(MenuKeys.forDialog(act)).create()
         dialog.setOnDismissListener { release() }
-        dialog.setOnKeyListener { _, code, event ->
-            val bit = Controls.load(prefs, files.titleId)[code]
-            if (Controls.isFixed(code) || (bit != 0 && bit != 1)) return@setOnKeyListener false
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                if (bit == 1) dialog.cancel() else dialog.currentFocus?.performClick()
-            }
-            true
-        }
         dialog.show()
+        dialog.window?.let(PadFocus::watch)
         // from touch: in touch mode a plain requestFocus leaves nothing focused, and A would do nothing
         (focus ?: dialog.getButton(AlertDialog.BUTTON_NEGATIVE)).requestFocusFromTouch()
         return dialog
