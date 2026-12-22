@@ -29,7 +29,7 @@ use format::ColorFormat;
 pub use bottom_layer::bottom_scale;
 pub use interpolation::Matches;
 use registers::*;
-pub use backend::{layout, place, Anchor, GpuScreen, Inset, Overlay, Panel, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
+pub use backend::{Anchor, GpuScreen, Inset, Overlay, Panel, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Edges, Presenter, Scaling, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, View, Viewport};
 pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
 #[cfg(feature = "vulkan")]
 pub use device::SharedDevice;

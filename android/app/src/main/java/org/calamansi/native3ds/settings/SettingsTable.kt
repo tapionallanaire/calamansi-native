@@ -476,21 +476,24 @@ object SettingsTable {
         val oneScreen = "one_screen" to "One screen"
         val topOnly = "top_only" to "Top only"
         val bottomOnly = "bottom_only" to "Bottom only"
+        val largeBoth = "large_both" to "Large with both"
+        val custom = "custom" to "Custom"
         val places = arrayOf<Pair<Any, String>>(
             "bottom" to "Bottom", "bottom_left" to "Bottom left", "bottom_right" to "Bottom right", "top_left" to "Top left", "top_right" to "Top right",
         )
-        val withInside = mapOf("layout" to setOf<Any>("picture_in_picture"), "portrait_layout" to setOf<Any>("picture_in_picture"))
+        fun withLayout(vararg layouts: Any) = mapOf("layout" to layouts.toSet(), "portrait_layout" to layouts.toSet())
+        val withInside = withLayout("picture_in_picture")
         group(SCREENS, "Layout", AREA_SCREENS, TAB_SCREENS) {
             row(
                 "layout", "Layout", "How the two 3DS screens share one display.", "layers", BOTH,
-                Control.Choice(options(largeTop, sideBySide, stacked, inside, oneScreen, topOnly, bottomOnly), picture = true), "large_top",
+                Control.Choice(options(largeTop, sideBySide, stacked, inside, oneScreen, topOnly, bottomOnly, largeBoth, custom), picture = true), "large_top",
                 Place.Screens("layout"), docked = true, dockedDefault = "large_top", covers = setOf("one_screen", "layout_option"),
             )
             row(
                 "portrait_layout", "Layout when upright", "The layout while you hold the device upright.", "phone", BOTH,
                 // the side panel of before let the others be chosen upright too: they stay readable
                 Control.Choice(
-                    options(stacked, inside, topOnly, bottomOnly) + listOf(largeTop, sideBySide, oneScreen).map { Option(it.first, it.second, picked = false) },
+                    options(stacked, inside, topOnly, bottomOnly, custom) + listOf(largeTop, sideBySide, oneScreen, largeBoth).map { Option(it.first, it.second, picked = false) },
                     picture = true,
                 ),
                 "stacked", Place.Screens("portrait_layout"), covers = setOf("portrait_layout_option"),
@@ -504,6 +507,15 @@ object SettingsTable {
                 Place.Screens("pip_place"), docked = true, onlyWith = withInside, covers = setOf("small_screen_position"),
             )
             row(
+                "large_size", "Small screen size", "How large the small screen is beside the large one.", "scale", BOTH, percents(25, 35, 50, 65, 80, 100), 50,
+                Place.Screens("large_size"), docked = true, onlyWith = withLayout("large_top"),
+            )
+            row(
+                "large_place", "Small screen place", "Which side of the large screen the small one is on.", "aim", BOTH,
+                choice("bottom_right" to "Right, low", "top_right" to "Right, high", "bottom_left" to "Left, low", "top_left" to "Left, high", "bottom" to "Below"),
+                "bottom_right", Place.Screens("large_place"), docked = true, onlyWith = withLayout("large_top"),
+            )
+            row(
                 "popup_size", "Touch screen size", "How large the touch screen opens in One screen.", "scale", BOTH, percents(50, 65, 75, 85, 100), 75,
                 Place.Screens("popup_size"), docked = true, onlyWith = mapOf("layout" to setOf("one_screen")),
             )
@@ -513,20 +525,20 @@ object SettingsTable {
             )
             row(
                 "screen_gap", "Gap between the screens", "Leaves space between the two screens.", "beside", BOTH, Control.Slider(0..480, 8, say = { "$it" }), 0,
-                Place.Screens("screen_gap"), docked = true, native = Use.Needs(6),
+                Place.Screens("screen_gap"), docked = true, native = Use.Needs(6), onlyWith = withLayout("large_top", "large_both", "side_by_side", "stacked"),
             )
             row(
                 "custom_layout", "Custom layout", "Puts each screen exactly where you want it, sideways and upright.", "aim", BOTH, Control.Opens(),
-                place = Place.Screens("custom"), docked = true, native = Use.Needs(6),
+                place = Place.Screens("custom"), docked = true, native = Use.Needs(6), onlyWith = withLayout("custom"),
                 covers = listOf("custom", "custom_portrait").flatMap { base -> listOf("top", "bottom").flatMap { at -> listOf("x", "y", "width", "height").map { "${base}_${at}_$it" } } }.toSet(),
             )
             row(
-                "second_opacity", "See-through second screen", "How solid the second screen is in a custom layout.", "eye", BOTH, Control.Slider(0..100, 5), 100,
-                Place.Screens("second_opacity"), docked = true, native = Use.Needs(6), covers = setOf("custom_second_layer_opacity"),
+                "second_opacity", "See-through second screen", "How solid the screen on top is, in Custom and Small screen inside.", "eye", BOTH, Control.Slider(0..100, 5), 100,
+                Place.Screens("second_opacity"), docked = true, native = Use.Needs(6), onlyWith = withLayout("custom", "picture_in_picture"), covers = setOf("custom_second_layer_opacity"),
             )
             row(
                 "layout_cycle", "Layouts to step through", "Which layouts the Next layout shortcut uses.", "list", APP,
-                Control.Several(options(largeTop, sideBySide, stacked, inside, oneScreen, topOnly, bottomOnly)),
+                Control.Several(options(largeTop, sideBySide, stacked, inside, oneScreen, topOnly, bottomOnly, largeBoth, custom)),
                 setOf("large_top", "side_by_side", "stacked", "picture_in_picture", "one_screen", "top_only", "bottom_only"),
                 Place.Pref("layout_cycle"), native = Use.Needs(5), covers = setOf("layouts_to_cycle"), tab = null,
             )
@@ -563,7 +575,7 @@ object SettingsTable {
         group(SCREENS, "Second screen", AREA_SCREENS) {
             row(
                 "second_screen", "Use the second screen", "Shows the 3DS bottom screen on the device's second screen.", "external", APP, Control.Toggle, true,
-                Place.Pref("second_screen"), native = Use.Needs(6), covers = setOf("enable_secondary_display"),
+                Place.Pref("second_screen"), NEXT_START, native = Use.Needs(6), covers = setOf("enable_secondary_display"),
             )
             row(
                 "second_shows", "What the second screen shows", "Chooses the picture on the second screen or the TV's partner screen.", "external", BOTH,

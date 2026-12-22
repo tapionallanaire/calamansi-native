@@ -24,7 +24,11 @@ pub(super) fn follow(session: &NativeTitleSession) {
 
 /// A session that just started gets the settings chosen before it.
 pub(super) fn start(session: &mut NativeTitleSession) {
-    let settings = SCREENS.lock().settings;
+    let (settings, tv, border) = {
+        let chosen = SCREENS.lock();
+        (chosen.settings, chosen.tv, chosen.border)
+    };
+    session.set_displays(tv, border);
     session.set_screens(settings);
     follow(session);
 }
@@ -44,6 +48,17 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetScreen
     };
     SCREENS.lock().settings = settings;
     session::post(move |session| session.set_screens(settings));
+}
+
+/// Which display slot is a TV, -1 for none, and the colour around the screens, 0xRRGGBB.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_screens_TvBridge_nativeSetDisplays(_env: JNIEnv, _cls: JClass, tv: jint, border: jint) {
+    let (tv, border) = (usize::try_from(tv).ok().filter(|slot| *slot < 2), border as u32 & 0xff_ffff);
+    {
+        let mut screens = SCREENS.lock();
+        (screens.tv, screens.border) = (tv, border);
+    }
+    session::post(move |session| session.set_displays(tv, border));
 }
 
 /// The bottom screen's pixel under a finger, x in the low 16 bits and y above them, or why there is none.
