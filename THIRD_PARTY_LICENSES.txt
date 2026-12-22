@@ -37,3 +37,15 @@ Third-Party Licenses
    https://github.com/syncthing/syncthing
    https://github.com/researchxxl/syncthing-android
    Packaged as `lib/arm64-v8a/libsyncthing.so` for Calamansi-compatible save sync.
+
+5. 3comp, Zakuroishi and the Fire Emblem: Awakening recompilation project (MIT License, text under 2)
+   Copyright (c) 2026 fearkov
+   Copyright (c) 2026 Sekyleky
+   https://github.com/teton-dev/3comp
+   https://github.com/Sekyleky/Zakuroishi
+   Copyright (c) 2026 the authors of the Fire Emblem: Awakening recompilation project
+   https://github.com/Zelkin1/fe-awakening-recomp
+
+   3comp also holds files under the GNU General Public License: scene.rs, gen6_text.rs and
+   battle_buttons.rs in crates/oras-mods/src. They are not part of this project and must not be
+   copied into it.
