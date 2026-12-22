@@ -312,6 +312,11 @@ impl TextureRuntime {
             surface.base.params.samples = samples;
             surface.msaa_dirty = false;
             self.retire_for_new(surface, Slot::MultiSampled);
+            // One made before this is of other images: of the current one alone, or with the multisampled one that went.
+            if let Some(current) = surface.handle_mut(Slot::Current) {
+                let framebuffer = std::mem::take(&mut current.framebuffer);
+                self.retire_framebuffer_handle(framebuffer, vk::ImageView::null());
+            }
             surface.base.image_generation += 1;
             // It is almost always resolved into the current image at once, and does not stand for the surface: that stays
             // in the image it is in.

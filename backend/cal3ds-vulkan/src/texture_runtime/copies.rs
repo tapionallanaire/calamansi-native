@@ -645,7 +645,7 @@ impl TextureRuntime {
     }
 
     /// A view of the picture of a render target averaged down to the console's own resolution, and its image, for a draw
-    /// that blurs it. `None` for a surface that is not drawn at a higher scale or cannot be averaged.
+    /// that blurs it. `None` for a surface that is no picture drawn at a higher scale, or that cannot be averaged.
     pub fn averaged_sample(&mut self, surface: &mut Surface) -> Option<(vk::ImageView, vk::Image)> {
         const MOST: usize = 4;
         let params = &surface.base.params;
@@ -654,7 +654,7 @@ impl TextureRuntime {
             || params.is_cube
             || surface.base.is_custom()
             || surface.base.keeps_etc_blocks
-            || !surface.is_colour()
+            || params.kind != SurfaceType::Colour
             || !surface.format.blit
         {
             return None;

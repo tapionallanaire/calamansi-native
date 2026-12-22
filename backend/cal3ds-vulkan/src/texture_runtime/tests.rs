@@ -740,8 +740,12 @@ fn several_samples_and_framebuffers() {
 
     if runtime.gfx.device.features.multisample {
         for surface in [&mut colour, &mut depth] {
+            // Of the image alone, and then with the one of several samples.
+            let one_sample = surface.framebuffer(&mut runtime.gfx);
+            assert_eq!(surface.framebuffer(&mut runtime.gfx), one_sample);
             runtime.scale_up(surface, ResolutionScale::whole(2), 4);
             assert_ne!(surface.image(Slot::MultiSampled), vk::Image::null());
+            assert_ne!(surface.framebuffer(&mut runtime.gfx), one_sample);
         }
         assert!(runtime.clear(&mut colour, &colour_clear(whole, 0.0)));
         let part = Area { x0: 8, y0: 4, x1: 40, y1: 20 };
@@ -829,6 +833,10 @@ fn a_smaller_picture_is_the_average_of_the_larger() {
     let blit = TextureBlit { detail: (6, 3), ..blit };
     assert!(runtime.blit(&mut surface, &mut native, &blit));
     assert!(runtime.averaged_view(&mut native).is_none());
+    // A texture that a filter enlarged is sampled as it is.
+    let texture = SurfaceParams { kind: SurfaceType::Texture, ..params(3, PixelFormat::Rgba8, (8, 4), 4) };
+    let mut texture = runtime.create_surface(&texture, 0);
+    assert!(runtime.averaged_view(&mut texture).is_none());
     runtime.gfx.finish();
     assert_no_misuse();
 }

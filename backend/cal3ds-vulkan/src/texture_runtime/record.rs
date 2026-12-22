@@ -72,19 +72,21 @@ unsafe fn barrier(
 /// scene change after its opening video, four times out of four (2026-11-23); the image was the second image of a colour
 /// target, made for a full-screen effect that samples what it draws over. Clearing all of an image writes every block and
 /// its flags.
+///
+/// Whatever comes next waits for this: the barriers of what uses an image name what is done with it otherwise, and none of
+/// them knows that it is new.
 pub(super) fn init(scheduler: &mut Scheduler, kind: &Kind, images: Vec<vk::Image>) {
     let (aspect, is_colour, is_written) = (kind.aspect, kind.is_colour(), kind.is_written_when_new());
     scheduler.record(move |device, commands| {
-        let access = if is_written { Access::TRANSFER_WRITE } else { Access::empty() };
-        let stage = if is_written { Stages::TRANSFER } else { Stages::TOP_OF_PIPE };
+        let anything = (Access::MEMORY_READ | Access::MEMORY_WRITE, Layout::GENERAL);
+        let written = (Access::TRANSFER_WRITE, Layout::GENERAL);
+        let (first, stage) = if is_written { (written, Stages::TRANSFER) } else { (anything, Stages::ALL_COMMANDS) };
         let range = whole(aspect);
-        let barriers: Vec<_> = images
-            .iter()
-            .map(|&image| change(image, range, (Access::empty(), Layout::UNDEFINED), (access, Layout::GENERAL)))
-            .collect();
+        let barriers = |from, to| images.iter().map(|&image| change(image, range, from, to)).collect::<Vec<_>>();
         // SAFETY: images live until the GPU is done.
         unsafe {
-            barrier(device, commands, (Stages::TOP_OF_PIPE, stage), &barriers);
+            let new = barriers((Access::empty(), Layout::UNDEFINED), first);
+            barrier(device, commands, (Stages::TOP_OF_PIPE, stage), &new);
             for &image in images.iter().filter(|_| is_written) {
                 if is_colour {
                     let nothing = vk::ClearColorValue::default();
@@ -93,6 +95,9 @@ pub(super) fn init(scheduler: &mut Scheduler, kind: &Kind, images: Vec<vk::Image
                     let nothing = vk::ClearDepthStencilValue::default();
                     device.cmd_clear_depth_stencil_image(commands, image, Layout::GENERAL, &nothing, &[range]);
                 }
+            }
+            if is_written {
+                barrier(device, commands, (Stages::TRANSFER, Stages::ALL_COMMANDS), &barriers(written, anything));
             }
         }
     });
