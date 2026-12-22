@@ -5,6 +5,7 @@ use super::*;
 use crate::core::PicaCore;
 use crate::draw_facts::tests::raw;
 use crate::regs::{LogicOp, TevOperation, TevSource, TevStageConfig};
+use crate::shader::Interpreter;
 use bytemuck::Zeroable;
 
 /// 16:9.
@@ -425,7 +426,7 @@ fn pictures_of_the_gpu_are_asked_for_by_their_memory() {
     let rasterizer = Newer(Default::default());
     let scales = |bench: &mut Bench| {
         rasterizer.0.set(None);
-        let flat = bench.wide.scales(&memory, &mut bench.core.state, &rasterizer, false).flat;
+        let flat = bench.wide.scales(&memory, &mut bench.core.state, &rasterizer, &mut Interpreter, false).flat;
         (flat, rasterizer.0.get())
     };
     assert_eq!(scales(&mut bench), (FACTOR, None));

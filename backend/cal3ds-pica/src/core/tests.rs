@@ -15,7 +15,8 @@ use cal3ds_api::StateMode;
 use cal3ds_mem::{ArmRequest, GpuUse};
 use std::cell::Cell;
 
-/// What the stand-ins for `draw_facts` answer. A test runs on one thread.
+/// What a stand-in for `draw_facts` answers, for a test that is about what a draw does with it. A test runs on one
+/// thread.
 #[derive(Clone, Copy, Default)]
 struct Answers {
     colour: bool,
@@ -26,12 +27,13 @@ struct Answers {
     hints: DrawHints,
 }
 thread_local! {
-    static ANSWERS: Cell<Answers> = Cell::default();
+    /// Without it `draw_facts` itself looks at the draws.
+    static ANSWERS: Cell<Option<Answers>> = Cell::default();
     static SETUP: Cell<DrawSetup> = Cell::default();
     /// Vertices of the last immediate draw that the rules were told of.
     static IMMEDIATE: Cell<Option<usize>> = Cell::default();
 }
-struct Facts<'a>(&'a PicaState, bool);
+struct Facts<'a>(&'a PicaState, bool, Answers);
 impl DrawFacts for Facts<'_> {
     fn regs(&self) -> &RegsInternal {
         &self.0.regs.internal
@@ -40,19 +42,19 @@ impl DrawFacts for Facts<'_> {
         self.1
     }
     fn may_overwrite_colour(&mut self) -> bool {
-        ANSWERS.get().colour
+        self.2.colour
     }
     fn may_overwrite_depth(&mut self) -> bool {
-        ANSWERS.get().depth
+        self.2.depth
     }
     fn may_overwrite_depth_values(&mut self) -> bool {
-        ANSWERS.get().depth_values
+        self.2.depth_values
     }
     fn covers_viewport(&mut self) -> bool {
-        ANSWERS.get().covers
+        self.2.covers
     }
     fn covers_viewport_exactly(&mut self) -> bool {
-        ANSWERS.get().covers_exactly
+        self.2.covers_exactly
     }
     fn cover_test_is_costly(&self) -> bool {
         unreachable!()
@@ -89,28 +91,36 @@ impl DrawFacts for Facts<'_> {
     }
 }
 pub(super) fn facts<'a>(
-    _: &'a GuestMemory,
+    memory: &'a GuestMemory,
     pica: &'a mut PicaState,
-    _: &'a mut FactCaches,
-    _: &'a mut ProgramAnalysis,
-    _: bool,
+    engine: &'a mut dyn ShaderEngine,
+    caches: &'a mut FactCaches,
+    programs: &'a mut ProgramAnalysis,
+    indexed: bool,
     immediate: Option<&'a [OutputVertex]>,
 ) -> Box<dyn DrawFacts + 'a> {
     if let Some(vertices) = immediate {
         IMMEDIATE.set(Some(vertices.len()));
     }
-    Box::new(Facts(pica, immediate.is_some()))
+    match ANSWERS.get() {
+        Some(answers) => Box::new(Facts(pica, immediate.is_some(), answers)),
+        None => crate::draw_facts::facts(memory, pica, engine, caches, programs, indexed, immediate),
+    }
 }
 pub(super) fn hints(
-    _: &GuestMemory,
+    memory: &GuestMemory,
     pica: &mut PicaState,
-    _: &mut FactCaches,
-    _: &mut ProgramAnalysis,
-    _: bool,
-    _: bool,
+    engine: &mut dyn ShaderEngine,
+    caches: &mut FactCaches,
+    programs: &mut ProgramAnalysis,
+    indexed: bool,
+    upscaled: bool,
 ) -> DrawHints {
     SETUP.set(pica.draw);
-    ANSWERS.get().hints
+    match ANSWERS.get() {
+        Some(answers) => answers.hints,
+        None => crate::draw_facts::hints(memory, pica, engine, caches, programs, indexed, upscaled),
+    }
 }
 
 #[derive(Default)]
@@ -176,7 +186,7 @@ struct Bench {
 }
 impl Bench {
     fn new() -> Self {
-        ANSWERS.set(Answers::default());
+        ANSWERS.set(None);
         let memory = GuestMemory::new(false).unwrap();
         let core = PicaCore::new(memory.clone());
         let judge = Judge { leaves_out: false, asked: Vec::new() };
@@ -736,7 +746,7 @@ fn a_draw_the_rasterizer_is_told_about_is_on_its_own() {
     bench.core.processor.hardware_shaders = false;
     bench.run(&vertex_array(&bench, 12));
     let told = |bench: &mut Bench, answers: Answers| {
-        ANSWERS.set(answers);
+        ANSWERS.set(Some(answers));
         bench.rasterizer.triangles.clear();
         // The first two draws get the answers as well, so all are on their own or none is.
         bench.run(&[draw(0, 3), draw(3, 3)].concat());
@@ -768,7 +778,7 @@ fn the_host_shades_what_it_can() {
     bench.run(&vertex_array(&bench, 12));
     let found =
         DrawHints { texel_step_units: 1, vertex_depth: Some(0.5), subpixel_cull_mask: 3, ..DrawHints::default() };
-    ANSWERS.set(Answers { hints: found, ..Answers::default() });
+    ANSWERS.set(Some(Answers { hints: found, ..Answers::default() }));
     bench.rasterizer.accelerates = true;
     bench.run(&draw(0, 3));
     assert_eq!((&bench.rasterizer.accelerated[..], bench.rasterizer.triangles.len()), (&[(false, found)][..], 0));

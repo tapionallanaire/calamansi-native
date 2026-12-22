@@ -16,7 +16,7 @@ use crate::core::PicaState;
 use crate::draw_facts::{DrawBox, is_full_screen_quads, small_draw_box, uses_fragment_lighting};
 use crate::rasterizer::Rasterizer;
 use crate::regs::{BlendEquation, BlendFactor, LogicOp, RegsInternal, TextureFormat, TriangleTopology, UseGs};
-use crate::shader::{FloatUniforms, OutputVertex};
+use crate::shader::{FloatUniforms, OutputVertex, ShaderEngine};
 use cal3ds_common::logging::PROFILING;
 use cal3ds_mem::GuestMemory;
 use std::path::Path;
@@ -101,6 +101,7 @@ trait Look {
 struct Looks<'a> {
     memory: &'a GuestMemory,
     rasterizer: &'a dyn Rasterizer,
+    engine: &'a mut dyn ShaderEngine,
     indexed: bool,
 }
 impl Look for Looks<'_> {
@@ -117,7 +118,7 @@ impl Look for Looks<'_> {
         small_draw_box(self.memory, pica, self.indexed, false)
     }
     fn is_full_screen_quads(&mut self, pica: &mut PicaState) -> bool {
-        is_full_screen_quads(self.memory, pica, self.indexed)
+        is_full_screen_quads(self.memory, pica, self.engine, self.indexed)
     }
 }
 
@@ -169,9 +170,10 @@ impl WideScreen {
         memory: &GuestMemory,
         pica: &mut PicaState,
         rasterizer: &dyn Rasterizer,
+        engine: &mut dyn ShaderEngine,
         indexed: bool,
     ) -> WideScales {
-        self.decide(pica, &mut Looks { memory, rasterizer, indexed })
+        self.decide(pica, &mut Looks { memory, rasterizer, engine, indexed })
     }
     fn decide(&mut self, pica: &mut PicaState, look: &mut dyn Look) -> WideScales {
         let mut scales = WideScales::default();

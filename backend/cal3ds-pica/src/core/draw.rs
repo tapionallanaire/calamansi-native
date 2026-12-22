@@ -3,7 +3,7 @@
 
 use super::commands::Run;
 use super::{DrawSetup, PicaState, Processor};
-// The tests have facts of their own to work with.
+// A test can say what the facts are.
 #[cfg(test)]
 use super::tests::{facts, hints};
 use crate::accelerated::index_range;
@@ -178,6 +178,7 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
         let mut facts = facts(
             self.memory,
             self.state,
+            &mut *processor.engine,
             &mut processor.caches,
             &mut processor.programs,
             false,
@@ -211,7 +212,15 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
         self.set_wide(scales);
 
         let processor = &mut *self.processor;
-        let mut facts = facts(self.memory, self.state, &mut processor.caches, &mut processor.programs, indexed, None);
+        let mut facts = facts(
+            self.memory,
+            self.state,
+            &mut *processor.engine,
+            &mut processor.caches,
+            &mut processor.programs,
+            indexed,
+            None,
+        );
         // Left out if nobody sees its result, or if it only makes again what is there. The registers were written as
         // usual.
         if self.cx.judge.leaves_out_draw(&mut *facts) {
@@ -254,8 +263,9 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
             ..DrawSetup::default()
         });
         let upscaled = self.cx.rasterizer.is_upscaled();
-        let Processor { caches, programs, .. } = &mut *self.processor;
-        let found = hints(self.memory, self.state, caches, programs, indexed, upscaled);
+        let Processor { caches, programs, engine, .. } = &mut *self.processor;
+        caches.partly_left_out = self.cx.rasterizer.partly_left_out();
+        let found = hints(self.memory, self.state, &mut **engine, caches, programs, indexed, upscaled);
         // A draw that takes the buffer it goes into as a texture, at the pixel each fragment is written to (a filter over
         // the picture done in place): the renderer is told which units. The rest is for draws the host shades.
         let own_pixel_units = found.own_pixel_units;
@@ -304,12 +314,12 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
 
     /// For a top screen that is shown in another shape than the console's.
     fn wide_scales(&mut self, indexed: bool) -> WideScales {
-        let wide = &mut self.processor.wide;
+        let Processor { wide, engine, .. } = &mut *self.processor;
         self.state.draws_wide = wide.enabled && wide.factor != 1.0;
         if !self.state.draws_wide {
             return WideScales::default();
         }
-        wide.scales(self.memory, self.state, &*self.cx.rasterizer, indexed)
+        wide.scales(self.memory, self.state, &*self.cx.rasterizer, &mut **engine, indexed)
     }
 
     fn can_accelerate(&self, vertices: u32) -> bool {

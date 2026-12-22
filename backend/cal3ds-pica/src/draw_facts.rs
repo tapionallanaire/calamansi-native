@@ -46,8 +46,6 @@ pub struct FactCaches {
     /// it no draw is told which part of a texture it reads, and the renderer takes it for all.
     pub partly_left_out: Option<(PAddr, PAddr)>,
     interpreter: Interpreter,
-    /// Of its own, because the caller keeps the one it draws with. Both go by the same shaders.
-    engine: Box<dyn ShaderEngine>,
     cover: CoverCache,
 }
 impl Default for FactCaches {
@@ -57,15 +55,8 @@ impl Default for FactCaches {
             cull: SubpixelCull,
             partly_left_out: None,
             interpreter: Interpreter,
-            engine: crate::shader::engine(true),
             cover: CoverCache::default(),
         }
-    }
-}
-impl FactCaches {
-    /// `Settings::use_shader_jit`. On until this says otherwise.
-    pub fn set_shader_jit(&mut self, on: bool) {
-        self.engine = crate::shader::engine(on);
     }
 }
 
@@ -86,16 +77,17 @@ pub struct DrawBox {
 }
 
 /// Facts of the draw that the registers describe now. `immediate` holds its vertices if they came
-/// through registers.
+/// through registers. `engine` is the one that draws, so that a shader is only compiled once.
 pub fn facts<'a>(
     memory: &'a GuestMemory,
     pica: &'a mut PicaState,
+    engine: &'a mut dyn ShaderEngine,
     caches: &'a mut FactCaches,
     programs: &'a mut ProgramAnalysis,
     indexed: bool,
     immediate: Option<&'a [OutputVertex]>,
 ) -> Box<dyn DrawFacts + 'a> {
-    let draw = Draw::new(memory, pica, &mut *caches.engine, indexed);
+    let draw = Draw::new(memory, pica, engine, indexed);
     Box::new(Facts {
         regs: draw.regs,
         looked_at: RefCell::new((draw, programs)),
@@ -431,13 +423,14 @@ fn passes_on(stage: &crate::regs::TevStageConfig, source: TevSource) -> bool {
 pub fn hints(
     memory: &GuestMemory,
     pica: &mut PicaState,
+    engine: &mut dyn ShaderEngine,
     caches: &mut FactCaches,
     programs: &mut ProgramAnalysis,
     indexed: bool,
     upscaled: bool,
 ) -> DrawHints {
-    let FactCaches { blur, engine, partly_left_out, .. } = caches;
-    let mut draw = Draw::new(memory, pica, &mut **engine, indexed);
+    let FactCaches { blur, partly_left_out, .. } = caches;
+    let mut draw = Draw::new(memory, pica, engine, indexed);
     let mut hints = DrawHints { own_pixel_units: own_pixel_units(&mut draw), ..DrawHints::default() };
     let setup = draw.setup;
     if !setup.accelerated {
@@ -696,10 +689,14 @@ pub fn small_draw_viewport_share(memory: &GuestMemory, pica: &mut PicaState, ind
     })
 }
 /// Whether the draw is several quads without perspective that each fill the screen. Shades them until one does not.
-pub(crate) fn is_full_screen_quads(memory: &GuestMemory, pica: &mut PicaState, indexed: bool) -> bool {
+pub(crate) fn is_full_screen_quads(
+    memory: &GuestMemory,
+    pica: &mut PicaState,
+    engine: &mut dyn ShaderEngine,
+    indexed: bool,
+) -> bool {
     use crate::wide_screen::{MAX_MULTI_QUAD_VERTICES, MultiQuad, may_be_multi_quad};
-    let mut engine = Interpreter;
-    let mut draw = Draw::new(memory, pica, &mut engine, indexed);
+    let mut draw = Draw::new(memory, pica, engine, indexed);
     if !may_be_multi_quad(draw.regs) || !draw.can_shade(6..=MAX_MULTI_QUAD_VERTICES) {
         return false;
     }

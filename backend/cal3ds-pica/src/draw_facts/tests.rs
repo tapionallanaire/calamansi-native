@@ -99,11 +99,11 @@ impl Bench {
     }
     fn facts(&mut self) -> Box<dyn DrawFacts + '_> {
         let Self { memory, core, caches, programs, indexed } = self;
-        facts(memory, &mut core.state, caches, programs, *indexed, None)
+        facts(memory, &mut core.state, Box::leak(Box::new(Interpreter)), caches, programs, *indexed, None)
     }
     fn hints(&mut self) -> DrawHints {
         let Self { memory, core, caches, programs, indexed } = self;
-        hints(memory, &mut core.state, caches, programs, *indexed, true)
+        hints(memory, &mut core.state, &mut Interpreter, caches, programs, *indexed, true)
     }
     /// Of a small draw, without the analysis of its program.
     fn covers(&mut self) -> Option<bool> {
@@ -674,7 +674,8 @@ fn texture_rows_are_lines() {
 fn nothing_is_known_of_immediate_draws() {
     let mut bench = copying();
     let Bench { memory, core, caches, programs, .. } = &mut bench;
-    let mut facts = facts(memory, &mut core.state, caches, programs, false, Some(&[]));
+    let mut facts =
+        facts(memory, &mut core.state, Box::leak(Box::new(Interpreter)), caches, programs, false, Some(&[]));
     assert!(facts.is_immediate() && !facts.cover_test_is_costly());
     assert!(!facts.may_overwrite_colour() && !facts.may_overwrite_depth() && !facts.may_overwrite_depth_values());
     assert!(!facts.covers_viewport() && !facts.covers_viewport_exactly());
@@ -882,7 +883,7 @@ fn boxes_of_small_draws() {
     bench.positions(&at(&[quad(FULL, FULL); 2].concat(), -0.5, 1.0));
     assert_eq!((small_box(bench, true), span(bench, 0)), (None, None));
     // Several quads over all of the screen.
-    let full = |bench: &mut Bench| is_full_screen_quads(&bench.memory, &mut bench.core.state, false);
+    let full = |bench: &mut Bench| is_full_screen_quads(&bench.memory, &mut bench.core.state, &mut Interpreter, false);
     assert!(full(bench));
     bench.positions(&at(&[quad(FULL, FULL), quad([0.5, 0.75], FULL)].concat(), -0.5, 1.0));
     assert!(!full(bench));
