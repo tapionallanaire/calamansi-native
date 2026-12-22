@@ -538,7 +538,7 @@ A unit starts after the units it uses. Where the C++ has a cycle, code against t
 | Fire Emblem Fates (retail, decrypted) | to the making of a character | the same scenes | to the title screen |
 | Radiant Historia (retail, decrypted) | to the first scenes of the story | the same scenes | to the choice of a mode |
 
-Each run twice gave the same pictures. A state that is loaded twice and played on for up to 120 frames gave the same memory
+Two runs gave the same pictures, for Fates on the PC as far as the choice of a difficulty (what comes after ran once). A state that is loaded twice and played on for up to 120 frames gave the same memory
 and pictures in each of the three. Not tried: a handheld, Vulkan together with the JIT, sound (nobody listened), titles that ask
 for the shared font, encrypted titles. QEMU shows that instructions do the right thing, not memory ordering, the
 maintenance of caches or speed.
