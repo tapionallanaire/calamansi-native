@@ -49,6 +49,9 @@ class SidePanel(
         fun readStats(): JSONObject?
         fun releaseGameInputs()
         fun controlsChanged()
+        fun appActions(): Set<AppAction>
+        fun recalibrateMotion()
+        fun editTouchControls()
         fun exitGame()
     }
 
@@ -70,8 +73,11 @@ class SidePanel(
     private var stickHeldDir = 0
     private val prefs = act.getSharedPreferences("calamansi_native_prefs", android.content.Context.MODE_PRIVATE)
 
-    /** Waiting for a key: [DETECT_THOR] for the one-press auto-map, else the 3DS bit to rebind. */
+    /** Waiting for a key: [DETECT_THOR] for the one-press auto-map, else the 3DS bit or [AppAction.target] to rebind. */
     private var capture: Int? = null
+
+    /** A trigger just bound by its axis: its key, if it sends one too, is the same press. */
+    private var boundByAxis: Int? = null
 
     // Live Performance readout views updated every 500ms while open
     private var fpsVal: TextView? = null
@@ -225,31 +231,40 @@ class SidePanel(
                 cap == DETECT_THOR -> {
                     if (code != KeyEvent.KEYCODE_BUTTON_A && code != KeyEvent.KEYCODE_BUTTON_B) return true
                     // The RIGHT face button sends BUTTON_A in Nintendo mode, BUTTON_B in Xbox mode.
-                    Controls.applyThor(prefs, nintendo = code == KeyEvent.KEYCODE_BUTTON_A)
+                    Controls.applyThor(prefs, host.titleId(), nintendo = code == KeyEvent.KEYCODE_BUTTON_A)
                 }
                 Controls.isFixed(code) -> return true
-                else -> Controls.rebind(prefs, cap, code)
+                else -> Controls.rebind(prefs, host.titleId(), cap, code)
             }
-            capture = null
-            host.controlsChanged()
-            rebuildKeepFocus()
+            captured()
             return true
         }
+        if (code == boundByAxis) return true
         if (back) {
             if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) close()
             return true
         }
         if (ev.action != KeyEvent.ACTION_DOWN) return true
+        val direction = code in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
+        // Only the D-pad repeats: a button still held from before must not confirm or close again.
+        if (ev.repeatCount != 0 && !direction) return true
 
         // Confirm and close follow the mapped 3DS A / 3DS B, so the panel works in either Thor mode.
-        when (Controls.load(prefs)[code]) {
-            1 -> {
+        val map = Controls.load(prefs, host.titleId())
+        val confirms = code == KeyEvent.KEYCODE_BUTTON_A && Controls.keyFor(map, 0) == null
+        when (if (confirms) 0 else map[code]) {
+            1, AppAction.PANEL.target -> {
                 close()
                 return true
             }
             0 -> {
                 val cur = findFocus()
                 if (cur != null && cur.isClickable) cur.performClick() else focusFirstControl()
+                return true
+            }
+            10 -> {
+                // 3DS X clears the focused binding, as a long press on it does
+                findFocus()?.takeIf { it.isLongClickable }?.performLongClick()
                 return true
             }
         }
@@ -285,6 +300,17 @@ class SidePanel(
     fun handleMotionEvent(ev: MotionEvent): Boolean {
         if (!open) return false
         if (ev.action != MotionEvent.ACTION_MOVE) return true
+        val trigger = PadAxes(ev).trigger()
+        val cap = capture
+        if (cap != null) {
+            if (cap != DETECT_THOR && trigger != null) {
+                Controls.rebind(prefs, host.titleId(), cap, trigger)
+                boundByAxis = trigger
+                captured()
+            }
+            return true
+        }
+        if (trigger == null) boundByAxis = null
         val hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y)
         val lx = ev.getAxisValue(MotionEvent.AXIS_X)
@@ -301,6 +327,12 @@ class SidePanel(
             if (dir != 0) moveFocus(dir)
         }
         return true
+    }
+
+    private fun captured() {
+        capture = null
+        host.controlsChanged()
+        rebuildKeepFocus()
     }
 
     private fun moveFocus(direction: Int) {
@@ -583,6 +615,8 @@ class SidePanel(
     }
 
     private fun buildControlsTab() {
+        val tab = ControlsTab(act, prefs, host, bodyBox, { bodyBox.addView(sectionHeader(it)) }, ::rebuildKeepFocus)
+        tab.scope()
         bodyBox.addView(sectionHeader("AYN Thor"))
         val detecting = capture == DETECT_THOR
         bodyBox.addView(
@@ -591,7 +625,7 @@ class SidePanel(
                 "Auto-map AYN Thor controls",
                 if (detecting) "Press the RIGHT face button once • Back cancels"
                 else "One press detects Nintendo or Xbox button mode and maps every button",
-                if (detecting) "PRESS RIGHT" else Controls.layoutName(prefs)?.uppercase() ?: "XBOX (DEFAULT)",
+                if (detecting) "PRESS RIGHT" else Controls.layoutName(prefs, host.titleId())?.uppercase() ?: "XBOX (DEFAULT)",
             ) {
                 capture = DETECT_THOR
                 rebuildKeepFocus()
@@ -599,31 +633,47 @@ class SidePanel(
         )
 
         bodyBox.addView(sectionHeader("Buttons"))
-        val map = Controls.load(prefs)
-        for ((label, bit) in Controls.BUTTONS) {
-            val waiting = capture == bit
-            bodyBox.addView(
-                CalamansiTheme.settingRow(
-                    act,
-                    "3DS $label",
-                    if (waiting) "Press a button to bind • Back cancels" else "Select, then press a button",
-                    if (waiting) "PRESS" else Controls.keyLabel(Controls.keyFor(map, bit)),
-                ) {
-                    capture = bit
-                    rebuildKeepFocus()
-                },
-            )
-        }
+        val map = Controls.load(prefs, host.titleId())
+        for ((label, bit) in Controls.BUTTONS) bindingRow("3DS $label", bit, map)
+        tab.buttons()
+
+        bodyBox.addView(sectionHeader("Shortcuts"))
+        val actions = host.appActions()
+        for (action in AppAction.entries) if (action in actions) bindingRow(action.label, action.target, map)
+
+        tab.sticks()
+        tab.motion()
+        tab.touchControls()
 
         bodyBox.addView(sectionHeader("Fixed"))
         val mappings = listOf(
-            "Analog & D-Pad" to "Left Stick = Circle Pad  •  Right Stick = C-Stick  •  D-Pad = 3DS D-Pad",
-            "Touchscreen & Motion" to "Bottom OLED = Direct 3DS Touch  •  Accelerometer = 3DS Tilt",
-            "In-Game Side Panel" to "Back / Escape / Tap HUD Pill opens this panel",
+            "D-Pad" to "D-Pad = 3DS D-Pad",
+            "Touchscreen" to "Bottom OLED = Direct 3DS Touch",
+            "In-Game Side Panel" to "Back / Escape / Tap HUD Pill / Swipe in from a bottom-screen edge opens this panel",
         )
         for ((k, v) in mappings) {
             bodyBox.addView(CalamansiTheme.settingRow(act, k, v))
         }
+    }
+
+    private fun bindingRow(label: String, target: Int, map: Map<Int, Int>) {
+        val waiting = capture == target
+        val row = CalamansiTheme.settingRow(
+            act,
+            label,
+            if (waiting) "Press a button to bind • Back cancels" else "Select, then press a button • X or a long press clears",
+            if (waiting) "PRESS" else Controls.keyLabel(Controls.keyFor(map, target)),
+        ) {
+            capture = target
+            rebuildKeepFocus()
+        }
+        row.setOnLongClickListener {
+            CalamansiTheme.confirmHaptic(it)
+            Controls.clear(prefs, host.titleId(), target)
+            captured()
+            true
+        }
+        bodyBox.addView(row)
     }
 
     private fun buildGeneralTab() {
