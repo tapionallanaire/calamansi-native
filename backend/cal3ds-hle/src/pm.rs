@@ -128,6 +128,7 @@ mod tests {
     use cal3ds_api::Settings;
     use cal3ds_kernel::framework::install;
     use cal3ds_kernel::ipc::header;
+    use cal3ds_kernel::objects::Core1Mode;
 
     const CPU_TIME: u32 = 9;
 
@@ -157,6 +158,23 @@ mod tests {
         }
         assert_eq!(set_app_cpu_time(&mut rig.m, 45), Ok(()));
         assert_eq!(app_cpu_time(&mut rig.m), Ok(45));
+    }
+
+    #[test]
+    fn cpu_time_makes_core_1_take_turns() {
+        let mut rig = Rig::new();
+        install::<Pm>(&mut rig.m);
+        app_limit(&mut rig.m).unwrap().max[LimitType::CpuTime as usize] = 80;
+        rig.m.kernel.set_core1_mode(&mut rig.m.timing, Core1Mode::Multi);
+        let session = rig.connect("pm:app").unwrap();
+        let mut takes_turns_after = |value| {
+            rig.call(&session, &[header(0x0A, 5, 0), 0, CPU_TIME, value, 0, 0]);
+            // Core 1 takes in what another core has scheduled for it.
+            rig.m.run_events(1);
+            rig.m.timing.next_event(1).is_some_and(|(name, _)| name == "Kernel::CpuLimiterMulti::tick_event")
+        };
+        // What is above the limit leaves it as it was.
+        assert_eq!([81, 30, 81, 0].map(&mut takes_turns_after), [false, true, true, false]);
     }
 
     #[test]
