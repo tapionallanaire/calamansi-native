@@ -12,6 +12,8 @@ mod arm;
 mod flags;
 mod fuse;
 mod pc;
+#[cfg(test)]
+mod tests;
 mod thumb;
 
 use crate::interface::ticks_of_arm;
