@@ -5,13 +5,18 @@
 //!
 //! - [`Location`] names a block; [`Psr`], [`Fpscr`] and [`ItState`] take the registers behind it apart.
 //! - [`decode`] says what an ARM instruction is to the direct translator.
+//! - [`Assembler`] writes A64.
+//! - [`host_reg`] and [`abi`] say what each host register holds in translated code.
 //! - [`GuestCodeBuckets`] tells which blocks were made from which guest memory.
 
+pub mod abi;
+pub mod assembler;
 pub mod buckets;
 pub mod decode;
 pub mod location;
 pub mod psr;
 
+pub use assembler::{Assembler, Label};
 pub use buckets::GuestCodeBuckets;
 pub use location::Location;
 pub use psr::{Fpscr, ItState, Psr};
