@@ -465,16 +465,32 @@ mod tests {
         assert_eq!(utf16::<2>("a\u{1F600}"), [0x61, 0xD83D]);
     }
 
-    /// The name of the user comes from `cfg`.
+    /// The name of the user comes from `cfg`, or from its file if that module is not there.
     #[test]
     #[ignore = "needs Config of svc-a-cfg"]
     fn the_name_of_the_user() {
-        let (mut rig, user) = rig();
-        install::<Cfg>(&mut rig.m);
-        rig.m.with::<Cfg, _>(|cfg, _| cfg.config().set_username("0123456789")).unwrap();
-        let reply = rig.call(&user, &[header(9, 0, 0)]);
+        // `cfg` writes its files at once, so not into the folder that the tests run in.
+        let folder = std::env::temp_dir().join(format!("cal3ds-frd-{}", std::process::id()));
         let digits = |n: u32| (0x30 + n) | (0x31 + n) << 16;
-        assert_eq!(reply[..8], [header(9, 7, 0), 0, digits(0), digits(2), digits(4), digits(6), digits(8), 0]);
+        for installed in [true, false] {
+            let (mut rig, user) = rig();
+            rig.m.dirs = cal3ds_common::files::UserDirs::new(folder.clone());
+            if installed {
+                install::<Cfg>(&mut rig.m);
+                rig.m
+                    .with::<Cfg, _>(|cfg, _| {
+                        cfg.config().set_username("0123456789");
+                        cfg.config().store()
+                    })
+                    .unwrap()
+                    .unwrap();
+            }
+            let reply = rig.call(&user, &[header(9, 0, 0)]);
+            let name = [digits(0), digits(2), digits(4), digits(6), digits(8)];
+            assert_eq!(reply[..2], [header(9, 7, 0), 0]);
+            assert_eq!((&reply[2..7], reply[7]), (&name[..], 0), "installed: {installed}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Each command with the size of an entry it takes and of one it writes.
