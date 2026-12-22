@@ -9192,9 +9192,10 @@ mod tests {
                     keep_alpha: false,
                 };
                 assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
-                assert_eq!(gpu.halved(), if half { 2 } else { 0 }, "the transfer reads the half-scale image");
-                // once the CPU leaves the screen's copies unread, the screen's buffer stays at the
-                // scale the picture was drawn at, which the presenter samples as it is
+                // no copy for the CPU goes along with a screen shown straight from the GPU, so its buffer
+                // stays at the scale the picture was drawn at from the first transfer on, which the
+                // presenter samples as it is
+                assert_eq!(gpu.halved(), if half { 3 } else { 0 }, "the transfer reads the half-scale image into another");
                 for _ in 0..6 {
                     assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
                 }
@@ -9255,6 +9256,7 @@ mod tests {
         assert_eq!(resources.hardware.as_ref().unwrap().halved(), 1, "the bottom-screen draw halved its buffer");
     }
 
+    #[cfg(feature = "vulkan")]
     #[test]
     fn pending_attachment_clears_match_immediate_fills() {
         use crate::format::ColorFormat::*;

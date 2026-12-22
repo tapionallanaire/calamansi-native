@@ -506,7 +506,7 @@ mod tests {
         set_decoder(|_, _| Ok(Box::new(Bursty { inside: VecDeque::new() })));
         let shades: Vec<Vec<u8>> = (0..80).map(shot).collect();
         let (dir, movies) = movie_of("again", &shades, true);
-        let mut draw = |pair: usize| {
+        let draw = |pair: usize| {
             movies.converted();
             movies.converted();
             movies.frame_for(&texture_of(&shades[pair]))

@@ -96,7 +96,7 @@ impl ScreenImage<'_> {
 
 /// a screen's picture upright in one of the renderer's images,
 /// the Vulkan presenter draws straight from it when both share a device
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct GpuScreen {
     #[cfg(feature = "vulkan")]
     pub(crate) view: ash::vk::ImageView,

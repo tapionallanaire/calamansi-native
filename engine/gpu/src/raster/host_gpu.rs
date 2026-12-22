@@ -5,7 +5,7 @@
 //! buffers and dead colors, showing straight from the GPU) does
 //! nothing with OpenGL ES, and its copies and fills go to the CPU.
 
-use super::hardware::{Draw, Hardware, Transfer};
+use super::hardware::{Draw, Hardware, TileCopy, Transfer};
 #[cfg(feature = "gles")]
 use super::hardware::Geometry;
 use super::{DrawnTexture, Pass};
@@ -119,7 +119,6 @@ impl HostGpu {
         }
     }
 
-    #[cfg(feature = "gles")]
     pub(crate) fn set_scale(&mut self, scale: u32) -> u32 {
         match self {
             HostGpu::Vulkan(hardware) => hardware.set_scale(scale),
@@ -299,6 +298,32 @@ impl HostGpu {
                 gles.gles.texture_copy(memory, input, output, size, (line, input_skip), (line, output_skip))
             }
         }
+    }
+
+    /// a texture copy between buffers at the console's tiles, ZAKURO_GPU_TILE_OPS.
+    pub(crate) fn tile_copy<M: GpuMemory>(&mut self, memory: &mut M, copy: &TileCopy) -> Result<bool, String> {
+        vulkan_only!(self, hardware => hardware.tile_copy(memory, copy), gles => Ok(false))
+    }
+
+    /// whether tile_copy goes first, see ZAKURO_GPU_TILE_OPS.
+    pub(crate) fn gpu_tile_ops(&self) -> bool {
+        vulkan_only!(self, hardware => hardware.gpu_tile_ops(), gles => false)
+    }
+
+    pub(crate) fn prewarm_vertex_shaders(&mut self, dir: &std::path::Path) -> usize {
+        vulkan_only!(self, hardware => hardware.prewarm_vertex_shaders(dir), gles => 0)
+    }
+
+    pub(crate) fn translations(&self) -> usize {
+        vulkan_only!(self, hardware => hardware.translations(), gles => 0)
+    }
+
+    pub(crate) fn total_pipelines(&self) -> usize {
+        vulkan_only!(self, hardware => hardware.total_pipelines(), gles => 0)
+    }
+
+    pub(crate) fn flush_pipeline_cache(&self) {
+        vulkan_only!(self, hardware => hardware.flush_pipeline_cache(), gles => ())
     }
 
     pub(crate) fn screen(&mut self, addr: u32, size: (u32, u32), stride: u32, format: ColorFormat, guest: &[u8]) -> Option<ScreenRef> {

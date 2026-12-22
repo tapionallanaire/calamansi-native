@@ -315,7 +315,7 @@ mod tests {
     fn a_right_eye_picture_that_starts_with_another_pass_is_drawn() {
         // known limit, as in Pocket Native: the picture is judged at its first draw
         let mut eye = eye();
-        let mut pass_then = |eye: &mut RightEye, to: u32| {
+        let pass_then = |eye: &mut RightEye, to: u32| {
             let pass = eye.skips_draw(0x1900_0000, 256.0, true);
             picture(eye, 10, TOP_LINES, to, true) + pass as u32
         };

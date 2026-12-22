@@ -19,6 +19,7 @@ verify = ["host", "dep:zakuro-cpu"]
 [dependencies]
 recomp-abi = { path = "abi", default-features = false }
 aes = "0.8"
+sha2 = "0.10"
 zakuro-cpu = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]

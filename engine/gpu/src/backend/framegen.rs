@@ -290,6 +290,7 @@ impl FrameGen {
                 GpuScreen {
                     image: self.images[index].image,
                     view: self.images[index].view,
+                    layout: vk::ImageLayout::GENERAL,
                     area: [0.0, 0.0, 1.0, 1.0],
                     bounds: [0.5 / w, 0.5 / h, 1.0 - 0.5 / w, 1.0 - 0.5 / h],
                     rect: [0, 0, self.width, self.height],
@@ -347,7 +348,9 @@ impl FrameGen {
             device.cmd_pipeline_barrier(slot.copy, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::TRANSFER,
                 vk::DependencyFlags::empty(), &[before], &[], &[]);
             let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
-            device.cmd_copy_image(slot.copy, gpu.image, vk::ImageLayout::GENERAL, self.images[current].image, vk::ImageLayout::GENERAL, &[
+            // the renderer hands pictures over in the general layout while it makes them for this, see upright_screen
+            debug_assert!(gpu.layout == vk::ImageLayout::GENERAL);
+            device.cmd_copy_image(slot.copy, gpu.image, gpu.layout, self.images[current].image, vk::ImageLayout::GENERAL, &[
                 vk::ImageCopy::default()
                     .src_subresource(layers)
                     .src_offset(vk::Offset3D { x: gpu.rect[0] as i32, y: gpu.rect[1] as i32, z: 0 })
