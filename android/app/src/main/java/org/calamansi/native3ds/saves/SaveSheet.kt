@@ -16,6 +16,7 @@ import androidx.activity.result.ActivityResultCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import org.calamansi.native3ds.CalamansiTheme
+import org.calamansi.native3ds.content.GameKey
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,7 +109,7 @@ class SaveSheet(private val activity: ComponentActivity) {
             pick(title, name, loosePicker, arrayOf("*/*"))
         }
         row("Import from Azahar or Citra", "Bring in the save from another 3DS emulator", "FOLDER") { chooseEmulator(title, name) }
-        if (SaveTransfer.vault(activity).hasPrevious(title)) {
+        if (SaveTransfer.vault(activity, title).hasPrevious(GameKey.programId(title))) {
             row("Undo the last restore or import", "Switch back to the saves from before it", "UNDO") {
                 confirm("Go back to the earlier saves?", "$name's current saves are kept, so you can switch again.", "Go back") {
                     run("Switching saves…") { SaveTransfer.undo(activity, title) }

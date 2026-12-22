@@ -1,14 +1,15 @@
 //! What a built game was made from, so one the app would build differently now is built again before
 //! it starts instead of running old code as if it were this version's.
 
+use crate::content;
 use crate::object_cache::{field, hex};
 use crate::title_code::{self, CodeBuild};
 use crate::toolchain::ANDROID_FLAGS;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use recomp3ds::abi::Memory;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use zakuro_fs::cia::TitleKind;
 
 /// The update a game was built with. The runtime has to attach the same one.
@@ -18,6 +19,8 @@ pub struct BuiltUpdate {
     pub title_id: u64,
     pub version: u16,
     pub remaster_version: u16,
+    /// of its code and extended header: the same version can come with other code
+    pub code_hash: String,
 }
 
 /// What a game's native code is made from besides the game file and the app's own part.
@@ -56,7 +59,7 @@ impl CodeSources {
         field(&mut hash, title_code::RECOMPILER.as_bytes());
         field(&mut hash, ANDROID_FLAGS.as_bytes());
         field(&mut hash, format!("{memory:?}").as_bytes());
-        let update = self.update.as_ref().map(|u| format!("{:016X} {} {}", u.title_id, u.version, u.remaster_version));
+        let update = self.update.as_ref().map(|u| format!("{:016X} {} {} {}", u.title_id, u.version, u.remaster_version, u.code_hash));
         field(&mut hash, update.unwrap_or_default().as_bytes());
         field(&mut hash, self.mods_hash.as_bytes());
         for (name, source) in title_code::overrides(title_id, self.build()) {
@@ -65,60 +68,24 @@ impl CodeSources {
         }
         hex(&hash.finalize())
     }
-
-    /// The same sources as they are now: the update and the mods read again.
-    pub fn now(&self, title_id: u64) -> Result<CodeSources> {
-        let path = |text: &str| (!text.is_empty()).then(|| PathBuf::from(text));
-        let update = self.update.as_ref().map(|update| PathBuf::from(&update.path));
-        CodeSources::read(title_id, self.remaster_version, update.as_deref(), path(&self.mods_dir).as_deref())
-    }
-}
-
-/// A file that adds to a game, once it is known to be that game's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase", tag = "kind")]
-pub enum AddOn {
-    Update { title_id: u64, version: u16, remaster_version: u16 },
-    Dlc { title_id: u64, version: u16 },
-}
-
-/// Which update or DLC of the game title_id the file at path is, read where it lies, or why it can't
-/// be used: for checking a file before copying it.
-pub fn inspect_add_on(title_id: u64, path: &Path) -> Result<AddOn> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let image = zakuro_fs::RomImage::open(path).map_err(|e| anyhow!("{name} can't be opened: {e}"))?;
-    if !zakuro_fs::cia::Cia::detect(image.data()) {
-        return Err(anyhow!("{name} is not a .cia: updates and DLC come as one"));
-    }
-    let cia = zakuro_fs::cia::Cia::read(image.data()).map_err(|e| anyhow!("{name} can't be read: {e}"))?;
-    let of_game = match cia.kind() {
-        TitleKind::Update => cia.title_id as u32 == title_id as u32,
-        TitleKind::Dlc => zakuro_core::loader::is_dlc_of(cia.title_id, title_id),
-        TitleKind::Game | TitleKind::DlpChild => {
-            return Err(anyhow!("{name} is a game of its own ({:016X}), not an update or DLC", cia.title_id));
-        }
-    };
-    let what = if cia.kind() == TitleKind::Update { "update" } else { "DLC" };
-    if !of_game {
-        return Err(anyhow!("{name} is the {what} of another game ({:016X}, this game is {title_id:016X})", cia.title_id));
-    }
-    let unreadable = |e: zakuro_fs::FsError| anyhow!("{name}: {e}. The {what} has to be a decrypted .cia");
-    if cia.kind() == TitleKind::Dlc {
-        let dlc = zakuro_fs::Dlc::from_rom(image).map_err(unreadable)?;
-        return Ok(AddOn::Dlc { title_id: dlc.title_id, version: dlc.version });
-    }
-    drop(image);
-    let update = zakuro_fs::Update::load(path).map_err(unreadable)?;
-    Ok(AddOn::Update { title_id: update.title_id, version: update.version, remaster_version: update.title.exheader.remaster_version })
 }
 
 fn read_update(title_id: u64, path: &Path) -> Result<BuiltUpdate> {
-    match inspect_add_on(title_id, path)? {
-        AddOn::Update { title_id, version, remaster_version } => {
-            Ok(BuiltUpdate { path: path.display().to_string(), title_id, version, remaster_version })
-        }
-        AddOn::Dlc { .. } => Err(anyhow!("{} is DLC, not the game's update", path.display())),
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if content::inspect(title_id, path, &name)?.kind() != TitleKind::Update {
+        bail!("{name} is DLC, not the game's update");
     }
+    let update = zakuro_fs::Update::load(path).map_err(|e| anyhow!("{name}: {e}. The update has to be a decrypted .cia"))?;
+    let mut code = Sha256::new();
+    field(&mut code, update.title.exheader_bytes());
+    field(&mut code, &update.title.code().map_err(|e| anyhow!("{name}: its code can't be read ({e})"))?);
+    Ok(BuiltUpdate {
+        path: path.display().to_string(),
+        title_id: update.title_id,
+        version: update.version,
+        remaster_version: update.title.exheader.remaster_version,
+        code_hash: hex(&code.finalize()),
+    })
 }
 
 fn mods_hash(data_dir: &Path, title_id: u64) -> Result<String> {
@@ -143,7 +110,7 @@ mod tests {
 
     #[test]
     fn anything_the_code_is_made_from_changes_the_identity() {
-        let update = |remaster_version, version| Some(BuiltUpdate { path: "u.cia".into(), title_id: 0x0004_000E_0003_0800, version, remaster_version });
+        let update = |remaster_version, version| Some(BuiltUpdate { path: "u.cia".into(), title_id: 0x0004_000E_0003_0800, version, remaster_version, code_hash: String::new() });
         let plain = CodeSources::default();
         let mut seen = std::collections::HashSet::new();
         for sources in [
@@ -151,6 +118,7 @@ mod tests {
             CodeSources { update: update(1, 1040), ..plain.clone() },
             CodeSources { update: update(1, 1041), ..plain.clone() },
             CodeSources { update: update(2, 1040), ..plain.clone() },
+            CodeSources { update: update(1, 1040).map(|u| BuiltUpdate { code_hash: "cd".into(), ..u }), ..plain.clone() },
             CodeSources { mods_hash: "ab".into(), ..plain.clone() },
         ] {
             assert!(seen.insert(sources.identity(TITLE, Memory::Views)), "{sources:?}");
@@ -186,7 +154,7 @@ mod tests {
     fn an_add_on_of_the_wrong_kind_is_refused_with_why() {
         let path = std::env::temp_dir().join(format!("ctr-add-on-{}.cia", std::process::id()));
         std::fs::write(&path, b"not a cia").unwrap();
-        let error = inspect_add_on(TITLE, &path).unwrap_err().to_string();
+        let error = read_update(TITLE, &path).unwrap_err().to_string();
         let _ = std::fs::remove_file(&path);
         assert!(error.contains("is not a .cia"), "{error}");
     }

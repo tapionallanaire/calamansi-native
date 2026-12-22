@@ -21,3 +21,6 @@ zakuro-gpu = { workspace = true, features = ["vulkan"] }
 
 [build-dependencies]
 sha2.workspace = true
+
+[dev-dependencies]
+zakuro-fs = { workspace = true, features = ["testing"] }

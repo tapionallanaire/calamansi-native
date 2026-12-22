@@ -1,6 +1,6 @@
 package org.calamansi.native3ds.textures
 
-import java.util.Locale
+import org.calamansi.native3ds.content.GameKey
 
 /**
  * Curated catalog of known 3DS HD / custom texture packs (Citra / Azahar / Zakuro PNG format),
@@ -55,9 +55,22 @@ object KnownTexturePacks {
         "0004000000125500" to 7533L, // Zelda: Majora's Mask 3D (US)
         "0004000000125600" to 7533L, // Zelda: Majora's Mask 3D (EU)
         "00040000000A0500" to 7800L, // Fire Emblem: Awakening
+        "000400000009F100" to 7800L, // Fire Emblem: Awakening (EU)
+        "0004000000179800" to 6285L, // Fire Emblem Fates: Special Edition
+        "000400000E4C3100" to 7496L, // Pokemon X Legacy
+        "000400000E4C3200" to 7496L, // Pokemon Y Legacy
         "0004000000179400" to 6285L, // Fire Emblem Fates: Birthright
         "0004000000179600" to 6285L, // Fire Emblem Fates: Conquest
         "00040000001B4000" to 8191L, // Fire Emblem Echoes: Shadows of Valentia
+        "000400000007AE00" to 7101L, // New Super Mario Bros. 2
+        "00040000000A5E00" to 6571L, // Paper Mario: Sticker Star
+        "000400000010BF00" to 7079L, // Kirby: Triple Deluxe
+        "0004000000113200" to 22668L, // Fantasy Life
+        "0004000000132700" to 6572L, // Mario & Luigi: Paper Jam
+        "000400000018EF00" to 23925L, // Dragon Quest VII: Fragments of the Forgotten Past
+        "000400000018F100" to 18820L, // Dragon Quest VIII (3DS)
+        "00040000001BB200" to 17976L, // Metroid: Samus Returns
+        "00040000001CD900" to 16124L, // Radiant Historia: Perfect Chronology
     )
 
     val CATALOG: List<PackEntry> = listOf(
@@ -420,10 +433,10 @@ object KnownTexturePacks {
     )
 
     fun packsFor(titleIdHex: String): List<PackEntry> {
-        val norm = titleIdHex.uppercase(Locale.ROOT)
+        val norm = GameKey.programId(titleIdHex)
         return CATALOG.filter { norm in it.titleIds }
     }
 
     fun gbGameIdFor(titleIdHex: String): Long? =
-        GAMEBANANA_GAME_IDS[titleIdHex.uppercase(Locale.ROOT)]
+        GAMEBANANA_GAME_IDS[GameKey.programId(titleIdHex)]
 }

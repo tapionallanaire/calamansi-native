@@ -2,7 +2,7 @@
 
 Nintendo 3DS games statically recompiled ahead-of-time and running natively on Android arm64 dual-screen handhelds (AYN Thor).
 
-Pick your own decrypted `.cci` / `.3ds` game dump, tap **Build**, and **Play** directly at 2x (up to 4x) native Vulkan 1.3 with dual-screen swapchain presentation, zero shader stutter, and AAudio WSOLA synchronized audio.
+Pick your own `.cci` / `.3ds` / `.cia` game dump, tap **Build**, and **Play** directly at 2x (up to 4x) native Vulkan 1.3 with dual-screen swapchain presentation, zero shader stutter, and AAudio WSOLA synchronized audio.
 
 ## Architecture
 
@@ -16,6 +16,7 @@ Pick your own decrypted `.cci` / `.3ds` game dump, tap **Build**, and **Play** d
 - **Save States (`crates/ctr-runtime/src/states.rs`):** A quick state, the one it last replaced, and nine slots with pictures and dates, in `data/states/<TID>/` (`SidePanel` > `General`). A state only loads in the version that saved it, and Save Sync never copies them.
 - **Input Recordings (`crates/ctr-runtime/src/run_inputs.rs`):** For repeatable performance runs, `ZAKURO_RECORD=<file>` in `data/env/<TID>.txt` records a run's inputs and `ZAKURO_REPLAY=<file>` plays them back from boot with the same clock (start both from the same in-game save).
 - **Save Export, Import & Recovery (`android/app/src/main/java/org/calamansi/native3ds/saves/`):** Saves on a game's page exports and restores a ZIP, imports an Azahar/Citra save (with format metadata and extdata) or one loose save file, and undoes the last replacement. One lock covers games, sync, imports and save editors, and an interrupted replacement is finished at the next start. Save editors reach the files through the "Calamansi Native saves" file-picker root; the newest 3 backups are kept. Sync also carries `00000001.metadata` and `3ds/extdata/<hi>/<lo>/{user,metadata}`.
+- **Updates, DLC, Mods & ROM Hacks (`crates/ctr-runtime/src/content.rs`, `android/app/src/main/java/org/calamansi/native3ds/content/`):** A game's page takes its update and DLC as `.cia` files, decrypted on the device with the `aes_keys.txt` of the player's own console when they are encrypted (the app has no keys). Mods come in as `.zip`/`.7z` (Luma3DS, Citra, 3DSFE loader and loose-file layouts) or from GameBanana, and stack, switch and come off; whatever changes the code is compiled in, and the game asks to be rebuilt when that changes. A ROM hack is a game of its own beside the original, with its own saves. C overrides for a game's update go in `titles/<TID>/overrides/update-<remaster version>/`.
 - **Known HD Texture Pack Loader (`android/app/src/main/java/org/calamansi/native3ds/textures/`):** Curated catalog of known 3DS HD texture packs keyed by Title ID (Pokémon ORAS/USUM/XY, Zelda ALBW/OoT3D/MM3D, SM3DL, Paper Jam, Fire Emblem Awakening/Fates/Echoes, DQ VIII, Radiant Historia, Metroid Samus Returns) plus live GameBanana apiv11 lookup and local `.zip`/`.7z` import, with zip-slip sanitization, multi-part extraction, and instant enable/disable directly into Zakuro's Vulkan PNG texture loader (`data/mods/<TID>/textures/`).
 
 ## Supported Titles (30 Profiles)

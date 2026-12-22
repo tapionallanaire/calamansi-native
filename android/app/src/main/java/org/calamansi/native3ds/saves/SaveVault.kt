@@ -37,8 +37,7 @@ class SaveUnits(val title: String, val extdata: String?) {
 }
 
 /** Every method but [lock], [hasPrevious] and [backups] needs the caller to hold the lock. */
-class SaveVault(filesDir: File) {
-    val user = File(filesDir, "data/user")
+class SaveVault(filesDir: File, val user: File = File(filesDir, "data/user")) {
     private val root = File(filesDir, "save-vault")
     private val commit = File(root, "commit")
 

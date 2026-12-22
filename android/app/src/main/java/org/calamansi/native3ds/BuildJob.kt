@@ -7,6 +7,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
+import org.calamansi.native3ds.content.ContentBridge
+import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.content.ModManager
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -118,11 +121,18 @@ object BuildJob {
         } catch (_: Exception) {
             4
         }
-        Log.i(TAG, "BUILD_START tid=${state.tid} dump=$dumpPath jobs=$jobs")
+        ModManager.repair(GameKey.modsDir(app, state.tid))
+        // a .cia still encrypted is decrypted with the player's keys, once
+        val dump = ContentBridge.gameFile(app, state.tid, File(dumpPath)).absolutePath
+        if (dump != dumpPath) {
+            app.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE).edit().putString("dump_${state.tid}", dump).apply()
+        }
+        Log.i(TAG, "BUILD_START tid=${state.tid} dump=$dump jobs=$jobs")
         return NativeBridge.nativeBuildTitle(
-            dumpPath,
+            dump,
             buildDir.absolutePath,
-            state.tid,
+            GameKey.programId(state.tid),
+            GameKey.dataDir(app, state.tid).absolutePath,
             llvmDir.absolutePath,
             sysrootDir.absolutePath,
             jobs,

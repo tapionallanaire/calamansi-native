@@ -7,6 +7,7 @@
 
 #[cfg(any(target_os = "android", test))]
 mod log_level;
+mod content;
 mod performance;
 mod session;
 mod states;
@@ -268,6 +269,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     dump_path: JString,
     build_dir: JString,
     title_id: JString,
+    save_root: JString,
     llvm_dir: JString,
     sysroot_dir: JString,
     jobs: jint,
@@ -278,7 +280,8 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
 
     let dump = PathBuf::from(jstr(&mut env, &dump_path));
     let out_dir = PathBuf::from(jstr(&mut env, &build_dir));
-    let title_id = u64::from_str_radix(&jstr(&mut env, &title_id), 16).ok();
+    let title_id = jstr(&mut env, &title_id);
+    let data_dir = PathBuf::from(jstr(&mut env, &save_root));
     let llvm = PathBuf::from(jstr(&mut env, &llvm_dir));
     let toolchain = Toolchain::on_device(&llvm, &PathBuf::from(jstr(&mut env, &sysroot_dir)));
 
@@ -290,9 +293,13 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBuildTitl
     };
 
     let build_res = session::caught(|| {
+        let title_id = u64::from_str_radix(&title_id, 16).map_err(|_| anyhow::anyhow!("{title_id} is not a title ID"))?;
+        let update = ctr_runtime::content::laid(&data_dir, title_id)?.update;
         build_title_package(
             &BuildRequest {
-                title_id,
+                title_id: Some(title_id),
+                update: update.as_deref(),
+                mods_dir: Some(&data_dir),
                 toolchain: Some(&toolchain),
                 jobs: usize::try_from(jobs).ok().filter(|&jobs| jobs > 0),
                 cancel: Some(&BUILD_CANCEL),

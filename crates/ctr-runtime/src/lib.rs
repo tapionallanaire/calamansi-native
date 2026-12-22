@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod build_identity;
 pub mod builder;
+pub mod content;
 pub mod gates;
 mod object_cache;
 pub mod pacing;
@@ -158,6 +159,8 @@ impl NativeTitleSession {
         primary_h: u32,
     ) -> Result<Self> {
         let manifest = load_build_manifest(build_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
+        let laid = content::laid(data_dir, manifest.info.title_id)?;
+        manifest.check_sources(laid.update.as_deref(), data_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
         let scale = res_scale.clamp(1, 4);
 
         // Resolve per-game profile switches & baseline epoch gates (never blindly apply new defaults to untested titles)
@@ -214,6 +217,7 @@ impl NativeTitleSession {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
+            // the engine leaves out one that writes where a ROM hack changed the code
             if !names.is_empty() {
                 enhancements.insert(manifest.info.title_id, names);
             }
@@ -221,8 +225,8 @@ impl NativeTitleSession {
         let (run_inputs, clock) = RunInputs::from_env(data_dir);
         let config = Config {
             clock,
-            model: ConsoleModel::New3ds,
-            new3ds: true,
+            model: if laid.old3ds() { ConsoleModel::Old3ds } else { ConsoleModel::New3ds },
+            new3ds: !laid.old3ds(),
             // a library this engine can't run stops the launch with why (loader::load),
             // rather than the whole game crawling in the interpreter
             require_recompiled: recompiled.is_some(),
@@ -236,6 +240,8 @@ impl NativeTitleSession {
             enhancements,
             request_wait_idle: !switched("ZAKURO_REQUEST_WAIT", "0"),
             username: "Cal".to_owned(),
+            update: laid.update,
+            dlc: laid.dlc,
             ..Config::default()
         };
 

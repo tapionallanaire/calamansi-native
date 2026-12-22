@@ -14,6 +14,8 @@ import android.provider.DocumentsProvider
 import android.util.Log
 import android.widget.Toast
 import org.calamansi.native3ds.R
+import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.content.RomHacks
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.sync.copySave
 import java.io.File
@@ -24,14 +26,16 @@ import java.util.Date
 
 /**
  * Lists every game's in-game saves in the system file picker, so save editors can open and write them in place.
- * Document IDs are "TITLE", "TITLE/save/...", "TITLE/extra/..." and "TITLE/backups/TIME/save|extra/...".
+ * Document IDs are "TITLE", "TITLE/save/...", "TITLE/extra/..." and "TITLE/backups/TIME/save|extra/...",
+ * where TITLE is a [GameKey].
  *
  * Reading is always allowed. Writing takes the save lock (so it is refused while a game runs), backs the saves up first
  * (the newest 3 are listed, read-only) and goes to a copy, which takes the save's place when the editor closes the file:
  * an editor that crashes halfway leaves the save as it was. Files can't be made, renamed or deleted here.
  */
 class SavesProvider : DocumentsProvider() {
-    private val vault by lazy { SaveTransfer.vault(context!!) }
+    /** Of the game a document ID is in. */
+    private fun vault(id: String) = SaveTransfer.vault(context!!, id.substringBefore('/'))
 
     override fun onCreate() = true
 
@@ -51,9 +55,13 @@ class SavesProvider : DocumentsProvider() {
 
     private fun children(parent: String): List<String> = notFound {
         if (parent == ROOT) {
-            return@notFound File(vault.user, "savedata").listFiles().orEmpty()
-                .filter { it.isDirectory && SaveUnits.HEX16.matches(it.name) }.map { it.name }.sorted()
+            val games = File(context!!.filesDir, "data/user/savedata").listFiles().orEmpty()
+                .filter { it.isDirectory && SaveUnits.HEX16.matches(it.name) }.map { it.name }
+            val hacks = RomHacks.installed(context!!)
+                .filter { File(SaveTransfer.vault(context!!, it).user, "savedata/${GameKey.programId(it)}").isDirectory }
+            return@notFound (games + hacks).sorted()
         }
+        val vault = vault(parent)
         val doc = SaveDocument.parse(vault, units(parent), parent)
         when {
             doc.file != null -> doc.file.listFiles().orEmpty().map { "$parent/${it.name}" }
@@ -66,15 +74,16 @@ class SavesProvider : DocumentsProvider() {
     }
 
     private fun units(id: String) = SaveTransfer.units(context!!, id.substringBefore('/').also {
-        if (!SaveUnits.HEX16.matches(it)) throw FileNotFoundException("Not a save: $id")
+        if (!GameKey.isKey(it)) throw FileNotFoundException("Not a save: $id")
     })
 
     private fun add(to: MatrixCursor, id: String) = notFound {
         if (id == ROOT) return@notFound row(to, id, TITLE, null, false)
-        val doc = SaveDocument.parse(vault, units(id), id)
+        val doc = SaveDocument.parse(vault(id), units(id), id)
         if (doc.file != null && !doc.file.exists()) throw FileNotFoundException("Not a save: $id")
         val last = id.substringAfterLast('/')
         val name = when {
+            doc.isTitle && GameKey.isHack(id) -> "${RomHacks.name(context!!, id)} ($id)"
             doc.isTitle -> CalamansiNativeSaveSync.lookupTitleName(doc.title)?.let { "$it (${doc.title})" } ?: doc.title
             doc.isBackupList -> "Backups (newest 3, read-only)"
             doc.isBackupRoot -> DateFormat.getDateTimeInstance().format(Date(last.toLong()))
@@ -95,6 +104,7 @@ class SavesProvider : DocumentsProvider() {
 
     override fun openDocument(id: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor = notFound {
         val units = units(id)
+        val vault = vault(id)
         val access = ParcelFileDescriptor.parseMode(mode)
         val asked = SaveDocument.parse(vault, units, id)
         if (access == ParcelFileDescriptor.MODE_READ_ONLY) {
@@ -163,7 +173,7 @@ internal class SaveDocument private constructor(val title: String, private val p
         /** Fails for anything outside the saves of [units], links included. */
         fun parse(vault: SaveVault, units: SaveUnits, id: String): SaveDocument {
             val parts = id.split('/')
-            if (parts[0] != units.title) throw FileNotFoundException("Not a save: $id")
+            if (GameKey.programId(parts[0]) != units.title) throw FileNotFoundException("Not a save: $id")
             val path = parts.drop(1)
             var root = vault.user
             var rest = path

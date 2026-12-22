@@ -11,6 +11,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.util.Log
 import org.calamansi.native3ds.DumpHeader
+import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.json.JSONObject
 import java.io.File
@@ -25,20 +26,24 @@ object SaveTransfer {
 
     private fun prefs(context: Context) = context.getSharedPreferences("saves", Context.MODE_PRIVATE)
 
-    fun vault(context: Context) = SaveVault(context.filesDir)
+    /** Where a game's saves are; [title] is a [GameKey] here and below, and a ROM hack's saves are its own. */
+    fun vault(context: Context, title: String): SaveVault = GameKey.dataDir(context, title).let { data ->
+        if (GameKey.isHack(title)) SaveVault(data, File(data, "user")) else SaveVault(context.filesDir)
+    }
 
     /** The parts of a game's save. The extra data ID comes from the game file, read once and then remembered. */
     fun units(context: Context, title: String): SaveUnits {
-        val known = prefs(context).getString(EXTDATA + title, null)
+        val program = GameKey.programId(title)
+        val known = prefs(context).getString(EXTDATA + program, null)
         val id = known ?: dumps(context, title).firstNotNullOfOrNull { DumpHeader.extdataId(it) }
-            ?.also { prefs(context).edit().putString(EXTDATA + title, it).apply() }
-        return SaveUnits(title, id?.ifEmpty { null })
+            ?.also { prefs(context).edit().putString(EXTDATA + program, it).apply() }
+        return SaveUnits(program, id?.ifEmpty { null })
     }
 
     private fun dumps(context: Context, title: String): List<File> = listOfNotNull(
         runCatching { JSONObject(File(context.filesDir, "builds/$title/manifest.json").readText()).getString("dump_path") }.getOrNull(),
         context.getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE).getString("dump_$title", null),
-    ).map(::File).filter { it.isFile && DumpHeader.titleId(it) == title }
+    ).map(::File).filter { it.isFile && DumpHeader.titleId(it) == GameKey.programId(title) }
 
     /** The extra data ID of each game it is known for, by title ID. */
     fun knownExtdata(context: Context): Map<String, String> = prefs(context).all.entries
@@ -51,13 +56,14 @@ object SaveTransfer {
      * player, if there is something to say.
      */
     fun openForGame(context: Context, title: String): Pair<SaveVault.Guard, String?> {
-        val vault = vault(context)
+        val vault = vault(context, title)
         val guard = vault.lock(waitMs = 10_000)
+        // a ROM hack never starts on the original's save
         if (!SaveUnits.HEX16.matches(title)) return guard to null
         val note = try {
             val units = units(context, title)
             if (AzaharSaves.importFirst(vault, units, Environment.getExternalStorageDirectory())) {
-                replaced(context, vault, units.paths)
+                replaced(context, title, units.paths)
                 "Brought in this game's save from your other 3DS emulator."
             } else {
                 null
@@ -70,13 +76,16 @@ object SaveTransfer {
     }
 
     /** Tells the sync that these parts changed here. The saves themselves are done, so its trouble isn't theirs. */
-    private fun replaced(context: Context, vault: SaveVault, parts: List<String>) {
+    private fun replaced(context: Context, title: String, parts: List<String>) {
+        // the synced folder has one place for a title ID, which is the original's
+        if (GameKey.isHack(title)) return
+        val vault = vault(context, title)
         runCatching { CalamansiNativeSaveSync.savesReplaced(context, parts.map { File(vault.user, it) }) }
             .onFailure { Log.w(TAG, "save sync after a restore", it) }
     }
 
     fun export(context: Context, title: String, to: Uri): String {
-        val vault = vault(context)
+        val vault = vault(context, title)
         val units = units(context, title)
         var writing = false
         try {
@@ -100,17 +109,17 @@ object SaveTransfer {
             }
             throw e
         }
-        return "Saves exported." + if (prefs(context).contains(EXTDATA + title)) "" else
+        return "Saves exported." + if (prefs(context).contains(EXTDATA + GameKey.programId(title))) "" else
             "\n\nOnly the main save is in it: without the game file this app can't tell which extra data is this game's."
     }
 
     fun restore(context: Context, title: String, from: Uri): String {
-        val vault = vault(context)
+        val vault = vault(context, title)
         val units = units(context, title)
         var leftOut = false
         vault.lock().use {
             withCopy(context, vault, from, SaveBudget.MAX_BYTES) { zip ->
-                replaced(context, vault, vault.replace(units) { into -> leftOut = SaveZip.unpack(zip, units, into) })
+                replaced(context, title, vault.replace(units) { into -> leftOut = SaveZip.unpack(zip, units, into) })
             }
         }
         return "Saves restored. $KEPT" + if (!leftOut) "" else
@@ -134,7 +143,7 @@ object SaveTransfer {
 
     /** The slots a loose save file can go to, and which of them it looks like. */
     fun looseSlots(context: Context, title: String, from: Uri): Pair<List<String>, String?> {
-        val vault = vault(context)
+        val vault = vault(context, title)
         vault.lock().use {
             val slots = LooseSave.slots(vault, units(context, title))
             if (slots.isEmpty()) throw IOException("This game has no save yet. Start the game and save once, then import the file over it.")
@@ -143,21 +152,23 @@ object SaveTransfer {
     }
 
     fun importLoose(context: Context, title: String, slot: String, from: Uri): String {
-        val vault = vault(context)
+        val vault = vault(context, title)
         val units = units(context, title)
         vault.lock().use {
             withCopy(context, vault, from, LooseSave.MAX_BYTES) { LooseSave.import(vault, units, slot, it) }
-            replaced(context, vault, listOf(units.save))
+            replaced(context, title, listOf(units.save))
         }
         return "$slot was replaced. $KEPT"
     }
 
-    fun installedEmulatorSaves(title: String) = AzaharSaves.installed(Environment.getExternalStorageDirectory(), title)
+    fun installedEmulatorSaves(title: String) =
+        AzaharSaves.installed(Environment.getExternalStorageDirectory(), GameKey.programId(title))
 
     /** The game's save in a folder the player picked; more than one is refused, since a guess could be the wrong one. */
     fun findEmulatorSave(context: Context, title: String, tree: Uri): AzaharSaves.Found {
-        val found = AzaharSaves.find(treeNode(context, tree), title)
-        val path = "title/${title.take(8)}/${title.drop(8)}/data"
+        val program = GameKey.programId(title)
+        val found = AzaharSaves.find(treeNode(context, tree), program)
+        val path = "title/${program.take(8)}/${program.drop(8)}/data"
         return when (found.size) {
             0 -> throw IOException("No save for this game ($path) in that folder. Choose the emulator's own folder or its sdmc folder.")
             1 -> found[0]
@@ -166,23 +177,23 @@ object SaveTransfer {
     }
 
     fun importEmulatorSave(context: Context, title: String, found: AzaharSaves.Found): String {
-        val vault = vault(context)
+        val vault = vault(context, title)
         val units = units(context, title)
         vault.lock().use {
             val note = AzaharSaves.import(vault, units, found)
-            replaced(context, vault, units.paths)
+            replaced(context, title, units.paths)
             return "Saves imported. $KEPT" + if (note == null) "" else "\n\n$note"
         }
     }
 
     /** Copies a running game's save aside. Only for the holder of the lock [openForGame] took. */
     fun backup(context: Context, title: String) {
-        if (SaveUnits.HEX16.matches(title)) vault(context).backup(units(context, title))
+        if (GameKey.isKey(title)) vault(context, title).backup(units(context, title))
     }
 
     fun undo(context: Context, title: String): String {
-        val vault = vault(context)
-        vault.lock().use { replaced(context, vault, vault.undo(title)) }
+        val vault = vault(context, title)
+        vault.lock().use { replaced(context, title, vault.undo(GameKey.programId(title))) }
         return "Earlier saves are back. Undo again to switch back."
     }
 

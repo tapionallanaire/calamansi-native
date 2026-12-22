@@ -24,6 +24,7 @@ object NativeBridge {
         dumpPath: String,
         buildDir: String,
         titleId: String,
+        saveRoot: String,
         llvmDir: String,
         sysrootDir: String,
         jobs: Int,
