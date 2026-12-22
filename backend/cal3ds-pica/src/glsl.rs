@@ -35,6 +35,8 @@ mod fragment;
 mod helpers;
 mod program;
 mod stage;
+#[cfg(test)]
+mod tests;
 
 /// Appends formatted text to a `String`.
 macro_rules! put {
