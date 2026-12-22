@@ -428,6 +428,9 @@ impl Hid {
     /// The input of the host, with what was pressed for a moment since the last call for the same buttons. `takes` says
     /// which buttons the caller uses. The touch belongs to the buttons of the pad.
     ///
+    /// A press waits for as long as nobody asks. So who starts to read (`Initialize` of `ir:rst`) calls this once before and
+    /// leaves out the result, or the game sees a press from long ago. The C++ makes new devices there.
+    ///
     /// In the C++ each service asks the devices. A device keeps a short press until it was asked, so with one question for
     /// everything, the sensors would take presses from the pad, and the pad ZL from `ir:rst`.
     pub fn read_host(&mut self, m: &Machine, takes: u32) -> InputState {
@@ -460,7 +463,11 @@ impl Hid {
             return data.input();
         }
         // ZL, ZR and the C-stick are in it, so `Ir::sample` need not be asked, which could not call `read_host` from here.
-        self.read_player(m, button::ZL | button::ZR)
+        let takes = button::ZL | button::ZR;
+        let mut input = self.read_player(m, takes);
+        // Run-Ahead compares samples. HOME changes nothing in them, and stays pressed until `apt` asks for it.
+        input.buttons &= takes | to_host(PAD_BUTTONS);
+        input
     }
     /// From now on the pad shows this instead of the input of the moment, until `None`. Motion goes on. `Ir` has its own.
     pub fn freeze(&mut self, input: Option<InputState>) {

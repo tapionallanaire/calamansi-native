@@ -233,7 +233,7 @@ fn a_frozen_input_gives_the_same_memory_again() {
     let mut console = Console::new();
     console.pad(held(button::B));
     *console.host.0.lock() = InputState {
-        buttons: button::A | button::ZL,
+        buttons: button::A | button::ZL | button::HOME,
         circle: [0.3, 0.9],
         touch: Some([5, 6]),
         ..InputState::default()
@@ -242,6 +242,8 @@ fn a_frozen_input_gives_the_same_memory_again() {
     let sample = console.hid(|hid, m| hid.sample(m));
     assert_eq!(console.memory(), before);
     assert_eq!((sample.buttons, sample.touch), (button::A | button::ZL, Some([5, 6])));
+    // It is still there for `apt`.
+    assert_ne!(console.hid(|hid, m| hid.read_host(m, button::HOME).buttons) & button::HOME, 0);
 
     let mut state = Vec::new();
     console.hid(|hid, _| hid.save(&mut StateWriter::new(&mut state, StateMode::RunAhead)));
@@ -392,7 +394,8 @@ fn reply_handles(console: &mut Console, session: &KRef) -> Vec<cal3ds_api::ObjId
 fn a_sensor_runs_while_somebody_wants_it() {
     let mut console = Console::new();
     let session = console.rig.connect("hid:USER").unwrap();
-    for (on, off, index) in [(0x11, 0x12, 0x118), (0x13, 0x14, 0x168)] {
+    // Ten updates in 100 ms: the tenth is at 9, which is 1 in a ring of 8.
+    for (on, off, index, tenth) in [(0x11, 0x12, 0x118, 1), (0x13, 0x14, 0x168, 9)] {
         let call = |console: &mut Console, id| {
             assert_eq!(console.rig.call(&session, &[header(id, 0, 0)])[..2], [header(id, 1, 0), 0]);
         };
@@ -400,7 +403,7 @@ fn a_sensor_runs_while_somebody_wants_it() {
         call(&mut console, on);
         console.rig.reply_after(100_000_000);
         let memory = console.memory();
-        assert!([9, 1].contains(&u32_at(&memory, index)), "{}", u32_at(&memory, index));
+        assert_eq!(u32_at(&memory, index), tenth);
         call(&mut console, off);
         console.rig.reply_after(12_000_000);
         let running = console.memory();
