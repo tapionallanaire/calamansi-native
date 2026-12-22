@@ -347,22 +347,19 @@ impl Kernel {
         ];
         for (segment, (permissions, state)) in segments.into_iter().zip(kinds).filter(|(segment, _)| segment.size != 0)
         {
-            if self.heap_allocate(id, segment.addr, segment.size, permissions, state, true).is_err() {
+            if let Err(code) = self.heap_allocate(id, segment.addr, segment.size, permissions, state, true) {
+                log::error!("No memory for {segment:X?} of the program: {code:?}");
                 continue;
             }
             let image = self.get::<CodeSet>(code_id).and_then(|code| code.memory.get(segment.offset..)).unwrap_or(&[]);
             space.write_block(segment.addr, &image[..image.len().min(segment.size as usize)]);
         }
         let stack_end = HEAP_VADDR_END;
-        // The error is logged.
-        let _ = self.heap_allocate(
-            id,
-            VAddr(stack_end.saturating_sub(stack)),
-            stack,
-            perm::READ | perm::WRITE,
-            VmaState::Locked,
-            true,
-        );
+        let stack_start = VAddr(stack_end.saturating_sub(stack));
+        if let Err(code) = self.heap_allocate(id, stack_start, stack, perm::READ | perm::WRITE, VmaState::Locked, true)
+        {
+            log::error!("No memory for {stack:#X} bytes of stack: {code:?}");
+        }
 
         let pages = [(CONFIG_MEMORY_VADDR, self.memory.config_page), (SHARED_PAGE_VADDR, self.memory.shared_page)];
         let vm = &mut self.get_mut::<Process>(id).ok_or(INVALID_HANDLE)?.vm;
@@ -411,6 +408,8 @@ impl Kernel {
     }
     /// The C++ does this when the last reference to the process goes, which a handle to itself in its own table puts
     /// off for ever. Its pages stay mapped until then, for work that still knows them.
+    /// Async work that writes to a [`crate::ipc::MappedBuffer`] of this process has to end before: the memory may have
+    /// a new owner afterwards.
     // TODO of the C++: threads and shared memory of this process that others still refer to live on.
     fn release_process(&mut self, id: ObjId) {
         self.memory.processes.retain(|process| process.id() != id);

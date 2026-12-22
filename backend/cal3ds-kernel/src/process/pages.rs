@@ -59,12 +59,14 @@ const BATTERY_FULL: u8 = 5;
 /// What the console's clock shows at boot, in seconds since 2000, for [`Kernel::init_memory`]. `movie` is the time in a
 /// movie's header, in seconds since 1970. A time before 2000 counts as 2000.
 pub fn initial_time(settings: &Settings, movie: Option<u64>) -> u64 {
+    let since = |time: u64| i64::try_from(time).unwrap_or(i64::MAX).saturating_sub(local_2000());
     let since_2000 = match (movie.filter(|time| *time != 0), settings.init_clock) {
-        (Some(time), _) => time as i64 - local_2000(),
-        (None, InitClock::FixedTime) => settings.init_time as i64 - local_2000(),
+        (Some(time), _) => since(time),
+        (None, InitClock::FixedTime) => since(settings.init_time),
         (None, InitClock::SystemTime) => local_unix_seconds() - UNIX_2000 + clock_offset(settings.init_time_offset),
     };
-    since_2000.max(0) as u64
+    // The movie's header is a file's: its milliseconds have to fit too.
+    since_2000.clamp(0, i64::MAX / 1000) as u64
 }
 /// The settings screen stores days with their sign, and the time of day behind them always goes forward.
 fn clock_offset(setting: i64) -> i64 {
@@ -242,6 +244,9 @@ mod tests {
         assert_eq!(initial_time(&settings, None), 86_400);
         assert_eq!(initial_time(&settings, Some(0)), 86_400);
         assert_eq!(initial_time(&settings, Some(settings.init_time + 5)), 86_405);
+        for broken in [1 << 63, u64::MAX] {
+            assert!(initial_time(&settings, Some(broken)).checked_mul(1000).is_some_and(|ms| ms < u64::MAX / 2));
+        }
         settings.init_time = 1000;
         assert_eq!(initial_time(&settings, None), 0);
         assert!((local_2000() - UNIX_2000).abs() <= 14 * 3600);
@@ -249,6 +254,10 @@ mod tests {
         settings.init_clock = InitClock::SystemTime;
         let now = initial_time(&settings, None) as i64;
         assert!((now + UNIX_2000 - local_unix_seconds()).abs() <= 1);
+        // The same moment as a fixed time, which knows nothing of daylight saving time or of a zone that changed.
+        let unix = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        let ahead = now - initial_time(&settings, Some(unix)) as i64;
+        assert!(ahead.abs() <= 3 * 3600 + 1 && (ahead + 1).rem_euclid(900) <= 2, "{ahead}");
         assert_eq!([90_061, -86_400, -90_061].map(clock_offset), [90_061, -86_400, -86_400 + 3661]);
         settings.init_time_offset = -90_061;
         assert!((initial_time(&settings, None) as i64 - now + 82_739).abs() <= 1);
