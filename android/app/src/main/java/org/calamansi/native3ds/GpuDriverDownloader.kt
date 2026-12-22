@@ -4,8 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONException
@@ -21,6 +23,7 @@ import java.net.URL
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import javax.net.ssl.HttpsURLConnection
 
@@ -36,7 +39,7 @@ object GpuDriverDownloader {
     private const val MAX_ZIP_BYTES = 512L shl 20
     private const val MAX_META_BYTES = 64 * 1024
     private const val MAX_ENTRIES = 256
-    private val uiHandler = Handler(Looper.getMainLooper())
+    private val uiHandler by lazy { Handler(Looper.getMainLooper()) }
     private val installLock = Any()
 
     data class DriverRepo(val repo: String, val label: String)
@@ -158,6 +161,7 @@ object GpuDriverDownloader {
             }
             var metaJsonBytes: ByteArray? = null
             val foundNames = HashSet<String>()
+            val headers = HashMap<String, ByteArray>()
             var entries = 0
             try {
                 ZipInputStream(FileInputStream(tmpZip)).use { zis ->
@@ -171,6 +175,7 @@ object GpuDriverDownloader {
                             throw UserFailure("More than $MAX_ENTRIES files: not a driver zip")
                         }
                         foundNames += flatName
+                        if (flatName.endsWith(".so")) headers[flatName] = readHeader(zis)
                         if (flatName.equals("meta.json", ignoreCase = true)) {
                             val baos = java.io.ByteArrayOutputStream()
                             var total = 0
@@ -204,6 +209,13 @@ object GpuDriverDownloader {
             if (libName.isEmpty() || libName.contains("/") || libName.contains("\\") || !foundNames.contains(libName)) {
                 throw UserFailure("meta.json library '${libName.ifEmpty { "(none)" }}' missing from zip")
             }
+            if (!libName.matches(LIBRARY_NAME) || !isArm64Library(headers[libName] ?: ByteArray(0))) {
+                throw UserFailure("'$libName' is not an arm64 driver library")
+            }
+            val minApi = meta.optInt("minApi", meta.optInt("minApiVersion", 0))
+            if (minApi > Build.VERSION.SDK_INT) {
+                throw UserFailure("This driver needs Android API $minApi, this device has ${Build.VERSION.SDK_INT}")
+            }
             val drvName = meta.optString("name", "").trim().ifEmpty { fallbackName }
             val drvVer = meta.optString("driverVersion", "").trim()
             val fileBase = safeFileBase(fallbackName.ifBlank { drvName })
@@ -232,6 +244,85 @@ object GpuDriverDownloader {
             if (backup.exists()) backup.delete()
             return InstalledDriver(dst, drvName, drvVer, libName)
         }
+    }
+
+    private val LIBRARY_NAME = Regex("[A-Za-z0-9._-]+\\.so")
+
+    private fun readHeader(input: InputStream): ByteArray {
+        val header = ByteArray(20)
+        var got = 0
+        while (got < header.size) {
+            val r = input.read(header, got, header.size - got)
+            if (r <= 0) break
+            got += r
+        }
+        return header.copyOf(got)
+    }
+
+    /**
+     * The library Vulkan loads for the driver at [path]: an installed package's own, unpacked with
+     * the libraries it brings the first time and again when the package changes. A path that can't
+     * give one comes back as it is, which the native side turns down with the reason.
+     */
+    fun libraryFor(context: Context, path: String): String {
+        val zip = File(path)
+        if (!path.endsWith(".zip", ignoreCase = true) || !zip.isFile) return path
+        synchronized(installLock) {
+            return try {
+                unpack(zip, File(driversDir(context), ".unpacked/${zip.nameWithoutExtension}")) { meta ->
+                    JSONObject(meta).getString("libraryName").trim()
+                }.absolutePath
+            } catch (e: Exception) {
+                Log.w("CalamansiNative", "could not unpack the driver ${zip.name}: ${e.message}")
+                path
+            }
+        }
+    }
+
+    /**
+     * The driver library of the package [zip], which [libraryName] reads from its meta.json, in a
+     * folder below [root] that is there whole or not at all.
+     */
+    @Throws(IOException::class, JSONException::class)
+    internal fun unpack(zip: File, root: File, libraryName: (String) -> String): File = ZipFile(zip).use { pack ->
+        val files = pack.entries().asSequence().filterNot { it.isDirectory }.associateBy { File(it.name).name }
+        val meta = files.entries.firstOrNull { it.key.equals("meta.json", ignoreCase = true) }?.value
+            ?: throw UserFailure("No meta.json in zip")
+        if (meta.size > MAX_META_BYTES) throw UserFailure("meta.json is too large")
+        val name = libraryName(String(pack.getInputStream(meta).use { it.readBytes() }, StandardCharsets.UTF_8))
+        if (!name.matches(LIBRARY_NAME)) throw UserFailure("bad library name '$name'")
+        if (name !in files) throw UserFailure("'$name' is missing from zip")
+        val dir = File(root, "${zip.length()}-${zip.lastModified()}")
+        if (!dir.isDirectory) {
+            root.deleteRecursively()
+            val partial = File(root, "partial")
+            if (!partial.mkdirs()) throw UserFailure("Cannot create ${partial.absolutePath}")
+            var left = MAX_ZIP_BYTES
+            for ((library, entry) in files) {
+                if (!library.matches(LIBRARY_NAME)) continue
+                pack.getInputStream(entry).use { input ->
+                    FileOutputStream(File(partial, library)).use { out ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            left -= r
+                            if (left < 0) throw UserFailure("The driver is too large")
+                            out.write(buf, 0, r)
+                        }
+                    }
+                }
+            }
+            if (!partial.renameTo(dir)) throw UserFailure("Cannot write ${dir.absolutePath}")
+        }
+        File(dir, name)
+    }
+
+    /** The name of the driver package a library came from, or the library's own. */
+    fun labelOf(library: String): String {
+        val file = File(library)
+        val root = file.parentFile?.parentFile
+        return if (root?.parentFile?.name == ".unpacked") root.name else file.name
     }
 
     /** Import a user-picked `.zip` `Uri` (off UI thread). */
@@ -401,4 +492,11 @@ object GpuDriverDownloader {
             .setCancelable(false)
             .create()
             .also { it.show() }
+}
+
+/** Whether a file starting with these bytes is an ELF shared library for arm64. */
+internal fun isArm64Library(header: ByteArray): Boolean {
+    fun half(at: Int) = (header[at].toInt() and 0xff) or ((header[at + 1].toInt() and 0xff) shl 8)
+    val magic = byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1)
+    return header.size >= 20 && header.copyOf(6).contentEquals(magic) && half(16) == 3 && half(18) == 183
 }

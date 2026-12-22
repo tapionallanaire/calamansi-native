@@ -105,6 +105,7 @@ object BuildJob {
             Log.i(TAG, "BUILD_RESULT tid=$tid status=OK secs=%.1f files=%d vs=%d".format(Locale.US, secs, done?.optInt("generated_files", 0) ?: 0, vs))
             if (app.filesDir.usableSpace < KEEP_OBJECTS_ABOVE) File(buildDir, "code-cache").deleteRecursively()
             current = null
+            ShaderPrecompile.enqueue(app, listOf(ShaderPrecompile.game(app, tid, state.name)))
             toast = "${state.name} ready in %.1fs (%d VS)!".format(Locale.US, secs, vs)
         }
         main.post {

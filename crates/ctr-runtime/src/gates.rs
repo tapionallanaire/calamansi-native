@@ -59,6 +59,8 @@ pub struct ResolvedProfileEnv {
     pub frame_pace: String,
     pub bg_pause: bool,
     pub active_switches: Vec<ResolvedSwitch>,
+    /// Why the custom driver picked is not used, for the player.
+    pub driver_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -185,6 +187,17 @@ pub fn apply_profile_env(
             explicit.insert(key.to_owned(), val);
         }
     }
+    // What the player set in the app, which the env files below still override
+    let player = crate::player::choices();
+    for (k, v) in &player {
+        if !explicit.contains_key(k) {
+            explicit.insert(k.clone(), v.clone());
+            unsafe {
+                std::env::set_var(k, v);
+            }
+            owned.insert(k.clone());
+        }
+    }
     let env_dir = data_dir.join("env");
     let mut file_overrides = BTreeMap::new();
     load_env_file(&env_dir.join("global.txt"), &mut file_overrides);
@@ -214,7 +227,11 @@ pub fn apply_profile_env(
     let cache_str = cache_path.to_string_lossy().into_owned();
     set_managed("ZAKURO_PIPELINE_CACHE", &cache_str);
 
-    if let Some(drv) = custom_driver.filter(|p| p.is_file()) {
+    let driver_warning = custom_driver.and_then(|p| crate::driver::check(p).err());
+    if let Some(warning) = &driver_warning {
+        log::warn!("{warning}; using the system's driver");
+    }
+    if let Some(drv) = custom_driver.filter(|_| driver_warning.is_none()) {
         let drv_str = drv.to_string_lossy().into_owned();
         set_managed("CALAMANSI_VK_DRIVER", &drv_str);
         resolved_list.push(ResolvedSwitch {
@@ -281,6 +298,26 @@ pub fn apply_profile_env(
         resolved_list.push(switch);
     }
 
+    // Driver guards and the start's shader wait, all as they were unless asked for
+    for (key, default) in [
+        ("CALAMANSI_SAFE_GPU_SHADERS", "1"),
+        ("CALAMANSI_TU_SYSMEM", "0"),
+        ("CALAMANSI_WARM_HOLD", "0"),
+    ] {
+        let switch = resolve_switch(key, default, profile, &explicit);
+        set_managed(&switch.key, &switch.value);
+        resolved_list.push(switch);
+    }
+    // Turnip reads TU_DEBUG as it makes its instance, after this. One set by hand stays.
+    let turnip = || {
+        std::env::var_os("CALAMANSI_VK_DRIVER").is_some_and(|p| crate::driver::is_turnip(Path::new(&p)))
+    };
+    let sysmem = resolved_list.iter().any(|s| s.key == "CALAMANSI_TU_SYSMEM" && s.value == "1");
+    if sysmem && std::env::var_os("TU_DEBUG").is_none() && turnip() {
+        set_managed("TU_DEBUG", "sysmem");
+        log::info!("custom driver: TU_DEBUG=sysmem");
+    }
+
     // Apply any additional per-game `env KEY=VALUE` rows from profiles/games/<id>/game.tsv
     // and any extra keys from `<data_dir>/env/<TID>.txt`
     let mut already: HashSet<String> = resolved_list.iter().map(|s| s.key.clone()).collect();
@@ -306,6 +343,12 @@ pub fn apply_profile_env(
             source: "explicit".to_owned(),
             reason: format!("env/{title_id_hex}.txt override"),
         });
+    }
+
+    for sw in &mut resolved_list {
+        if player.get(&sw.key) == Some(&sw.value) && !file_overrides.contains_key(&sw.key) {
+            sw.reason = "set in the app".to_owned();
+        }
     }
 
     // Emit Peanuts-style startup log lines so agents and developers can verify gates in logcat
@@ -334,6 +377,7 @@ pub fn apply_profile_env(
         frame_pace,
         bg_pause,
         active_switches: resolved_list,
+        driver_warning,
     }
 }
 
@@ -453,6 +497,27 @@ mod tests {
         let gpu_override = resolve_switch("ZAKURO_GPU_SHADERS", "0", Some(&p), &explicit);
         assert_eq!(gpu_override.value, "0");
         assert_eq!(gpu_override.source, "explicit");
+    }
+
+    #[test]
+    fn sysmem_is_for_turnip_and_a_bad_driver_is_left_out() {
+        let turnip = crate::driver::tests::library("gate.turnip.so", 183, b"TU_DEBUG");
+        let other = crate::driver::tests::library("gate.other.so", 183, b"adreno");
+        let foreign = crate::driver::tests::library("gate.x86.so", 62, b"TU_DEBUG");
+        let nowhere = std::env::temp_dir().join("calamansi-no-env-files");
+        let read = |key: &str| std::env::var(key).ok();
+        let launch = |driver: &Path| {
+            let env = apply_profile_env("0", None, &nowhere, Path::new("cache.bin"), Some(driver));
+            (env.driver_warning.is_some(), read("CALAMANSI_VK_DRIVER").is_some(), read("TU_DEBUG"))
+        };
+
+        crate::player::set(r#"{"CALAMANSI_TU_SYSMEM":"1","NOT_A_SWITCH":"1"}"#).unwrap();
+        assert_eq!(launch(&turnip), (false, true, Some("sysmem".to_owned())));
+        assert_eq!(launch(&other), (false, true, None));
+        assert_eq!(launch(&foreign), (true, false, None));
+        assert_eq!(read("NOT_A_SWITCH"), None);
+        crate::player::set("{}").unwrap();
+        assert_eq!(launch(&turnip), (false, true, None));
     }
 
     #[test]

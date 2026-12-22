@@ -209,6 +209,12 @@ pub fn current(title: u64, game: RendererOptions, driver: &str) -> bool {
     pipeline_cache(title).is_some_and(|cache| current_at(&cache, identity(game, driver)))
 }
 
+/// device, on the library a run would load: the driver CALAMANSI_VK_DRIVER
+/// names, or the system's.
+pub fn own_device() -> Result<SharedDevice, String> {
+    device(crate::instance::entry().map_err(|error| format!("no Vulkan library: {error}"))?)
+}
+
 /// a device on the Vulkan library given, made as the game's presenter makes
 /// its own, which the game draws with: the surface extensions on the
 /// instance and the swapchain on the device, where the library has them.
@@ -455,5 +461,20 @@ mod tests {
         let stopped = run_at(super::super::own_device().unwrap(), &cache, 3, &AtomicBool::new(true), &mut |_, _| {});
         assert_eq!(stopped, Err("Stopped.".to_owned()));
         assert!(current_at(&cache, 2), "a stopped run leaves the manifest it found");
+    }
+
+    /// a start held for the warm-up reads the count, also after a game that was
+    /// closed in the middle of its own: nothing may be left of it, nor fewer.
+    #[test]
+    fn a_renderer_closed_amid_its_warm_up_leaves_nothing_counted() {
+        let Ok(device) = super::super::own_device() else { return };
+        let folder = Folder::new("warm");
+        let mut hardware = Hardware::with_device(Arc::new(device), false, Some(folder.0.join("0004000000ABCD00.bin"))).unwrap();
+        let keys = super::super::generic_keys(false);
+        let module = hardware.vertex_module(keys[0].vertex);
+        hardware.compiler.warm(keys, |key| super::super::Job::Compile(key, module));
+        assert!(crate::WARM_QUEUED[1].load(Ordering::Relaxed) > 0);
+        drop(hardware);
+        assert_eq!(crate::WARM_LEFT[1].load(Ordering::Relaxed), 0);
     }
 }

@@ -336,7 +336,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun titleName(): String = titleName
             override fun titleId(): String = titleId
             override fun driverLabel(): String =
-                if (customDriver.isNotBlank() && File(customDriver).isFile) File(customDriver).name
+                if (customDriver.isNotBlank() && lastStatsObj?.optString("driver_warning", "").isNullOrBlank()) GpuDriverDownloader.labelOf(customDriver)
                 else "System Vulkan 1.3 (Adreno)"
             override fun saveRoot(): String = saveRoot
             override fun isDualScreen(): Boolean = bottomPresentation != null
@@ -539,6 +539,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         if (clearShaders) NativeBridge.nativeClearShaderCache(buildDir)
+        ShaderWarmup.apply(prefs, titleId)
         // One step with endGame's stop: a game must never start after its hold on the saves is gone.
         val startJson = synchronized(running) {
             if (!running.get()) {
@@ -570,6 +571,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         NativeBridge.nativeSetHalfResBottom(halfResBottom)
         SoundSettings.apply(prefs)
+        val driverWarning = startObj.optString("driver_warning", "")
+        if (driverWarning.isNotBlank()) {
+            runOnUiThread { Toast.makeText(this, "$driverWarning. Using the system's driver.", Toast.LENGTH_LONG).show() }
+        }
+        ShaderWarmup.hold(this, { running.get() && startRequest.get() == 0 }) { buttonsMask.get() != 0 || touchPressed }
         return true
     }
 

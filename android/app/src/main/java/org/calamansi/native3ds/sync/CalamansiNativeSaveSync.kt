@@ -32,6 +32,9 @@ object CalamansiNativeSaveSync {
 
     private val playingNow = AtomicBoolean(false)
 
+    /** Whether a 3DS game is open in this process. */
+    val playing: Boolean get() = playingNow.get()
+
     fun get(context: Context): SaveSync = instance ?: synchronized(this) {
         val app = context.applicationContext
         instance ?: SaveSync(

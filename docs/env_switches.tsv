@@ -17,14 +17,18 @@ CALAMANSI_INTERPRET	diagnostic			`1` starts a game whose recompiled library is m
 CALAMANSI_PACE_DEBT	switch	6	0	`1` keeps up to one frame of lateness, so alternating heavy and light frames hold the timeline; `0` starts the timeline over once a frame is late (`ctr_runtime::pacing::next_deadline`); games with `baseline < 6` stay on `0`
 CALAMANSI_PERF_HINTS	switch	6	0	`1` reports each frame's work for the game thread and its shading workers to Android's performance hints (API 31+), so the clocks follow the game (`PerformanceHints.kt`); measure heat and speed with it on and off per device; games with `baseline < 6` stay on `0`
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
+CALAMANSI_SAFE_GPU_SHADERS	switch			`0` lets GPU vertex shaders run on Qualcomm's own Vulkan driver, which crashes making their pipelines; default `1` shades on the CPU there whatever `ZAKURO_GPU_SHADERS` says (`zakuro_gpu::raster::hardware`)
 CALAMANSI_SHORT_VSYNC	switch			`1` keeps the fewest swapchain images the display allows while presenting in `fifo` mode, for less input delay; a GPU that runs late then stalls sooner (`ctr-runtime`, `VulkanPresenter::set_short_queue`)
 CALAMANSI_SKIP_REPEATS	switch	6	0	Presents that would only repeat the last picture: `1` leaves them out while the GPU has not finished the last one, `2` always, `0` shows them all (`ctr-runtime`); games with `baseline < 6` stay on `0`
 CALAMANSI_SPEED_LIMIT	player			The game's speed in percent, `50` to `200`, `0` for no limit; default `100`
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
-CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver
+CALAMANSI_TU_SYSMEM	switch			`1` sets `TU_DEBUG=sysmem` before a custom Turnip driver loads, unless `TU_DEBUG` is set already; default `0`, it can cost performance. Turnip reads it once per process, so a change needs the app restarted
+CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver, on Android through libadrenotools; the system's draws when it does not load
+CALAMANSI_WARM_HOLD	switch			`1` holds a game's start, 30 s at most, until the pipelines and vertex programs of its earlier runs are made (`ctr_runtime::warmup`); default `0` makes them behind the running game
 MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
 RAYON_NUM_THREADS	switch	6	0	Threads of the worker pool that decodes textures and shades vertices, `0` for one per core; `3` leaves the other cores to the game's own threads. The pool is made once per process, so the first game started decides; games with `baseline < 6` stay on `0`
+TU_DEBUG	switch			Mesa Turnip's own debug options, read by the driver itself; `CALAMANSI_TU_SYSMEM` sets it to `sysmem`
 ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)
 ZAKURO_CAMERA	path			Headless runner camera image source path
 ZAKURO_CHECK_REUSE	diagnostic			`1` works out the color words the OpenGL ES renderer uses again and checks them (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
@@ -63,7 +67,7 @@ ZAKURO_GENERIC_LIGHTING	diagnostic			`1` lights every draw with the generic code
 ZAKURO_GENERIC_SHADERS	switch			`1` uses the generic fragment ubershader instead of specialized per-state PICA fragment pipelines (`zakuro_gpu::raster::hardware`)
 ZAKURO_GLES_TIMES	diagnostic			`1` logs what the OpenGL ES renderer spends its time on (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_GLSL_DUMP	test			Folder a test writes translated vertex programs to (`zakuro_gpu::shader::glsl` tests)
-ZAKURO_GPU_SHADERS	switch			`1` forces PICA200 vertex shading on the GPU even on mobile/integrated GPUs (`zakuro_gpu::raster::hardware`; default off on mobile/integrated where CPU NEON batch shading avoids geometry-shader stalls)
+ZAKURO_GPU_SHADERS	switch			`1` forces PICA200 vertex shading on the GPU even on mobile/integrated GPUs, except on Qualcomm's own driver (see `CALAMANSI_SAFE_GPU_SHADERS`) (`zakuro_gpu::raster::hardware`; default off on mobile/integrated where CPU NEON batch shading avoids geometry-shader stalls)
 ZAKURO_GPU_TILE_OPS	switch	5	0	`1` keeps same-layout surface row copies, in-surface tiled texture copies, in-place tiled display transfers, and undrawn depth-margin copies on the GPU (`zakuro_gpu::raster::hardware`, e.g. Fire Emblem Echoes bloom mip chain and shadow/depth surfaces); eliminates per-frame synchronous GPU readback stalls; games with `baseline < 5` stay on `0`
 ZAKURO_GPU_TIMES	diagnostic			`1` enables Vulkan pipeline statistics queries when supported (`zakuro_gpu::raster::hardware`)
 ZAKURO_HANDLES	diagnostic			Headless runner `1` prints open kernel handle summary at exit

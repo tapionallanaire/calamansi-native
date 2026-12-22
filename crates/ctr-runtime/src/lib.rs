@@ -4,16 +4,20 @@ pub mod audio;
 pub mod build_identity;
 pub mod builder;
 pub mod content;
+pub mod driver;
 pub mod gates;
 mod object_cache;
 pub mod pacing;
 pub mod performance;
+pub mod player;
+pub mod precompile;
 mod presentation;
 pub mod profiles;
 pub mod run_inputs;
 pub mod states;
 pub mod title_code;
 pub mod toolchain;
+pub mod warmup;
 
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
@@ -35,8 +39,6 @@ use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
 use zakuro_gpu::backend::{Overlay, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout};
 
-/// The file in a game's build folder that keeps its compiled pipelines.
-const PIPELINE_CACHE: &str = "vk_pipeline_cache.bin";
 
 /// The game's native code is missing or not for this version: building the game again helps.
 #[derive(Debug)]
@@ -105,6 +107,9 @@ pub struct RuntimeStats {
     pub bg_pause: bool,
     pub perf: PerfStats,
     pub active_switches: Vec<ResolvedSwitch>,
+    /// Why the driver the player picked is not the one drawing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver_warning: Option<String>,
 }
 
 /// Active Play session for an AOT-recompiled 3DS title.
@@ -166,7 +171,7 @@ impl NativeTitleSession {
         // Resolve per-game profile switches & baseline epoch gates (never blindly apply new defaults to untested titles)
         let active_profile =
             profile_for_title(manifest.info.title_id).or_else(|| manifest.profile.clone());
-        let cache_path = build_dir.join(PIPELINE_CACHE);
+        let cache_path = precompile::pipeline_cache_path(build_dir);
         let resolved_env = apply_profile_env(
             &manifest.info.title_id_hex,
             active_profile.as_ref(),
@@ -673,6 +678,11 @@ impl NativeTitleSession {
             bg_pause: self.resolved_env.bg_pause,
             perf,
             active_switches: self.resolved_env.active_switches.clone(),
+            driver_warning: self.resolved_env.driver_warning.clone().or_else(|| {
+                zakuro_gpu::CUSTOM_DRIVER_FAILED
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .then(|| "The graphics driver picked did not load on this device".to_owned())
+            }),
         }
     }
 }
