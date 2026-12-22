@@ -340,10 +340,15 @@ mod tests {
         vk::MemoryRequirements { size, alignment: 4096, memory_type_bits: 0b10 }
     }
     fn settle(memory: &ImageMemory) {
-        while {
-            let state = memory.shared.state.lock();
-            state.growing || !state.retired.is_empty()
-        } {
+        while memory.shared.state.lock().growing {
+            std::thread::yield_now();
+        }
+    }
+    /// The thread gives blocks back with nothing locked, so its state does not say when that is done.
+    fn wait_for_live(driver: &Fake, blocks: usize) {
+        let start = Instant::now();
+        while driver.live() != blocks {
+            assert!(start.elapsed() < Duration::from_secs(10), "{} blocks, not {blocks}", driver.live());
             std::thread::yield_now();
         }
     }
@@ -406,9 +411,8 @@ mod tests {
         for place in more.into_iter().chain([first, second]) {
             memory.free(place);
         }
-        settle(&memory);
         // Two stay: a block's worth and the headroom are free without the third.
-        assert_eq!(driver.live(), 2);
+        wait_for_live(&driver, 2);
         assert_eq!(memory.shared.state.lock().free, 2 * BLOCK);
         drop(memory);
         assert_eq!(driver.live(), 0);
