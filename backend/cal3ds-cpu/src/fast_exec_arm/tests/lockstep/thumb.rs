@@ -240,3 +240,43 @@ fn unrolled_loops_that_do_not_count_wait() {
     assert_eq!(console.run(), Halt::Reschedule);
     assert_eq!((console.state.ctx.r[15], console.state.ctx.cpsr & NZCV), (CODE + 6, 0x6000_0000));
 }
+
+/// Each instruction takes one tick, in a pair as well, wherever the block is left. `bl` is one instruction.
+#[test]
+fn thumb_takes_a_tick_for_each_instruction() {
+    // Where these jump, they skip one `nop`.
+    let cases: [(&[u16], u64); 16] = [
+        (&[0xD000, THUMB_NOP], 1),         // beq, taken
+        (&[0xD100, THUMB_NOP], 2),         // bne, not taken
+        (&[0xE000, THUMB_NOP], 1),         // b
+        (&[0xF000, 0xF801, THUMB_NOP], 1), // bl
+        (&[0x4708, THUMB_NOP], 1),         // bx r1
+        (&[0x4788, THUMB_NOP], 1),         // blx r1
+        (&[0x468F, THUMB_NOP], 1),         // mov pc, r1
+        (&[0x4497, THUMB_NOP], 1),         // add pc, r2
+        (&[0xBD00, THUMB_NOP], 1),         // pop {pc}
+        (&[0xDF02, THUMB_NOP], 2),         // svc 2
+        (&[0x2A00, 0xD000, THUMB_NOP], 2), // cmp r2, #0; beq, taken
+        (&[0x2A00, 0xD100, THUMB_NOP], 3), // and bne, not taken
+        (&[0x4292, 0xD000, THUMB_NOP], 2), // cmp r2, r2
+        (&[0x4212, 0xD000, THUMB_NOP], 2), // tst r2, r2
+        (&[0x3A00, 0xD000, THUMB_NOP], 2), // subs r2, #0
+        (&[0x3A01, 0xD000, THUMB_NOP], 3), // subs r2, #1, not taken
+    ];
+    for (code, ticks) in cases {
+        for before in [0, 3] {
+            let mut console = Console::new(&[]);
+            console.core = FastInterpreter::new();
+            let mut program = vec![THUMB_NOP; before];
+            program.extend(code);
+            program.push(THUMB_SVC_1);
+            console.space.write_block(VAddr(CODE), bytemuck::cast_slice(&program));
+            let end = CODE + 2 * program.len() as u32 - 2;
+            console.space.write(VAddr(DATA), end | 1);
+            console.state.ctx.cpsr |= CPSR_T | 0x4000_0000;
+            (console.state.ctx.r[1], console.state.ctx.r[13]) = (end | 1, DATA);
+            assert_eq!((console.run(), console.state.ctx.r[15]), (Halt::Reschedule, end + 2), "{code:04X?}");
+            assert_eq!(console.env.used, before as u64 + ticks + 1, "{code:04X?} behind {before}");
+        }
+    }
+}
