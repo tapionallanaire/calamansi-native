@@ -34,10 +34,27 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
 
     private fun column() = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
 
+    /** What the page shows. The same again is not drawn again: that would take the focus from a pad and move the page. */
+    private var drawn = ""
+
+    private fun state(): String {
+        val screen = act.resources.configuration
+        return listOf(
+            step, steps.size, Picks.canRead(act), Keys.has(act), GameFolders.list(act), Library.scanned, Library.games.size, Library.games.count { it.profile },
+            screen.screenWidthDp, screen.screenHeightDp, screen.densityDpi,
+        ).joinToString("|")
+    }
+
     fun show() {
         // allowed in the system's settings meanwhile: the question is answered
         if (step == Step.ACCESS && Picks.canRead(act)) step = SetupSteps.move(steps, step, 1)
         appPrefs(act).edit().putString(SetupSteps.STEP_PREF, step.name).apply()
+        val now = state()
+        if (now == drawn) return
+        val sameStep = drawn.startsWith("$step|")
+        val stops = PadFocus.focusables(frame)
+        val at = if (sameStep) stops.indexOf(frame.findFocus()) else -1
+        drawn = now
         frame.removeAllViews()
         val page = Ui.page(act, frame, 860)
         val screen = act.resources.configuration
@@ -65,10 +82,14 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
             Ui.add(page, foot, 26)
         }
         Haptics.watch(page)
-        Motion.enterRows(text, 0)
+        if (!sameStep) Motion.enterRows(text, 0)
         val first = foot.getChildAt(foot.childCount - 1)
         first.isFocusedByDefault = true   // also when the first button is pressed after a touch
-        first.post { if (!first.isInTouchMode) first.requestFocus() }
+        first.post {
+            if (first.isInTouchMode || !first.isAttachedToWindow) return@post
+            val same = PadFocus.focusables(frame).takeIf { it.size == stops.size }?.getOrNull(at)
+            (same ?: first).requestFocus()
+        }
     }
 
     private fun stage(sizeDp: Int) = FrameLayout(act).apply {
@@ -162,9 +183,11 @@ class SetupPage(private val act: Activity, private val frame: FrameLayout, from:
         finished()
     }
 
+    /** One question back; from the first one to Home when Setup was opened again. False when there is nothing before it. */
     fun back(): Boolean {
-        if (step == Step.WELCOME) return false
-        go(-1)
+        if (step != Step.WELCOME) go(-1)
+        else if (appPrefs(act).getBoolean(SetupSteps.DONE_PREF, false)) finish()
+        else return false
         return true
     }
 

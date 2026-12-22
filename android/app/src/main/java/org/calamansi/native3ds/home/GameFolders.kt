@@ -46,9 +46,12 @@ object GameFolders {
     private fun write(context: Context, folders: List<File>) =
         appPrefs(context).edit().putString(PREF, folders.joinToString("\n") { it.path }).apply()
 
-    /** The device's own storage and each card, the cards first. */
-    fun volumes(context: Context): List<File> = context.getExternalFilesDirs(null).filterNotNull()
-        .map { File(it.path.substringBefore("/Android/")) }.distinct().sortedBy { "/emulated/" in it.path }
+    /** The device's own storage, each card and each USB drive (which Android names only in /storage), the device's own last. */
+    fun volumes(context: Context): List<File> {
+        val named = context.getExternalFilesDirs(null).filterNotNull().map { File(it.path.substringBefore("/Android/")) }
+        val mounted = File("/storage").listFiles().orEmpty().filter { it.isDirectory && it.name != "self" && it.name != "emulated" }
+        return (named + mounted).distinct().sortedBy { "/emulated/" in it.path }
+    }
 
     /** Roms/3ds and Roms/n3ds, however they are written. */
     fun defaults(volumes: List<File>): List<File> = volumes.flatMap { it.under("roms") }.flatMap { it.under("3ds", "n3ds") }

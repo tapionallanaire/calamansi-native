@@ -64,10 +64,10 @@ class Shelf(private val games: List<Game>, private val building: Set<String>, pr
     private fun order(sort: String): Comparator<Game> = when (sort) {
         "name" -> compareBy { plain(it.name) }
         "size" -> compareByDescending<Game> { it.bytes }.thenBy { plain(it.name) }
-        // the game being built, those that can be played (the last played first), those to build, those that can't be
+        // the game being built, those that can be played, those to build, those that can't be; the last played first
         else -> compareBy<Game>(
             { if (it.tid == now) 0 else if (it.isBuilt) 1 else if (it.profile) 2 else 3 },
-            { if (it.isBuilt) -it.lastPlayedMs else 0L },
+            { -it.lastPlayedMs },
             { plain(it.name) },
         )
     }

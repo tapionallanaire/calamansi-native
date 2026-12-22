@@ -2,6 +2,7 @@ package org.calamansi.native3ds.home
 
 import android.app.Activity
 import org.calamansi.native3ds.content.ContentBridge
+import org.calamansi.native3ds.replaceFile
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Toasts
 import org.calamansi.native3ds.ui.Ui
@@ -46,7 +47,7 @@ object Keys {
                     head.copyOf(size)
                 }
                 val text = bytes?.let { String(it, Charsets.UTF_8) }.orEmpty()
-                if (areKeys(text)) ContentBridge.keysFile(app).writeText(text) else error("That file is not an aes_keys.txt.")
+                if (areKeys(text)) replaceFile(ContentBridge.keysFile(app), text.toByteArray()) else error("That file is not an aes_keys.txt.")
                 "Console keys added."
             }
             act.runOnUiThread {

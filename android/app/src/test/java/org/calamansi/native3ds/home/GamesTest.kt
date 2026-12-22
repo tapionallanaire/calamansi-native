@@ -38,6 +38,8 @@ class GamesTest {
     @Test
     fun orders() {
         assertEquals("CBADE", names(Shelf(games, setOf("C"), "C"), Tab.ALL))
+        // built by an older version: still before the games never played
+        assertEquals("BADCE", names(Shelf(games.map { if (it.tid == "D") it.copy(outdated = "old", lastPlayedMs = 3) else it }, emptySet(), null), Tab.ALL))
         assertEquals("EDCBA", names(Shelf(games, emptySet(), null), Tab.ALL, "name"))
         assertEquals("BCAED", names(Shelf(games, emptySet(), null), Tab.ALL, "size"))
     }

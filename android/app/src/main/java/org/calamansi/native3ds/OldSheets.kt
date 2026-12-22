@@ -76,7 +76,7 @@ abstract class OldLauncher : AppCompatActivity(), Launcher {
         if (uri == null) return@registerForActivityResult
         val tid = pickingTextureForTitleId
         val merge = pickingTextureMerge
-                TexturePackSheet.installUriWithProgress(
+        TexturePackSheet.installUriWithProgress(
             activity = this,
             uri = uri,
             directPath = Picks.path(this, uri)?.path,

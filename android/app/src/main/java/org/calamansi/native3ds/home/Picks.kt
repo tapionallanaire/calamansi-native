@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import org.calamansi.native3ds.ui.Toasts
 import java.io.File
+import java.util.UUID
 
 /** The system's file and folder pickers, and the access to files that reading games by their path needs. */
 object Picks {
@@ -27,7 +28,8 @@ object Picks {
     private fun <I> pick(act: Activity, contract: ActivityResultContract<I, Uri?>, input: I, done: (Uri) -> Unit) {
         if (act !is ComponentActivity) return
         var launcher: ActivityResultLauncher<I>? = null
-        launcher = act.activityResultRegistry.register("home_pick", contract) { uri ->
+        // a name of its own: under a fixed one, what was picked just before Android ended the app would be handed to the next question
+        launcher = act.activityResultRegistry.register("home_pick_${UUID.randomUUID()}", contract) { uri ->
             launcher?.unregister()
             if (uri != null) done(uri)
         }

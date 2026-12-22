@@ -108,6 +108,7 @@ class HomePage(
     /** Makes the page for the window's size and shape. */
     @SuppressLint("ClickableViewAccessibility") // the background's fruit is only for fun
     fun show() {
+        val typing = finding && ::field.isInitialized && field.hasFocus()
         frame.removeAllViews()
         content = Ui.page(act, frame, MAX_WIDTH)
         (content.parent as ScrollView).run {
@@ -140,7 +141,11 @@ class HomePage(
             visibility = View.GONE
         }
         atBottom(nameBar, if (docked) HomeBar.CELL + 2 * HomeBar.EDGE + 12 else 0)
-        focusFirst = true
+        focusFirst = !typing
+        if (typing) {
+            field.setSelection(field.length())
+            field.requestFocus()
+        }
         fill()
     }
 
@@ -290,7 +295,7 @@ class HomePage(
         }
         Haptics.watch(top)
         startCell()?.isFocusedByDefault = true   // where a pad starts after a touch
-        if (hadFocus || focusFirst && !finding) {
+        if (hadFocus || focusFirst && !field.hasFocus()) {
             focusFirst = true   // until it has it: the games may be drawn again before that
             focusBody()
         } else if (tabHadFocus) PadFocus.first(PadFocus.focusables(top))?.requestFocus()
