@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/values-night/peanuts_theme.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<resources>
+    <!-- The theme of every screen built from the ported parts. It carries the Calamansi theme's colours, so the pn_* colour lists resolve where no
+         theme was put on yet (the window Android draws before the app runs) -->
+    <style name="Theme.Calamansi" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/pn_primary</item>
+        <item name="android:colorPrimaryDark">@color/pn_bg</item>
+        <item name="android:colorAccent">@color/pn_accent</item>
+        <item name="android:colorControlActivated">@color/pn_accent</item>
+        <item name="android:colorBackground">@color/pn_bg</item>
+        <item name="android:windowBackground">@color/pn_bg</item>
+        <item name="android:textColorPrimary">@color/pn_text</item>
+        <item name="android:textColorSecondary">@color/pn_text_2</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:alertDialogTheme">@style/Theme.Calamansi.Dialog</item>
+        <item name="pnBg">@color/pn_calamansi_bg</item>
+        <item name="pnCard">@color/pn_calamansi_card</item>
+        <item name="pnCardStroke">@color/pn_calamansi_card_stroke</item>
+        <item name="pnTint">@color/pn_calamansi_tint</item>
+        <item name="pnPrimary">@color/pn_calamansi_primary</item>
+        <item name="pnPrimaryDeep">@color/pn_calamansi_primary_deep</item>
+        <item name="pnOnPrimary">@color/pn_calamansi_on_primary</item>
+        <item name="pnText">@color/pn_calamansi_text</item>
+        <item name="pnText2">@color/pn_calamansi_text_2</item>
+        <item name="pnAccent">@color/pn_calamansi_accent</item>
+        <item name="pnLeaf">@color/pn_calamansi_leaf</item>
+        <item name="pnOnLeaf">@color/pn_calamansi_on_leaf</item>
+        <item name="pnDanger">@color/pn_calamansi_danger</item>
+        <item name="pnDangerTint">@color/pn_calamansi_danger_tint</item>
+        <item name="pnWarnTint">@color/pn_calamansi_warn_tint</item>
+    </style>
+
+    <!-- Dialogs: a rounded card in the theme's colours; buttons in the accent -->
+    <style name="Theme.Calamansi.Dialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/pn_accent</item>
+        <item name="android:colorControlActivated">@color/pn_accent</item>
+        <item name="android:colorBackground">@color/pn_card</item>
+        <item name="android:textColor">@color/pn_text</item>
+        <item name="android:textColorPrimary">@color/pn_text</item>
+        <item name="android:textColorSecondary">@color/pn_text_2</item>
+        <item name="android:textColorAlertDialogListItem">@color/pn_text</item>
+        <item name="android:windowBackground">@drawable/pn_dialog_bg</item>
+        <item name="android:buttonBarButtonStyle">@style/Calamansi.DialogButton</item>
+    </style>
+
+    <style name="Calamansi.DialogButton" parent="android:Widget.Material.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+</resources>

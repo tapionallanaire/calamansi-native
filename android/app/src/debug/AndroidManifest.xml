@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Every interface part on one page, for looking at a theme: adb shell am start -n <package>/.ui.GalleryActivity -e theme aurora -->
+        <activity
+            android:name="org.calamansi.native3ds.ui.GalleryActivity"
+            android:exported="true"
+            android:label="Interface parts"
+            android:theme="@style/Theme.Calamansi" />
+    </application>
+</manifest>

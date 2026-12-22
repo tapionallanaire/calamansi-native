@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/values/peanuts_motion.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<resources>
+    <!-- The window animations of the library's sheets (org.calamansi.native3ds.ui.Motion.sheet looks these up by name, so a build without this folder keeps the platform's) -->
+    <style name="CalamansiSheet">
+        <item name="android:windowEnterAnimation">@anim/calamansi_sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/calamansi_fade_out</item>
+    </style>
+    <style name="CalamansiSheetReduced">
+        <item name="android:windowEnterAnimation">@anim/calamansi_fade_in</item>
+        <item name="android:windowExitAnimation">@anim/calamansi_fade_out</item>
+    </style>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/ic_screens_off.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Screens off while a build runs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8,5H20Q21,5 21,6V15M3,8V16Q3,17 4,17H15M12,17V21M8,21H16M3,3L21,21" />
+</vector>

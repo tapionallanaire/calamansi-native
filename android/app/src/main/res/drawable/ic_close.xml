@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/ic_close.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Calamansi Native: a cross, for Close on the Preparing shaders screen (org.calamansi.native3ds.ui.PrepareCover). 24 x 24, the tint of the button it is on -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="2.4" android:strokeLineCap="round" android:pathData="M6.5,6.5 L17.5,17.5 M17.5,6.5 L6.5,17.5" />
+</vector>

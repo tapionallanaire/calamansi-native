@@ -119,7 +119,7 @@ class TouchPartView(context: Context, val part: TouchPart, private val input: Ga
     private var knobX = 0f
     private var knobY = 0f
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99121E17.toInt() }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = androidx.core.graphics.ColorUtils.setAlphaComponent(CalamansiTheme.SURFACE, 0x99) }
     private val pressed = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CalamansiTheme.LIME }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE

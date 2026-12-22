@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pi_frame_gen.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M4.25 6H5.5A1.75 1.75 0 0 1 7.25 7.75V16.25A1.75 1.75 0 0 1 5.5 18H4.25A1.75 1.75 0 0 1 2.5 16.25V7.75A1.75 1.75 0 0 1 4.25 6Z" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M10.95 8H13.05A1.2 1.2 0 0 1 14.25 9.2V14.8A1.2 1.2 0 0 1 13.05 16H10.95A1.2 1.2 0 0 1 9.75 14.8V9.2A1.2 1.2 0 0 1 10.95 8Z" android:fillColor="?attr/pnIconAccent"/>
+    <path android:pathData="M18.5 6H19.75A1.75 1.75 0 0 1 21.5 7.75V16.25A1.75 1.75 0 0 1 19.75 18H18.5A1.75 1.75 0 0 1 16.75 16.25V7.75A1.75 1.75 0 0 1 18.5 6Z" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+</vector>

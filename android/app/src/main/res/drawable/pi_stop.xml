@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pi_stop.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M9 6H15A3 3 0 0 1 18 9V15A3 3 0 0 1 15 18H9A3 3 0 0 1 6 15V9A3 3 0 0 1 9 6Z" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M10.45 9.25H13.55A1.2 1.2 0 0 1 14.75 10.45V13.55A1.2 1.2 0 0 1 13.55 14.75H10.45A1.2 1.2 0 0 1 9.25 13.55V10.45A1.2 1.2 0 0 1 10.45 9.25Z" android:fillColor="?attr/pnIconAccent"/>
+</vector>

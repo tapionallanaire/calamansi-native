@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pn_parts_seek_thumb.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Theme parts: a slider's thumb, a pearl in an accent ring -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <size android:width="22dp" android:height="22dp" />
+    <solid android:color="#FFFFFFFF" />
+    <stroke android:width="2dp" android:color="?attr/pnAccent" />
+</shape>

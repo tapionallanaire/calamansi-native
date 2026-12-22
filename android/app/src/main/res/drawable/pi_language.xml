@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pi_language.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M5.5 4.5h13a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H11l-4.5 3.5v-3.5h-1a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M8 7.75H16A1 1 0 0 1 17 8.75V8.75A1 1 0 0 1 16 9.75H8A1 1 0 0 1 7 8.75V8.75A1 1 0 0 1 8 7.75Z" android:fillColor="?attr/pnIconAccent"/>
+    <path android:pathData="M8 11.25H12.5A1 1 0 0 1 13.5 12.25V12.25A1 1 0 0 1 12.5 13.25H8A1 1 0 0 1 7 12.25V12.25A1 1 0 0 1 8 11.25Z" android:fillColor="?attr/pnIconAccent"/>
+</vector>

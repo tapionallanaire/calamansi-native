@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/anim/peanuts_drawer_in.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<!-- Settings' drawer of the sections opens on a phone (Motion.ENTER, 180 ms): it fades in and comes 8 % of its width in from the left -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@interpolator/calamansi_out" android:shareInterpolator="true">
+    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="180" />
+    <translate android:fromXDelta="-8%" android:toXDelta="0" android:duration="180" />
+</set>

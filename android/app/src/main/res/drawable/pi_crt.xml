@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/drawable/pi_crt.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M8.5 3 12 6.75 15.5 3" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M6.5 6.75H17.5A4 4 0 0 1 21.5 10.75V16.25A4 4 0 0 1 17.5 20.25H6.5A4 4 0 0 1 2.5 16.25V10.75A4 4 0 0 1 6.5 6.75Z" android:strokeColor="?attr/pnIconInk" android:strokeWidth="1.75"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M7.05 10.1H16.95A0.8 0.8 0 0 1 17.75 10.9V10.9A0.8 0.8 0 0 1 16.95 11.7H7.05A0.8 0.8 0 0 1 6.25 10.9V10.9A0.8 0.8 0 0 1 7.05 10.1Z" android:fillColor="?attr/pnIconAccent"/>
+    <path android:pathData="M7.05 12.7H16.95A0.8 0.8 0 0 1 17.75 13.5V13.5A0.8 0.8 0 0 1 16.95 14.3H7.05A0.8 0.8 0 0 1 6.25 13.5V13.5A0.8 0.8 0 0 1 7.05 12.7Z" android:fillColor="?attr/pnIconAccent"/>
+    <path android:pathData="M7.05 15.3H16.95A0.8 0.8 0 0 1 17.75 16.1V16.1A0.8 0.8 0 0 1 16.95 16.9H7.05A0.8 0.8 0 0 1 6.25 16.1V16.1A0.8 0.8 0 0 1 7.05 15.3Z" android:fillColor="?attr/pnIconAccent"/>
+</vector>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/values/peanuts_icons.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<resources>
+    <!-- The two colours of the icons (drawable/pi_*.xml): the outline's ink and the filled part's accent. Icons applies one of the styles below to a
+         copy of the activity's theme and draws the icon with it -->
+    <attr name="pnIconInk" format="color" />
+    <attr name="pnIconAccent" format="color" />
+
+    <!-- A row's tile, a page's button: the text colour with the accent -->
+    <style name="CalamansiIcon">
+        <item name="pnIconInk">@color/pn_text</item>
+        <item name="pnIconAccent">@color/pn_accent</item>
+    </style>
+    <!-- A sidebar or drawer entry that is not selected: the quieter text colour -->
+    <style name="CalamansiIconQuiet" parent="CalamansiIcon">
+        <item name="pnIconInk">@color/pn_text_2</item>
+    </style>
+    <!-- The selected entry, on the primary colour: both in the ink of text on it -->
+    <style name="CalamansiIconOnPrimary">
+        <item name="pnIconInk">@color/pn_on_primary</item>
+        <item name="pnIconAccent">@color/pn_on_primary</item>
+    </style>
+
+    <!-- The drawer of the sections on a phone (org.calamansi.native3ds.ui.SettingsPage): it slides in a little from the left and fades in (Motion.ENTER), out with a fade -->
+    <style name="CalamansiDrawer">
+        <item name="android:windowEnterAnimation">@anim/calamansi_drawer_in</item>
+        <item name="android:windowExitAnimation">@anim/calamansi_drawer_out</item>
+    </style>
+    <style name="CalamansiDrawerReduced">
+        <item name="android:windowEnterAnimation">@anim/calamansi_fade_in</item>
+        <item name="android:windowExitAnimation">@anim/calamansi_fade_out</item>
+    </style>
+</resources>

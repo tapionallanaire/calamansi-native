@@ -133,3 +133,46 @@ permission notice below, as that license requires.
    unmodified by `tools/build_ffmpeg.py` from https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz; publish that
    archive beside every release that carries them. The licence and the build's options are in the app as
    `assets/licenses/FFMPEG.txt`.
+
+
+10. Peanuts Native (GNU General Public License, version 3 or later)
+   Peanuts Native
+   Copyright (C) 2026 igawa6, davdxpx and Peanuts Native contributors
+   https://github.com/igawa6/peanuts-native, commit 1cce6793b857232a407ad42a255848a185fd175f
+   The app's themes and interface parts: the Java files, colours, styles, motion and icons under
+   `android/app/src/main/java/org/calamansi/native3ds/ui` and `android/app/src/main/res` whose first
+   lines name Peanuts Native, changed for this app (`tools/port_peanuts_ui.py` lists the renames), and
+   the tests beside them. Its name, its marks and its own theme's art are not used.
+   The license text is in `LICENSE`.
+
+   Peanuts Native keeps this notice for portions that come from nxnative, Swap2-Native and Anka Native:
+
+   MIT License
+
+   Copyright (c) 2026 seedds
+   Copyright (c) 2026 Swap2-Native contributors
+   Copyright (c) 2026 EddizEge (file-backed memory pools, from Anka Native)
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+11. Material Icons (Apache License 2.0)
+   Copyright Google LLC
+   https://github.com/google/material-design-icons, https://www.apache.org/licenses/LICENSE-2.0
+   The `ic_*` drawables that came with Peanuts Native, except `ic_close` and `ic_screens_off`, which
+   are Peanuts Native's own.

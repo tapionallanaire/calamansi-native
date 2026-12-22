@@ -1,0 +1,317 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/values/peanuts_themes.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<resources>
+    <!-- Themes (org.calamansi.native3ds.ui.Themes): each of the 15 pn_* colours is a colour list that reads one of these attributes (res/color,
+         res/color-night), and Themes puts one CalamansiColors style on every activity's theme and on the application's before their views are made.
+         Every screen that reads pn_* takes the theme that way. The Calamansi theme has two sets (values, values-night/calamansi_colors.xml): it
+         follows Android's dark mode -->
+    <attr name="pnBg" format="color" />
+    <attr name="pnCard" format="color" />
+    <attr name="pnCardStroke" format="color" />
+    <attr name="pnTint" format="color" />
+    <attr name="pnPrimary" format="color" />
+    <attr name="pnPrimaryDeep" format="color" />
+    <attr name="pnOnPrimary" format="color" />
+    <attr name="pnText" format="color" />
+    <attr name="pnText2" format="color" />
+    <attr name="pnAccent" format="color" />
+    <attr name="pnLeaf" format="color" />
+    <attr name="pnOnLeaf" format="color" />
+    <attr name="pnDanger" format="color" />
+    <attr name="pnDangerTint" format="color" />
+    <attr name="pnWarnTint" format="color" />
+
+    <style name="CalamansiColors.Calamansi" parent="">
+        <item name="pnBg">@color/pn_calamansi_bg</item>
+        <item name="pnCard">@color/pn_calamansi_card</item>
+        <item name="pnCardStroke">@color/pn_calamansi_card_stroke</item>
+        <item name="pnTint">@color/pn_calamansi_tint</item>
+        <item name="pnPrimary">@color/pn_calamansi_primary</item>
+        <item name="pnPrimaryDeep">@color/pn_calamansi_primary_deep</item>
+        <item name="pnOnPrimary">@color/pn_calamansi_on_primary</item>
+        <item name="pnText">@color/pn_calamansi_text</item>
+        <item name="pnText2">@color/pn_calamansi_text_2</item>
+        <item name="pnAccent">@color/pn_calamansi_accent</item>
+        <item name="pnLeaf">@color/pn_calamansi_leaf</item>
+        <item name="pnOnLeaf">@color/pn_calamansi_on_leaf</item>
+        <item name="pnDanger">@color/pn_calamansi_danger</item>
+        <item name="pnDangerTint">@color/pn_calamansi_danger_tint</item>
+        <item name="pnWarnTint">@color/pn_calamansi_warn_tint</item>
+    </style>
+
+    <!-- True black, the cards only just above it -->
+    <style name="CalamansiColors.Black" parent="">
+        <item name="pnBg">#FF000000</item>
+        <item name="pnCard">#FF101311</item>
+        <item name="pnCardStroke">#FF262C28</item>
+        <item name="pnTint">#FF1B211D</item>
+        <item name="pnPrimary">#FFA3E635</item>
+        <item name="pnPrimaryDeep">#FFFBBF24</item>
+        <item name="pnOnPrimary">#FF0F1A08</item>
+        <item name="pnText">#FFF3F7F0</item>
+        <item name="pnText2">#FFA3AFA6</item>
+        <item name="pnAccent">#FFA3E635</item>
+        <item name="pnLeaf">#FF7FC79A</item>
+        <item name="pnOnLeaf">#FF0E2117</item>
+        <item name="pnDanger">#FFFF8A65</item>
+        <item name="pnDangerTint">#FF2B1510</item>
+        <item name="pnWarnTint">#FF2B2311</item>
+    </style>
+
+    <!-- Night teal, violet buttons so Ready's green never reads as the accent -->
+    <style name="CalamansiColors.Aurora" parent="">
+        <item name="pnBg">#FF071219</item>
+        <item name="pnCard">#FF0F1F27</item>
+        <item name="pnCardStroke">#FF1C333D</item>
+        <item name="pnTint">#FF163039</item>
+        <item name="pnPrimary">#FFB9A4FF</item>
+        <item name="pnPrimaryDeep">#FF9A80F5</item>
+        <item name="pnOnPrimary">#FF1A0F3D</item>
+        <item name="pnText">#FFE7F3F2</item>
+        <item name="pnText2">#FF9DBAB7</item>
+        <item name="pnAccent">#FFB9A4FF</item>
+        <item name="pnLeaf">#FF74E0AE</item>
+        <item name="pnOnLeaf">#FF05261A</item>
+        <item name="pnDanger">#FFFF8F85</item>
+        <item name="pnDangerTint">#FF3A1A1C</item>
+        <item name="pnWarnTint">#FF2E2A14</item>
+    </style>
+
+    <!-- Slate and a trail orange -->
+    <style name="CalamansiColors.Contours" parent="">
+        <item name="pnBg">#FF12171A</item>
+        <item name="pnCard">#FF1A2125</item>
+        <item name="pnCardStroke">#FF2A3338</item>
+        <item name="pnTint">#FF232C31</item>
+        <item name="pnPrimary">#FFFF9F5A</item>
+        <item name="pnPrimaryDeep">#FFF07F33</item>
+        <item name="pnOnPrimary">#FF2E1404</item>
+        <item name="pnText">#FFECEFEA</item>
+        <item name="pnText2">#FFA3AEAA</item>
+        <item name="pnAccent">#FFFF9F5A</item>
+        <item name="pnLeaf">#FF8BD3A4</item>
+        <item name="pnOnLeaf">#FF0F2418</item>
+        <item name="pnDanger">#FFFF8C82</item>
+        <item name="pnDangerTint">#FF3A1D1B</item>
+        <item name="pnWarnTint">#FF352A18</item>
+    </style>
+
+    <!-- Plum night and a sunset amber -->
+    <style name="CalamansiColors.Horizon" parent="">
+        <item name="pnBg">#FF1B1230</item>
+        <item name="pnCard">#FF22172F</item>
+        <item name="pnCardStroke">#FF3A2A4A</item>
+        <item name="pnTint">#FF31233F</item>
+        <item name="pnPrimary">#FFFFB36B</item>
+        <item name="pnPrimaryDeep">#FFF5934A</item>
+        <item name="pnOnPrimary">#FF3A1A05</item>
+        <item name="pnText">#FFFBF0F2</item>
+        <item name="pnText2">#FFCDB0C2</item>
+        <item name="pnAccent">#FFFFB36B</item>
+        <item name="pnLeaf">#FF8EDDB0</item>
+        <item name="pnOnLeaf">#FF0E2619</item>
+        <item name="pnDanger">#FFFF8A8A</item>
+        <item name="pnDangerTint">#FF3E1A22</item>
+        <item name="pnWarnTint">#FF3A2A17</item>
+    </style>
+
+    <!-- The light one: warm paper, ink text, ink-blue buttons with white text -->
+    <style name="CalamansiColors.Paper" parent="">
+        <item name="pnBg">#FFF5F2EA</item>
+        <item name="pnCard">#FFFFFDF8</item>
+        <item name="pnCardStroke">#FFE3DDD0</item>
+        <item name="pnTint">#FFECE6DA</item>
+        <item name="pnPrimary">#FF2D5BA8</item>
+        <item name="pnPrimaryDeep">#FF24498A</item>
+        <item name="pnOnPrimary">#FFFFFFFF</item>
+        <item name="pnText">#FF1E2226</item>
+        <item name="pnText2">#FF5A616B</item>
+        <item name="pnAccent">#FF2D5BA8</item>
+        <item name="pnLeaf">#FF2E7A4E</item>
+        <item name="pnOnLeaf">#FFFFFFFF</item>
+        <item name="pnDanger">#FFB3261E</item>
+        <item name="pnDangerTint">#FFF8DEDB</item>
+        <item name="pnWarnTint">#FFF4E6C2</item>
+    </style>
+
+    <!-- Monochrome: greys only. Ready, the warnings and the buttons keep their shapes and differ by brightness alone -->
+    <style name="CalamansiColors.Monochrome" parent="">
+        <item name="pnBg">#FF111111</item>
+        <item name="pnCard">#FF1B1B1B</item>
+        <item name="pnCardStroke">#FF2E2E2E</item>
+        <item name="pnTint">#FF262626</item>
+        <item name="pnPrimary">#FFEDEDED</item>
+        <item name="pnPrimaryDeep">#FFCFCFCF</item>
+        <item name="pnOnPrimary">#FF111111</item>
+        <item name="pnText">#FFF2F2F2</item>
+        <item name="pnText2">#FFA8A8A8</item>
+        <item name="pnAccent">#FFEDEDED</item>
+        <item name="pnLeaf">#FFD4D4D4</item>
+        <item name="pnOnLeaf">#FF111111</item>
+        <item name="pnDanger">#FFE6E6E6</item>
+        <item name="pnDangerTint">#FF3A3A3A</item>
+        <item name="pnWarnTint">#FF303030</item>
+    </style>
+
+    <!-- Liquid frost, a light one: ice and frosted glass, a deep ice-blue for the buttons -->
+    <style name="CalamansiColors.Frost" parent="">
+        <item name="pnBg">#FFE6EEF5</item>
+        <item name="pnCard">#FFF8FBFD</item>
+        <item name="pnCardStroke">#FFD2DEE8</item>
+        <item name="pnTint">#FFE2EBF2</item>
+        <item name="pnPrimary">#FF2C6CAA</item>
+        <item name="pnPrimaryDeep">#FF235889</item>
+        <item name="pnOnPrimary">#FFFFFFFF</item>
+        <item name="pnText">#FF13202D</item>
+        <item name="pnText2">#FF4C5D6E</item>
+        <item name="pnAccent">#FF2C6CAA</item>
+        <item name="pnLeaf">#FF2E7A4E</item>
+        <item name="pnOnLeaf">#FFFFFFFF</item>
+        <item name="pnDanger">#FFB3261E</item>
+        <item name="pnDangerTint">#FFF6DEDC</item>
+        <item name="pnWarnTint">#FFF2E7C6</item>
+    </style>
+
+    <!-- Iridescent: a night ground, lilac buttons and a cyan focus, the two ends of the sheen -->
+    <style name="CalamansiColors.Iridescent" parent="">
+        <item name="pnBg">#FF0E0B16</item>
+        <item name="pnCard">#FF17131F</item>
+        <item name="pnCardStroke">#FF2C2538</item>
+        <item name="pnTint">#FF221C2E</item>
+        <item name="pnPrimary">#FFF0A8E8</item>
+        <item name="pnPrimaryDeep">#FFD985D0</item>
+        <item name="pnOnPrimary">#FF2A0A28</item>
+        <item name="pnText">#FFF5F0FA</item>
+        <item name="pnText2">#FFB9AFC8</item>
+        <item name="pnAccent">#FF8FE3E0</item>
+        <item name="pnLeaf">#FF9BE8B4</item>
+        <item name="pnOnLeaf">#FF0B2616</item>
+        <item name="pnDanger">#FFFF8F8F</item>
+        <item name="pnDangerTint">#FF3A1820</item>
+        <item name="pnWarnTint">#FF2F2A16</item>
+    </style>
+
+    <!-- Lens: a deep ink ground with pools of coloured light, clear glass panels (ThemeParts.GLASS), pearl buttons, a sky-blue focus -->
+    <style name="CalamansiColors.Glass" parent="">
+        <item name="pnBg">#FF070A14</item>
+        <item name="pnCard">#FF161C30</item>
+        <item name="pnCardStroke">#FF2E3757</item>
+        <item name="pnTint">#FF222A47</item>
+        <item name="pnPrimary">#FFEAF2FF</item>
+        <item name="pnPrimaryDeep">#FFB9D4FF</item>
+        <item name="pnOnPrimary">#FF0B1430</item>
+        <item name="pnText">#FFF5F8FF</item>
+        <item name="pnText2">#FFCDD5EC</item>
+        <item name="pnAccent">#FF9CCFFF</item>
+        <item name="pnLeaf">#FF7FE3B0</item>
+        <item name="pnOnLeaf">#FF06261A</item>
+        <item name="pnDanger">#FFFF8FA0</item>
+        <item name="pnDangerTint">#FF3A1626</item>
+        <item name="pnWarnTint">#FF33291A</item>
+    </style>
+    <!-- Game art: neutral greys under any cover, and the app's lime (an accent taken from a cover would not be readable on every game) -->
+    <style name="CalamansiColors.GameArt" parent="">
+        <item name="pnBg">#FF0E0D0C</item>
+        <item name="pnCard">#FF191714</item>
+        <item name="pnCardStroke">#FF2C2925</item>
+        <item name="pnTint">#FF242120</item>
+        <item name="pnPrimary">#FFA3E635</item>
+        <item name="pnPrimaryDeep">#FFFBBF24</item>
+        <item name="pnOnPrimary">#FF0F1A08</item>
+        <item name="pnText">#FFF7F2EA</item>
+        <item name="pnText2">#FFB8AFA3</item>
+        <item name="pnAccent">#FFA3E635</item>
+        <item name="pnLeaf">#FF7FC79A</item>
+        <item name="pnOnLeaf">#FF0E2117</item>
+        <item name="pnDanger">#FFFF8A65</item>
+        <item name="pnDangerTint">#FF2B1510</item>
+        <item name="pnWarnTint">#FF2B2311</item>
+    </style>
+
+    <!-- Custom (org.calamansi.native3ds.ui.CustomTheme) is two styles put on one after the other: a ground (the page, the cards, the text, Ready and the warnings) and
+         an accent (the buttons and the focus), each accent in a version for the dark grounds and one for Light. Every pair keeps the app's contrast
+         (tests/test_themes.py checks all of them) -->
+    <style name="CalamansiGround.Charcoal" parent="">
+        <item name="pnBg">#FF0E0D0C</item>
+        <item name="pnCard">#FF191714</item>
+        <item name="pnCardStroke">#FF2C2925</item>
+        <item name="pnTint">#FF242120</item>
+        <item name="pnText">#FFF7F2EA</item>
+        <item name="pnText2">#FFB8AFA3</item>
+        <item name="pnLeaf">#FF7FC79A</item>
+        <item name="pnOnLeaf">#FF0E2117</item>
+        <item name="pnDanger">#FFFF8A65</item>
+        <item name="pnDangerTint">#FF2B1510</item>
+        <item name="pnWarnTint">#FF2B2311</item>
+    </style>
+    <style name="CalamansiGround.Midnight" parent="">
+        <item name="pnBg">#FF0B1020</item>
+        <item name="pnCard">#FF141A2E</item>
+        <item name="pnCardStroke">#FF26304A</item>
+        <item name="pnTint">#FF1C2440</item>
+        <item name="pnText">#FFEEF2F8</item>
+        <item name="pnText2">#FFA9B4C8</item>
+        <item name="pnLeaf">#FF7FD6A6</item>
+        <item name="pnOnLeaf">#FF0B2418</item>
+        <item name="pnDanger">#FFFF8F85</item>
+        <item name="pnDangerTint">#FF34161C</item>
+        <item name="pnWarnTint">#FF2E2914</item>
+    </style>
+    <style name="CalamansiGround.Forest" parent="">
+        <item name="pnBg">#FF0C1511</item>
+        <item name="pnCard">#FF14201A</item>
+        <item name="pnCardStroke">#FF25352C</item>
+        <item name="pnTint">#FF1C2B23</item>
+        <item name="pnText">#FFEDF3EE</item>
+        <item name="pnText2">#FFA6B8AD</item>
+        <item name="pnLeaf">#FF8EDDB0</item>
+        <item name="pnOnLeaf">#FF0E2619</item>
+        <item name="pnDanger">#FFFF8C82</item>
+        <item name="pnDangerTint">#FF36191A</item>
+        <item name="pnWarnTint">#FF2E2A15</item>
+    </style>
+    <style name="CalamansiGround.Light" parent="">
+        <item name="pnBg">#FFF4F1EC</item>
+        <item name="pnCard">#FFFFFFFF</item>
+        <item name="pnCardStroke">#FFE2DDD4</item>
+        <item name="pnTint">#FFECE7DF</item>
+        <item name="pnText">#FF1E2226</item>
+        <item name="pnText2">#FF59606A</item>
+        <item name="pnLeaf">#FF2E7A4E</item>
+        <item name="pnOnLeaf">#FFFFFFFF</item>
+        <item name="pnDanger">#FFB3261E</item>
+        <item name="pnDangerTint">#FFF8DEDB</item>
+        <item name="pnWarnTint">#FFF4E6C2</item>
+    </style>
+
+    <style name="CalamansiAccent.YellowDark" parent=""><item name="pnPrimary">#FFFFD43B</item><item name="pnPrimaryDeep">#FFF2B705</item><item name="pnOnPrimary">#FF3B2611</item><item name="pnAccent">#FFFFD43B</item></style>
+    <style name="CalamansiAccent.OrangeDark" parent=""><item name="pnPrimary">#FFFF9F5A</item><item name="pnPrimaryDeep">#FFF07F33</item><item name="pnOnPrimary">#FF2E1404</item><item name="pnAccent">#FFFF9F5A</item></style>
+    <style name="CalamansiAccent.CoralDark" parent=""><item name="pnPrimary">#FFFF8A7A</item><item name="pnPrimaryDeep">#FFF0675A</item><item name="pnOnPrimary">#FF3A0F0A</item><item name="pnAccent">#FFFF8A7A</item></style>
+    <style name="CalamansiAccent.PinkDark" parent=""><item name="pnPrimary">#FFFF8FC8</item><item name="pnPrimaryDeep">#FFF06AAE</item><item name="pnOnPrimary">#FF3A0A24</item><item name="pnAccent">#FFFF8FC8</item></style>
+    <style name="CalamansiAccent.VioletDark" parent=""><item name="pnPrimary">#FFB9A4FF</item><item name="pnPrimaryDeep">#FF9A80F5</item><item name="pnOnPrimary">#FF1A0F3D</item><item name="pnAccent">#FFB9A4FF</item></style>
+    <style name="CalamansiAccent.BlueDark" parent=""><item name="pnPrimary">#FF8DB8FF</item><item name="pnPrimaryDeep">#FF6A9CF5</item><item name="pnOnPrimary">#FF0A1A3A</item><item name="pnAccent">#FF8DB8FF</item></style>
+    <style name="CalamansiAccent.CyanDark" parent=""><item name="pnPrimary">#FF6FD8E8</item><item name="pnPrimaryDeep">#FF3FC2D6</item><item name="pnOnPrimary">#FF062A30</item><item name="pnAccent">#FF6FD8E8</item></style>
+    <style name="CalamansiAccent.GreenDark" parent=""><item name="pnPrimary">#FF8EDDB0</item><item name="pnPrimaryDeep">#FF6ACB94</item><item name="pnOnPrimary">#FF0E2619</item><item name="pnAccent">#FF8EDDB0</item></style>
+    <style name="CalamansiAccent.LimeDark" parent=""><item name="pnPrimary">#FFCBE36A</item><item name="pnPrimaryDeep">#FFB3CF45</item><item name="pnOnPrimary">#FF1F2A05</item><item name="pnAccent">#FFCBE36A</item></style>
+    <style name="CalamansiAccent.SilverDark" parent=""><item name="pnPrimary">#FFE4E0D8</item><item name="pnPrimaryDeep">#FFC9C4BA</item><item name="pnOnPrimary">#FF24211D</item><item name="pnAccent">#FFE4E0D8</item></style>
+    <style name="CalamansiAccent.YellowLight" parent=""><item name="pnPrimary">#FF8A6400</item><item name="pnPrimaryDeep">#FF6E5000</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF8A6400</item></style>
+    <style name="CalamansiAccent.OrangeLight" parent=""><item name="pnPrimary">#FFB04E18</item><item name="pnPrimaryDeep">#FF933F0F</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FFB04E18</item></style>
+    <style name="CalamansiAccent.CoralLight" parent=""><item name="pnPrimary">#FFB83A2E</item><item name="pnPrimaryDeep">#FF962D22</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FFB83A2E</item></style>
+    <style name="CalamansiAccent.PinkLight" parent=""><item name="pnPrimary">#FFA83370</item><item name="pnPrimaryDeep">#FF8A275B</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FFA83370</item></style>
+    <style name="CalamansiAccent.VioletLight" parent=""><item name="pnPrimary">#FF5B45B8</item><item name="pnPrimaryDeep">#FF4A3797</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF5B45B8</item></style>
+    <style name="CalamansiAccent.BlueLight" parent=""><item name="pnPrimary">#FF2D5BA8</item><item name="pnPrimaryDeep">#FF24498A</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF2D5BA8</item></style>
+    <style name="CalamansiAccent.CyanLight" parent=""><item name="pnPrimary">#FF0B6E80</item><item name="pnPrimaryDeep">#FF085A69</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF0B6E80</item></style>
+    <style name="CalamansiAccent.GreenLight" parent=""><item name="pnPrimary">#FF2E7A4E</item><item name="pnPrimaryDeep">#FF24633F</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF2E7A4E</item></style>
+    <style name="CalamansiAccent.LimeLight" parent=""><item name="pnPrimary">#FF4F6B0E</item><item name="pnPrimaryDeep">#FF3F560A</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF4F6B0E</item></style>
+    <style name="CalamansiAccent.SilverLight" parent=""><item name="pnPrimary">#FF4A4F57</item><item name="pnPrimaryDeep">#FF3A3E45</item><item name="pnOnPrimary">#FFFFFFFF</item><item name="pnAccent">#FF4A4F57</item></style>
+
+    <!-- The system bars' icons for a theme whose ground does not follow Android's dark mode (Themes picks one by Themes.light) -->
+    <style name="CalamansiBars.Dark" parent="">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="CalamansiBars.Light" parent="">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

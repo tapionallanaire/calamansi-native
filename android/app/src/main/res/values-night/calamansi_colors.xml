@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Calamansi theme at night: the app's own dark greens (CalamansiTheme), lime buttons and accent, gold for progress -->
+    <color name="pn_calamansi_bg">#FF0A120D</color>
+    <color name="pn_calamansi_card">#FF121E17</color>
+    <color name="pn_calamansi_card_stroke">#FF263B2F</color>
+    <color name="pn_calamansi_tint">#FF1D3024</color>
+    <color name="pn_calamansi_primary">#FFA3E635</color>
+    <color name="pn_calamansi_primary_deep">#FFFBBF24</color>
+    <color name="pn_calamansi_on_primary">#FF0F1A08</color>
+    <color name="pn_calamansi_text">#FFF3F7F0</color>
+    <color name="pn_calamansi_text_2">#FFBACDC1</color>
+    <color name="pn_calamansi_accent">#FFA3E635</color>
+    <color name="pn_calamansi_leaf">#FF10B981</color>
+    <color name="pn_calamansi_on_leaf">#FF032319</color>
+    <color name="pn_calamansi_danger">#FFFF8A65</color>
+    <color name="pn_calamansi_danger_tint">#FF341812</color>
+    <color name="pn_calamansi_warn_tint">#FF332609</color>
+</resources>

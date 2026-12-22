@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/values/peanuts_parts.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Theme parts (org.calamansi.native3ds.ui.ThemeParts): the platform's widgets in a theme whose panels are frosted or glass. Themes puts one of these styles on
+         a theme after its colours (ThemeParts.partsStyle), so every switch, slider, check box, radio button, text field and dialog made with that
+         theme takes them, on every screen and on screens added later, without a line of its own. A theme with solid panels puts none on: its
+         widgets are the platform's as before -->
+    <style name="CalamansiParts.Frost" parent="">
+        <item name="android:switchStyle">@style/CalamansiParts.Switch</item>
+        <item name="android:seekBarStyle">@style/CalamansiParts.SeekBar</item>
+        <item name="android:checkboxStyle">@style/CalamansiParts.CheckBox</item>
+        <item name="android:radioButtonStyle">@style/CalamansiParts.RadioButton</item>
+        <item name="android:editTextStyle">@style/CalamansiParts.EditText</item>
+        <item name="android:alertDialogTheme">@style/CalamansiParts.Dialog</item>
+        <item name="android:windowAnimationStyle">@style/CalamansiParts.Pages</item>
+    </style>
+    <!-- Every look without parts: the platform's widgets and the app's dialog, as Theme.Calamansi has them (values-night: the dark ones). Put on the
+         application's theme only, when a theme without parts is chosen after one with them (a style put on a theme cannot be taken off); activities
+         start from a fresh theme and never get it -->
+    <style name="CalamansiParts.Built" parent="">
+        <item name="android:switchStyle">@android:style/Widget.Material.Light.CompoundButton.Switch</item>
+        <item name="android:seekBarStyle">@android:style/Widget.Material.Light.SeekBar</item>
+        <item name="android:checkboxStyle">@android:style/Widget.Material.Light.CompoundButton.CheckBox</item>
+        <item name="android:radioButtonStyle">@android:style/Widget.Material.Light.CompoundButton.RadioButton</item>
+        <item name="android:editTextStyle">@android:style/Widget.Material.Light.EditText</item>
+        <item name="android:alertDialogTheme">@style/Theme.Calamansi.Dialog</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
+    </style>
+    <!-- Glass: the same widgets (they read nothing behind them); the panels are what differ -->
+    <style name="CalamansiParts.Glass" parent="CalamansiParts.Frost" />
+
+    <style name="CalamansiParts.Switch" parent="android:Widget.Material.CompoundButton.Switch">
+        <item name="android:textColor">@color/pn_text</item>
+        <item name="android:track">@drawable/pn_parts_switch_track</item>
+        <item name="android:thumb">@drawable/pn_parts_switch_thumb</item>
+        <item name="android:trackTint">@null</item>
+        <item name="android:thumbTint">@null</item>
+        <item name="android:switchMinWidth">60dp</item>
+        <item name="android:background">@null</item>
+    </style>
+    <style name="CalamansiParts.SeekBar" parent="android:Widget.Material.SeekBar">
+        <item name="android:progressDrawable">@drawable/pn_parts_seek</item>
+        <item name="android:thumb">@drawable/pn_parts_seek_thumb</item>
+        <item name="android:progressTint">@null</item>
+        <item name="android:progressBackgroundTint">@null</item>
+        <item name="android:thumbTint">@null</item>
+        <item name="android:splitTrack">false</item>
+        <item name="android:minHeight">22dp</item>
+        <item name="android:maxHeight">22dp</item>
+    </style>
+    <style name="CalamansiParts.CheckBox" parent="android:Widget.Material.CompoundButton.CheckBox">
+        <item name="android:textColor">@color/pn_text</item>
+        <item name="android:button">@drawable/pn_parts_check</item>
+        <item name="android:buttonTint">@null</item>
+    </style>
+    <style name="CalamansiParts.RadioButton" parent="android:Widget.Material.CompoundButton.RadioButton">
+        <item name="android:textColor">@color/pn_text</item>
+        <item name="android:button">@drawable/pn_parts_radio</item>
+        <item name="android:buttonTint">@null</item>
+    </style>
+    <style name="CalamansiParts.EditText" parent="android:Widget.Material.EditText">
+        <item name="android:textColor">@color/pn_text</item>
+        <item name="android:textColorHint">@color/pn_text_2</item>
+        <item name="android:background">@drawable/pn_parts_field</item>
+    </style>
+    <!-- A dialog of glass: what is behind it blurred where the device blurs behind windows, a little more of the page blurred under its dim -->
+    <style name="CalamansiParts.Dialog" parent="@style/Theme.Calamansi.Dialog">
+        <item name="android:textColor">@color/pn_text</item>
+        <item name="android:textColorAlertDialogListItem">@color/pn_text</item>
+        <item name="android:windowBackground">@drawable/pn_parts_dialog</item>
+        <item name="android:windowBackgroundBlurRadius" tools:targetApi="31">28dp</item>
+        <item name="android:windowBlurBehindEnabled" tools:targetApi="31">true</item>
+        <item name="android:windowBlurBehindRadius" tools:targetApi="31">10dp</item>
+        <item name="android:backgroundDimAmount">0.35</item>
+        <item name="android:windowAnimationStyle">@style/CalamansiParts.DialogMotion</item>
+    </style>
+
+    <!-- The look's motion: a page opens growing from 94 % on the spring and the one under it steps back; a dialog pops in from 86 % -->
+    <style name="CalamansiParts.Pages" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/calamansi_glass_open_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/calamansi_glass_open_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/calamansi_glass_close_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/calamansi_glass_close_exit</item>
+    </style>
+    <style name="CalamansiParts.DialogMotion" parent="">
+        <item name="android:windowEnterAnimation">@anim/calamansi_glass_dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/calamansi_glass_dialog_out</item>
+    </style>
+    <!-- Under Motion: Reduced (Themes.parts puts it on over the look): pages and dialogs only fade -->
+    <style name="CalamansiParts.Still" parent="">
+        <item name="android:windowAnimationStyle">@style/CalamansiParts.PagesStill</item>
+        <item name="android:alertDialogTheme">@style/CalamansiParts.DialogStill</item>
+    </style>
+    <style name="CalamansiParts.PagesStill" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/calamansi_fade_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/calamansi_hold_in</item>
+        <item name="android:activityCloseEnterAnimation">@anim/calamansi_hold</item>
+        <item name="android:activityCloseExitAnimation">@anim/calamansi_fade_out</item>
+    </style>
+    <style name="CalamansiParts.DialogStill" parent="@style/CalamansiParts.Dialog">
+        <item name="android:windowAnimationStyle">@style/CalamansiSheetReduced</item>
+    </style>
+
+    <!-- A glass note (org.calamansi.native3ds.ui.Toasts): its window only as large as the note, no dim, no title; it comes down from the top edge -->
+    <style name="CalamansiNoteWindow" parent="android:Theme.Material.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowMinWidthMajor">0%</item>
+        <item name="android:windowMinWidthMinor">0%</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowCloseOnTouchOutside">false</item>
+    </style>
+    <style name="CalamansiNote">
+        <item name="android:windowEnterAnimation">@anim/calamansi_note_in</item>
+        <item name="android:windowExitAnimation">@anim/calamansi_note_out</item>
+    </style>
+    <!-- Under reduced motion: the fade alone -->
+    <style name="CalamansiNoteReduced">
+        <item name="android:windowEnterAnimation">@anim/calamansi_fade_in</item>
+        <item name="android:windowExitAnimation">@anim/calamansi_fade_out</item>
+    </style>
+</resources>
