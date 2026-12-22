@@ -1,14 +1,28 @@
 Third-Party Licenses
 ====================
 
-1. Zakuro & 3dsrecomp (MIT License)
+Calamansi Native is GPL-3.0-or-later (see LICENSE). It contains the work of others
+listed here. Code taken under the MIT License keeps its copyright lines and the
+permission notice below, as that license requires.
+
+1. MIT-licensed code
+
+   Zakuro and 3dsrecomp
    Copyright (c) 2026 fearkov
    https://github.com/fearkov/zakuro
    https://github.com/fearkov/3dsrecomp
 
-2. Pocket Native components (MIT License — code only; Pocket Native logos/icons are NOT used)
-   Copyright (c) 2026 fearkov, Copyright (c) 2026 whovian
+   Pocket Native components (code only; Pocket Native logos/icons are NOT used)
+   Copyright (c) 2026 fearkov
+   Copyright (c) 2026 whovian
    https://github.com/whovian64/pocket-native
+
+   3comp
+   Copyright (c) 2026 fearkov
+   Copyright (c) 2026 Sekyleky
+   https://github.com/teton-dev/3comp
+
+   MIT License
 
    Permission is hereby granted, free of charge, to any person obtaining a copy
    of this software and associated documentation files (the "Software"), to deal
@@ -27,6 +41,12 @@ Third-Party Licenses
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
+
+2. Azahar and Citra (GNU General Public License, version 2 or later; some files version 3 or later)
+   Copyright Citra Emulator Project / Azahar Emulator Project and their contributors
+   https://github.com/rfandango/azahar-rf
+   `backend/` is a Rust port of this emulator. `backend/port_map.tsv` says which Rust file
+   comes from which C++ file.
 
 3. LLVM / Clang / LLD 18.1.8 (Apache License v2.0 with LLVM Exceptions)
    https://llvm.org/LICENSE.txt

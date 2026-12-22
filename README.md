@@ -20,6 +20,10 @@ Pick your own decrypted `.cci` / `.3ds` game dump, tap **Build**, and **Play** d
 - **Action / Platformers / Racing:** Mario Kart 7 (`0004000000030800`), Super Mario 3D Land (`0004000000054000`), The Legend of Zelda: A Link Between Worlds (`00040000000EC300`), New Super Mario Bros. 2 (`000400000007AE00`), Kirby: Triple Deluxe (`000400000010BF00`), Metroid: Samus Returns (`00040000001BB200`), Castlevania: Lords of Shadow - Mirror of Fate (`0004000000096600`), One Piece: Unlimited World Red (`0004000000123D00`), Shinobi (`0004000000055B00`), Tekken 3D: Prime Edition (`0004000000080300`)
 - **RPG & Strategy:** Fire Emblem: Awakening (`00040000000A0500`), Fire Emblem Fates: Birthright (`0004000000179400`), Fire Emblem Fates: Conquest (`0004000000179600`), Fire Emblem Echoes: Shadows of Valentia (`00040000001B4000`), Dragon Quest VII (`000400000018EF00`), Dragon Quest VIII (`000400000018F100`), Fantasy Life (`0004000000113200`), Mario & Luigi: Dream Team (`00040000000D5A00`), Mario & Luigi: Paper Jam (`0004000000132700`), Mario & Luigi: Superstar Saga + Bowser's Minions (`00040000001B8F00`), Paper Mario: Sticker Star (`00040000000A5E00`), Radiant Historia: Perfect Chronology (`00040000001CD900`)
 
-## Credits & Licenses
+## Credits
 
-Built on MIT-licensed components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), and [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64), plus LLVM 18.1.8 (Apache-2.0 WITH LLVM-exception) and Syncthing / Syncthing-Fork v2.1.7.0 (MPL-2.0). See `THIRD_PARTY_LICENSES.txt`. No copyrighted game data, keys, or proprietary logos are included.
+Built on components from [Zakuro](https://github.com/fearkov/zakuro) (fearkov), [3dsrecomp](https://github.com/fearkov/3dsrecomp) (fearkov), [Pocket Native](https://github.com/whovian64/pocket-native) (whovian64) and 3comp (fearkov, Sekyleky), a Rust port of the [Azahar](https://github.com/rfandango/azahar-rf) 3DS emulator, LLVM 18.1.8 and Syncthing / Syncthing-Fork v2.1.7.0. No copyrighted game data, keys, or proprietary logos are included.
+
+## License
+
+Calamansi Native is licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later); see `LICENSE`. The licenses and copyright notices of third-party code are in `THIRD_PARTY_LICENSES.txt`.
