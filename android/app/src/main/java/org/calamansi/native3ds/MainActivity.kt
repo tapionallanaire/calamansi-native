@@ -165,7 +165,7 @@ class MainActivity : AppCompatActivity() {
     private val openMovieVideoLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val item = allItems.firstOrNull { it.tid == pickingMovieForTitleId }
         if (uri == null || item == null) return@registerForActivityResult
-        if (!HdMovies.start(this, item.tid, item.dumpPath, uri) { refreshLibrary() }) {
+        if (!HdMovies.start(this, item.tid, item.dumpPath, uri) { if (!isDestroyed) refreshLibrary() }) {
             Toast.makeText(this, "Another HD movie import is running.", Toast.LENGTH_LONG).show()
         }
         openHdMoviesSheet(item)

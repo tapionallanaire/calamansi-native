@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -33,11 +34,12 @@ object HdMovies {
     @JvmStatic private external fun nativeUnavailable(): String
     @JvmStatic private external fun nativeSupports(titleId: String): Boolean
 
-    /** The title an import is running for, and how the last one ended. Main thread. */
+    /** The title an import is running for, and how the last one ended and for which title. Main thread. */
     var importing: String? = null
         private set
-    var lastResult: String? = null
-        private set
+    private var ended: Pair<String, String>? = null
+
+    fun resultOf(titleIdHex: String): String? = ended?.takeIf { it.first == titleIdHex }?.second
 
     fun supports(titleIdHex: String): Boolean = nativeSupports(titleIdHex)
 
@@ -52,9 +54,16 @@ object HdMovies {
     fun folders(context: Context, titleIdHex: String): MovieFolders =
         MovieFolders(File(context.filesDir, "data/mods/${titleIdHex.uppercase(Locale.ROOT)}"))
 
-    /** Finishes or undoes a replacement the app was killed in, before the game looks for its movies. */
+    /**
+     * Finishes or undoes a replacement the app was killed in, and puts in movies whose import ended during a game,
+     * before the game looks for its movies. Main thread.
+     */
     fun recover(context: Context, titleIdHex: String) {
-        runCatching { folders(context, titleIdHex).recover() }.onFailure { Log.w(TAG, "HD movies of $titleIdHex", it) }
+        if (CalamansiNativeSaveSync.isPlaying()) return
+        val folders = folders(context, titleIdHex)
+        // while an import runs for the title the staged movies are its own to finish
+        runCatching { if (importing == titleIdHex) folders.recover() else folders.settle() }
+            .onFailure { Log.w(TAG, "HD movies of $titleIdHex", it) }
     }
 
     /** Starts an import, many minutes long; false when one is running already. `onDone` is called on the main thread. */
@@ -62,7 +71,7 @@ object HdMovies {
         if (importing != null) return false
         val app = context.applicationContext
         importing = titleIdHex
-        lastResult = null
+        ended = null
         nativeSetCancel(false)
         thread(name = "hd-movies") {
             val result = try {
@@ -73,7 +82,7 @@ object HdMovies {
             }
             Handler(Looper.getMainLooper()).post {
                 importing = null
-                lastResult = result
+                ended = titleIdHex to result
                 onDone()
             }
         }
@@ -83,6 +92,7 @@ object HdMovies {
     private fun import(context: Context, titleIdHex: String, dumpPath: String, video: Uri): String {
         val folders = folders(context, titleIdHex)
         val staging = folders.staging
+        var keepStaged = false
         val wakeLock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "calamansi:hd_movies")
         wakeLock.acquire(3 * 60 * 60 * 1000L)
@@ -95,10 +105,12 @@ object HdMovies {
             val descriptor = context.contentResolver.openFileDescriptor(video, "r") ?: throw IOException("The video can't be opened.")
             val answer = descriptor.use { nativeImport(dumpPath, it.fd, staging.path) }
             if (!answer.startsWith("ok:")) throw IOException(answer.substringAfter(':'))
-            folders.replace()
+            // a game opens each of its movies as it is played, so none are replaced under it: recover puts them in
+            keepStaged = CalamansiNativeSaveSync.isPlaying()
+            if (!keepStaged) folders.replace()
             return answer.substringAfter(':')
         } finally {
-            staging.deleteRecursively()
+            if (!keepStaged) staging.deleteRecursively()
             wakeLock.release()
         }
     }

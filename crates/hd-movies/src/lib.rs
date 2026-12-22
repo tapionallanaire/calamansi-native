@@ -111,10 +111,16 @@ fn game_movies(rom: &Path, progress: &Progress) -> Result<(Vec<String>, Vec<Vec<
     let files = rom_movies(romfs)?;
     let names = movie_names(&files.iter().map(|f| f.0.clone()).collect::<Vec<_>>())?;
     let game = File::open(rom).map_err(|e| format!("The game file can't be read: {e}"))?;
+    let size = game.metadata().map_err(|e| format!("The game file can't be read: {e}"))?.len();
     let mut movies = Vec::new();
     for (i, ((_, entry), name)) in files.iter().zip(&names).enumerate() {
         progress.say(format!("Reading the game's movies ({} of {})…", i + 1, names.len()));
-        let movie = Source::part(&game, romfs.file_data_offset(entry), entry.data_size)?;
+        let start = romfs.file_data_offset(entry);
+        // read to its end it would only seem a shorter movie
+        if start.checked_add(entry.data_size).is_none_or(|end| end > size) {
+            return Err("The game file is cut short.".into());
+        }
+        let movie = Source::part(&game, start, entry.data_size)?;
         let mut pictures = Pictures::open(&movie, 0.0, "scale=400:240:flags=area", 400, 240, Format::Rgb).map_err(|e| format!("The game's {name}: {e}"))?;
         let mut thumbs = Vec::new();
         while pictures.next()?.is_some() {
@@ -205,9 +211,10 @@ pub fn import(rom: &Path, video: &File, out: &Path, encoder: OpenEncoder, progre
         }
         index.push(serde_json::json!({"name": name, "frames": g.len(), "hd": hd}));
     }
-    // last, so that a folder with it is whole
+    // last, and by a rename, so that a folder with it is whole
     let json = serde_json::json!({"canvas": [CANVAS.0, CANVAS.1], "picture": [PICTURE.0, PICTURE.1], "thumb": [TW, TH], "movies": index});
-    std::fs::write(out.join("movies.json"), json.to_string()).map_err(|e| e.to_string())?;
+    let part = out.join("movies.json.part");
+    std::fs::write(&part, json.to_string()).and_then(|()| std::fs::rename(&part, out.join("movies.json"))).map_err(|e| e.to_string())?;
     Ok(format!(
         "{found} of {} movies found in your video; {total_hd} of {total_pairs} moments in HD ({:.1}%). Checked: at least {:.0}% of HD pictures are their own moment. Took {:.0} min.",
         names.len(),

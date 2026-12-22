@@ -10,21 +10,26 @@ import java.io.IOException
 class MovieFolders(private val mods: File) {
     val movies = File(mods, "movies")
 
-    /** Where an import writes; nothing reads it until [replace]. */
+    /** Where an import writes, movies.json last; nothing reads it until [replace]. */
     val staging = File(mods, "movies.new")
     private val parked = File(mods, "movies.old")
 
     fun installed(): Boolean = File(movies, "movies.json").isFile
 
-    @Synchronized
-    fun recover() {
-        if (!parked.exists()) return
-        if (movies.exists()) delete(parked) else move(parked, movies)
+    fun recover(): Unit = synchronized(LOCK) {
+        if (parked.exists()) {
+            if (movies.exists()) delete(parked) else move(parked, movies)
+        }
+    }
+
+    /** Puts in the movies of an import that ended while a game was running, or clears what a killed one left. */
+    fun settle(): Unit = synchronized(LOCK) {
+        recover()
+        if (File(staging, "movies.json").isFile) replace() else if (staging.exists()) delete(staging)
     }
 
     /** Puts the staged movies in place of any there; on a failure the ones there stay. */
-    @Synchronized
-    fun replace() {
+    fun replace(): Unit = synchronized(LOCK) {
         if (!File(staging, "movies.json").isFile) throw IOException("The new HD movies are missing.")
         recover()
         if (movies.exists()) move(movies, parked)
@@ -35,9 +40,10 @@ class MovieFolders(private val mods: File) {
         }
     }
 
-    @Synchronized
-    fun remove() {
+    /** Removes the movies, and any an import left to be put in. */
+    fun remove(): Unit = synchronized(LOCK) {
         recover()
+        delete(staging)
         delete(movies)
     }
 
@@ -47,5 +53,10 @@ class MovieFolders(private val mods: File) {
 
     private fun delete(dir: File) {
         if (!dir.deleteRecursively()) throw IOException("Could not remove ${dir.name}.")
+    }
+
+    private companion object {
+        /** One for every instance: the import's thread and a launch each make their own. */
+        val LOCK = Any()
     }
 }

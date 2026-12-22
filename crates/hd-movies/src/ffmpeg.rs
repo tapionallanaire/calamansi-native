@@ -369,6 +369,10 @@ pub struct Info {
 /// pictures from the video's middle that idet looks at, when it is flagged interlaced
 const IDET_PICTURES: usize = 300;
 
+/// the most pictures a second a video is taken to have: matching holds a table that grows with it, and a container
+/// that says more is giving its clock's rate, not its pictures'.
+const MAX_FPS: f64 = 480.0;
+
 /// size, rate and length, and whether it is interlaced: flagged so, and idet agrees.
 pub fn info(video: &Source) -> Result<Info, String> {
     let input = Input::open(video.again()?).map_err(|e| format!("The video can't be read: {e}"))?;
@@ -384,7 +388,7 @@ pub fn info(video: &Source) -> Result<Info, String> {
     let fps = input.rate().unwrap_or(0.0);
     let seconds = duration.max(0) as f64 / 1e6;
     drop(input);
-    if width < 2 || height < 2 || fps <= 0.0 {
+    if width < 2 || height < 2 || !(fps > 0.0 && fps <= MAX_FPS) {
         return Err("The video's size or frame rate can't be read.".into());
     }
     let interlaced = INTERLACED.contains(&order) && combed(video, seconds, fps)?;

@@ -47,11 +47,14 @@ object HdMoviesSheet {
                 12f,
             ),
         )
-        HdMovies.lastResult?.takeIf { importing == null }?.let {
+        HdMovies.resultOf(titleIdHex)?.takeIf { importing == null }?.let {
             container.addView(label(activity, it, CalamansiTheme.LIME_BRIGHT, 12.5f))
         }
 
         if (importing != null) {
+            if (importing != titleIdHex) {
+                container.addView(label(activity, "An import is running for another game.", CalamansiTheme.TEXT_SECONDARY, 12f))
+            }
             val status = label(activity, HdMovies.status(), CalamansiTheme.TEXT_PRIMARY, 13f)
             container.addView(status)
             // a screen that sleeps would let the system stop the app halfway
@@ -65,7 +68,8 @@ object HdMoviesSheet {
             val main = Handler(Looper.getMainLooper())
             val poll = object : Runnable {
                 override fun run() {
-                    if (!dialog.isShowing) return
+                    // an import outlives the activity, whose dialogs still say they are showing
+                    if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return
                     if (HdMovies.importing == null) {
                         dialog.dismiss()
                         show(activity, titleIdHex, titleName, hasDump, onPickVideo)

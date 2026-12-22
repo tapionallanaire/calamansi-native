@@ -57,6 +57,8 @@ object CalamansiNativeSaveSync {
         playingNow.set(true)
     }
 
+    fun isPlaying(): Boolean = playingNow.get()
+
     /** Called when GameActivity finishes: releases the playing guard and schedules the upload job. */
     fun gameEnded(context: Context) {
         playingNow.set(false)

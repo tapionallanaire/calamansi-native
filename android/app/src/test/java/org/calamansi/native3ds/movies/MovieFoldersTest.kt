@@ -60,4 +60,25 @@ class MovieFoldersTest {
         assertFalse(parked.exists())
         assertTrue(folders.installed())
     }
+
+    @Test
+    fun aFinishedImportIsPutInLaterAndAKilledOneCleared() {
+        val folders = MovieFolders(tmp.root)
+        folders.movies.withMovies("old")
+        // ended while a game was running
+        folders.staging.withMovies("new")
+        folders.settle()
+        assertEquals("new", folders.index())
+        // killed before movies.json, which is written last
+        folders.staging.mkdirs()
+        File(folders.staging, "s01.h264").writeText("half")
+        folders.settle()
+        assertEquals("new", folders.index())
+        assertEquals(listOf("movies"), tmp.root.list()!!.toList())
+        // removed movies don't come back
+        folders.staging.withMovies("newer")
+        folders.remove()
+        folders.settle()
+        assertFalse(folders.installed())
+    }
 }
