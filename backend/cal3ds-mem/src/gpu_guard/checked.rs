@@ -94,16 +94,15 @@ impl GpuGuard {
         }
         emu.checked.forget(page);
         if now.is_some() {
-            // Each time would fill the log: the 1st, 2nd, 4th, 8th.
-            let times = self.checks.broken.fetch_add(1, Relaxed) + 1;
-            if times.is_power_of_two() {
-                log::error!(
-                    "an armed page {:08X} changed without an announcement ({when}, read as {:?}, cells {:016X}), {times} times now",
-                    cell_page_address(page).0,
-                    self.read_as(page),
-                    self.read_cells[page].load(Relaxed),
-                );
-            }
+            self.checks.broken.fetch_add(1, Relaxed);
+            // The tests break pages on purpose and count them.
+            cal3ds_common::checked!(
+                cfg!(test),
+                "an armed page {:08X} changed without an announcement ({when}, read as {:?}, cells {:016X})",
+                cell_page_address(page).0,
+                self.read_as(page),
+                self.read_cells[page].load(Relaxed),
+            );
         }
     }
 

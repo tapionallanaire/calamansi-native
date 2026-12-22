@@ -3,9 +3,10 @@
 //! Unit `core-root-memory`: tests. The guard is a stand-in with byte-exact ranges, and the GPU one that
 //! remembers its calls.
 
-use super::rules::GuardedMarks;
 use super::*;
+use crate::gpu_guard::{ArmRequest, GpuUse, GuardedMarks};
 use std::collections::HashMap;
+use std::sync::Weak;
 use std::sync::atomic::AtomicUsize;
 
 /// Small deterministic generator (xorshift64*).
@@ -48,6 +49,10 @@ struct GuardState {
 impl GuardRules for Arc<Guard> {
     fn set_page_marks(&self, addr: PAddr, marks: GuardedMarks) {
         self.state.lock().marks.insert(addr.0, marks);
+    }
+    fn set_plugin_framebuffer(&self, _shown: bool) {}
+    fn describe(&self, _addr: PAddr) -> u32 {
+        0
     }
     fn note_holds_newer(&self, addr: PAddr, len: u32, newer: bool) {
         let pages = addr.0 >> PAGE_BITS..=(addr.0 + len - 1) >> PAGE_BITS;
@@ -1003,4 +1008,167 @@ fn faults_go_to_the_client_that_knows_them() {
     assert!(clients.iter().all(|client| Arc::strong_count(client) == 1));
     clients[1].protect(true);
     assert_eq!(unsafe { (clients[2].page as *const u32).read_volatile() }, 9);
+}
+
+/// The real guard and the real pages: arming, the wait of a write, the copy the decoder reads, a late write.
+#[test]
+fn the_decoder_reads_what_was_there_at_the_hand_over() {
+    cal3ds_common::logging::checked::set_role(cal3ds_common::logging::checked::Role::Emulation);
+    let memory = GuestMemory::new(true).unwrap();
+    let gpu = Arc::<Gpu>::default();
+    let table = PageTable::new();
+    memory.register_table(&table);
+    let space = memory.space(&table);
+    let page = PAddr(FCRAM_PADDR + 0x5000);
+    let at = VAddr(LINEAR + 0x5000);
+    space.map(at, PAGE_SIZE, page);
+    memory.bind_rasterizer(gpu.clone());
+    memory.guard.track_references(true);
+    let hand_over = |serial| {
+        gpu.pending.store(true, Ordering::Relaxed);
+        memory.guard.arm(&ArmRequest {
+            serial,
+            for_list: true,
+            for_transfer: false,
+            queued_before: serial - 1,
+            done: serial - 1,
+            source: None,
+            written: &[],
+            narrow: false,
+        })
+    };
+    let decoder_reads = || memory.gpu_read(page, 8, GpuUse::VertexData).unwrap().read::<u64>(0);
+
+    space.write(at, 1u64);
+    assert_eq!(decoder_reads(), Some(1));
+    assert!(hand_over(1).snapshot.is_none());
+    assert_eq!(table.kind(at.0), PageKind::Cached);
+    // The page is armed: the write waits for the decoder, and the page is the game's until the next hand-over.
+    space.write(at, 2u64);
+    assert!(gpu.take().contains(&"wait WriteVertexData".into()));
+    assert_eq!(table.kind(at.0), PageKind::Memory);
+
+    // Now it is known to be written all the time, so the decoder gets a copy, and nothing waits.
+    let armed = hand_over(2);
+    assert_eq!((armed.snapshot_pages, armed.snapshot_bytes), (1, PAGE_SIZE.into()));
+    space.write(at, 3u64);
+    assert!(gpu.take().is_empty());
+    memory.guard.use_snapshot(armed.snapshot);
+    let copy = memory.gpu_read(page.offset(4), 12, GpuUse::VertexData).unwrap();
+    assert_eq!((copy.len(), copy.read::<u32>(12)), (12, None));
+    assert_eq!(decoder_reads(), Some(2));
+    memory.guard.use_snapshot(None);
+    assert_eq!(decoder_reads(), Some(3));
+
+    memory.guard.exempt_reads(page, 8);
+    memory.guard.post_late_write(page, vec![4; 8]);
+    assert_eq!(space.read::<u64>(at), 3);
+    memory.guard.apply_late_writes(&memory);
+    assert_eq!(space.read::<u64>(at), 0x0404_0404_0404_0404);
+    memory.guard.disarm_all();
+    memory.reset_for_state_load();
+}
+
+/// With the real guard: every access that its table lets the native runner make by itself is one the rasterizer
+/// would not have been told of.
+#[test]
+fn the_runners_table_agrees_with_what_is_announced() {
+    cal3ds_common::logging::checked::set_role(cal3ds_common::logging::checked::Role::Emulation);
+    let mut random = Random(0xC0FFEE);
+    let mut alone = [0; 2];
+    let mut handed = 0;
+    let table = PageTable::new();
+    for round in 0..150 {
+        let memory = GuestMemory::with_descriptor(true).unwrap();
+        let gpu = Arc::<Gpu>::default();
+        memory.register_table(&table);
+        let space = memory.space(&table);
+        memory.bind_rasterizer(gpu.clone());
+        let (base, virt, page) = match round % 2 {
+            0 => (FCRAM_PADDR + 0x4000, LINEAR + 0x4000, 4),
+            _ => (VRAM_PADDR + 0x4000, VRAM_VADDR + 0x4000, (FCRAM_N3DS_SIZE >> PAGE_BITS) as usize + 4),
+        };
+        space.map(VAddr(virt), PAGE_SIZE, PAddr(base));
+        memory.guard.track_references(true);
+
+        let [first, second, written, read] = std::array::from_fn(|_| {
+            let start = random.below(PAGE_SIZE);
+            (PAddr(base + start), (1 + random.below(0x300)).min(PAGE_SIZE - start))
+        });
+        let bits = random.next();
+        let has = |bit: u32| bits >> bit & 1 != 0;
+        memory.mark(PAddr(base), 1, PageMark::Cached, true);
+        for (_, (addr, len)) in [(0, first), (1, second)].into_iter().filter(|(bit, _)| has(*bit)) {
+            memory.guard.set_surface_cells(addr, len, true);
+        }
+        if has(2) {
+            memory.note_gpu_written(written.0, written.1);
+        }
+        if has(3) {
+            memory.guard.note_gpu_read(read.0, read.1, GpuUse::Texture);
+        }
+        memory.guard.arm(&ArmRequest {
+            serial: 1,
+            for_list: true,
+            for_transfer: true,
+            queued_before: 0,
+            done: 0,
+            source: None,
+            written: &[],
+            narrow: false,
+        });
+        if has(4) {
+            memory.mark(PAddr(base), 1, PageMark::Watched, true);
+        }
+        if has(5) {
+            memory.guard.note_holds_newer(PAddr(base), 1, true);
+        }
+        if has(6) {
+            memory.guard.exempt_reads(second.0, second.1);
+        }
+
+        let layout = memory.write_guard().unwrap();
+        let pool = memory.host_pool().0.as_ptr();
+        // SAFETY: inside the pool, by the layout.
+        let word = |at: usize| unsafe { pool.add(at).cast::<u64>().read() };
+        let slot_of = |cell: u32| {
+            let key = page as u64 * 64 + u64::from(cell) + 1;
+            (0..layout.edge_slots).map(|slot| layout.edge_offset + slot * 40).find(|&slot| word(slot) == key)
+        };
+        for _ in 0..40 {
+            let offset = random.below(PAGE_SIZE);
+            let (cell, byte) = (offset / 64, offset % 64);
+            for (which, write) in [(0, true), (1, false)] {
+                // An access may let go of the page.
+                gpu.pending.store(true, Ordering::Relaxed);
+                let described = memory.describe_page(VAddr(virt + offset));
+                let mut hands_over = word(layout.offset + page * 16 + which * 8) >> cell & 1 != 0;
+                assert_eq!(described >> (8 + which) & 1 != 0, hands_over);
+                if hands_over && let Some(slot) = slot_of(cell) {
+                    hands_over = word(slot + 24 + which * 8) >> byte & 1 != 0;
+                }
+                if hands_over {
+                    handed += 1;
+                    continue;
+                }
+                gpu.take();
+                // One in 256 is announced for no reason.
+                memory.unannounced_reads.store(0, Ordering::Relaxed);
+                if write {
+                    space.write(VAddr(virt + offset), 0u8);
+                } else {
+                    space.read::<u8>(VAddr(virt + offset));
+                }
+                let calls = gpu.take();
+                assert!(
+                    calls.is_empty() || calls == ["note BesideGpuWritten"],
+                    "{round} {bits:#x} {write} {offset:#x} {described:#x} {calls:?}"
+                );
+                alone[which] += 1;
+            }
+        }
+        memory.unregister_table(&table);
+        space.clear();
+    }
+    assert!(alone[0] > 300 && alone[1] > 300 && handed > 300, "{alone:?} {handed}");
 }

@@ -4,6 +4,12 @@ version.workspace = true
 edition = "2024"
 license.workspace = true
 
+[features]
+# Checks of which thread calls what, and of guesses (`logging::checked`). ENABLE_CHECKS of the C++.
+checks = []
+# Figures, traces, test switches and control files (`logging::PROFILING`). ENABLE_PROFILING of the C++.
+profiling = []
+
 [dependencies]
 bytemuck.workspace = true
 cal3ds-api.workspace = true

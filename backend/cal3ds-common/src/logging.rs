@@ -34,7 +34,6 @@ use std::time::{Duration, Instant};
 
 /// A build for measuring on devices of users (the feature `profiling`): with trace markers, test switches, `diag.txt`
 /// and the whole log.
-#[allow(unexpected_cfgs)] // The integrator declares the feature.
 pub const PROFILING: bool = cfg!(any(feature = "profiling", test));
 
 pub struct LogConfig {

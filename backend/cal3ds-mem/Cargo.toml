@@ -4,6 +4,10 @@ version.workspace = true
 edition = "2024"
 license.workspace = true
 
+[features]
+# As in cal3ds-common: checks of threads and of writes to guest memory that nobody announced.
+checks = ["cal3ds-common/checks"]
+
 [dependencies]
 bytemuck.workspace = true
 cal3ds-api.workspace = true

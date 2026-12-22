@@ -24,12 +24,14 @@ use cal3ds_api::gpu::{GpuWait, RasterizerHooks};
 use cal3ds_api::regions::*;
 use cal3ds_api::{PAddr, StateError, StateMode, StateReader, StateWriter, VAddr};
 use parking_lot::{Mutex, RwLock};
-use rules::{FlushMode, GuardRules};
+use rules::FlushMode;
+#[cfg(test)]
+use rules::GuardRules;
 use std::io;
 use std::marker::PhantomData;
 use std::ptr::{NonNull, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 use table::{Marks, TableState, WatchedPage, mark, reads_through};
 
 const PAGE: usize = PAGE_SIZE as usize;
@@ -121,9 +123,9 @@ impl<'a> GuestSlice<'a> {
 /// Physical memory of the console and everything that watches it.
 pub struct GuestMemory {
     rasterizer: OnceLock<Arc<dyn RasterizerHooks>>,
-    /// Bookkeeping of what queued GPU work reads and writes (unit core-root-gpu-guard). Made at its first
-    /// use.
-    pub guard: LazyLock<GpuGuard, Box<dyn FnOnce() -> GpuGuard + Send>>,
+    /// Bookkeeping of what queued GPU work reads and writes (unit core-root-gpu-guard). Before `backing`, which
+    /// its tables are in.
+    pub guard: GpuGuard,
     #[cfg(test)]
     test_guard: OnceLock<Box<dyn GuardRules + Send + Sync>>,
 
@@ -158,9 +160,9 @@ impl GuestMemory {
     }
     fn make(new_3ds: bool, with_descriptor: bool) -> io::Result<Arc<Self>> {
         let backing = Arc::new(Backing::new(backing::BACKING_SIZE, with_descriptor)?);
-        Ok(Arc::new_cyclic(|memory| Self {
+        let memory = Arc::new_cyclic(|memory| Self {
             rasterizer: OnceLock::new(),
-            guard: LazyLock::new(Self::guard_of(memory.clone())),
+            guard: GpuGuard::new(memory.clone()),
             #[cfg(test)]
             test_guard: OnceLock::new(),
             // The tests look at the table on hosts without descriptors too.
@@ -175,26 +177,18 @@ impl GuestMemory {
             checkpoint: AtomicBool::new(false),
             logging: AtomicBool::new(false),
             write_log: RwLock::new(None),
-        }))
-    }
-    fn guard_of(memory: Weak<Self>) -> Box<dyn FnOnce() -> GpuGuard + Send> {
-        Box::new(move || {
-            let guard = GpuGuard::new();
-            // Somebody is using the memory at this moment.
-            let memory = memory.upgrade().expect("guest memory in use");
-            guard.bind(&memory);
-            if memory.has_write_guard {
-                // SAFETY: inside the backing.
-                let at = |offset| unsafe { NonNull::new_unchecked(memory.backing.base().add(offset)) };
-                // SAFETY: both are inside the backing, which goes after the guard, aligned to a page, and used
-                // by nobody else.
-                unsafe {
-                    guard.attach_edges(at(backing::EDGE_OFFSET).cast());
-                    guard.attach_guard_words(at(backing::GUARD_OFFSET).cast());
-                }
+        });
+        if memory.has_write_guard {
+            // SAFETY: inside the backing.
+            let at = |offset| unsafe { NonNull::new_unchecked(memory.backing.base().add(offset)) };
+            // SAFETY: both are inside the backing, which goes after the guard, aligned to a page, and used by
+            // nobody else.
+            unsafe {
+                memory.guard.attach_edges(at(backing::EDGE_OFFSET).cast());
+                memory.guard.attach_guard_words(at(backing::GUARD_OFFSET).cast());
             }
-            guard
-        })
+        }
+        Ok(memory)
     }
 
     /// Once, before the first guest instruction. Until then the console counts as switched off, and nothing
@@ -216,7 +210,7 @@ impl GuestMemory {
     }
     #[cfg(test)]
     fn rules(&self) -> &dyn GuardRules {
-        self.test_guard.get().map_or_else(|| &*self.guard as &dyn GuardRules, |guard| &**guard)
+        self.test_guard.get().map_or(&self.guard, |guard| &**guard)
     }
 
     /// Region of [`REGIONS`] and offset in it. The end counts as inside, because callers pass the open right
@@ -531,10 +525,7 @@ impl GuestMemory {
         }
         self.unannounced_reads.store(0, Ordering::Relaxed);
         self.plugin_framebuffer.store(0, Ordering::Relaxed);
-        // One that was never used has nothing to forget.
-        if let Some(guard) = LazyLock::get(&self.guard) {
-            guard.reset();
-        }
+        self.guard.reset();
     }
 
     /// While a Run-Ahead checkpoint is taken or put back, new mappings drop surfaces without writing them back:

@@ -45,7 +45,7 @@ impl PageHost for Host {
 impl Host {
     fn new() -> Self {
         let host = Self {
-            guard: GpuGuard::new(),
+            guard: GpuGuard::new(Weak::new()),
             ram: zeroed(PAGES * PAGE_SIZE as usize).into_vec(),
             marks: Mutex::default(),
             runs: Mutex::default(),
@@ -610,18 +610,4 @@ fn guard_words_settle_after_a_race() {
     assert_eq!(table.words(p), (1, !0));
     let slot = guard.cells.find_edge(cell_page(p).unwrap(), 0).unwrap();
     assert_eq!(slot.for_write.load(Relaxed), 0xFF00);
-}
-
-#[test]
-fn a_moved_slice_keeps_its_length() {
-    let (from, to) = ([1u8; 5], [2u8; 5]);
-    let word = std::ptr::without_provenance::<u8>(from.len());
-    let slice = [[from.as_ptr(), word], [word, from.as_ptr()]]
-        .iter()
-        // SAFETY: two words, neither of them null, and `moved_to` checks the size.
-        .map(|words| unsafe { std::mem::transmute_copy::<[*const u8; 2], GuestSlice<'_>>(words) })
-        .find(|slice| slice.as_ptr() == from.as_ptr())
-        .unwrap();
-    let moved = moved_to(slice, NonNull::from(&to).cast());
-    assert_eq!((moved.as_ptr(), moved.len()), (to.as_ptr(), to.len()));
 }

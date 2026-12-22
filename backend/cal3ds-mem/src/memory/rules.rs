@@ -5,83 +5,49 @@
 //!
 //! A page is marked as a whole, but most of what a game touches on such a page only shares it with a
 //! surface. Waiting for the decoder is what costs, so the chain in [`GuestMemory::announce`] looks for a
-//! reason to leave the GPU alone first. It asks the guard ([`GuardRules`]) what is known of the bytes.
+//! reason to leave the GPU alone first. It asks the guard ([`crate::GpuGuard`]) what is known of the bytes.
 
 use super::GuestMemory;
-use super::backing::{CELL_PAGES, EDGE_OFFSET, EDGE_PROBES, EDGE_SLOTS, FCRAM_OFFSET, GUARD_OFFSET, VRAM_OFFSET};
+use super::backing::{EDGE_OFFSET, FCRAM_OFFSET, GUARD_OFFSET, VRAM_OFFSET};
 use super::table::mark::*;
+#[cfg(test)]
 use crate::gpu_guard::GpuGuard;
+use crate::gpu_guard::{EDGE_PROBES, EDGE_SLOTS, GUARD_WORDS, GuardedMarks};
 use cal3ds_api::gpu::GpuWait;
 use cal3ds_api::regions::*;
 use cal3ds_api::{PAddr, VAddr};
-use std::ptr::NonNull;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
-/// Marks of a page that the guard's table for the native runner depends on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct GuardedMarks {
-    pub watched: bool,
-    pub armed: bool,
-    pub shut: bool,
+/// What the memory system asks and tells the guard. A trait in tests only, which put a guard with byte-exact
+/// ranges in; everywhere else these are the methods of [`GpuGuard`].
+#[cfg(test)]
+macro_rules! guard_rules {
+    ($(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) $(-> $out:ty)?;)*) => {
+        pub(super) trait GuardRules {
+            $(fn $name(&self $(, $arg: $ty)*) $(-> $out)?;)*
+        }
+        impl GuardRules for GpuGuard {
+            $(fn $name(&self $(, $arg: $ty)*) $(-> $out)? {
+                GpuGuard::$name(self $(, $arg)*)
+            })*
+        }
+    };
 }
-
-/// What the memory system needs of the guard. [`GpuGuard`]'s own methods of these names and signatures come
-/// before the bodies here, which say "nothing is known": every access to a marked page is announced. That is
-/// always right and slow. The tests put another guard in.
-pub(crate) trait GuardRules {
-    /// Whose pages these are.
-    fn bind(&self, memory: &Arc<GuestMemory>) {}
-    /// Gives the guard its table for the native runner, which shares the memory.
-    ///
-    /// # Safety
-    /// `words` stays valid for as long as `self`, and only atomic accesses are made to it.
-    unsafe fn attach_guard_words(&self, words: NonNull<[AtomicU64; 2 * CELL_PAGES]>) {}
-    /// The same for the slots of cells that are covered or written only in part.
-    ///
-    /// # Safety
-    /// As for [`Self::attach_guard_words`].
-    unsafe fn attach_edges(&self, slots: NonNull<[[AtomicU64; 5]; EDGE_SLOTS]>) {}
-
-    /// The marks of a page have changed.
-    fn set_page_marks(&self, addr: PAddr, marks: GuardedMarks) {}
-    /// A plugin's framebuffer shows main memory at a third address.
-    fn set_plugin_framebuffer(&self, shown: bool) {}
-    /// `false`: the pages may be read freely, or are to be looked at anew at the next announced read.
-    fn note_holds_newer(&self, addr: PAddr, len: u32, newer: bool) {}
-
-    /// The rasterizer found a surface on the page that is newer than memory.
-    fn holds_newer(&self, addr: PAddr) -> bool {
-        false
-    }
-    fn touches_covered(&self, addr: PAddr, len: u32) -> bool {
-        true
-    }
-    fn touches_gpu_written(&self, addr: PAddr, len: u32) -> bool {
-        true
-    }
-    /// What a write waits for that touches what queued work reads of an armed page.
-    fn write_wait_on_reference(&self, addr: PAddr, len: u32) -> Option<GpuWait> {
-        Some(GpuWait::WriteOtherReference)
-    }
-    /// The range is given to the game late, so reads take memory as it is.
-    fn is_exempt_read(&self, addr: PAddr, len: u32) -> bool {
-        false
-    }
-
-    /// A write beside what queued work reads: copy the page at hand-overs from now on.
-    fn want_volatile(&self, addr: PAddr, len: u32) {}
-    /// For the figures.
-    fn note_wait_for_gpu_written(&self, addr: PAddr, len: u32) {}
-    /// The decoder is idle: the range is the game's until the next hand-over.
-    fn disarm_range(&self, addr: PAddr, len: u32, written: bool) {}
-    /// Its part of [`GuestMemory::describe_page`].
-    fn describe(&self, addr: PAddr) -> u32 {
-        0
-    }
+#[cfg(test)]
+guard_rules! {
+    fn set_page_marks(&self, addr: PAddr, marks: GuardedMarks);
+    fn set_plugin_framebuffer(&self, shown: bool);
+    fn note_holds_newer(&self, addr: PAddr, len: u32, newer: bool);
+    fn holds_newer(&self, addr: PAddr) -> bool;
+    fn touches_covered(&self, addr: PAddr, len: u32) -> bool;
+    fn touches_gpu_written(&self, addr: PAddr, len: u32) -> bool;
+    fn write_wait_on_reference(&self, addr: PAddr, len: u32) -> Option<GpuWait>;
+    fn is_exempt_read(&self, addr: PAddr, len: u32) -> bool;
+    fn want_volatile(&self, addr: PAddr, len: u32);
+    fn note_wait_for_gpu_written(&self, addr: PAddr, len: u32);
+    fn disarm_range(&self, addr: PAddr, len: u32, written: bool);
+    fn describe(&self, addr: PAddr) -> u32;
 }
-
-impl GuardRules for GpuGuard {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FlushMode {
@@ -315,7 +281,7 @@ impl GuestMemory {
     pub fn write_guard(&self) -> Option<WriteGuardLayout> {
         self.has_write_guard.then_some(WriteGuardLayout {
             offset: GUARD_OFFSET,
-            pages: CELL_PAGES,
+            pages: GUARD_WORDS / 2,
             fcram_offset: FCRAM_OFFSET,
             fcram_size: FCRAM_N3DS_SIZE as usize,
             vram_offset: VRAM_OFFSET,

@@ -12,11 +12,11 @@
 //! Lock order: the GPU core, the emulation side or the decoder side of this, page marks, then the write
 //! guard. Never wait for the GPU with a lock of this held.
 //!
-//! `cfg(feature = "checked")` compares armed pages with a checksum, to find writes that nobody announced.
-#![allow(unexpected_cfgs)] // Until Cargo.toml has the feature `checked`.
+//! `cfg(feature = "checks")` compares armed pages with a checksum, to find writes that nobody announced,
+//! and checks that the right thread calls.
 
 mod cell_marks;
-#[cfg(any(test, feature = "checked"))]
+#[cfg(any(test, feature = "checks"))]
 mod checked;
 mod guard_policy;
 mod late_writes;
@@ -33,6 +33,8 @@ use crate::{GuestMemory, GuestSlice, PageMark};
 use cal3ds_api::PAddr;
 use cal3ds_api::gpu::GpuWait;
 use cal3ds_api::regions::{PAGE_MASK, PAGE_SIZE};
+use cal3ds_common::math::hash64;
+use cal3ds_common::{checked_gpu_side, checked_role};
 use cell_marks::CellMarks;
 use guard_policy::*;
 use late_writes::LateWrites;
@@ -235,16 +237,6 @@ unsafe fn copy_guest(from: NonNull<u8>, to: NonNull<u8>, len: usize) {
     unsafe { from.copy_to_nonoverlapping(to, len) }
 }
 
-#[cfg(not(test))]
-use cal3ds_common::math::hash64;
-#[cfg(test)]
-fn hash64(bytes: &[u8]) -> u64 {
-    use std::hash::{DefaultHasher, Hasher};
-    let mut hasher = DefaultHasher::new();
-    hasher.write(bytes);
-    hasher.finish()
-}
-
 fn hash_page(host: &dyn PageHost, page: usize) -> Option<u64> {
     let from = host.page(cell_page_address(page))?;
     let mut bytes = [0; PAGE_SIZE as usize];
@@ -303,7 +295,7 @@ struct EmulationSide {
     narrowed_out: u32,
     copied_bytes: u64,
     late_writes: u32,
-    #[cfg(any(test, feature = "checked"))]
+    #[cfg(any(test, feature = "checks"))]
     checked: checked::ArmedChecksums,
 }
 
@@ -442,7 +434,7 @@ impl GuardWords {
 }
 
 pub struct GpuGuard {
-    memory: OnceLock<Weak<GuestMemory>>,
+    memory: Weak<GuestMemory>,
     tracks: AtomicBool,
     emulation: Mutex<EmulationSide>,
     decoder: Mutex<DecoderSide>,
@@ -479,14 +471,15 @@ pub struct GpuGuard {
     snapshot_given: AtomicU32,
     snapshot_read: AtomicU32,
     buffers: Arc<BufferPool>,
-    #[cfg(any(test, feature = "checked"))]
+    #[cfg(any(test, feature = "checks"))]
     checks: checked::Checks,
 }
 
 impl GpuGuard {
-    pub(crate) fn new() -> Self {
+    /// `memory` is whose pages these are.
+    pub(crate) fn new(memory: Weak<GuestMemory>) -> Self {
         Self {
-            memory: OnceLock::new(),
+            memory,
             tracks: AtomicBool::new(false),
             emulation: Mutex::new(EmulationSide::new()),
             decoder: Mutex::new(DecoderSide::new()),
@@ -514,18 +507,13 @@ impl GpuGuard {
             snapshot_given: AtomicU32::new(0),
             snapshot_read: AtomicU32::new(0),
             buffers: Arc::default(),
-            #[cfg(any(test, feature = "checked"))]
+            #[cfg(any(test, feature = "checks"))]
             checks: checked::Checks::new(),
         }
     }
 
-    /// Says whose pages these are. `GuestMemory::new` calls it once.
-    pub(crate) fn bind(&self, memory: &Arc<GuestMemory>) {
-        assert!(self.memory.set(Arc::downgrade(memory)).is_ok(), "the guard is bound already");
-    }
-
     fn host(&self) -> Arc<GuestMemory> {
-        self.memory.get().and_then(Weak::upgrade).expect("GuestMemory::new binds the guard")
+        self.memory.upgrade().expect("the guard belongs to guest memory, which is in use")
     }
 
     /// Keeps the table for the runner of native code. Without it none is kept: it costs a lock and a look
@@ -741,8 +729,9 @@ impl GpuGuard {
         self.tracks.store(on, SeqCst);
     }
 
-    /// Decoder thread: queued work read or wrote the range.
+    /// Decoder thread: queued work read the range.
     pub fn note_gpu_read(&self, addr: PAddr, len: u32, what: GpuUse) {
+        checked_gpu_side!("GpuGuard::note_gpu_read");
         if self.tracks.load(Relaxed) && len != 0 {
             let decoder = &mut *self.decoder.lock();
             let reader = decoder.reader;
@@ -750,9 +739,11 @@ impl GpuGuard {
         }
     }
 
-    pub fn note_gpu_written(&self, addr: PAddr, len: u32) {
+    /// Decoder thread: queued work wrote the range. [`GuestMemory::note_gpu_written`] is for everyone else.
+    pub(crate) fn note_gpu_written(&self, addr: PAddr, len: u32) {
+        checked_gpu_side!("GpuGuard::note_gpu_written");
         self.gpu_writes.note(addr, len);
-        #[cfg(any(test, feature = "checked"))]
+        #[cfg(any(test, feature = "checks"))]
         self.checks.note_gpu_written(addr, len);
         if self.tracks.load(Relaxed) && len != 0 {
             self.note_pages(&mut self.decoder.lock(), addr, len, NOTED_WRITTEN, GpuUse::Other);
@@ -796,6 +787,7 @@ impl GpuGuard {
     /// Decoder thread: what it does now is a transfer, not a list. What it reads is armed again only for work
     /// of that kind.
     pub fn set_reader_is_transfer(&self, transfer: bool) {
+        checked_gpu_side!("GpuGuard::set_reader_is_transfer");
         let mut decoder = self.decoder.lock();
         decoder.reader = if transfer { TRANSFER_READS } else { LIST_READS };
         if self.note_written_anew.load(Relaxed) {
@@ -820,6 +812,7 @@ impl GpuGuard {
 
     /// Emulation thread, when it hands work over.
     pub fn arm(&self, request: &ArmRequest<'_>) -> ArmedReads {
+        checked_role!(Emulation, "GpuGuard::arm");
         self.arm_on(&*self.host(), request)
     }
 
@@ -838,7 +831,7 @@ impl GpuGuard {
         }
         let pages = mem::take(&mut emu.to_shut);
         self.mark_pages(emu, host, pages, PageMark::Shut);
-        #[cfg(any(test, feature = "checked"))]
+        #[cfg(any(test, feature = "checks"))]
         self.sweep_checked(emu, host);
         armed
     }
@@ -1042,7 +1035,7 @@ impl GpuGuard {
                 return false;
             }
             emu.state[page] |= now;
-            #[cfg(any(test, feature = "checked"))]
+            #[cfg(any(test, feature = "checks"))]
             self.check_from_now_on(emu, host, page, arms);
             true
         });
@@ -1100,7 +1093,7 @@ impl GpuGuard {
         for PagePart { page, .. } in page_parts(addr, len) {
             let start = cell_page_address(page);
             if emu.is(page, ARMED) {
-                #[cfg(any(test, feature = "checked"))]
+                #[cfg(any(test, feature = "checks"))]
                 self.check_before_access(emu, host, page, written);
                 if written {
                     host.mark(start, PAGE_SIZE, PageMark::Armed, false);
@@ -1164,7 +1157,7 @@ impl GpuGuard {
         for entry in &mut emu.volatile {
             entry.disarm_after = NEVER;
         }
-        #[cfg(any(test, feature = "checked"))]
+        #[cfg(any(test, feature = "checks"))]
         emu.checked.clear();
     }
 
@@ -1175,7 +1168,7 @@ impl GpuGuard {
         let emu = &mut *self.emulation.lock();
         for PagePart { page, .. } in page_parts(addr, len) {
             if emu.is(page, ARMED) {
-                #[cfg(any(test, feature = "checked"))]
+                #[cfg(any(test, feature = "checks"))]
                 emu.checked.forget(page);
                 self.add_volatile(emu, page, vblank);
             }
@@ -1207,6 +1200,7 @@ impl GpuGuard {
     /// if no volatile page holds vertex or index data, or following does not pay for now; then every volatile
     /// page is copied.
     pub fn begin_wanted_copies(&self) -> bool {
+        checked_role!(Emulation, "GpuGuard::begin_wanted_copies");
         let emu = &mut *self.emulation.lock();
         let mut any = false;
         for entry in &mut emu.volatile {
@@ -1231,6 +1225,7 @@ impl GpuGuard {
 
     /// Decoder thread: reads through this snapshot until the next call.
     pub fn use_snapshot(&self, snapshot: Option<Arc<GpuSnapshot>>) {
+        checked_gpu_side!("GpuGuard::use_snapshot");
         let decoder = &mut *self.decoder.lock();
         if let Some(old) = decoder.snapshot.take() {
             let turn = self.snapshot_turn.fetch_add(1, Relaxed);
@@ -1330,6 +1325,7 @@ impl GpuGuard {
     /// Emulation thread: the rasterizer gives the game this range late from now on. Reads of it go to memory
     /// as it is, for as long as late writes keep coming.
     pub fn exempt_reads(&self, addr: PAddr, len: u32) {
+        checked_role!(Emulation, "GpuGuard::exempt_reads");
         self.late.exempt_reads(addr, len, |addr, len| self.refresh_over(addr, len));
     }
 
@@ -1345,6 +1341,7 @@ impl GpuGuard {
 
     /// Emulation thread, once a VBlank: this is also the clock of the guard.
     pub fn apply_late_writes(&self, memory: &GuestMemory) {
+        checked_role!(Emulation, "GpuGuard::apply_late_writes");
         self.apply_late_writes_by(|addr, data| {
             memory.write_phys_from_gpu(addr, data);
         });
@@ -1362,7 +1359,7 @@ impl GpuGuard {
         let count = self.late.apply(
             |addr, data| {
                 write(addr, data);
-                #[cfg(any(test, feature = "checked"))]
+                #[cfg(any(test, feature = "checks"))]
                 page_parts(addr, data.len() as u32).for_each(|part| self.emulation.lock().checked.forget(part.page));
             },
             |addr, len| self.refresh_over(addr, len),
@@ -1483,7 +1480,7 @@ impl GpuGuard {
             count.store(0, Relaxed);
         }
         self.snapshot_turn.store(1, Relaxed);
-        #[cfg(any(test, feature = "checked"))]
+        #[cfg(any(test, feature = "checks"))]
         self.checks.reset();
         {
             let _lock = self.late.lock();
@@ -1507,32 +1504,13 @@ impl GuestMemory {
     /// Decoder thread: the same without a note, for a read whose range is noted elsewhere: facts about a
     /// draw, single vertices.
     pub fn gpu_peek(&self, addr: PAddr, len: u32) -> Option<GuestSlice<'_>> {
+        checked_gpu_side!("GuestMemory::gpu_peek");
         let memory = self.phys(addr, len)?;
         let direct = NonNull::new(memory.as_ptr().cast_mut())?;
         Some(match self.guard.read_instead(addr, len, direct) {
-            Some(copy) => moved_to(memory, copy),
+            // SAFETY: `len` bytes of a buffer that lives as long as the guard.
+            Some(copy) => unsafe { GuestSlice::from_raw(copy, len as usize) },
             None => memory,
         })
     }
-}
-
-/// A slice of the same length at `ptr`, which has to stay readable as long as the guest memory.
-// ponytail: `GuestSlice` has no constructor and its fields belong to core-root-memory. Replace this with
-// `GuestSlice::from_raw(ptr, len)` once there is one.
-fn moved_to<'a>(slice: GuestSlice<'a>, ptr: NonNull<u8>) -> GuestSlice<'a> {
-    const { assert!(size_of::<GuestSlice<'_>>() == 2 * size_of::<usize>(), "GuestSlice is a pointer and a length") };
-    let mut out = slice;
-    let words: *mut *const u8 = (&raw mut out).cast();
-    // Which of the two words is the pointer is the compiler's choice.
-    for word in [words, words.wrapping_add(1)] {
-        // SAFETY: both words are inside `out` and initialized. The one that is replaced equals the
-        // pointer, and not the length: no memory is as long as its own address.
-        unsafe {
-            if *word == slice.as_ptr() {
-                *word = ptr.as_ptr();
-                break;
-            }
-        }
-    }
-    out
 }

@@ -97,9 +97,6 @@ impl ResolutionScale {
     pub const fn whole(factor: u32) -> Self {
         Self(factor * Self::STEPS)
     }
-    pub const fn from_halves(halves: u16) -> Self {
-        Self(halves as u32 * (Self::STEPS / 2))
-    }
     /// The scale closest to a factor, the console's own resolution at the least.
     pub fn from_factor(factor: f32) -> Self {
         Self(((factor * Self::STEPS as f32).round() as u32).max(Self::STEPS))
@@ -113,10 +110,6 @@ impl ResolutionScale {
 
     pub const fn steps(self) -> u32 {
         self.0
-    }
-    /// Rounds a scale like 1.25x down. Use [`Self::steps`], which is exact.
-    pub const fn halves(self) -> u16 {
-        (self.0 / (Self::STEPS / 2)) as u16
     }
     pub fn factor(self) -> f32 {
         self.0 as f32 / Self::STEPS as f32
@@ -272,9 +265,8 @@ mod tests {
             assert!(closest(factor).is_native());
         }
         assert_eq!(format!("{} {}", closest(4.75), ResolutionScale::whole(5)), "4.75 5");
-        assert_eq!(ResolutionScale::default(), ResolutionScale::from_halves(2));
-        assert_eq!(ResolutionScale::from_halves(3).factor(), 1.5);
-        assert_eq!(ResolutionScale::from_halves(3).halves(), 3);
+        assert_eq!(ResolutionScale::default(), ResolutionScale::ONE);
+        assert_eq!((ResolutionScale::from_steps(6).factor(), ResolutionScale::from_steps(5).steps()), (1.5, 5));
     }
 
     #[test]

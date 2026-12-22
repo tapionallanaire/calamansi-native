@@ -25,7 +25,6 @@ use std::fmt::Arguments;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Whether this build checks.
-#[allow(unexpected_cfgs)] // The integrator declares the feature.
 pub const ENABLED: bool = cfg!(any(feature = "checks", test));
 
 /// What a thread is to the state of the emulated GPU.

@@ -2,6 +2,7 @@
 // Ported from azahar-rf src/core/memory.cpp. Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `core-root-memory`: the host memory behind guest RAM, and the 4 GiB views that show it again.
 
+use crate::gpu_guard::{EDGE_SLOTS, EdgeSlot, GUARD_WORDS};
 use cal3ds_api::regions::*;
 use std::io;
 use std::ptr::NonNull;
@@ -37,16 +38,12 @@ pub(super) const FCRAM_OFFSET: usize = region_offset(0);
 pub(super) const VRAM_OFFSET: usize = region_offset(1);
 pub(super) const KERNEL_PAGES_OFFSET: usize = region_offset(4);
 
-/// Pages of main and video memory: what the GPU can reach.
-pub(super) const CELL_PAGES: usize = ((FCRAM_N3DS_SIZE + VRAM_SIZE) >> PAGE_BITS) as usize;
-/// Behind guest memory, for the native runner: which accesses it has to hand over, two words a page.
+/// Behind guest memory, for the native runner: which accesses it has to hand over.
 pub(super) const GUARD_OFFSET: usize = region_offset(REGIONS.len());
-pub(super) const GUARD_SIZE: usize = (CELL_PAGES * 2 * size_of::<u64>()).next_multiple_of(PAGE);
-/// And the same by the byte, for cells that a surface covers only in part: slots of five words.
+pub(super) const GUARD_SIZE: usize = (GUARD_WORDS * size_of::<u64>()).next_multiple_of(PAGE);
+/// And the same by the byte, for cells that a surface covers only in part.
 pub(super) const EDGE_OFFSET: usize = GUARD_OFFSET + GUARD_SIZE;
-pub(super) const EDGE_SLOTS: usize = 8192;
-pub(super) const EDGE_PROBES: usize = 16;
-const EDGE_SIZE: usize = (EDGE_SLOTS * 5 * size_of::<u64>()).next_multiple_of(PAGE);
+const EDGE_SIZE: usize = (EDGE_SLOTS * size_of::<EdgeSlot>()).next_multiple_of(PAGE);
 pub(super) const BACKING_SIZE: usize = EDGE_OFFSET + EDGE_SIZE;
 
 /// Guest RAM as one piece of host memory. On Linux it is shared memory, so that a [`View`] can map any
