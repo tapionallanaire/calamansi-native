@@ -851,6 +851,46 @@ fn a_state_goes_on_where_it_was_saved() {
     }
 }
 
+/// While this is off, a state may replace guest memory, and a movie has to go the same way each time.
+#[test]
+fn no_thread_runs_while_nothing_may_be_ahead() {
+    let mut dsp = lle(true);
+    dsp.load_component(&firmware());
+    dsp.allow_mix_ahead(false);
+    assert!(dsp.worker.is_none());
+    ticks(&mut dsp, 2);
+    dsp.set_run_ahead(false, 0);
+    ticks(&mut dsp, 1);
+    assert!(dsp.worker.is_none());
+    dsp.unload_component();
+    dsp.load_component(&firmware());
+    assert!(dsp.is_loaded() && dsp.worker.is_none());
+    dsp.allow_mix_ahead(true);
+    ticks(&mut dsp, 1);
+    assert!(dsp.worker.is_some());
+}
+
+/// Guest memory is saved after the DSP, so nothing may write it then.
+#[test]
+fn the_thread_waits_after_a_save() {
+    let mut dsp = lle(true);
+    // Counts in data memory for ever: add 1, a0; mov a0l, [0x1000]; br 0x20
+    let mut program = vec![0u16; 0x30];
+    program[..2].copy_from_slice(&[0x4180, 0x18]);
+    let start = [0x5E1A, 1, 0xD4BC, 0x80C0, 0xD4BC, 0x80C4, 0xD4BC, 0x80C8];
+    program[0x18..0x20].copy_from_slice(&start);
+    program[0x20..0x26].copy_from_slice(&[0x86C0, 1, 0xD4BC, 0x1000, 0x4180, 0x20]);
+    dsp.load_component(&component(0, &[(0, 0, words(&program))]));
+    assert!(dsp.is_loaded());
+    ticks(&mut dsp, 1);
+    dsp.save(&mut StateWriter::new(&mut Vec::new(), StateMode::SaveState));
+    let count = data_word(&dsp, 0x2000);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(data_word(&dsp, 0x2000), count);
+    ticks(&mut dsp, 2);
+    assert_ne!(data_word(&dsp, 0x2000), count);
+}
+
 /// The two sides of the memory of the DSP: the game writes a word while the DSP runs on its thread.
 #[test]
 fn the_thread_leaves_the_lock_to_others() {

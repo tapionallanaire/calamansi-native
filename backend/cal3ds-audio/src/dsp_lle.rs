@@ -131,6 +131,8 @@ pub struct DspLle {
     dsp: Arc<Mutex<Dsp>>,
     multithreaded: bool,
     in_run_ahead: bool,
+    /// See [`DspPort::allow_mix_ahead`]. Off while guest memory is replaced and while a movie runs.
+    ahead_allowed: bool,
     output: Output,
     /// Samples on their way to `output`; kept for its memory.
     samples: Vec<[i16; 2]>,
@@ -144,15 +146,16 @@ impl DspLle {
             dsp: Arc::new(Mutex::new(Dsp { core: Teak::new(), peripherals })),
             multithreaded,
             in_run_ahead: false,
+            ahead_allowed: true,
             output,
             samples: Vec::new(),
         }
     }
 
     /// A replay of Run-Ahead has to go as the frame did, so there the DSP runs on the emulation thread, and all it writes
-    /// is written between a checkpoint and the return to it.
+    /// is written between a checkpoint and the return to it. A movie has to go as it was recorded, too.
     fn wants_worker(&self) -> bool {
-        self.multithreaded && !self.in_run_ahead
+        self.multithreaded && !self.in_run_ahead && self.ahead_allowed
     }
     /// Starts or ends the thread. A new thread runs a slice at once.
     fn set_running(&mut self, running: bool) {
@@ -160,6 +163,12 @@ impl DspLle {
             self.worker = None;
         } else if self.worker.is_none() {
             self.worker = Some(Worker::new(self.dsp.clone()));
+        }
+    }
+    /// Once it is wanted again, the next tick starts it.
+    fn end_unwanted_worker(&mut self) {
+        if !self.wants_worker() {
+            self.set_running(false);
         }
     }
     fn is_loaded(&self) -> bool {
@@ -329,13 +338,12 @@ impl DspPort for DspLle {
     }
     fn set_run_ahead(&mut self, muted: bool, depth: u32) {
         self.in_run_ahead = depth > 0;
-        if self.in_run_ahead {
-            // Without it, the next tick starts it again
-            self.set_running(false);
-        }
+        self.end_unwanted_worker();
         self.output.set_run_ahead(muted, depth);
     }
     fn allow_mix_ahead(&mut self, allowed: bool) {
+        self.ahead_allowed = allowed;
+        self.end_unwanted_worker();
         self.output.allow_mix_ahead(allowed);
     }
     fn set_recording(&mut self, record: Option<Record>) {
@@ -348,8 +356,9 @@ impl DspPort for DspLle {
 
 /// The C++ refuses to save with LLE. DSP memory is saved with guest memory.
 ///
-/// Loading ends the thread, and the next tick starts it again. So guest memory may be replaced before this or after, but not
-/// while the thread runs: end it first with this or with Run-Ahead.
+/// Saving waits for the slice of the thread, and no other starts before the next call that runs the DSP. So the DSP is saved
+/// before guest memory, or a slice may still write there. Loading ends the thread, and the next tick starts it again. Guest
+/// memory may be replaced before that only after `allow_mix_ahead(false)`, which ends the thread as well.
 impl State for DspLle {
     fn save(&self, w: &mut StateWriter<'_>) {
         if let Some(worker) = &self.worker {
