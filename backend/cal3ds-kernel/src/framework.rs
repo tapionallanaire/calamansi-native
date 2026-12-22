@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/hle/service (service.h, service.cpp, and sm/sm.cpp for `register_service`).
+// Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `svc-a-framework`: Service framework and module table, plus AC and ACT.
 //!
 //! How a service plugs in. One [`Module`] stands for a C++ `Module` with all its `Interface` classes;
@@ -8,7 +10,27 @@ use crate::ipc::{Request, Wake};
 use crate::machine::DynModule;
 use crate::objects::WakeReason;
 use crate::{KRefMap, Machine};
-use cal3ds_api::{KRef, KResult, ObjId, State, StateError, StateReader, StateWriter};
+use cal3ds_api::{
+    ErrorDescription, ErrorLevel, ErrorModule, ErrorSummary, KRef, KResult, ObjId, ResultCode, State, StateError,
+    StateReader, StateWriter,
+};
+use cal3ds_common::logging::trace_markers::{Level, is_enabled, trace_detail};
+
+/// 0xD9006405
+pub const ERR_INVALID_NAME_SIZE: ResultCode =
+    ResultCode::new(5, ErrorModule::SRV, ErrorSummary::WrongArgument, ErrorLevel::Permanent);
+/// 0xD9006407
+pub const ERR_NAME_CONTAINS_NUL: ResultCode =
+    ResultCode::new(7, ErrorModule::SRV, ErrorSummary::WrongArgument, ErrorLevel::Permanent);
+/// 0xD9001BFC
+pub const ERR_ALREADY_REGISTERED: ResultCode = ResultCode::new(
+    ErrorDescription::AlreadyExists as u32,
+    ErrorModule::OS,
+    ErrorSummary::WrongArgument,
+    ErrorLevel::Permanent,
+);
+/// Longest name of a service, in bytes.
+pub const MAX_NAME: usize = 8;
 
 /// Place of a module in the machine. Fixed by the service table, so a state may store it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -84,7 +106,23 @@ pub trait Module: State + Send + Sized + 'static {
 
 impl<M: Module> DynModule for M {
     fn request(&mut self, m: &mut Machine, request: &mut Request) {
-        todo!("svc-a-framework")
+        let port = &M::PORTS[usize::from(request.target.port)];
+        let id = request.command_id();
+        let command = port.commands.binary_search_by_key(&id, |command| command.id).ok().map(|at| &port.commands[at]);
+        let run = command.and_then(|command| command.run);
+        request.note_command(m, command.map_or("", |command| command.name), run.is_some());
+        let (Some(command), Some(run)) = (command, run) else {
+            let name = command.map_or_else(|| format!("{:#08x}", request.words()[0]), |command| command.name.into());
+            log::error!(target: "Service", "unknown / unimplemented {}", describe(&name, port.name, request));
+            // TODO of the C++: a hack that ignores the error.
+            return request.reply_ok();
+        };
+        log::trace!(target: "Service", "{}", describe(command.name, port.name, request));
+        // Named "<service>::<function>" in detailed traces.
+        let _trace = is_enabled(Level::Detail).then(|| trace_detail(&format!("{}::{}", port.name, command.name)));
+        if let Err(code) = run(self, m, request) {
+            request.reply(code, 1, 0);
+        }
     }
     fn connected(&mut self, m: &mut Machine, target: Target, session: ObjId) {
         Module::connected(self, m, target, session);
@@ -93,7 +131,9 @@ impl<M: Module> DynModule for M {
         Module::closed(self, m, target, session);
     }
     fn woken(&mut self, m: &mut Machine, request: &mut Request, wake: Wake, why: WakeReason) {
-        todo!("svc-a-framework")
+        if let Err(code) = Module::woken(self, m, request, wake, why) {
+            request.reply(code, 1, 0);
+        }
     }
     fn save(&self, w: &mut StateWriter<'_>) {
         State::save(self, w);
@@ -104,6 +144,22 @@ impl<M: Module> DynModule for M {
     fn loaded(&mut self, m: &mut Machine) {
         Module::loaded(self, m);
     }
+}
+
+/// A call for the log: names, header and parameters.
+fn describe(function: &str, port: &str, request: &Request) -> String {
+    let words = request.words();
+    let (normal, translate) = (words[0] >> 6 & 0x3F, words[0] & 0x3F);
+    let mut text = format!(
+        "function '{function}': port='{port}' cmd_buf={{[0]={:#x} (0x{:04X}, {normal}, {translate})",
+        words[0],
+        request.command_id()
+    );
+    // A header can claim more words than there are.
+    for (index, word) in words.iter().enumerate().skip(1).take((normal + translate) as usize) {
+        text += &format!(", [{index}]={word:#x}");
+    }
+    text + "}"
 }
 
 /// A row of the service table (`service_module_map`).
@@ -119,7 +175,23 @@ pub struct ModuleEntry {
 
 /// Creates the module and registers its ports. For the table: `install::<Hid>`.
 pub fn install<M: Module>(m: &mut Machine) -> ModuleId {
-    todo!("svc-a-framework")
+    let module = Box::new(M::create(m));
+    let id = m.add_module::<M>(module);
+    for (index, port) in M::PORTS.iter().enumerate() {
+        if port.kind == PortKind::Session {
+            continue;
+        }
+        let target = Target { module: id, port: index as u16, object: 0 };
+        // The client port keeps the server's side alive.
+        let (_, client) = m.kernel.create_port(port.max_sessions, port.name, Some(target));
+        if port.kind == PortKind::Service {
+            let result = m.register_service(port.name, client);
+            assert!(result.is_ok(), "{} cannot be registered: {result:?}", port.name);
+        } else {
+            m.kernel.services.named_ports.entry(port.name.into()).or_insert(client);
+        }
+    }
+    id
 }
 
 /// Names of services and named ports, with the client port of each.
@@ -130,8 +202,23 @@ pub struct ServiceRegistry {
 }
 
 impl Machine {
-    /// By a guest process as well. `ERR_ALREADY_REGISTERED` and the like are `srv:`'s results.
+    /// By a guest process as well. Calls [`crate::Hooks::service_registered`]; `srv:` cannot be reached from there while
+    /// it handles `RegisterService` itself.
     pub fn register_service(&mut self, name: &str, client_port: KRef) -> KResult {
-        todo!("svc-a-framework")
+        if name.is_empty() || name.len() > MAX_NAME {
+            return Err(ERR_INVALID_NAME_SIZE);
+        }
+        if name.contains('\0') {
+            return Err(ERR_NAME_CONTAINS_NUL);
+        }
+        let services = &mut self.kernel.services.services;
+        if services.contains_key(name) {
+            return Err(ERR_ALREADY_REGISTERED);
+        }
+        services.insert(name.into(), client_port);
+        for hook in self.hooks.service_registered.clone() {
+            hook(self, name);
+        }
+        Ok(())
     }
 }
