@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-jit-ir-regalloc`: Dynarmic IR, register allocator and fork optimisation passes (behaviour carry-over).
 //!
-//! The IR of blocks the direct translator does not take, its passes and the register allocator.
+//! The IR of blocks the direct translator does not take, its passes and the register allocator. Ported from the fork of
+//! dynarmic (0BSD) that azahar-rf uses, for its set of options: the guest's registers and flags stay in the host's.
+//!
+//! What `opcodes.inc` and `a32_ir_emitter.cpp` have for vectors, coprocessors and other processors nothing makes here, so
+//! [`IrOp`] does not have it. Flags are no values: what dynarmic has pseudo-operations for (`GetCarryFromOp`), an operation
+//! says of itself.
 
 use crate::jit_asm::Location;
-use crate::jit_runtime::Exception;
+use crate::jit_runtime::{Exception, TranslateContext};
 use cal3ds_api::VAddr;
+
+mod alloc;
+mod passes;
+#[cfg(test)]
+mod tests;
 
 /// Result of an instruction in the same block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -385,22 +395,36 @@ pub struct IrBlock {
     pub guest: Vec<(VAddr, u32)>,
 }
 
-/// Constant folding, dead code, folding of read-only memory, shared host addresses.
+/// Takes out what a block does twice or for nothing, without a look at the guest's memory. See [`optimize_for`].
 ///
 /// No value may come to live across a [`IrOp::CondBegin`] or [`IrOp::CondEnd`], and what is known of registers and flags in
 /// between is not known behind the end.
 pub fn optimize(block: &mut IrBlock) {
-    todo!("arm-jit-ir-regalloc")
+    passes::run(block, None);
 }
 
-/// Where a value lives at an instruction.
+/// The same, and loads from memory that nothing writes become what is there
+/// ([`Guest::read_only_word`](crate::jit_direct::Guest::read_only_word)), and accesses around one address share a host
+/// address. `cx` has to be the one that code is made with then.
+///
+/// The words that went into the block belong into [`Block::constants`](crate::jit_runtime::Block::constants): the code is
+/// only right as long as they are what they were.
+#[must_use = "the block has to go when one of these words changes"]
+pub fn optimize_for(cx: &TranslateContext<'_>, block: &mut IrBlock) -> Vec<VAddr> {
+    passes::run(block, Some(cx))
+}
+
+/// Where a value lives, from the instruction that makes it to the one that uses it last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     X(u8),
     V(u8),
     Spill(u16),
 }
-/// Place of each value, by `ValueId`.
+/// Place of each value, by `ValueId`. That of a value nobody uses means nothing.
+///
+/// Panics if more values live at once than there are places for. [`optimize`] leaves a block as it was rather than let
+/// that happen, and the front end uses values only within one instruction of the guest's.
 pub fn allocate(block: &IrBlock) -> Vec<Place> {
-    todo!("arm-jit-ir-regalloc")
+    alloc::places(&block.insts).expect("all spill locations are full")
 }
