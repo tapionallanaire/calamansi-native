@@ -3,6 +3,7 @@ package org.calamansi.native3ds
 
 import android.app.Presentation
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
@@ -147,6 +148,10 @@ class LauncherBottomPresentation(
     private var update: () -> Unit = {}
     private var changedAt = 0L
 
+    /** A setting was changed on the other screen: the page that explains it says so. Held here, as the files hold it weakly. */
+    private val kept = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> if (drawn is List<*>) update() }
+    private var files = emptyList<SharedPreferences>()
+
     private val draw = Runnable { render() }
     private val move = object : Runnable {
         private var step = 0
@@ -182,11 +187,14 @@ class LauncherBottomPresentation(
         backdrop.setRunning(true)
         brightnessFollower?.attach()
         stage.postDelayed(move, MOVE_MS)
+        files = listOf(appPrefs(context), context.getSharedPreferences("calamansi_ui", Context.MODE_PRIVATE)).onEach { it.registerOnSharedPreferenceChangeListener(kept) }
         render()
     }
 
     override fun onStop() {
         if (shown === this) shown = null
+        files.forEach { it.unregisterOnSharedPreferenceChangeListener(kept) }
+        files = emptyList()
         stage.removeCallbacks(move)
         stage.removeCallbacks(draw)
         backdrop.setRunning(false)
@@ -229,7 +237,7 @@ class LauncherBottomPresentation(
         val key: Any = when (page) {
             BottomPage.LOGO -> page
             BottomPage.GAME, BottomPage.BUILD -> Triple(page, game!!.tid, game.isBuilt to game.hasDump)
-            BottomPage.EXPLAIN -> row!!
+            BottomPage.EXPLAIN -> listOf(row!!.row.id, row.tid, row.docked)
         }
         if (key == drawn) return update()
         val another = (drawn as? Triple<*, *, *>)?.second != (key as? Triple<*, *, *>)?.second || key !is Triple<*, *, *>
@@ -345,7 +353,7 @@ class LauncherBottomPresentation(
 
     private fun explain(what: Explained): View {
         val row = what.row
-        val store = SettingsStore.of(context)
+        fun store() = SettingsStore.of(context)
         val card = Ui.card(context)
         val top = Ui.row(context)
         val icon = ImageView(context).apply {
@@ -360,31 +368,35 @@ class LauncherBottomPresentation(
         card.addView(top)
         Ui.add(card, Ui.body(context, row.help), 12)
         if (row.control is Control.Opens) return card
-        fun value() = store.value(row, what.tid, what.docked)
+        fun value() = store().value(row, what.tid, what.docked)
+        val showValue: () -> Unit
         if (row.control == Control.Toggle) {
             val pick = Ui.Segmented(context, arrayOf("Off", "On"), if (value() == true) 1 else 0) { at ->
                 Haptics.play(card, Haptics.Word.CLICK)
-                store.set(row, what.tid, what.docked, at == 1)
-                what.changed()
+                store().set(row, what.tid, what.docked, at == 1)
+                (explained ?: what).changed()
                 update()
             }
             Ui.add(card, pick, 14)
-            update = { pick.select(if (value() == true) 1 else 0) }
+            showValue = { pick.select(if (value() == true) 1 else 0) }
         } else {
             val box = Ui.inner(context, R.color.pn_tint)
             box.addView(Ui.small(context, "Now"))
             val now = Ui.add(box, Ui.text(context, "", 16f, R.color.pn_text, 700), 2)
             Ui.add(card, box, 14)
-            val names = row.options(Way.NATIVE.takeIf { !store.emulation(row) }).filter { it.picked }.map { it.name }
+            val names = row.options(Way.NATIVE.takeIf { !store().emulation(row) }).filter { it.picked }.map { it.name }
             // a long list, as the countries, says nothing here
             if (names.size in 2..12) Ui.add(card, Ui.small(context, "You can choose ${names.joinToString(", ")}."), 10)
-            update = { now.text = row.say(value()) }
+            showValue = { now.text = row.say(value()) }
         }
-        val notes = listOfNotNull(
-            "Only for this game.".takeIf { what.tid != null && row.scope == Scope.BOTH && store.isSet(row, what.tid, what.docked) },
-            row.applies.tag?.let { "Used from the ${it.lowercase()}." },
-        )
-        if (notes.isNotEmpty()) Ui.add(card, Ui.small(context, notes.joinToString(" ")), 10)
+        val notes = Ui.add(card, Ui.small(context, ""), 10)
+        update = {
+            showValue()
+            line(notes, listOfNotNull(
+                "Only for this game.".takeIf { what.tid != null && row.scope == Scope.BOTH && store().isSet(row, what.tid, what.docked) },
+                row.applies.tag?.let { "Used from the ${it.lowercase()}." },
+            ).joinToString(" ").ifEmpty { null })
+        }
         return card
     }
 }
