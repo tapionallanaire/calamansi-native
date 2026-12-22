@@ -125,7 +125,7 @@ fn viewport(width: u32, height: u32) -> Rect<u32> {
 
 #[test]
 fn downscaled_targets() {
-    let mut targets = DownscaledTargets::default();
+    let mut targets = DownscaledTargets::new(1);
     let target = surface(0x1800_0000, 480, 400, 480);
     let (full, small) = (viewport(480, 400), viewport(240, 320));
     assert_eq!(targets.halves(&target, &full), None);
@@ -151,6 +151,57 @@ fn downscaled_targets() {
         assert!(targets.note_transfer(&surface(0x1800_0000 + i * 0x10_0000, 480, 400, 480), (false, true)));
     }
     assert_eq!(targets.halves(&target, &full), None);
+}
+
+/// Fire Emblem Fates shrinks its scene for a blur, goes on drawing over it, and shows that in full size.
+#[test]
+fn a_picture_that_goes_on_after_it_was_shrunk_is_not_halved() {
+    let halved_draws = |mut targets: DownscaledTargets| {
+        let target = surface(0x1800_0000, 256, 400, 256);
+        let (top, bottom) = (viewport(240, 400), viewport(240, 320));
+        let mut halved = 0;
+        for _ in 0..10 {
+            let mut draw = |targets: &mut DownscaledTargets, viewport, count| {
+                for _ in 0..count {
+                    halved +=
+                        u32::from(targets.halves(&target, viewport).is_some_and(|halves| halves != (false, false)));
+                }
+            };
+            draw(&mut targets, &bottom, 8);
+            targets.note_transfer(&surface(0x1801_4000, 240, 320, 256), (false, false));
+            draw(&mut targets, &top, 25);
+            targets.note_transfer(&target, (true, true));
+            draw(&mut targets, &top, 11);
+            for _ in 0..2 {
+                targets.note_transfer(&surface(0x1800_0000, 240, 400, 256), (false, false));
+            }
+        }
+        halved
+    };
+    assert_eq!(halved_draws(DownscaledTargets::default()), 0);
+    // What the C++ does: all that is drawn after the shrinking.
+    assert_eq!(halved_draws(DownscaledTargets::new(1)), 110);
+}
+
+#[test]
+fn a_target_that_is_always_shrunk_is_halved_after_two_pictures() {
+    let mut targets = DownscaledTargets::default();
+    let (target, full) = (surface(0x1800_0000, 480, 400, 480), viewport(480, 400));
+    let mut picture = |halved, is_shown| {
+        let halves = targets.halves(&target, &full);
+        targets.note_transfer(&target, halved);
+        if is_shown {
+            targets.note_full_size_use(&target);
+        }
+        halves
+    };
+    let (x, both, none) = ((true, false), (true, true), (false, false));
+    assert_eq!([0; 4].map(|_| picture(x, false)), [None, Some(none), Some(x), Some(x)]);
+    // Each axis by itself.
+    assert_eq!([0; 3].map(|_| picture(both, false)), [Some(x), Some(x), Some(both)]);
+    // One use at full size, and it takes two again.
+    assert_eq!(picture(both, true), Some(both));
+    assert_eq!([0; 3].map(|_| picture(both, false)), [Some(none), Some(none), Some(both)]);
 }
 
 const TOP_SCALE: ResolutionScale = ResolutionScale::whole(4);

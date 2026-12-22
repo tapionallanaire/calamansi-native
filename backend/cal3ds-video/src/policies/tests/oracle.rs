@@ -125,7 +125,8 @@ fn downscaled_targets() {
         [0, 800, 480, 400],
     ];
     let (mut rng, mut hash) = (Rng(6), Hash::NEW);
-    let mut targets = DownscaledTargets::default();
+    // By the rule of the C++, not the one that is shipped.
+    let mut targets = DownscaledTargets::new(1);
     let surface = |addr, width, height, stride, wide: bool| {
         let format = if wide { PixelFormat::Rgba8 } else { PixelFormat::Rgb565 };
         let mut params = SurfaceParams { format, ..surface(addr, width, height, stride) };
@@ -164,7 +165,7 @@ fn downscaled_targets() {
             }
         }
         if i % 5000 == 4999 {
-            targets = DownscaledTargets::default();
+            targets = DownscaledTargets::new(1);
         }
     }
     assert_eq!(hash.0, 0xFF92_7762_8387_B0E1);

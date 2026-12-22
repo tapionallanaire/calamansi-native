@@ -7,18 +7,28 @@ use cal3ds_common::math::Rect;
 /// Distinct viewports followed per target.
 const MAX_VIEWPORTS: usize = 4;
 
+/// How many pictures in a row were only shrunk, along x and along y.
+#[derive(Clone, Copy, Debug, Default)]
+struct Streak(u32, u32);
+impl Streak {
+    fn after(self, (x, y): (bool, bool)) -> Self {
+        let next = |count: u32, is_shrunk| if is_shrunk { count.saturating_add(1) } else { 0 };
+        Self(next(self.0, x), next(self.1, y))
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Target {
     rows: SurfaceParams,
-    /// Axes to halve in a viewport without an outcome of its own.
-    halves: (bool, bool),
+    /// For a viewport without an outcome of its own.
+    streak: Streak,
     // What was seen since the last outcome.
     shrunk_x: bool,
     shrunk_xy: bool,
     used_at_full_size: bool,
     drawn: Vec<Rect<u32>>,
     /// How the picture drawn in a viewport was used, oldest first.
-    outcomes: Vec<(Rect<u32>, (bool, bool))>,
+    outcomes: Vec<(Rect<u32>, Streak)>,
 }
 impl Target {
     /// What became of the picture before is known now, so the next one starts.
@@ -26,16 +36,18 @@ impl Target {
         if !(self.shrunk_x || self.shrunk_xy || self.used_at_full_size) {
             return;
         }
-        self.halves = (!self.used_at_full_size, !self.used_at_full_size && !self.shrunk_x);
+        let shrunk = (!self.used_at_full_size, !self.used_at_full_size && !self.shrunk_x);
+        self.streak = self.streak.after(shrunk);
         for viewport in self.drawn.drain(..) {
-            if let Some((_, halves)) = self.outcomes.iter_mut().find(|(known, _)| *known == viewport) {
-                *halves = self.halves;
+            if let Some((_, streak)) = self.outcomes.iter_mut().find(|(known, _)| *known == viewport) {
+                *streak = streak.after(shrunk);
                 continue;
             }
             if self.outcomes.len() == MAX_VIEWPORTS {
                 self.outcomes.remove(0);
             }
-            self.outcomes.push((viewport, self.halves));
+            // It was drawn by the target's streak so far, and goes on with that.
+            self.outcomes.push((viewport, self.streak));
         }
         (self.shrunk_x, self.shrunk_xy, self.used_at_full_size) = (false, false, false);
     }
@@ -51,14 +63,32 @@ impl Target {
 /// A target can be a part of a buffer that holds more. A use at full size ends the halving, but only one with the same
 /// stride: Luigi's Mansion 2 keeps something else at the same place. Majora's Mask 3D and Dragon Quest VIII use one
 /// buffer for pictures of both kinds, which is why each viewport is followed on its own.
-#[derive(Clone, Debug, Default)]
-pub struct DownscaledTargets(Vec<Target>);
+///
+/// That a picture was shrunk does not say that the game is done with it. Fire Emblem Fates shrinks its scene for a blur,
+/// draws the blur and its menus over the scene, and shows that in full size. The C++ takes the shrinking for the end of a
+/// picture, and halves what is drawn from there on. So a viewport is halved after several pictures in a row that were only
+/// shrunk, which never happens there: every second one is shown.
+#[derive(Clone, Debug)]
+pub struct DownscaledTargets {
+    targets: Vec<Target>,
+    /// How many pictures in a row it takes. 1 is the rule of the C++.
+    pictures: u32,
+}
+impl Default for DownscaledTargets {
+    fn default() -> Self {
+        Self::new(2)
+    }
+}
 impl DownscaledTargets {
     const MAX: usize = 8;
 
+    pub fn new(pictures: u32) -> Self {
+        Self { targets: Vec::new(), pictures }
+    }
+
     /// Nothing was ever halved, so that draws need not be looked at.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.targets.is_empty()
     }
 
     /// A display transfer reads the surface and halves these axes. `true` if targets that were looked up before have to
@@ -68,23 +98,23 @@ impl DownscaledTargets {
             return self.note_full_size_use(source);
         }
         let key = |rows: &SurfaceParams| (rows.addr, rows.width, rows.height, rows.stride, rows.format);
-        let known = self.0.iter().position(|target| key(&target.rows) == key(source));
+        let known = self.targets.iter().position(|target| key(&target.rows) == key(source));
         let index = known.unwrap_or_else(|| {
-            if self.0.len() == Self::MAX {
-                self.0.remove(0);
+            if self.targets.len() == Self::MAX {
+                self.targets.remove(0);
             }
-            self.0.push(Target {
+            self.targets.push(Target {
                 rows: source.clone(),
-                halves: (false, false),
+                streak: Streak::default(),
                 shrunk_x: false,
                 shrunk_xy: false,
                 used_at_full_size: false,
                 drawn: Vec::new(),
                 outcomes: Vec::new(),
             });
-            self.0.len() - 1
+            self.targets.len() - 1
         });
-        let target = &mut self.0[index];
+        let target = &mut self.targets[index];
         let shrunk = if halved.1 { &mut target.shrunk_xy } else { &mut target.shrunk_x };
         !std::mem::replace(shrunk, true) || known.is_none()
     }
@@ -92,7 +122,7 @@ impl DownscaledTargets {
     /// The surface is read or shown in full size. `true` as in [`Self::note_transfer`].
     pub fn note_full_size_use(&mut self, params: &SurfaceParams) -> bool {
         let mut changed = false;
-        for target in &mut self.0 {
+        for target in &mut self.targets {
             let rows = &target.rows;
             if !target.used_at_full_size
                 && (rows.format, rows.stride) == (params.format, params.stride)
@@ -111,7 +141,7 @@ impl DownscaledTargets {
     /// This is also where the marks since the last draw are put together, so that a target only changes its size between
     /// two pictures.
     pub fn halves(&mut self, colour: &SurfaceParams, viewport: &Rect<u32>) -> Option<(bool, bool)> {
-        if self.0.is_empty() {
+        if self.targets.is_empty() {
             return None;
         }
         let reach = colour.interval_of_rect(viewport, 0);
@@ -119,7 +149,7 @@ impl DownscaledTargets {
             return None;
         }
         let mut found = None;
-        for target in &mut self.0 {
+        for target in &mut self.targets {
             if !colour.can_sub_rect(&target.rows) {
                 continue;
             }
@@ -129,11 +159,11 @@ impl DownscaledTargets {
             }
             target.settle();
             target.note_drawn(viewport);
-            let own =
-                target.outcomes.iter().find(|(known, _)| known == viewport).map_or(target.halves, |known| known.1);
+            let own = target.outcomes.iter().find(|(known, _)| known == viewport);
+            let Streak(shrunk_x, shrunk_y) = own.map_or(target.streak, |known| known.1);
             // All targets that hold the viewport have to agree.
             let (x, y) = found.unwrap_or((true, true));
-            found = Some((x && own.0, y && own.1));
+            found = Some((x && shrunk_x >= self.pictures, y && shrunk_y >= self.pictures));
         }
         found
     }

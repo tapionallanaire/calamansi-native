@@ -677,6 +677,11 @@ Each point is what the C++ callers needed.
 61. With `deterministic_async_operations` the software renderer does not decode on a thread, because the end of its work
     follows the host's time. The C++ does so all the same.
 62. The licences of amiitool and SGSR are in `THIRD_PARTY_LICENSES.txt`.
+63. A render target that the game shrinks is drawn at half the scale after two pictures in a row that were only shrunk
+    (`DownscaledTargets`). The C++ does so after one. Fire Emblem Fates shrinks its scene for a blur, draws the blur and its
+    menus over the scene, and shows that in full size: the C++ draws all that comes after the shrinking with half the
+    pixels each way, so that at 1x letters lose their stems and at 4x the picture has the detail of 2x. The number of
+    pictures is a parameter, and the comparison with the C++ runs with 1.
 
 **Not ported** (109 rows in `port_map.tsv`, each with its reason)
 
