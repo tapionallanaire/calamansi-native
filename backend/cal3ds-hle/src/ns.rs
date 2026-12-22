@@ -4,16 +4,14 @@
 //!
 //! `ns:s` and `ns:c`: title launches asked for by the system. The launch is in `title_launch`.
 
-use crate::apt::Apt;
+use crate::apt::{self, Apt};
 use crate::{applet_manager, title_launch};
 use cal3ds_api::{
     ErrorLevel, ErrorModule, ErrorSummary, KResult, ResultCode, State, StateError, StateReader, StateWriter,
 };
-use cal3ds_fs::archive::MediaType;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
 use cal3ds_kernel::ipc::Request;
-use cal3ds_kernel::process::MemoryMode;
 
 /// What it knows is `Apt`'s.
 pub struct Ns;
@@ -83,14 +81,9 @@ impl Ns {
         let mut args = r.args();
         let (launches_title, title_id, media) = (args.flag()?, args.raw::<u64>()?, args.raw::<u8>()?);
         args.skip(1);
-        let mode = MemoryMode::from_raw(args.raw()?);
+        let mode = args.raw::<u8>()?;
         if launches_title {
-            let media = match media {
-                0 => MediaType::Nand,
-                1 => MediaType::Sdmc,
-                _ => MediaType::GameCard,
-            };
-            title_launch::reboot(m, media, title_id, mode);
+            apt::reboot(m, media, title_id, mode);
         } else {
             title_launch::reset(m);
         }
