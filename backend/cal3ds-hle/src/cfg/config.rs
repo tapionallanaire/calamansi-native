@@ -266,7 +266,9 @@ impl Config {
     fn read<T: Pod>(&self, id: u32) -> T {
         let place = || {
             self.check_loaded()?;
-            self.find(id).map(|index| self.place(index, size_of::<T>(), access::SYSTEM_READ)).transpose()
+            self.find(id)
+                .map(|index| self.place(index, size_of::<T>(), own_access(id, access::SYSTEM_READ)))
+                .transpose()
         };
         match place() {
             Ok(Some(place)) => bytemuck::pod_read_unaligned(&self.data[place]),
@@ -276,7 +278,7 @@ impl Config {
     }
     /// The settings screen does not hear of an error, only the log.
     fn write<T: Pod>(&mut self, id: u32, value: T) {
-        let _ = self.set_block(id, access::SYSTEM_WRITE, bytemuck::bytes_of(&value));
+        let _ = self.set_block(id, own_access(id, access::SYSTEM_WRITE), bytemuck::bytes_of(&value));
     }
 
     pub fn username(&self) -> String {
@@ -456,6 +458,16 @@ impl Config {
                 self.set_mac(Self::random_mac());
             }
         }
+    }
+}
+
+/// What the emulator itself asks for when it reads or writes a block. One of the bits is enough, so console ids and
+/// agreement can be read and set whatever a console's file allows.
+fn own_access(id: u32, usual: u16) -> u16 {
+    match id {
+        block::CONSOLE_ID_1 | block::CONSOLE_ID_2 | block::CONSOLE_ID_3 | block::EULA_VERSION => access::GLOBAL,
+        block::SETUP_REQUIRED => access::SYSTEM,
+        _ => usual,
     }
 }
 

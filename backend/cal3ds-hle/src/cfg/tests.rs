@@ -196,6 +196,23 @@ fn a_missing_block_is_made_when_a_program_asks() {
 }
 
 #[test]
+fn the_emulator_accepts_the_agreement_in_a_file_that_is_read_only() {
+    let blocks: [(u32, u16, &[u8]); 3] = [
+        (block::EULA_VERSION, access::USER_READ, &[1, 0, 0, 0]),
+        (block::SETUP_REQUIRED, access::SYSTEM_READ, &[1, 0, 0, 0]),
+        (block::LANGUAGE, access::SYSTEM_READ, &[2]),
+    ];
+    let folder = Folder::with_file("read-only", &file_of(&blocks));
+    let mut config = folder.open();
+    assert_eq!(config.eula_version(), (0x7F, 0x7F));
+    config.set_setup_needed(true);
+    assert!(config.setup_needed());
+    config.set_language(3);
+    assert_eq!(config.language(), 2);
+    assert_eq!(config.set_block(block::EULA_VERSION, access::SYSTEM_WRITE, &[0; 4]), Err(NOT_AUTHORIZED));
+}
+
+#[test]
 fn a_damaged_file_does_no_harm() {
     // Nothing in it, too many entries, and data somewhere else.
     let mut full = file_of(&[]);
