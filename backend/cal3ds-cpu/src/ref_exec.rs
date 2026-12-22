@@ -843,3 +843,6 @@ impl Core<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
