@@ -681,6 +681,36 @@ fn a_jump_restarts_the_console() {
 }
 
 #[test]
+fn the_setup_of_the_console_starts_applets_of_its_region() {
+    let folder = Folder::new("setup");
+    let mut console = Console::with(true, APP, AS_APP);
+    console.rig.m.dirs = UserDirs::new(folder.0.clone());
+    // Of a console from Korea. The setting says USA.
+    let mut secure_info = vec![1; 0x111];
+    secure_info[0x100] = 5;
+    std::fs::create_dir_all(folder.0.join("nand/rw/sys")).unwrap();
+    std::fs::write(folder.0.join("nand/rw/sys/SecureInfo_A"), secure_info).unwrap();
+    install::<Cfg>(&mut console.rig.m);
+
+    for (is_setup, keyboard, home) in
+        [(false, 0x0004_0030_0000_C802, HOME_TITLE), (true, 0x0004_0030_0000_DE02, 0x0004_0030_0000_A902)]
+    {
+        let m = &mut console.rig.m;
+        if is_setup {
+            m.ext.insert(InitialSetup);
+        }
+        console.apt.prepare_library(m, KEYBOARD).unwrap();
+        console.apt.preload_library(m, KEYBOARD).unwrap();
+        console.apt.prepare_system(HOME).unwrap();
+        console.apt.start_system(m, HOME, None, vec![]).unwrap();
+        console.apt.active = Some(Slot::Application);
+        // A jump does not ask whose region it is.
+        console.apt.prepare_jump_home(m).unwrap();
+        assert_eq!(console.started(), [keyboard, keyboard, home, HOME_TITLE]);
+    }
+}
+
+#[test]
 fn the_newest_home_menu() {
     let mut console = Console::with(true, APP, AS_APP);
     assert_eq!(console.apt.prepare_newest_home(&console.rig.m), Err(INVALID_APPLET_SLOT));

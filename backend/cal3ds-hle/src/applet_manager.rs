@@ -78,8 +78,8 @@ use codes::*;
 /// How often the applets of this crate and the buttons are looked after, in microseconds.
 const UPDATE_INTERVAL_US: i64 = 16_666;
 
-/// In `Machine::ext` while the title runs that sets the console up over Artic. Applets are then those of the console's
-/// region and not of the title's.
+/// In `Machine::ext` while the title runs that sets the console up over Artic. The applets it starts are then those of the
+/// console's region and not of the title's.
 pub struct InitialSetup;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -464,16 +464,16 @@ fn request_shutdown(m: &mut Machine) {
     }
 }
 
-fn region(m: &mut Machine) -> u32 {
-    let setup = m.ext.get::<InitialSetup>().is_some();
-    let region = m.with::<Cfg, _>(|cfg, m| if setup { cfg.region_of_console(m) } else { cfg.region(m) });
-    // `cfg` can be the console's own.
-    region.unwrap_or(m.settings.region_value.max(0) as u32)
-}
-
-/// Starts the applet that is installed on the console.
+/// Starts the applet that a program asks for, if it is installed on the console.
 fn launch_applet(m: &mut Machine, app: AppletId) -> bool {
-    let region = region(m);
+    let of_console = m.ext.get::<InitialSetup>().is_some();
+    launch_applet_of(m, app, of_console)
+}
+/// The one of the console's region, or of the title's.
+fn launch_applet_of(m: &mut Machine, app: AppletId, of_console: bool) -> bool {
+    let region = m.with::<Cfg, _>(|cfg, m| if of_console { cfg.region_of_console(m) } else { cfg.region(m) });
+    // `cfg` can be the console's own.
+    let region = region.unwrap_or(m.settings.region_value.max(0) as u32);
     match app.title_id_on(region, m.settings.is_new_3ds) {
         Some(title) => title_launch::launch(m, MediaType::Nand, title).is_ok(),
         None => {
@@ -1025,7 +1025,7 @@ impl AppletManager {
         // TODO of the C++: the console sends the system applet a WakeupByCancel, waits for its end, and starts the HOME menu.
         if self.place(Slot::SystemApplet).registered {
             log::error!("A system applet is already running, the HOME menu is not started");
-        } else if !self.place(Slot::HomeMenu).registered && !launch_applet(m, AppletId::HOME_MENU) {
+        } else if !self.place(Slot::HomeMenu).registered && !launch_applet_of(m, AppletId::HOME_MENU, false) {
             log::warn!("The Home Menu failed to launch, application jumping will not work.");
         }
     }
