@@ -108,7 +108,8 @@ pub(super) fn create_dir_all(provider: &dyn StorageProvider, path: &str) -> io::
 }
 
 /// Android can give a file another name or another folder, but not both at once, and it does not replace a file: it makes
-/// a `name (1)`. So a file at `to` goes out of the way first and comes back if something fails.
+/// a `name (1)`. So a file at `to` goes out of the way first and comes back if something fails. A folder at `to` is refused:
+/// to delete it would delete what is in it.
 ///
 /// The C++ went through a folder `/tmp` in the user's folder and never emptied it.
 pub(super) fn rename(provider: &dyn StorageProvider, from: &str, to: &str) -> io::Result<()> {
@@ -119,7 +120,12 @@ pub(super) fn rename(provider: &dyn StorageProvider, from: &str, to: &str) -> io
         ((folder_of(from), file_name(from)), (folder_of(to), file_name(to)));
     let unused = |name: &str| format!("{name}.{}.{}", std::process::id(), next_number());
 
-    let old = provider.exists(to).then(|| unused(to_name));
+    // Android's shared storage takes `A` and `a` for one name. Then the file at `to` is the one to be renamed.
+    let same = from.to_lowercase() == to.to_lowercase();
+    if !same && provider.is_dir(to) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let old = (!same && provider.exists(to)).then(|| unused(to_name));
     if let Some(old) = &old {
         provider.rename(to, old)?;
     }

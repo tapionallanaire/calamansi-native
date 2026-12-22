@@ -77,7 +77,10 @@ impl StorageProvider for Fake {
         if name == "refused" {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        std::fs::rename(real(path), unless_there(real(path).with_file_name(name))?)
+        let to = real(path).with_file_name(name);
+        // Android's storage finds a name in any case, and so does Windows.
+        let same = real(path).file_name().is_some_and(|old| old.eq_ignore_ascii_case(name));
+        std::fs::rename(real(path), if same { to } else { unless_there(to)? })
     }
     fn move_to(&self, name: &str, from: &str, to: &str) -> io::Result<()> {
         std::fs::rename(real(from).join(name), unless_there(real(to).join(name))?)
@@ -186,6 +189,7 @@ fn user_folders() {
 
     assert!(dirs.set(UserPath::Sdmc, folder.join("nowhere")).is_err());
     assert_eq!(dirs.path(UserPath::Sdmc), folder.join("sdmc"));
+    assert!(dirs.set(UserPath::Sdmc, PathBuf::new()).is_err());
     dirs.set(UserPath::Sdmc, folder.join("dump")).unwrap();
     assert_eq!(dirs.get(UserPath::Sdmc), folder.join("dump"));
 }
@@ -340,6 +344,9 @@ fn a_descriptor_of_the_app() {
         assert_eq!(&out, b"345");
         assert_eq!((one.len(), app.stream_position().unwrap()), (10, 4), "the shared position was moved");
         assert!(HostFile::open(&path, OpenMode::ReadWrite).is_err(), "it is read only");
+
+        copy(&path, &folder.join("copy")).unwrap();
+        assert_eq!(read(&folder.join("copy")).unwrap(), b"0123456789", "a copy starts at the beginning");
 
         // Without `O_APPEND` and not emptied.
         let app = std::fs::OpenOptions::new().write(true).open(folder.join("file")).unwrap();
@@ -518,6 +525,17 @@ fn rename_through_a_provider() {
         assert_eq!(read(&from).unwrap(), b"a/1");
         assert!(!exists(&to));
     }
+    // A folder is not replaced, and what is in it stays.
+    write("c/keep");
+    for from in ["a/1", "a"] {
+        assert!(rename(&fake(&folder.join(from)), &fake(&folder.join("c"))).is_err());
+    }
+    assert!(exists(&folder.join("c/keep")) && exists(&folder.join("a/1")));
+    // Only in upper case; the storage says that the new name is there.
+    write("a/letters");
+    rename(&fake(&folder.join("a/letters")), &fake(&folder.join("a/LETTERS"))).unwrap();
+    assert!(list(&folder.join("a")).unwrap().contains(&"LETTERS".to_owned()));
+
     assert!(rename(&fake(&folder.join("a/1")), &folder.join("a/2")).is_err());
     assert!(exists(&folder.join("a/1")));
 }

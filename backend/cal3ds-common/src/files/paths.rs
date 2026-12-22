@@ -93,7 +93,8 @@ impl UserDirs {
 
     /// Moves one folder, as the settings do with NAND and SD card. It must exist.
     pub fn set(&mut self, which: UserPath, folder: PathBuf) -> io::Result<()> {
-        if !super::is_dir(&folder) {
+        // An empty path would be the top of a storage provider.
+        if folder.as_os_str().is_empty() || !super::is_dir(&folder) {
             return Err(io::ErrorKind::NotADirectory.into());
         }
         self.moved.insert(which, folder);

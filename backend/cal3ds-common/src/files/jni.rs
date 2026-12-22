@@ -47,20 +47,19 @@ macro_rules! call {
     }};
 }
 
-/// The `JNIEnv` of this thread. A thread that Java does not know is made known, until it ends.
+/// A thread that this file made known to Java, until it ends.
 struct Thread {
     vm: Ref,
     env: Ref,
-    attached: bool,
 }
 impl Drop for Thread {
     fn drop(&mut self) {
-        if self.attached {
-            // SAFETY: this thread was attached to this machine by `env_of`.
-            unsafe { call!(self.vm, number::DETACH_CURRENT_THREAD, () -> i32) };
-        }
+        // SAFETY: this thread was attached to this machine by `env_of`.
+        unsafe { call!(self.vm, number::DETACH_CURRENT_THREAD, () -> i32) };
     }
 }
+/// The `JNIEnv` of this thread. One that somebody else attached is asked for each time: who attached it may detach it, and
+/// then the old one points nowhere.
 fn env_of(vm: Ref) -> io::Result<Ref> {
     thread_local!(static THREAD: RefCell<Option<Thread>> = const { RefCell::new(None) });
     THREAD.with_borrow_mut(|thread| {
@@ -81,7 +80,9 @@ fn env_of(vm: Ref) -> io::Result<Ref> {
         if status != 0 || env.is_null() {
             return Err(io::Error::other(format!("no Java on this thread: {status}")));
         }
-        *thread = Some(Thread { vm, env, attached });
+        if attached {
+            *thread = Some(Thread { vm, env });
+        }
         Ok(env)
     })
 }
@@ -514,6 +515,17 @@ mod tests {
             scope.spawn(|| {
                 assert!(storage.exists("/thread") && storage.exists("/again"));
                 assert_eq!(ATTACHED.load(Ordering::Relaxed), 1);
+            });
+        });
+        // Somebody else had this thread attached, and it is not any more.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                KNOWN.set(true);
+                assert!(storage.exists("/thread"));
+                assert_eq!(ATTACHED.load(Ordering::Relaxed), 0);
+                KNOWN.set(false);
+                assert!(storage.exists("/thread"));
+                assert_eq!(ATTACHED.load(Ordering::Relaxed), 1, "the old environment was used");
             });
         });
         let calls = CALLS.lock().unwrap();

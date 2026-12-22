@@ -236,8 +236,9 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
 /// Replaces a file at `to`, also from or to a storage provider. Only the contents: Android may refuse the permissions that
 /// `std::fs::copy` sets.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let mut from = HostFile::open(from, OpenMode::Read)?.into_file();
-    io::copy(&mut from, &mut HostFile::open(to, OpenMode::Write)?.into_file())?;
+    // Not the `File` inside: the system's position of a duplicated descriptor can be anywhere.
+    let mut from = io::BufReader::with_capacity(1 << 16, HostFile::open(from, OpenMode::Read)?);
+    io::copy(&mut from, &mut HostFile::open(to, OpenMode::Write)?)?;
     Ok(())
 }
 /// Adds what `to` does not have. Goes on after an error and returns the first one.
