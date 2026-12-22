@@ -13,6 +13,8 @@ mod geometry_pipeline;
 mod interpreter;
 mod primitives;
 mod setup;
+#[cfg(test)]
+mod tests;
 mod vertex_loader;
 
 pub use geometry_pipeline::GeometryPipeline;
