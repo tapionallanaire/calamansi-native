@@ -170,6 +170,10 @@ struct Scene {
 }
 impl Scene {
     fn new(loses_tile_clears: bool, should_flush: bool) -> Option<Self> {
+        /// One device lives as long as the process. The driver of NVIDIA is unloaded with the last one while threads of
+        /// its own still run, which now and then crashes a test that makes many devices.
+        static KEEPS_THE_DRIVER: std::sync::LazyLock<Option<Arc<Device>>> = std::sync::LazyLock::new(device);
+        KEEPS_THE_DRIVER.as_ref()?;
         let mut device = device()?;
         let features = &mut Arc::get_mut(&mut device).expect("nobody else has it").features;
         if !features.multisample {
@@ -428,6 +432,9 @@ impl Step {
 struct Comparison {
     scene: Scene,
     count: u32,
+    areas: [vk::Rect2D; 5],
+    /// Target and area of the last draw.
+    drawn: (usize, usize),
 }
 impl Comparison {
     fn defer(&mut self, number: u32, area: usize) {
@@ -435,7 +442,7 @@ impl Comparison {
         let recorded = self.scene.recorded.clone();
         self.scene.gfx.defer_clear(DeferredClear {
             image: self.scene.image(number),
-            area: AREAS[area],
+            area: self.areas[area],
             value: vk::ClearValue { color: vk::ClearColorValue { uint32: [self.count, 0, 0, 0] } },
             carry_out: Box::new(move |gfx| note(gfx, &recorded, format!("C{number}"))),
         });
@@ -450,14 +457,16 @@ impl Comparison {
         match step.kind {
             0 => self.draw(step),
             2 => {
-                let within = (!step.same).then_some(AREAS[area]);
+                let within = (!step.same).then_some(self.areas[area]);
                 self.scene.gfx.passes.note_depth_read(one_of_two, within);
             }
             3 => {
+                // Often the pass that is open.
+                let (target, area) = if step.same { (target, area) } else { self.drawn };
                 let target = &self.scene.targets[target];
                 let (framebuffer, pass) = (target.handle, self.scene.gfx.passes.get(&target.pass));
                 let begin =
-                    PassBegin { framebuffer, pass, area: AREAS[area], clears: Default::default(), clear_count: 0 };
+                    PassBegin { framebuffer, pass, area: self.areas[area], clears: Default::default(), clear_count: 0 };
                 self.scene.gfx.begin_raw_pass(&begin);
                 self.scene.note("R".into());
             }
@@ -465,7 +474,7 @@ impl Comparison {
             5 => {
                 let passes = &self.scene.gfx.passes;
                 let first = passes.depth_left_unstored(self.scene.image(5), None);
-                let second = passes.depth_left_unstored(self.scene.image(6), Some(AREAS[area]));
+                let second = passes.depth_left_unstored(self.scene.image(6), Some(self.areas[area]));
                 self.scene.note(format!("U{}{}", first as u32, second as u32));
             }
             6 if area == 1 => self.scene.gfx.passes.always_store_depth(one_of_two),
@@ -477,6 +486,7 @@ impl Comparison {
         self.scene.gfx.flush(None, None);
     }
     fn draw(&mut self, step: Step) {
+        self.drawn = (step.target, step.area);
         let (colour, depth, samples) = TARGETS[step.target];
         let (plain, depth_there) = (samples == 1 && colour != SHADOW, has_depth(step.target));
         let overwrites = [step.overwrites & 1 != 0, step.overwrites & 2 != 0];
@@ -506,7 +516,7 @@ impl Comparison {
             image => self.scene.gfx.passes.note_draw_reads(&[self.scene.image(1 + image), texture]),
         }
         self.scene.gfx.passes.note_draw_tests_depth(depth_there && step.tests);
-        self.scene.begin(step.target, AREAS[step.area], overwrites);
+        self.scene.begin(step.target, self.areas[step.area], overwrites);
         self.scene.gfx.set_clear_deferral(false);
         self.count += 1;
         self.scene.note(format!("D{}", self.count));
@@ -517,17 +527,17 @@ impl Comparison {
 /// a scheduler that only collects. Bit 0 of the seed: `loses_tile_clears`, bit 1: `should_flush`.
 #[rustfmt::skip]
 const OF_THE_CPP: [(usize, u64); 32] = [
-    (3076, 0x67f913ac50763079), (5310, 0xc7c96a3893679182), (5378, 0xa8a3ce4a7ff7b7b3),
-    (4821, 0x0e64b3b2875039ed), (4957, 0x4c755ed4740ce93f), (5989, 0x84d3fb3bcd2a0eea),
-    (4100, 0x9eaa3cef60793116), (5710, 0x5230c5314e904295), (5531, 0x82784287dfb9c16a),
-    (5911, 0xd9f872b65490d8c0), (3912, 0xbd8bf28a994f0ba8), (3909, 0xc1983f1898d84bce),
-    (2951, 0x33237e43cddb4126), (4978, 0x349b05a8d711c429), (2911, 0xf39ec7d8d3be7fe6),
-    (5110, 0x54367ed7d4341362), (4673, 0xe52b1328e644f1d5), (4590, 0xcfdde0a89fb80bc3),
-    (4388, 0x6179f92a94a5ac70), (5729, 0x917d90b71ce63f39), (2945, 0x5e7b046a338e7a84),
-    (6084, 0x3cc29b03f1555400), (4186, 0x08edad6e15188e9a), (4868, 0x1ab524d127f7f1d6),
-    (3392, 0x5cf0039621c48382), (4531, 0xfe1532041d5e3fa8), (3560, 0x46391de747d700fb),
-    (3011, 0x6ba10853254683c0), (5332, 0x9d30717b7816e3ed), (3879, 0x0eb99572a7733760),
-    (3379, 0x2e38d6883bc5862d), (3714, 0x370c2a44a4b91d06),
+    (4865, 0x6ecb922d182f084d), (3966, 0x2c74f8c632616394), (3899, 0x018ac5343a1cd86e),
+    (3401, 0xffb59d526db1f095), (4585, 0x5da1b88550bd03a7), (4936, 0x964884954522c725),
+    (5628, 0xafccdfcbcc2743a9), (4241, 0x41085ecafc0d635f), (3470, 0x732e9cccc9de1c8e),
+    (4981, 0x3f977b270cc0f776), (4290, 0x42878c4ddfe230f2), (7649, 0x4a9b0ec291cad216),
+    (3209, 0xeb5f45ec4809c56d), (4601, 0x20e1cd8aae1fb3d1), (5540, 0xf0e269d3ab9aa05a),
+    (4414, 0x55d109c43c21a404), (5337, 0x6bd2bc921c90e8a6), (4859, 0x64f230d2913955cd),
+    (2576, 0x3276bb5c4d5ff909), (8572, 0xbb55adf7ed510460), (3601, 0xc8d350a2602dd7fd),
+    (3202, 0x82148ca2db0a4300), (3697, 0xad5ebf6c69f4fb66), (3938, 0xbe72560d519028f5),
+    (4068, 0x54a5845b7e7eae21), (3285, 0xc1c453e119cb86e1), (3876, 0xb209ee6fd6a10e73),
+    (5235, 0xad54a96e12a8870e), (4040, 0x5e2cd04b4957fc52), (5737, 0x4ae0232544b95f54),
+    (5402, 0xc557c5878166e593), (4274, 0x815ee02bb0a4d6e8),
 ];
 
 /// Scenes that repeat for as long as it takes to learn from them, with something else now and then.
@@ -535,9 +545,14 @@ const OF_THE_CPP: [(usize, u64); 32] = [
 fn records_what_the_cpp_records() {
     for (seed, expected) in OF_THE_CPP.into_iter().enumerate() {
         let Some(scene) = Scene::new(seed & 1 != 0, seed & 2 != 0) else { return };
-        let mut comparison = Comparison { scene, count: 0 };
+        let mut comparison = Comparison { scene, count: 0, areas: AREAS, drawn: (0, 0) };
         let first_tick = comparison.scene.gfx.scheduler.ticks().current();
         let mut rng = Rng::new(seed as u32);
+        for area in &mut comparison.areas[1..] {
+            let start = [rng.below(4), rng.below(4)];
+            let size = start.map(|start| 16 * (1 + rng.below(4 - start)));
+            *area = rect(start[0] as i32 * 16, start[1] as i32 * 16, size[0], size[1]);
+        }
         for _ in 0..3 {
             let others = rng.below(2) != 0;
             let steps = 3 + rng.below(8);

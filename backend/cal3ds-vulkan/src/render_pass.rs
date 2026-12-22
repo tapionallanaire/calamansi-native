@@ -682,7 +682,8 @@ impl Gfx {
             self.passes.open.as_ref().map(|open| open.begin)
             && (framebuffer, pass, area, 0) == (begin.framebuffer, begin.pass, begin.area, begin.clear_count)
         {
-            return self.passes.go_on(None, None);
+            let reads = self.passes.open.as_ref().and_then(|open| open.reads);
+            return self.passes.go_on(reads, None);
         }
         self.end_pass();
         self.begin_open_pass(OpenPass::new(*begin));
