@@ -205,9 +205,8 @@ pub fn list(root: &Path, title_id: u64) -> Vec<BundledMod> {
 /// Those that a value of `fps_mod` names, in its order. The app sets the display to 60 Hz times the largest
 /// `refresh_multiplier` of them: a 120 Hz screen left at 60 Hz shows only every other picture.
 pub fn chosen(root: &Path, title_id: u64, fps_mod: &str) -> Vec<BundledMod> {
-    let folder = title_folder(root, title_id);
-    let ids = fps_mod.split('+').filter(|id| !id.is_empty());
-    ids.filter_map(|id| BundledMod::read(folder.join(id), id)).collect()
+    let mods = list(root, title_id);
+    fps_mod.split('+').filter_map(|id| mods.iter().find(|m| m.id == id).cloned()).collect()
 }
 
 /// Mods that cannot run together, among the chosen ones: two frame-rate mods, or two that patch the same code.

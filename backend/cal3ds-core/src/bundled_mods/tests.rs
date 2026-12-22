@@ -220,7 +220,7 @@ fn a_mod_ini_as_the_app_reads_it() {
     assert_eq!(odd.headers, BTreeMap::from([([0xAB; 32], "code.ips".into()), ([0xCD; 32], String::new())]));
     assert_eq!(odd.builds, [[0xAB; 32], [0xCD; 32]]);
     assert_eq!((odd.patch(""), odd.patch("code.ips")), (None, Some(b"x".to_vec())));
-    assert_eq!(ids(&chosen(&temp.0, 0x0004_0000_0000_0100, "odd++gone+bare")), "odd+bare");
+    assert_eq!(ids(&chosen(&temp.0, 0x0004_0000_0000_0100, "odd++gone+../0004000000000100/odd+bare")), "odd+bare");
     assert_eq!(parse_hash(&"é".repeat(32)), None);
 }
 
