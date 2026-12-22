@@ -10,6 +10,7 @@
 //! With one thread, the storage would also keep the lines from logcat, and once the queue was full every thread that
 //! logs would wait with it, the emulation's among them.
 
+pub mod checked;
 pub mod diagnostics;
 pub mod experiments;
 pub mod filter;
