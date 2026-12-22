@@ -4,6 +4,7 @@
 
 use super::super::*;
 use super::configure::{Random, no_options};
+use crate::Gfx;
 use crate::device::{Buffer, Features, Image};
 use crate::disk_cache::FragmentOptions;
 use crate::pipelines::{

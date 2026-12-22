@@ -14,12 +14,9 @@ use cal3ds_common::math::Rect;
 use cal3ds_pica::PicaState;
 use cal3ds_pica::frame_state;
 use cal3ds_pica::rasterizer::ListResults;
-use cal3ds_video::RasterizerCache;
 use cal3ds_video::cache::DrawTarget;
 use cal3ds_video::runtime::{CachedSurface, Runtime};
-use cal3ds_video::surface::{
-    BufferTextureCopy, DrawAreas, FramebufferParams, PixelFormat, SurfaceParams, TextureCopy, flag,
-};
+use cal3ds_video::surface::{BufferTextureCopy, FramebufferParams, PixelFormat, SurfaceParams, TextureCopy};
 
 /// Bytes of all pictures that are kept, at four a pixel.
 const BUDGET: u64 = 96 << 20;
@@ -162,41 +159,6 @@ fn retire(runtime: &mut TextureRuntime, image: &mut Option<Surface>) {
     if let Some(image) = image.take() {
         runtime.retire(image);
     }
-}
-
-/// The colour buffer that the registers name and the area as it lies in the cache's surface of it, without making
-/// anything ready. `None` if there is no such surface.
-///
-/// [`ListResults::fits`] gets the rasterizer to look at only. The surface that holds what was drawn is the one that is
-/// valid there; of several (one for each screen's scale) the largest is taken, so that what is said to fit does.
-fn area_of_colour(cache: &RasterizerCache<TextureRuntime>, pica: &PicaState, area: &Rect<i32>) -> Option<Rect<u32>> {
-    let regs = &pica.regs.internal;
-    let config = regs.framebuffer.framebuffer();
-    let format = PixelFormat::of_colour_buffer(config.color_format().0);
-    if format == PixelFormat::Invalid {
-        return None;
-    }
-    let mut asked = SurfaceParams {
-        addr: config.color_buffer_physical_address(),
-        format,
-        width: config.width(),
-        height: config.height(),
-        is_tiled: true,
-        ..Default::default()
-    };
-    asked.update();
-    let rects = cache.surfaces.iter().filter_map(|(_, surface)| {
-        let base = surface.base();
-        if base.flags & flag::RENDER_TARGET == 0 || !base.params.can_sub_rect(&asked) {
-            return None;
-        }
-        let scale = &base.params.scale;
-        let surfaces = base.params.scaled_sub_rect(&asked);
-        let rect = DrawAreas::new(&regs.rasterizer, scale, surfaces, config.is_flipped()).rect_of(scale, *area);
-        let drawn = base.params.interval_of_rect(&scale.guest_rect(&rect), base.params.level_of(asked.addr));
-        base.is_valid(&drawn).then_some(rect)
-    });
-    rects.max_by_key(|rect| rect.area())
 }
 
 impl VulkanRasterizer {
@@ -347,9 +309,10 @@ impl ListResults for VulkanRasterizer {
         }
     }
 
-    fn fits(&self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool {
-        // `capture` looks at the budget again, with the target made ready.
-        area_of_colour(&self.cache, pica, area).is_none_or(|rect| self.results.bytes_with(slot, &rect, depth) <= BUDGET)
+    fn fits(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool {
+        // Without a target `capture` says why.
+        let place = self.place(pica, area, depth);
+        place.is_none_or(|place| self.results.bytes_with(slot, &place.rect, depth) <= BUDGET)
     }
 
     fn verify(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>) -> Option<u32> {

@@ -184,7 +184,7 @@ impl VulkanRasterizer {
         let device = runtime.gfx.device.clone();
         let mut cache = RasterizerCache::new(memory.clone(), &mut runtime, settings);
         cache.set_liveness(Some(liveness));
-        let mut pipelines = PipelineCache::new(&mut runtime.gfx, dirs, settings, title_id);
+        let mut pipelines = PipelineCache::new(&mut runtime.gfx, dirs.clone(), settings, title_id);
 
         let stream = |usage, size| StreamBuffer::new(&device, usage, size, StreamKind::Stream);
         // Two floats are the smallest texel of its views.
@@ -251,7 +251,8 @@ impl VulkanRasterizer {
         let coarse = device.features.shading_rate_log2;
         let fast = coarse == 0 && !Experiment::StandInAtFullRate.on();
         let can = asynchronous && device.features.pipeline_library && device.features.pipeline_cache_control;
-        let stand_in = (wanted != StandInShaders::Off && can).then(|| StandIn::new(&mut runtime.gfx, fast));
+        let stand_in =
+            (wanted != StandInShaders::Off && can).then(|| StandIn::with_builds(pipelines.builds(), &dirs, fast));
         log::info!(
             target: LOG,
             "Stand-in fragment shader: {} (setting {}, the GPU shades up to {side}x{side})",

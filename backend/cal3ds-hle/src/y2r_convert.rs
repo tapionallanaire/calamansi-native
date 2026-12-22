@@ -19,7 +19,7 @@
 //! So those are believed not to be valid. The first is refused here, the second gives what one would expect.
 
 use cal3ds_api::VAddr;
-use cal3ds_mem::memory::{AddressSpace, GuestMemory};
+use cal3ds_mem::memory::AddressSpace;
 
 use crate::y2r::{BlockAlignment, ConversionBuffer, ConversionConfig, InputFormat, OutputFormat, Rotation};
 
@@ -44,7 +44,7 @@ const MORTON: [u8; 64] = [
 /// Settings that no hardware takes are logged and convert nothing, or not all; the C++ ends the program.
 ///
 /// `space` is the one of the program that the buffers belong to. Its writes tell the GPU's caches and Run-Ahead.
-pub fn convert(_memory: &GuestMemory, space: &AddressSpace, config: ConversionConfig) {
+pub fn convert(space: &AddressSpace, config: ConversionConfig) {
     if let Err(problem) = convert_strips(space, config) {
         log::error!("Y2R: {problem} ({config:?})");
     }

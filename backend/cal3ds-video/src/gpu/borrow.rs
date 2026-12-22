@@ -149,7 +149,7 @@ impl ListResults for &Lent<'_> {
             results.release(slot);
         }
     }
-    fn fits(&self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool {
+    fn fits(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool {
         self.take().list_results().is_some_and(|results| results.fits(pica, slot, area, depth))
     }
     fn verify(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>) -> Option<u32> {

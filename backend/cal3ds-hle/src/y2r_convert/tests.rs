@@ -138,7 +138,7 @@ fn memory_is_as_the_cpp_leaves_it() {
             source_yuyv,
             destination: buffer(address, unit, gap),
         };
-        convert(&space.mem, &space, config);
+        convert(&space, config);
         let hash = contents(&space)
             .iter()
             .fold(0xCBF2_9CE4_8422_2325u64, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3));
@@ -152,14 +152,14 @@ fn strips_turn_by_themselves() {
     let space = space();
     let mut config = ramp(&space, 16, 16);
     config.rotation = Rotation::Clockwise180;
-    convert(&space.mem, &space, config);
+    convert(&space, config);
     let got = reds(&space, 256);
     let expected: Vec<u8> = (0..=127).rev().chain((128..=255).rev()).collect();
     assert_eq!(got, expected);
 
     config.rotation = Rotation::Clockwise90;
     config.destination.transfer_unit = 32;
-    convert(&space.mem, &space, config);
+    convert(&space, config);
     assert_eq!(reds(&space, 8), [112, 96, 80, 64, 48, 32, 16, 0]);
 }
 
@@ -184,10 +184,10 @@ fn a_picture_with_settings_that_cannot_be_changes_nothing() {
     for change in changes {
         let mut config = good;
         change(&mut config);
-        convert(&space.mem, &space, config);
+        convert(&space, config);
         assert!(contents(&space) == before, "{config:?}");
     }
-    convert(&space.mem, &space, good);
+    convert(&space, good);
     assert!(contents(&space) != before);
 }
 
@@ -197,7 +197,7 @@ fn unmapped_buffers_do_no_harm() {
     let mut config = ramp(&space, 16, 8);
     config.source_v.address = SIZE;
     config.destination.address = SIZE - 64;
-    convert(&space.mem, &space, config);
+    convert(&space, config);
     // V is 0 there: green is (-0x58 * 0x80 / 8 + 0x10EE + 0x18) / 32.
     assert_eq!(contents(&space)[SIZE as usize - 64..][..4], [0xFF, 0, 92, 0]);
 }
@@ -218,7 +218,7 @@ fn run_ahead_hears_of_the_output() {
     config.destination.gap = 4;
     let log = Arc::new(Log::default());
     space.mem.set_write_log(Some(log.clone()));
-    convert(&space.mem, &space, config);
+    convert(&space, config);
     space.mem.set_write_log(None);
     assert_eq!(*log.0.lock(), (0..8).map(|line| (0x5_0000 + line * 68, 64)).collect::<Vec<_>>());
 }

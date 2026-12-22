@@ -118,7 +118,7 @@ pub trait ListResults {
     fn capture(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool;
     fn restore(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool;
     fn release(&mut self, slot: u32);
-    fn fits(&self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool {
+    fn fits(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool {
         true
     }
     /// Pixels that differ from the kept picture. `None` if it cannot compare.

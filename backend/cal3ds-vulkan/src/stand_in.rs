@@ -27,7 +27,6 @@ mod tests;
 
 pub use config::configure;
 
-use crate::Gfx;
 use crate::device::Device;
 use crate::pipelines::{Builds, STAND_IN_SHADER, STAND_IN_STRIDE, Shader};
 use ash::vk;
@@ -253,10 +252,6 @@ pub struct StandIn {
     frame: u32,
 }
 impl StandIn {
-    /// It cannot be made from this: see [`Self::with_builds`], which the rasterizer has to call instead.
-    pub fn new(_: &mut Gfx, _: bool) -> Self {
-        unimplemented!("the stand-in's shaders have to be known to `Builds`: call `StandIn::with_builds`")
-    }
     /// `fast`: for a GPU that cannot shade coarsely. All shaders are there when this returns. The driver compiles them with
     /// the first pipelines.
     pub fn with_builds(builds: &Arc<Builds>, dirs: &UserDirs, fast: bool) -> Self {

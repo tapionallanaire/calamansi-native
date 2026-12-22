@@ -230,6 +230,7 @@ impl Opened {
             fragment_stores_and_atomics: core.fragment_stores_and_atomics,
             shader_storage_image_multisample: core.shader_storage_image_multisample,
             shader_clip_distance: core.shader_clip_distance,
+            shader_sampled_image_array_dynamic_indexing: core.shader_sampled_image_array_dynamic_indexing,
             // ETC1 textures kept in their blocks.
             texture_compression_etc2: core.texture_compression_etc2,
             // Measuring: how often the pixels of a pass are shaded.

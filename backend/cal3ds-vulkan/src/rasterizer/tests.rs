@@ -132,8 +132,11 @@ impl Bench {
         let name = format!("cal3ds-rasterizer-{}-{}", std::process::id(), NEXT.fetch_add(1, Relaxed));
         let folder = Folder(std::env::temp_dir().join(name));
         std::fs::create_dir_all(&folder.0).unwrap();
-        let settings =
-            Arc::new(Settings { stand_in_shaders: StandInShaders::Off, use_disk_shader_cache: false, ..settings });
+        let stand_in_shaders = match settings.stand_in_shaders {
+            StandInShaders::On => StandInShaders::On,
+            _ => StandInShaders::Off,
+        };
+        let settings = Arc::new(Settings { stand_in_shaders, use_disk_shader_cache: false, ..settings });
         let memory = GuestMemory::new(false).unwrap();
         let runtime = TextureRuntime::new(Gfx::new(device), &settings, 2);
         let dirs = Arc::new(UserDirs::new(folder.0.clone()));
@@ -782,6 +785,44 @@ fn draws_wait_for_nobody() {
     let picture = bench.read(TARGET, BYTES);
     assert_eq!(pixel(&picture, 4, 4), RED_PIXEL);
     bench.finish();
+}
+
+/// Once the stand-in's pipeline is there, draws whose own is not are drawn with it, and look the same.
+#[test]
+fn the_stand_in_draws_what_waits_for_its_shader() {
+    let settings =
+        Settings { async_shader_compilation: true, stand_in_shaders: StandInShaders::On, ..Default::default() };
+    let Some(mut bench) = Bench::with(settings) else { return };
+    if bench.gpu.stand_in.is_none() {
+        return eprintln!("not tested, this GPU does not put pipelines together from parts");
+    }
+    bench.put_vertices(&[quad([0, 0, 8, 8], -0.5, RED), quad([8, 0, 16, 8], -0.5, GREEN)].concat());
+    let start = Instant::now();
+    // Each a fragment shader of its own that leaves the colour as it is: replace, modulate, add, interpolate, multiply and
+    // add, add and multiply, all of it with itself.
+    let ways = (0..6u32.pow(5)).map(|number| {
+        std::array::from_fn::<_, 5, _>(|stage| [0, 1, 2, 4, 8, 9][(number / 6u32.pow(stage as u32) % 6) as usize])
+    });
+    for combiners in ways {
+        assert!(start.elapsed().as_secs() < 60, "the stand-in never drew");
+        for (stage, combiner) in [0xC8, 0xD0, 0xD8, 0xF0, 0xF8].into_iter().zip(combiners) {
+            let words = bench.regs().words_mut();
+            words[stage] = 0x0FFF_0FFF;
+            words[stage + 2] = combiner | combiner << 16;
+        }
+        bench.put(TARGET, &vec![0; BYTES as usize]);
+        let not_drawn = bench.gpu.draws_not_drawn();
+        bench.draw(false, true, 0);
+        let picture = bench.read(TARGET, BYTES);
+        if bench.gpu.draws_not_drawn() == not_drawn {
+            assert_eq!([4, 12].map(|x| pixel(&picture, x, 4)), [RED_PIXEL, GREEN_PIXEL], "{combiners:?}");
+        }
+        if bench.gpu.waiting.stand_in_draws() > 20 {
+            return bench.finish();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("the stand-in drew {} times", bench.gpu.waiting.stand_in_draws());
 }
 
 #[test]

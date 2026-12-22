@@ -7,7 +7,7 @@
 use super::VulkanRasterizer;
 use super::draw::{Chosen, FS, GS, VS, fragment_config};
 use super::vertices::software_layout;
-use crate::pipelines::{Bindings, BuildFor, Pipeline, STAND_IN_SHADER, STAND_IN_STRIDE, StaticPipelineState};
+use crate::pipelines::{Bindings, BuildFor, Pipeline, StaticPipelineState};
 use crate::stand_in::{self, StandInConfig, StandInUniforms};
 use ash::vk;
 use bytemuck::bytes_of;
@@ -83,6 +83,10 @@ impl Waiting {
             counts: Counts::default(),
             logged_frame: 0,
         }
+    }
+    #[cfg(test)]
+    pub fn stand_in_draws(&self) -> u32 {
+        self.counts.draws
     }
     pub fn not_ready(&self) -> u32 {
         self.counts.not_ready
@@ -305,7 +309,7 @@ impl VulkanRasterizer {
     ) -> Option<Arc<Pipeline>> {
         // Kept until the pipeline has it.
         let _shader = self.stand_in.as_ref()?.shader(variant);
-        state.shaders[FS] = STAND_IN_SHADER + u64::from(variant) + u64::from(rate) * STAND_IN_STRIDE;
+        state.shaders[FS] = stand_in::shader_number(variant, rate);
         self.pipelines.find(&mut self.runtime.gfx, state, &self.draw.pass, build)
     }
 

@@ -51,10 +51,14 @@ impl StreamBuffer {
     /// Smaller than `size` if there is not that much memory: see [`Self::size`].
     pub fn new(device: &Arc<Device>, usage: vk::BufferUsageFlags, size: u64, kind: StreamKind) -> Self {
         let mut attempt = size;
+        // What the memory is chosen for. A PC may have only 256 MiB that both the processor and the card see at once, for
+        // all programs together: when that is full, memory of the processor does as well, only slower.
+        let mut memory_for = kind;
         loop {
-            match Self::try_new(device, usage, attempt, kind) {
+            match Self::try_new(device, usage, attempt, kind, memory_for) {
                 Ok(buffer) => return buffer,
                 Err(Failure::Shrink(to)) => attempt = to,
+                Err(Failure::Vulkan(_)) if memory_for == StreamKind::Stream => memory_for = StreamKind::Upload,
                 Err(Failure::Vulkan(_)) if attempt / 2 >= (8 << 10) => attempt /= 2,
                 Err(Failure::Vulkan(error)) => {
                     log::error!(target: LOG, "Failed to allocate {kind:?} buffer of preferred size {} KiB", size >> 10);
@@ -68,6 +72,7 @@ impl StreamBuffer {
         usage: vk::BufferUsageFlags,
         size: u64,
         kind: StreamKind,
+        memory_for: StreamKind,
     ) -> Result<Self, Failure> {
         let raw = &device.raw;
         let info = vk::BufferCreateInfo::default().size(size).usage(usage);
@@ -80,7 +85,7 @@ impl StreamBuffer {
             raw.get_buffer_memory_requirements2(&of_buffer, &mut requirements);
             let needs = requirements.memory_requirements;
 
-            let Some(index) = memory_type(&device.memory, needs.memory_type_bits, kind) else {
+            let Some(index) = memory_type(&device.memory, needs.memory_type_bits, memory_for) else {
                 fatal("No kind of memory for a stream buffer", vk::Result::ERROR_FEATURE_NOT_PRESENT);
             };
             let memory_type = device.memory.memory_types[index as usize];
