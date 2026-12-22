@@ -679,11 +679,18 @@ fn a_frame_that_is_thrown_away_changes_no_file() {
     };
     assert!(!aborts(&mut program, 0x12, &[4, TITLE, 101, 2], true, &[4]), "reading is fine");
     assert!(!aborts(&mut program, 1, &[TITLE, 10, 8], true, &[]), "so is a directory that is there");
+    // A file that is there is opened and read in one frame, while the checkpoint has the same one open.
+    assert!(!aborts(&mut program, 1, &[TITLE, 101, 2], true, &[]), "Open of a file that is there");
+    assert!(!aborts(&mut program, 2, &[4], false, &[4]), "Read of what the same frame opened");
+    assert_eq!(program.get(0, 4), b"icon");
     // The frame before the state is read again.
     program.cecd(|cecd| load(cecd, &state, StateMode::RunAhead)).unwrap();
     assert!(aborts(&mut program, 5, &[4], false, &[4]), "Write");
     assert!(aborts(&mut program, 2, &[4], false, &[4]), "Read closes a file of the checkpoint");
     assert!(aborts(&mut program, 1, &[TITLE, 110, 2], true, &[]), "Open");
+    std::fs::write(program.file("/CEC/000ec300/MBoxData.050"), [7; 8]).unwrap();
+    assert!(aborts(&mut program, 1, &[TITLE, 150, 2], true, &[]), "Open of the program id, which writes it");
+    assert_eq!(program.stored("/CEC/000ec300/MBoxData.050"), [7; 8]);
     assert!(aborts(&mut program, 1, &[5, 11, 8], true, &[]), "Open of a new directory");
     assert!(aborts(&mut program, 6, &[TITLE, 1, 8, 8], false, &[8, 8]), "WriteMessage");
     assert!(aborts(&mut program, 8, &[TITLE, 101, 0, 0], false, &[8]), "Delete");

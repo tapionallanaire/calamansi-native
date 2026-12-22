@@ -313,8 +313,14 @@ impl Cecd {
                 Err(_) => (NO_DATA, 0),
             }
         } else {
-            // Made if it is not there, whatever the mode says.
-            real_frame()?;
+            // Made if it is not there, whatever the mode says. Run-Ahead goes on if that changes nothing: a rollback opens
+            // the file of its checkpoint again.
+            let changes_nothing = speculation::is_active()
+                && path_type != PathType::MBOX_PROGRAM_ID
+                && self.boxes.open_file(&path, Mode(1 | 2)).is_ok();
+            if !changes_nothing {
+                real_frame()?;
+            }
             match self.boxes.open_file(&path, READ_CREATE) {
                 Ok(file) => {
                     let size = file.size() as u32;
