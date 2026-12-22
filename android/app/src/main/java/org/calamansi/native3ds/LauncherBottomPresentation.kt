@@ -106,6 +106,7 @@ class LauncherBottomPresentation(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        org.calamansi.native3ds.ui.Themes.apply(context)
         window?.addFlags(
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,

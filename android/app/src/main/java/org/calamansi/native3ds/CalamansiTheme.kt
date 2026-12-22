@@ -18,45 +18,68 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
+import org.calamansi.native3ds.ui.Themes
 
 /**
- * Calamansi Grove design system: warm deep forest-charcoal surfaces,
- * vibrant calamansi lime focus rings, ripe citrus gold build actions,
- * and emerald play actions with tactile handheld focus feedback.
+ * The launcher's older building blocks, in the chosen theme's colours: every name below reads one of the theme's colours (ui.Themes, R.color.pn_*),
+ * so a screen that is not yet built from ui.PUi goes with the ones that are. In the Calamansi theme at night they are close to the values they always were.
+ * Screens read them while they are built; a theme picked on the Theme page shows here once the screen is made again.
  */
 object CalamansiTheme {
-    const val BG = 0xFF0A120D.toInt()
-    const val SURFACE = 0xFF121E17.toInt()
-    const val SURFACE_ELEVATED = 0xFF18271E.toInt()
-    const val SURFACE_PRESSED = 0xFF213529.toInt()
-    const val STROKE = 0xFF263B2F.toInt()
-    const val STROKE_SOFT = 0xFF1D2E24.toInt()
+    /** The theme's colour, or the Calamansi theme's at night where no app runs (unit tests) */
+    private fun theme(res: Int, night: Long): Int = Themes.app?.getColor(res) ?: night.toInt()
 
-    const val LIME = 0xFFA3E635.toInt()
-    const val LIME_BRIGHT = 0xFFBEF264.toInt()
-    const val LIME_DEEP = 0xFF65A30D.toInt()
-    const val ON_LIME = 0xFF0F1A08.toInt()
+    /** A status colour no theme names: its shade for dark grounds or for light ones; in Monochrome the text's grey */
+    private fun hue(onDark: Long, onLight: Long): Int = when {
+        Themes.app?.let { Themes.current(it) } == Themes.MONO -> TEXT_PRIMARY
+        dark -> onDark.toInt()
+        else -> onLight.toInt()
+    }
 
-    const val EMERALD = 0xFF10B981.toInt()
-    const val EMERALD_SOFT = 0xFF0D3326.toInt()
-    const val ON_EMERALD = 0xFF032319.toInt()
+    private val dark get() = ColorUtils.calculateLuminance(BG) < 0.5
+    private fun soft(color: Int) = ColorUtils.blendARGB(SURFACE, color, 0.18f)
+    private fun ink(on: Int) = if (ColorUtils.calculateLuminance(on) > 0.3) 0xFF0F1A08.toInt() else 0xFFFFFFFF.toInt()
 
-    const val CITRUS_GOLD = 0xFFFBBF24.toInt()
-    const val CITRUS_GOLD_SOFT = 0xFF332609.toInt()
-    const val ON_GOLD = 0xFF1F1402.toInt()
+    val BG get() = theme(R.color.pn_bg, 0xFF0A120D)
+    val SURFACE get() = theme(R.color.pn_card, 0xFF121E17)
+    val SURFACE_ELEVATED get() = theme(R.color.pn_tint, 0xFF1D3024)
+    val SURFACE_PRESSED get() = ColorUtils.blendARGB(SURFACE_ELEVATED, TEXT_PRIMARY, 0.08f)
+    val STROKE get() = theme(R.color.pn_card_stroke, 0xFF263B2F)
+    val STROKE_SOFT get() = ColorUtils.blendARGB(SURFACE, STROKE, 0.6f)
 
-    const val SKY = 0xFF38BDF8.toInt()
-    const val SKY_SOFT = 0xFF0C2A3B.toInt()
+    /** The accent: focus, picked chips, links */
+    val LIME get() = theme(R.color.pn_accent, 0xFFA3E635)
+    val LIME_BRIGHT get() = LIME
+    val LIME_DEEP get() = theme(R.color.pn_primary_deep, 0xFFFBBF24)
+    val ON_LIME get() = ink(LIME)
 
-    const val CORAL = 0xFFFF7043.toInt()
-    const val CORAL_SOFT = 0xFF341812.toInt()
+    /** Ready, Play */
+    val EMERALD get() = theme(R.color.pn_leaf, 0xFF10B981)
+    val EMERALD_SOFT get() = soft(EMERALD)
+    val ON_EMERALD get() = theme(R.color.pn_on_leaf, 0xFF032319)
 
-    const val TEXT_PRIMARY = 0xFFF3F7F0.toInt()
-    const val TEXT_SECONDARY = 0xFF9AB3A4.toInt()
-    const val TEXT_MUTED = 0xFF688072.toInt()
+    /** Build, waiting */
+    val CITRUS_GOLD get() = hue(0xFFFBBF24, 0xFF8A5A00)
+    val CITRUS_GOLD_SOFT get() = soft(CITRUS_GOLD)
+    val ON_GOLD get() = ink(CITRUS_GOLD)
 
-    const val PANEL_BG = 0xF2101A14.toInt()
-    const val PANEL_TABS = 0xFF17251D.toInt()
+    /** Screens, sync */
+    val SKY get() = hue(0xFF38BDF8, 0xFF0B6A97)
+    val SKY_SOFT get() = soft(SKY)
+
+    val CORAL get() = theme(R.color.pn_danger, 0xFFFF8A65)
+    val ON_CORAL get() = ink(CORAL)
+    val CORAL_SOFT get() = theme(R.color.pn_danger_tint, 0xFF341812)
+
+    val TEXT_PRIMARY get() = theme(R.color.pn_text, 0xFFF3F7F0)
+    val TEXT_SECONDARY get() = theme(R.color.pn_text_2, 0xFFBACDC1)
+    val TEXT_MUTED get() = ColorUtils.blendARGB(BG, TEXT_SECONDARY, 0.8f)
+
+    /** The in-game panel, and the small pills over the game */
+    val PANEL_BG get() = ColorUtils.setAlphaComponent(SURFACE, 0xF2)
+    val PANEL_TABS get() = SURFACE_ELEVATED
+    val OVERLAY get() = ColorUtils.setAlphaComponent(BG, 0xC4)
 
     fun dp(ctx: Context, v: Int): Int = Math.round(v * ctx.resources.displayMetrics.density)
     fun dpF(ctx: Context, v: Float): Float = v * ctx.resources.displayMetrics.density
@@ -91,7 +114,7 @@ object CalamansiTheme {
             addState(intArrayOf(), normal)
         }
         val mask = roundRect(ctx, Color.WHITE, null, radiusDp)
-        return RippleDrawable(ColorStateList.valueOf(0x33A3E635), states, mask)
+        return RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(LIME, 0x33)), states, mask)
     }
 
     fun pillButton(
@@ -156,7 +179,7 @@ object CalamansiTheme {
                 addState(intArrayOf(), normal)
             }
             background = RippleDrawable(
-                ColorStateList.valueOf(0x33A3E635),
+                ColorStateList.valueOf(ColorUtils.setAlphaComponent(LIME, 0x33)),
                 states,
                 roundRect(ctx, Color.WHITE, null, 20),
             )

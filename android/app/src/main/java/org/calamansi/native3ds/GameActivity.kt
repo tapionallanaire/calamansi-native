@@ -281,7 +281,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(CalamansiTheme.TEXT_PRIMARY)
             textSize = 11f
             typeface = Typeface.MONOSPACE
-            background = CalamansiTheme.roundRect(this@GameActivity, 0xA80A120D.toInt(), CalamansiTheme.STROKE, 99, 1)
+            background = CalamansiTheme.roundRect(this@GameActivity, CalamansiTheme.OVERLAY, CalamansiTheme.STROKE, 99, 1)
             setPadding(
                 CalamansiTheme.dp(this@GameActivity, 12),
                 CalamansiTheme.dp(this@GameActivity, 4),
@@ -308,7 +308,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(CalamansiTheme.LIME_BRIGHT)
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            background = CalamansiTheme.roundRect(this@GameActivity, 0xA80A120D.toInt(), CalamansiTheme.STROKE, 99, 1)
+            background = CalamansiTheme.roundRect(this@GameActivity, CalamansiTheme.OVERLAY, CalamansiTheme.STROKE, 99, 1)
             setPadding(CalamansiTheme.dp(context, 12), CalamansiTheme.dp(context, 4), CalamansiTheme.dp(context, 12), CalamansiTheme.dp(context, 4))
             visibility = View.GONE
         }
@@ -877,7 +877,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             val strip = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(0xFF080F0A.toInt())
+                setBackgroundColor(CalamansiTheme.BG)
                 setPadding(
                     CalamansiTheme.dp(context, 12),
                     CalamansiTheme.dp(context, 5),
@@ -970,7 +970,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             root.addView(strip)
             deviceBar = TextView(context).apply {
                 setTextColor(CalamansiTheme.TEXT_SECONDARY)
-                setBackgroundColor(0xFF080F0A.toInt())
+                setBackgroundColor(CalamansiTheme.BG)
                 textSize = 10f
                 typeface = Typeface.MONOSPACE
                 maxLines = 1

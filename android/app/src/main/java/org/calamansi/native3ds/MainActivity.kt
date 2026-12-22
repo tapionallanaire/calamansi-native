@@ -532,7 +532,7 @@ class MainActivity : AppCompatActivity() {
                     this@MainActivity,
                     "Grant Access",
                     CalamansiTheme.CORAL,
-                    Color.WHITE,
+                    CalamansiTheme.ON_CORAL,
                     null,
                     10,
                 ) {
@@ -1084,7 +1084,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 setTextColor(CalamansiTheme.TEXT_PRIMARY)
                 gravity = Gravity.CENTER
-                background = CalamansiTheme.roundRect(this@MainActivity, 0xCC0A120D.toInt(), CalamansiTheme.STROKE, 99, 1)
+                background = CalamansiTheme.roundRect(this@MainActivity, CalamansiTheme.OVERLAY, CalamansiTheme.STROKE, 99, 1)
                 val sz = CalamansiTheme.dp(this@MainActivity, 28)
                 layoutParams = FrameLayout.LayoutParams(sz, sz, Gravity.BOTTOM or Gravity.END).apply {
                     val m = CalamansiTheme.dp(this@MainActivity, 6)

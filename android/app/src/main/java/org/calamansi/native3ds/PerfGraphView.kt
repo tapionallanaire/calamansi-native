@@ -49,7 +49,7 @@ class PerfGraphView(context: Context) : View(context) {
     }
 
     init {
-        background = CalamansiTheme.roundRect(context, 0xA80A120D.toInt(), CalamansiTheme.STROKE, 8, 1)
+        background = CalamansiTheme.roundRect(context, CalamansiTheme.OVERLAY, CalamansiTheme.STROKE, 8, 1)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
