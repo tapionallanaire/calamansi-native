@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import android_sysroot
+import build_ffmpeg
 
 ROOT = Path(__file__).resolve().parent.parent
 NDK_BIN = Path(r"C:\Users\slash\AppData\Local\Android\Sdk\ndk\30.0.16248370\toolchains\llvm\prebuilt\windows-x86_64\bin")
@@ -44,6 +45,11 @@ def main():
     shutil.copy2(so_src, jni_dst / "libcalamansi_native.so")
     print(f"Copied {so_src} ({so_src.stat().st_size / (1024 * 1024):.2f} MiB) -> {jni_dst}")
 
+    # FFmpeg for the HD movie import, as its own replaceable libraries (LGPL-2.1-or-later), with its licence
+    ffmpeg = build_ffmpeg.build(target_dir.parent / "calamansi-ffmpeg")
+    for name in build_ffmpeg.LIBRARIES:
+        shutil.copy2(ffmpeg / "lib" / f"lib{name}.so", jni_dst / f"lib{name}.so")
+
     # 2. The C library headers and stubs title overrides compile against. The overrides themselves are in the .so
     assets = ROOT / "android" / "app" / "src" / "main" / "assets"
     shutil.rmtree(assets / "titles", ignore_errors=True)
@@ -53,6 +59,7 @@ def main():
     # Licence texts travel with the APK
     licenses = ROOT / "android" / "app" / "src" / "main" / "assets" / "licenses"
     licenses.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ffmpeg / "LICENSE-FFMPEG.txt", licenses / "FFMPEG.txt")
     shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.txt", licenses)
     run([sys.executable, "-I", ROOT / "tools" / "rust_licenses.py", ROOT, licenses / "RUST-CRATES.txt"], cwd=ROOT, env=env)
 

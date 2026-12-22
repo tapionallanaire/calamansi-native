@@ -1007,15 +1007,18 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "ctr-runtime",
+ "hd-movies",
  "jni",
  "libloading",
  "log",
  "memmap2",
+ "ndk",
  "parking_lot",
  "serde",
  "serde_json",
  "zakuro-core",
  "zakuro-fs",
+ "zakuro-gpu",
 ]
 
 [[package]]
@@ -1363,6 +1366,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash 0.2.0",
+]
+
+[[package]]
+name = "hd-movies"
+version = "0.2.0"
+dependencies = [
+ "libloading",
+ "log",
+ "serde_json",
+ "zakuro-fs",
 ]
 
 [[package]]

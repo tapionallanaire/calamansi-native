@@ -38,6 +38,13 @@ use std::sync::OnceLock;
 mod flight;
 
 #[cfg(target_os = "android")]
+mod movie_codec;
+#[cfg(target_os = "android")]
+mod movie_import;
+#[cfg(any(target_os = "android", test))]
+mod movie_layout;
+
+#[cfg(target_os = "android")]
 mod android_log {
     use libloading::Library;
     use log::{Level, Log, Metadata, Record};
@@ -365,6 +372,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStartSess
         Some(PathBuf::from(&drv_s))
     };
 
+    // HD movies the player imported are decoded with MediaCodec
+    #[cfg(target_os = "android")]
+    movie_codec::install();
     let started = session::start(|window, width, height| {
         NativeTitleSession::launch(
             &PathBuf::from(&dir_s),

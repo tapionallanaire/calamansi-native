@@ -11,6 +11,7 @@ members = [
     "crates/awakening-mods",
     "crates/ctr-runtime",
     "crates/ctr-android",
+    "crates/hd-movies",
     "crates/pokemon-screen",
     "backend/cal3ds-api",
     "backend/cal3ds-common",

@@ -21,6 +21,7 @@ Pick your own `.cci` / `.3ds` / `.cia` game dump, tap **Build**, and **Play** di
 - **Frame Generation (`engine/gpu/src/backend/{framegen,lsfg,lossless,dxbc}.rs`):** 2x or 4x on the top screen with the shaders of the player's own `Lossless.dll` (Lossless Scaling). The app reads the file once, translates its shaders on the device and deletes the copy. Nothing of it ships with the app.
 - **Local Wireless and Download Play (`crates/ctr-runtime/src/wireless.rs`):** Rooms over the local network, opened or joined from the launcher or the side panel, and Download Play as a guest.
 - **Microphone and Cameras (`crates/ctr-runtime/src/capture.rs`, `PhoneCapture.kt`):** The phone's own, open only while a game uses them. Android asks for the permission the first time one does.
+- **HD Movies from Your Own Video (`crates/hd-movies/`):** For the Fire Emblem games in `profiles/games/hd_movies.tsv`, finds the game's anime movies in a video the player picks, encodes them at 1600x960 on the device and draws them in place of the game's own frames (`data/mods/<TID>/movies/`). Videos are read with FFmpeg (LGPL-2.1-or-later, separate shared libraries built by `tools/build_ffmpeg.py`), encoded and played with MediaCodec. No video is included.
 
 ## Supported Titles (30 Profiles)
 

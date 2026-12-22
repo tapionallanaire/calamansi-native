@@ -25,7 +25,8 @@ permission notice below, as that license requires.
    Copyright (c) 2026 Sekyleky
    https://github.com/teton-dev/3comp
    Also Fire Emblem Awakening's Recall Fate, Naga's Tear, feet and Bonus Box (crates/awakening-mods,
-   crates/ctr-runtime/src/recall.rs and recall_pages.rs, titles/00040000000A0500/overrides).
+   crates/ctr-runtime/src/recall.rs and recall_pages.rs, titles/00040000000A0500/overrides),
+   and the HD movie import and MediaCodec playback (crates/hd-movies, crates/ctr-android/src/movie_*.rs).
 
    Zakuroishi
    Copyright (c) 2026 Sekyleky
@@ -124,3 +125,11 @@ permission notice below, as that license requires.
    LICENSE-GPL-3.0.txt.
    Its src/one_screen.rs and src/lib.rs come from 3comp's MIT-licensed code, on the MIT terms
    printed in entry 1: Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky.
+
+9. FFmpeg 7.1.1 (GNU Lesser General Public License v2.1 or later)
+   https://ffmpeg.org
+   Packaged as `lib/arm64-v8a/libavutil.so`, `libswscale.so`, `libavcodec.so`, `libavformat.so` and
+   `libavfilter.so`: separate shared libraries, loaded at run time, which can be replaced. They are built
+   unmodified by `tools/build_ffmpeg.py` from https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz; publish that
+   archive beside every release that carries them. The licence and the build's options are in the app as
+   `assets/licenses/FFMPEG.txt`.

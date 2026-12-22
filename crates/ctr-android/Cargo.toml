@@ -20,3 +20,8 @@ serde.workspace = true
 serde_json.workspace = true
 zakuro-core.workspace = true
 zakuro-fs.workspace = true
+zakuro-gpu.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+hd-movies = { path = "../hd-movies" }
+ndk = { version = "0.9", default-features = false, features = ["media", "api-level-28"] }

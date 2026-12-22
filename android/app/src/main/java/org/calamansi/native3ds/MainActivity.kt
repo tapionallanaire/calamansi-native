@@ -43,6 +43,8 @@ import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.content.ModManager
 import org.calamansi.native3ds.content.RomHacks
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
+import org.calamansi.native3ds.movies.HdMovies
+import org.calamansi.native3ds.movies.HdMoviesSheet
 import org.calamansi.native3ds.textures.KnownTexturePacks
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.calamansi.native3ds.textures.TexturePackSheet
@@ -197,6 +199,23 @@ class MainActivity : AppCompatActivity() {
             knownTitles = known,
             onChanged = { refreshLibrary() },
         )
+    }
+
+    private var pickingMovieForTitleId: String? = null
+    private val openMovieVideoLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val item = allItems.firstOrNull { it.tid == pickingMovieForTitleId }
+        if (uri == null || item == null) return@registerForActivityResult
+        if (!HdMovies.start(this, item.tid, item.dumpPath, uri) { if (!isDestroyed) refreshLibrary() }) {
+            Toast.makeText(this, "Another HD movie import is running.", Toast.LENGTH_LONG).show()
+        }
+        openHdMoviesSheet(item)
+    }
+
+    private fun openHdMoviesSheet(item: TitleItem) {
+        HdMoviesSheet.show(this, item.tid, item.name, item.hasDump) {
+            pickingMovieForTitleId = item.tid
+            openMovieVideoLauncher.launch(arrayOf("video/*", "application/octet-stream"))
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1700,6 +1719,15 @@ class MainActivity : AppCompatActivity() {
         }
         val refreshShaderRows = ShaderWarmup.addRows(this, prefs, item.tid, container)
         AwakeningExtras.row(this, item.tid, dumpPath, buildDirFor(item.tid), saveRootDir(item.tid))?.let(container::addView)
+        // HD movies from the player's own video (crates/hd-movies -> data/mods/<TID>/movies)
+        if (HdMovies.supports(item.tid)) {
+            container.addView(
+                CalamansiTheme.settingRow(this, "HD Movies", "The game's anime movies in HD, from your own video", HdMoviesSheet.badge(this, item.tid)) {
+                    dialog.dismiss()
+                    openHdMoviesSheet(item)
+                },
+            )
+        }
 
         // Peanuts-style Profile & Baseline Gate summary + Reset to Tested Defaults
         val holdsNote = if (item.holds.isEmpty()) "" else " • Holds: ${item.holds.joinToString(", ")}"
@@ -1859,6 +1887,7 @@ class MainActivity : AppCompatActivity() {
     private fun startTitle(tid: String, name: String, buildDir: File, resScale: Int, swapScreens: Boolean, noPrompt: Boolean) {
         val defaultAa = allItems.firstOrNull { it.tid == tid }?.defaultAntiAliasing ?: 0
         fun start(room: String = "") {
+            HdMovies.recover(this, tid)
             // written now, not later: the game's process reads the same file
             prefs.edit().putLong("last_played_$tid", System.currentTimeMillis()).commit()
             val intent = Intent(this, GameActivity::class.java).apply {
@@ -1871,7 +1900,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("anti_aliasing", prefs.getInt("aa_$tid", defaultAa).coerceIn(0, 4))
                 putExtra("swap_screens", swapScreens)
                 putExtra("save_sync_status", CalamansiNativeSaveSync.get(this@MainActivity).statusBadgeText())
-                putExtra("keep_launcher", activeBuild?.failed == false || room.isNotEmpty())
+                putExtra("keep_launcher", activeBuild?.failed == false || HdMovies.importing != null || room.isNotEmpty())
                 if (room.isNotEmpty()) putExtra(WirelessRoom.EXTRA, room)
                 putExtra("no_prompt", noPrompt)
             }

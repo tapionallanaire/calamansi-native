@@ -57,7 +57,7 @@ class StorageSheet(
             val (what, note) = when (entry.kind) {
                 GameFiles.Kind.BUILD -> "Build" to "Made from your dump; needed to play"
                 GameFiles.Kind.TEXTURES -> "Textures" to if (entry.onCard) "On the memory card" else "On the device"
-                GameFiles.Kind.CONTENT -> "Updates, DLC and mods" to "Removed on the game's own page"
+                GameFiles.Kind.CONTENT -> "Updates, DLC, mods and HD movies" to "Removed on the game's own page"
                 GameFiles.Kind.DOWNLOAD_PLAY -> "Download Play programs" to "Sent by other players' games"
                 GameFiles.Kind.LEFTOVERS -> "Leftovers" to "Files an interrupted build, import or download left"
             }
