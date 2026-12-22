@@ -1,63 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-jit-decode-asm`: arm64 JIT foundation: ARM decoder, assembler, register map, location descriptors.
 //!
-//! A64 encoder, ARM and Thumb operand decoding for the direct translator, and the location descriptor
-//! that names a block. Start from `jit_a64.rs` and `aot_arm.rs` of calamansi-3ds-rs (encoders and tests).
+//! What the JIT units share. Ported from the fork of dynarmic (0BSD) that azahar-rf uses:
+//!
+//! - [`Location`] names a block; [`Psr`], [`Fpscr`] and [`ItState`] take the registers behind it apart.
+//! - [`GuestCodeBuckets`] tells which blocks were made from which guest memory.
 
-use cal3ds_api::VAddr;
+pub mod buckets;
+pub mod location;
+pub mod psr;
 
-/// Names a translated block: PC, Thumb, the FPSCR modes and the IT state that the code depends on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[repr(transparent)]
-pub struct Location(pub u64);
+pub use buckets::GuestCodeBuckets;
+pub use location::Location;
+pub use psr::{Fpscr, ItState, Psr};
 
-impl Location {
-    pub fn new(pc: VAddr, cpsr: u32, fpscr: u32) -> Self {
-        todo!("arm-jit-decode-asm")
-    }
-    pub fn pc(self) -> VAddr {
-        todo!("arm-jit-decode-asm")
-    }
-    pub fn thumb(self) -> bool {
-        todo!("arm-jit-decode-asm")
-    }
-}
-
-/// Registers with a fixed meaning in translated code. `jit_runtime` sets them up.
+/// Registers with a fixed meaning in translated code. `jit_runtime` sets them up. Those of the guest's
+/// registers are in [`abi`].
 pub mod host_reg {
     /// `*mut CpuState`.
     pub const STATE: u8 = 28;
-    /// Base of the 4 GiB view, or the page table without one.
-    pub const MEMORY: u8 = 27;
+    /// Address of the word that asks for a halt.
+    pub const HALT: u8 = 27;
     /// Ticks left.
     pub const TICKS: u8 = 26;
-    /// NZCV of the guest while host code needs the flags.
-    pub const NZCV: u8 = 25;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Label(pub u32);
-
-/// Writes A64 words. Branches to labels are fixed up when the label is bound.
-#[derive(Default)]
-pub struct Assembler {
-    pub code: Vec<u32>,
-}
-
-impl Assembler {
-    pub fn new_label(&mut self) -> Label {
-        todo!("arm-jit-decode-asm")
-    }
-    pub fn bind(&mut self, label: Label) {
-        todo!("arm-jit-decode-asm")
-    }
-    pub fn branch(&mut self, label: Label) {
-        todo!("arm-jit-decode-asm")
-    }
-    pub fn load_constant(&mut self, register: u8, value: u64) {
-        todo!("arm-jit-decode-asm")
-    }
-    pub fn word(&mut self, instruction: u32) {
-        self.code.push(instruction);
-    }
+    /// Base of the 4 GiB view.
+    pub const MEMORY: u8 = 25;
+    /// The entry table, where blocks find each other through one; the page table otherwise.
+    pub const ENTRY_TABLE: u8 = 24;
+    /// NZCV of the guest, in bits 31 to 28, while code needs the host's flags for something else.
+    /// Only between the uses of it as a base: see [`super::abi::DIRECT_BASES`].
+    pub const NZCV: u8 = 6;
+    /// Free for any emitter within one instruction. The last is the link register.
+    pub const SCRATCH: [u8; 3] = [16, 17, 30];
 }
