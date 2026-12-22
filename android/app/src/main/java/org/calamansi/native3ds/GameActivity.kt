@@ -240,7 +240,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(hudView)
 
-        touchScreenButton = oneScreen.button(this).apply { visibility = View.GONE }
+        touchScreenButton = oneScreen.button(this, ::toggleTouchScreen).apply { visibility = View.GONE }
         root.addView(
             touchScreenButton,
             FrameLayout.LayoutParams(
@@ -551,12 +551,15 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    /** Shows or hides the touch screen; a touch held across the change is dropped, as it would land elsewhere. */
+    private fun toggleTouchScreen() {
+        touchPressed = false
+        touchLatchFrames = 0
+        NativeBridge.nativeToggleTouchScreen()
+    }
+
     private fun handleOneScreenTouch(viewW: Int, viewH: Int, ev: MotionEvent) {
-        val at = when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> oneScreen.touch(viewW, viewH, ev)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> null
-            else -> return
-        }
+        val at = oneScreen.touch(viewW, viewH, ev)
         if (at != null) {
             touchX = at.first
             touchY = at.second
@@ -789,7 +792,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BUTTON_THUMBL && oneScreen.enabled && bottomPresentation == null) {
-            if (event?.repeatCount == 0) NativeBridge.nativeToggleTouchScreen()
+            if (event?.repeatCount == 0) toggleTouchScreen()
             return true
         }
         return super.onKeyDown(keyCode, event)

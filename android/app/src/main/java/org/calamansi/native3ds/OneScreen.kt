@@ -30,9 +30,9 @@ class OneScreen(private val prefs: SharedPreferences, private val titleId: Strin
         private set
 
     /** The on-screen button that shows or hides the touch screen, for a device with no gamepad. */
-    fun button(ctx: Context): TextView = CalamansiTheme.pillButton(
+    fun button(ctx: Context, onClick: () -> Unit): TextView = CalamansiTheme.pillButton(
         ctx, "Touch", 0xA80A120D.toInt(), CalamansiTheme.TEXT_PRIMARY, CalamansiTheme.STROKE, 99,
-    ) { NativeBridge.nativeToggleTouchScreen() }.apply {
+    ) { onClick() }.apply {
         // the gamepad's focus stays with the game
         isFocusable = false
         contentDescription = "Show or hide the 3DS touch screen"
@@ -59,10 +59,19 @@ class OneScreen(private val prefs: SharedPreferences, private val titleId: Strin
     /** Hands the settings to the running session. */
     fun apply() = NativeBridge.nativeSetOneScreen(enabled, size, place)
 
-    /** The 3DS touch screen's pixel under the finger, or null where there is none. */
+    /**
+     * The 3DS touch screen's pixel under the first finger that is on it, or null where none is. Only a
+     * finger that goes down with no other one on the display can send the touch screen away.
+     */
     fun touch(viewW: Int, viewH: Int, ev: MotionEvent): Pair<Int, Int>? {
-        val began = ev.actionMasked == MotionEvent.ACTION_DOWN
-        val at = NativeBridge.nativeOneScreenTouch(ev.x, ev.y, viewW, viewH, began)
-        return if (at < 0) null else (at shr 16) to (at and 0xFFFF)
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) return null
+        val lifted = if (action == MotionEvent.ACTION_POINTER_UP) ev.actionIndex else -1
+        for (i in 0 until ev.pointerCount) {
+            if (i == lifted) continue
+            val at = NativeBridge.nativeOneScreenTouch(ev.getX(i), ev.getY(i), viewW, viewH, action == MotionEvent.ACTION_DOWN)
+            if (at >= 0) return (at shr 16) to (at and 0xFFFF)
+        }
+        return null
     }
 }
