@@ -24,6 +24,7 @@ import org.calamansi.native3ds.settings.Control
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.Scope
 import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.ui.BackdropView
 import org.calamansi.native3ds.ui.Haptics
 import org.calamansi.native3ds.ui.Icons
@@ -374,7 +375,7 @@ class LauncherBottomPresentation(
             box.addView(Ui.small(context, "Now"))
             val now = Ui.add(box, Ui.text(context, "", 16f, R.color.pn_text, 700), 2)
             Ui.add(card, box, 14)
-            val names = row.options.filter { it.picked }.map { it.name }
+            val names = row.options(Way.NATIVE.takeIf { !store.emulation(row) }).filter { it.picked }.map { it.name }
             // a long list, as the countries, says nothing here
             if (names.size in 2..12) Ui.add(card, Ui.small(context, "You can choose ${names.joinToString(", ")}."), 10)
             update = { now.text = row.say(value()) }

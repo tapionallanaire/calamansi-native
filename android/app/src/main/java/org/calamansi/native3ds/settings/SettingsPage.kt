@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Space
 import org.calamansi.native3ds.AppUpdater
 import org.calamansi.native3ds.BuildConfig
 import org.calamansi.native3ds.LauncherBottomPresentation
@@ -140,11 +141,10 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
             LinearLayout.LayoutParams(0, MATCH_PARENT, 1f),
         )
         into.addView(columns, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val aimed = row != null
         choose(name)
-        if (row == null) side.post { if (!focused()) entry(name)?.requestFocus() }
+        if (!aimed) side.post { entry(name)?.requestFocus() }
     }
-
-    private fun focused() = dialog.window?.decorView?.findFocus() != null
 
     private fun entry(name: String?): View? = side.findViewWithTag(name)
 
@@ -215,10 +215,10 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
                 hubCard(section, tiles, probe),
                 LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (i > 0) marginStart = Ui.dp(act, 10f) },
             )
-            repeat(across - group.size) { line.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = Ui.dp(act, 10f) }) }
+            repeat(across - group.size) { line.addView(Space(act), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = Ui.dp(act, 10f) }) }
             Ui.add(column, line, 10)
         }
-        column.post { if (!focused()) (column.findViewWithTag<View>(last) ?: PadFocus.focusables(column).firstOrNull())?.requestFocus() }
+        column.post { (column.findViewWithTag<View>(last) ?: PadFocus.focusables(column).firstOrNull())?.requestFocus() }
     }
 
     private fun hubCard(section: SettingsSection, tile: Boolean, probe: Rows): View {
@@ -255,12 +255,7 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
     private fun enter(name: String) {
         open = name
         last = name
-        redraw()
-    }
-
-    private fun redraw() {
-        dialog.window?.decorView?.findFocus()?.clearFocus()
-        draw()
+        draw(keep = false)
     }
 
     /** One section as a page of its own. */
@@ -269,14 +264,15 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         val column = column(into)
         pane = column
         column.addView(Ui.header(act, Ui.back(act) { back() }, name, searchButton()))
+        val aimed = row != null
         fill(column, section)
-        if (row == null) column.post { if (!focused()) PadFocus.focusables(column).drop(2).firstOrNull()?.requestFocus() }
+        if (!aimed) column.post { PadFocus.focusables(column).drop(2).firstOrNull()?.requestFocus() }
     }
 
     override fun back() {
         if (shape == SettingsShape.WIDE || open == null || direct) return super.back()
         open = null
-        redraw()
+        draw(keep = false)
     }
 
     /** L1 and R1 step through the sections. */
@@ -372,7 +368,7 @@ class SettingsPage(act: Activity, section: String?, private var row: String?) : 
         this.row = row
         open = section
         last = section
-        if (shape == SettingsShape.WIDE && row == null) { choose(section); entry(section)?.requestFocus() } else redraw()
+        if (shape == SettingsShape.WIDE && row == null) { choose(section); entry(section)?.requestFocus() } else draw(keep = false)
     }
 
     override fun closed() {

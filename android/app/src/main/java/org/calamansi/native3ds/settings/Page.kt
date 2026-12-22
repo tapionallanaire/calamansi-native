@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -113,9 +114,12 @@ abstract class Page(protected val act: Activity) {
             setLayout(MATCH_PARENT, MATCH_PARENT)
             WindowCompat.setDecorFitsSystemWindows(this, false)
             attributes = attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-            // the screen below hides the bars: so does this one
-            if (ViewCompat.getRootWindowInsets(act.window.decorView)?.isVisible(WindowInsetsCompat.Type.statusBars()) == false) {
-                WindowCompat.getInsetsController(this, frame).run {
+            val light = ColorUtils.calculateLuminance(Ui.col(act, R.color.pn_bg)) > 0.5
+            WindowCompat.getInsetsController(this, frame).run {
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
+                // the screen below hides the bars: so does this one
+                if (ViewCompat.getRootWindowInsets(act.window.decorView)?.isVisible(WindowInsetsCompat.Type.statusBars()) == false) {
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     hide(WindowInsetsCompat.Type.systemBars())
                 }
@@ -131,14 +135,14 @@ abstract class Page(protected val act: Activity) {
         dialog.show()
     }
 
-    /** Draws the page anew and gives the focus back to the place it had. */
-    fun draw() {
+    /** Draws the page anew. [keep]: the focus goes back to the place it had, unless that was only Back. */
+    fun draw(keep: Boolean = true) {
         width = act.resources.configuration.screenWidthDp
         val at = body.findFocus()?.let { PadFocus.focusables(body).indexOf(it) } ?: -1
         body.removeAllViews()
         build(body)
         fresh = false
-        if (at >= 0) body.post { PadFocus.focusables(body).let { all -> all.getOrNull(at.coerceAtMost(all.lastIndex))?.requestFocus() } }
+        if (keep && at > 0) body.post { PadFocus.focusables(body).let { all -> all.getOrNull(at.coerceAtMost(all.lastIndex))?.requestFocus() } }
     }
 
     /** A column that scrolls, in the middle of [into] and at most [WIDTH_DP] wide. */
@@ -203,7 +207,7 @@ open class ColumnPage(
 
     /** A controller starts at the first thing on the page, not at Back. */
     private fun first(column: LinearLayout) {
-        column.post { if (dialog.window?.decorView?.findFocus() == null) PadFocus.focusables(column).drop(1).firstOrNull()?.requestFocus() }
+        column.post { PadFocus.focusables(column).drop(1).firstOrNull()?.requestFocus() }
     }
 
     override fun closed() = gone()

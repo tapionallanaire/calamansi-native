@@ -21,7 +21,7 @@ object AboutPage {
         "Native play" to listOf(
             Credit("cpu", "Zakuro and 3dsrecomp", "Turn games into native programs and draw them. By fearkov.", "https://github.com/fearkov/zakuro"),
             Credit("cpu", "Pocket Native, 3comp and Zakuroishi", "More of native play. By whovian64, fearkov and Sekyleky.", "https://github.com/whovian64/pocket-native"),
-            Credit("frame_gen", "lsfg-vk", "How frame generation uses the player's own Lossless Scaling. MIT License.", "https://github.com/PancakeTAS/lsfg-vk"),
+            Credit("frame_gen", "lsfg-vk", "How frame generation uses your own Lossless Scaling. MIT License.", "https://github.com/PancakeTAS/lsfg-vk"),
         ),
         "Interface and features" to listOf(
             Credit("picture", "Peanuts Native", "Themes and parts of the interface. Copyright 2026 igawa6, davdxpx and Peanuts Native contributors. GPL-3.0-or-later.", "https://github.com/igawa6/peanuts-native"),
