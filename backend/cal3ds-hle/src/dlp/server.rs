@@ -622,6 +622,10 @@ impl Dlp {
         uds(m, |nwm, m| nwm.uds_begin_hosting(m, &network, &[]))??;
 
         self.server.is_broadcasting = true;
+        // A session that ended in the middle of its distribution leaves these. The C++ keeps them and closes the new
+        // network after a moment, because nobody in it needs anything.
+        self.server.is_distributing = false;
+        self.server.waits_for_passphrase = false;
         m.timing.unschedule(self.events.broadcast, 0);
         schedule(m, self.events.broadcast, 0, 0, 0);
         self.server.state = ServerState::Accepting;

@@ -12,7 +12,8 @@
 //!
 //! What differs from the C++:
 //!
-//! - A packet that is too short is dropped. The C++ reads beside it or ends.
+//! - A packet that is too short is dropped. The C++ takes zeroes for what is missing.
+//! - `StartHosting` forgets a distribution that `Finalize` cut off. In the C++ it ends the new session at once.
 //! - A scan only looks at networks of Download Play. The C++ also joins those of games, waits a second for packets, and
 //!   ignores them after that. A scan that is stopped while it watches a host leaves it at once. `Finalize` stops a scan; in
 //!   the C++ it goes on without a session.

@@ -632,6 +632,31 @@ fn a_server_without_a_child() {
     host.ok(2, &[]);
 }
 
+/// The program stops in the middle of a distribution and hosts again.
+#[test]
+fn a_new_session_does_not_go_on_with_the_old_one() {
+    let host = &mut Console::new(None, "dlp:SRVR", "Host");
+    let start = |host: &mut Console| {
+        host.open(1, &[0x1000, 2, 77, 0, 0, 0]);
+        host.ok(5, &[0, 0]);
+    };
+    // With nobody there `Distributing` is over at the next look, so `Finalize` comes before that.
+    start(host);
+    host.ok(7, &[]);
+    host.ok(2, &[]);
+    start(host);
+    host.rig.reply_after(500_000_000);
+    assert_eq!(host.server_state(), 2);
+    // Also between the distribution and the passphrase.
+    host.ok(8, &[0, 0, 0]);
+    host.ok(2, &[]);
+    start(host);
+    host.rig.reply_after(500_000_000);
+    assert_eq!(host.server_state(), 2);
+    let status = uds(&mut host.rig.m, |nwm, _| nwm.uds_status().status).unwrap();
+    assert_eq!(status, crate::nwm::network_status::HOST);
+}
+
 #[test]
 fn children_are_known_by_their_title() {
     let host = &mut Console::new(None, "dlp:SRVR", "Host");

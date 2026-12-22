@@ -4,7 +4,7 @@
 //! The packets of Download Play, byte for byte those of the console, so that Azahar and real modules understand them.
 //!
 //! Numbers are big endian, but for the constant in the header and those of the last step. Whoever reads a packet gets
-//! `None` if it is too short; the C++ reads beside it.
+//! `None` if it is too short; the C++ reads zeroes for what is missing.
 
 use aes::Aes128;
 use aes::cipher::{BlockEncrypt, KeyInit};
