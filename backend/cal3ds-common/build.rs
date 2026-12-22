@@ -34,6 +34,7 @@ const SHADERS: &[&str] = &[
 ];
 /// The recompiler and the state that its code works on.
 const RECOMPILER: &[&str] = &[
+    "cal3ds-api/src/cpu.rs",
     "cal3ds-cpu/src/interface",
     "cal3ds-cpu/src/interface.rs",
     "cal3ds-cpu/src/jit_asm",
