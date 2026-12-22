@@ -147,10 +147,12 @@ impl Writer {
             let Some(open) = &mut *file else { return };
             // The first entry is read before anything is known of the file.
             let compressed = kind != EntryKind::FileInfo;
+            let whole = payload.len();
             let payload = if compressed { compress(&payload, 0) } else { payload };
             let size = AROUND + payload.len();
-            if size > MAX_ENTRY_SIZE {
-                log::error!(target: LOG, "A shader of {size} bytes is too large for the disk cache");
+            // Either would make the file unreadable: from here on, or as a whole.
+            if size.max(whole) > MAX_ENTRY_SIZE {
+                log::error!(target: LOG, "A shader of {whole} bytes is too large for the disk cache");
                 return;
             }
             let (version, compressed) = (Header::VERSION, compressed.into());

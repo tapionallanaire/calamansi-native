@@ -277,6 +277,11 @@ impl<S: Send + Sync + 'static> DiskCache<S> {
             loading.note_done();
         }
 
+        if !loading.regenerate {
+            // Not those that only a configuration names: the app may have been killed before the program was written.
+            self.vertex_sources.lock().programs.extend(programs.keys());
+        }
+
         let mut maker = self.vertex_maker();
         maker.file = Some(loading.file.clone());
         maker.stores_configs = loading.regenerate;
@@ -297,8 +302,6 @@ impl<S: Send + Sync + 'static> DiskCache<S> {
             }
 
             if !loading.regenerate {
-                // Known to be in the file, also where the code is made again.
-                self.vertex_sources.lock().programs.insert(stored.program);
                 let known = self.vertex_sources.lock().shaders.get(&stored.source).cloned();
                 let made = match (known, codes.get(&stored.source)) {
                     (Some(known), _) => Some(known),

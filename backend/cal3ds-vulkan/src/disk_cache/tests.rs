@@ -356,6 +356,68 @@ fn a_torn_entry_is_cut_off() {
     assert_eq!(session.compiled(), 0);
 }
 
+/// Writes the file again without the entries of some kinds.
+fn drop_entries(session: &Session, kind: FileKind, dropped: &[EntryKind]) {
+    let old = contents(session, kind);
+    let file = Writer::open(&session.cache.writer, &session.cache.path(kind, false), OpenMode::Write).unwrap();
+    let kinds = [
+        EntryKind::FileInfo,
+        EntryKind::VertexConfig,
+        EntryKind::VertexProgram,
+        EntryKind::VertexSpirv,
+        EntryKind::FragmentConfig,
+        EntryKind::FragmentSpirv,
+        EntryKind::GeometryConfig,
+        EntryKind::GeometrySpirv,
+    ];
+    for entry in &old.entries {
+        let kind = kinds.into_iter().find(|&kind| entry.is(kind)).unwrap();
+        if !dropped.contains(&kind) {
+            file.append(kind, entry.id, old.payload(entry).unwrap().into_owned());
+        }
+    }
+    assert!(file.finish());
+}
+
+/// The app was killed after one worker wrote a configuration and before another wrote the program that it names.
+#[test]
+fn a_missing_program_is_stored_with_the_next_configuration() {
+    let folder = Folder::new();
+    let mut session = Session::start(&folder, "a", PROFILE);
+    let mut core = pica(1);
+    session.vertex(&mut core.state);
+    drop_entries(&session, FileKind::Vertex, &[EntryKind::VertexProgram]);
+    drop(session);
+
+    let mut session = Session::start(&folder, "a", PROFILE);
+    session.compiled();
+    session.vertex(&mut core.state);
+    assert_eq!(session.compiled(), 0, "its code is there");
+    assert!(matches!(session.cache.vertex_shader(&mut core.state, &layout(), true, false), VertexShader::Ready(_)));
+    let programs =
+        contents(&session, FileKind::Vertex).entries.iter().filter(|e| e.is(EntryKind::VertexProgram)).count();
+    assert_eq!(programs, 1);
+    drop(session);
+    // So another build can make both again.
+    let mut session = Session::start(&folder, "b", PROFILE);
+    session.compiled();
+    session.vertex(&mut core.state);
+    assert_eq!(session.compiled(), 0);
+}
+
+/// It shrinks to almost nothing on disk, but reading would refuse it, and the rest of the file with it.
+#[test]
+fn an_entry_that_is_too_large_is_not_written() {
+    let folder = Folder::new();
+    let session = Session::start(&folder, "a", PROFILE);
+    let file = session.cache.files[FileKind::Fragment as usize].clone().unwrap();
+    file.append(EntryKind::FragmentSpirv, 1, vec![0; 4 * 1024 * 1024 + 4]);
+    file.append(EntryKind::FragmentSpirv, 2, vec![0; 4 * 1024 * 1024]);
+    let contents = contents(&session, FileKind::Fragment);
+    assert_eq!(contents.entries.iter().map(|entry| entry.id).collect::<Vec<_>>(), [0, 2]);
+    assert!(contents.entries.iter().all(|entry| contents.payload(entry).is_some()));
+}
+
 /// The code of a shader is gone, but not its configuration.
 #[test]
 fn missing_code_is_made_and_stored_again() {
@@ -364,22 +426,7 @@ fn missing_code_is_made_and_stored_again() {
     play(&mut session);
     let sizes = FileKinds::sizes(&session);
     for kind in [FileKind::Vertex, FileKind::Fragment, FileKind::Geometry] {
-        let old = contents(&session, kind);
-        let codes = [EntryKind::VertexSpirv, EntryKind::FragmentSpirv, EntryKind::GeometrySpirv];
-        let path = session.cache.path(kind, false);
-        let file = Writer::open(&session.cache.writer, &path, OpenMode::Write).unwrap();
-        for entry in old.entries.iter().filter(|entry| !codes.iter().any(|&code| entry.is(code))) {
-            let kinds = [
-                EntryKind::FileInfo,
-                EntryKind::VertexConfig,
-                EntryKind::VertexProgram,
-                EntryKind::FragmentConfig,
-                EntryKind::GeometryConfig,
-            ];
-            let kind = kinds.into_iter().find(|&kind| entry.is(kind)).unwrap();
-            file.append(kind, entry.id, old.payload(entry).unwrap().into_owned());
-        }
-        assert!(file.finish());
+        drop_entries(&session, kind, &[EntryKind::VertexSpirv, EntryKind::FragmentSpirv, EntryKind::GeometrySpirv]);
     }
     drop(session);
     let session = Session::start(&folder, "a", PROFILE);

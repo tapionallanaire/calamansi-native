@@ -43,7 +43,7 @@ use cal3ds_pica::{PicaState, frame_state, fs_spirv, glsl, vs_spirv};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering, fence};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use store::{EntryKind, Writer};
@@ -229,6 +229,8 @@ impl<S: Send + Sync + 'static> DiskCache<S> {
         if let Some(generation) = self.generations.get(&id) {
             // A worker that ended without a word (a panic) has let go of it. Asked before the result is.
             let is_running = Arc::strong_count(generation) > 1;
+            // The count is read without an order. With this, who sees that the worker is gone sees its result too.
+            fence(Ordering::Acquire);
             match generation.get() {
                 Some(made) => {
                     let made = made.clone();
