@@ -24,6 +24,8 @@ pub struct TitleProfile {
     pub default_texture_packs: bool,
     /// Whether the title runs as a New 3DS; none for the runtime's own default, which is one.
     pub new_3ds: Option<bool>,
+    /// `emulation` for a title that native play can't run although it has a profile; else empty.
+    pub route: String,
     pub env_overrides: Vec<(String, String)>,
     pub overrides: Vec<String>,
     pub notes: String,

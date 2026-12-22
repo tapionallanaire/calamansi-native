@@ -33,6 +33,7 @@ VALID_GAME_KEYS = {
     "swap_screens",
     "texture_packs",
     "new_3ds",
+    "route",
     "env",
     "overrides",
     "search_tokens",
@@ -163,6 +164,9 @@ def parse_game_tsv(path: Path, switches: dict[str, dict], max_epoch: int, errors
                 errors.append(f"{rel}:{idx}: {key} must be 0 or 1, got {val!r}")
             else:
                 data[key] = val == "1"
+        elif key == "route":
+            if val != "emulation":
+                errors.append(f"{rel}:{idx}: route can only be emulation, got {val!r}")
         elif key == "overrides":
             data["overrides"] = [x for x in val.split() if x]
         elif key == "search_tokens":
