@@ -691,6 +691,9 @@ impl GpuGuard {
 
     /// For the classification of a wait: what the decoder reads there, if it reads the cells of the range
     /// and not only others of the page. A guess, as the decoder may be about to change it.
+    ///
+    /// The cells only grow, so they say nothing of a page that is not armed. Ask for the part of the range on
+    /// one armed page at a time, after [`Self::touches_covered`] for the same part.
     pub(crate) fn write_wait_on_reference(&self, addr: PAddr, len: u32) -> Option<GpuWait> {
         let part = page_parts(addr, len).find(|part| self.read_cells[part.page].load(Relaxed) & part.cells() != 0)?;
         Some(match self.read_as(part.page) {
