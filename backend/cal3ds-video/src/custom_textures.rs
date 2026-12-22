@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `raster-cache-codec-packs`: Texture codec (tiled/linear encode and decode) and custom texture packs.
 //!
-//! Texture packs: finding, decoding on workers, and dumping. PNG, DDS and KTX2.
+//! Texture packs: finding, decoding on workers, and dumping. `image_interface` reads the pictures.
 
 use crate::surface::SurfaceParams;
 use cal3ds_api::Settings;
@@ -66,11 +66,4 @@ impl TexturePack {
     pub fn uses_new_hash(&self) -> bool {
         todo!("raster-cache-codec-packs")
     }
-}
-/// PNG as RGBA (`Frontend::ImageInterface`).
-pub fn decode_png(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    todo!("raster-cache-codec-packs")
-}
-pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    todo!("raster-cache-codec-packs")
 }

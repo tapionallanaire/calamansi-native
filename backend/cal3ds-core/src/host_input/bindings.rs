@@ -93,7 +93,7 @@ impl ButtonBinding {
                 above: direction_is_above(params),
             },
             Some("keyboard" | "gamepad") => Self::Key(int("code")),
-            Some("gcpad") if int("button") == gc_button::STICK.into() => Self::GcAxis {
+            Some("gcpad") if int("button") == i32::from(gc_button::STICK) => Self::GcAxis {
                 port: int("port") as u32,
                 axis: int("axis") as u32,
                 threshold: params.get_float("threshold").unwrap_or(0.25),

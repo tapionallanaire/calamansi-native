@@ -7,7 +7,7 @@
 use crate::core::PicaState;
 use bytemuck::{Pod, Zeroable};
 
-/// Vertex attribute locations of [`crate::OutputVertex`].
+/// Vertex attribute locations of [`crate::accelerated::HardwareVertex`].
 pub mod attribute {
     pub const POSITION: u32 = 0;
     pub const COLOUR: u32 = 1;
@@ -92,7 +92,7 @@ pub struct Profile {
     pub logic_op: bool,
     pub disable_spirv_optimizer: bool,
     pub use_spirv_generator: bool,
-    /// By `PixelFormat`.
+    /// Of vertex attributes: type * 4 + components - 1.
     pub formats: [FormatTraits; 16],
 }
 

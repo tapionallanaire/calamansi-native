@@ -452,13 +452,6 @@ impl Device {
         }
     }
 
-    /// Bytes that surfaces may use before the cache frees old ones: four fifths of the GPU's memory, which is
-    /// what the allocator of the C++ takes as its limit.
-    pub fn memory_budget(&self) -> u64 {
-        let heaps = self.memory.memory_heaps_as_slice().iter();
-        let own = heaps.filter(|heap| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL));
-        own.map(|heap| heap.size).max().unwrap_or(0) / 10 * 8
-    }
     /// For debugging tools. Does nothing unless one is attached or `renderer_debug` is on.
     pub fn set_name<H: vk::Handle>(&self, handle: H, name: &str) {
         let Some(names) = &self.names else { return };

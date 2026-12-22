@@ -480,9 +480,9 @@ pub(crate) mod tests {
             assert_eq!(ccm_decrypt(&key, &nonce, &sealed), text);
             let mut bad = sealed;
             bad[usize::from(len) / 2] ^= 0x80;
-            assert_eq!(ccm_decrypt(&key, &nonce, &bad), []);
+            assert_eq!(ccm_decrypt(&key, &nonce, &bad), Vec::<u8>::new());
         }
-        assert_eq!(ccm_decrypt(&key, &nonce, &[0; 15]), []);
+        assert_eq!(ccm_decrypt(&key, &nonce, &[0; 15]), Vec::<u8>::new());
     }
 
     /// Whole blocks need no rounding, so there it is the standard's CCM.

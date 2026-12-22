@@ -1153,6 +1153,8 @@ mod machine {
         fn take_events(&mut self, _: &mut Vec<DspEvent>) {}
         fn output_csnd_frame(&mut self, _: &StereoFrame) {}
         fn set_run_ahead(&mut self, _: bool, _: u32) {}
+        fn allow_mix_ahead(&mut self, _: bool) {}
+        fn set_recording(&mut self, _: Option<cal3ds_api::dsp::Record>) {}
         fn apply_settings(&mut self, _: &Settings) {}
     }
     #[rustfmt::skip]

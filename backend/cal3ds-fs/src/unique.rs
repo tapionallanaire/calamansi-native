@@ -172,9 +172,9 @@ impl UniqueData {
             .map_err(|status| if status == UniqueStatus::IoError { UniqueStatus::NotFound } else { status })?;
         let otp = Otp::parse(&raw, &key, &iv).map_err(|_| UniqueStatus::Invalid)?;
 
-        let issuer = if otp.is_dev { "Nintendo CA - G3_NintendoCTR2dev" } else { "Nintendo CA - G3_NintendoCTR2prod" };
-        // The last number is the system type of the OTP, which is 0 or 1.
-        let name = format!("CT{:08X}-{:02X}", otp.device_id, u8::from(otp.is_dev));
+        let issuer =
+            if otp.is_dev() { "Nintendo CA - G3_NintendoCTR2dev" } else { "Nintendo CA - G3_NintendoCTR2prod" };
+        let name = format!("CT{:08X}-{:02X}", otp.device_id, otp.system_type);
         let signature = ecc::Signature::from_bytes(&otp.certificate_signature);
         let certificate = Certificate::from_private_key(
             field(issuer),
@@ -404,9 +404,8 @@ pub fn is_unique_crypto(file: &dyn RandomRead) -> bool {
 pub fn open_unique_crypto(file: Arc<dyn RandomRead>) -> io::Result<Arc<dyn RandomRead>> {
     console_crypto()?.open(file)
 }
-/// [`UniqueCrypto::create`] gives a writer that can seek.
-pub fn create_unique_crypto(path: &Path) -> io::Result<Box<dyn Write + Send>> {
-    Ok(Box::new(console_crypto()?.create(path)?))
+pub fn create_unique_crypto(path: &Path) -> io::Result<UniqueWriter<File>> {
+    console_crypto()?.create(path)
 }
 /// Of the console that is linked.
 pub fn console_crypto() -> io::Result<UniqueCrypto> {
@@ -635,7 +634,7 @@ mod tests {
 
     /// A whole console with made-up keys: its files, the certificate from its OTP, a file encrypted for it, and unlinking.
     #[test]
-    #[ignore = "needs common-files, fs-title-formats and fs-writable-archives"]
+    #[ignore = "needs fs-title-formats and fs-writable-archives"]
     fn whole_console() {
         let _in_use = CONSOLE_IN_USE.lock();
         let folder = Folder::new("console");

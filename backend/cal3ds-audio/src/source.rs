@@ -123,10 +123,7 @@ struct Voice {
     enabled: bool,
     /// `current_id` was changed since the last status.
     id_changed: bool,
-    /// The game made `current` longer or shorter. `Playing::samples` has the right length, but the samples are read
-    /// again before they are used.
-    reread: bool,
-    padding: [u8; 3],
+    padding: [u8; 4],
 }
 impl Default for Voice {
     fn default() -> Self {
@@ -161,8 +158,7 @@ impl Default for Voice {
             format: Format::Adpcm,
             enabled: false,
             id_changed: false,
-            reread: false,
-            padding: [0; 3],
+            padding: [0; 4],
         }
     }
 }
@@ -217,11 +213,7 @@ impl Source {
 
     /// Reads `config`, clears its dirty bits, and makes a frame.
     pub fn tick(&mut self, memory: &GuestMemory, config: &mut SourceConfig, coefficients: &[i16; 16]) -> SourceStatus {
-        self.take_config(config, coefficients);
-        if self.playing.voice.reread {
-            // At once, as in the C++: the source may be off or wait, and the game may write to the buffer meanwhile.
-            self.playing.refresh(memory);
-        }
+        self.take_config(memory, config, coefficients);
         if self.playing.voice.enabled {
             let would_run_out = (self.frames_to_wait != 0 || self.waiting) && self.would_run_out();
             if self.frames_to_wait != 0 && would_run_out {
@@ -239,8 +231,13 @@ impl Source {
         self.status()
     }
     /// Takes the configuration but makes no frame, because the device has more than enough waiting.
-    pub fn tick_without_frame(&mut self, config: &mut SourceConfig, coefficients: &[i16; 16]) -> SourceStatus {
-        self.take_config(config, coefficients);
+    pub fn tick_without_frame(
+        &mut self,
+        memory: &GuestMemory,
+        config: &mut SourceConfig,
+        coefficients: &[i16; 16],
+    ) -> SourceStatus {
+        self.take_config(memory, config, coefficients);
         self.status()
     }
     /// A frame with the configuration of the last one, which the game was not asked for yet: the emulation is held
@@ -337,7 +334,7 @@ impl Source {
         self.waiting = true;
     }
 
-    fn take_config(&mut self, config: &mut SourceConfig, coefficients: &[i16; 16]) {
+    fn take_config(&mut self, memory: &GuestMemory, config: &mut SourceConfig, coefficients: &[i16; 16]) {
         let flags = std::mem::take(&mut config.dirty).get();
         if flags == 0 {
             return;
@@ -399,7 +396,7 @@ impl Source {
         }
         let is_looping = config.flags2 & 2 != 0;
         if is_dirty(dirty::PARTIAL_EMBEDDED_BUFFER) {
-            voice.resize_current(samples, config.length.get(), is_looping);
+            voice.resize_current(memory, samples, config.length.get(), is_looping);
         }
 
         let (stereo, format) = (voice.stereo, voice.format);
@@ -516,7 +513,7 @@ impl Voice {
     /// The game changes the length of what plays now, and with it `is_looping`. It also sets the id, probably so that
     /// the firmware can check that it is the same buffer. The address in the configuration may be invalid; the one of
     /// the buffer counts.
-    fn resize_current(&mut self, samples: &mut Samples, length: u32, is_looping: bool) {
+    fn resize_current(&mut self, memory: &GuestMemory, samples: &mut Samples, length: u32, is_looping: bool) {
         if self.current.physical_address == 0 {
             return; // Nothing was played yet.
         }
@@ -531,33 +528,17 @@ impl Voice {
         if length < self.sample_number {
             self.sample_number = 0;
         }
-        // The samples come later, because a tick without a frame has no memory to read them from. No region of memory
-        // has more than this.
+        // No region of memory has more than this.
         let most = cal3ds_api::regions::FCRAM_N3DS_SIZE / self.current.pcm16_bytes();
         samples.resize((length - self.sample_number).min(most) as usize, [0; 2]);
-        self.reread = true;
+        // At once: the source may be off or wait, and the game may write to the buffer meanwhile.
+        self.read_again(memory, samples, samples.len());
     }
-}
-
-impl Playing {
-    /// Reads samples again that the game may have changed since they were decoded: a looping PCM16 buffer is written
-    /// while it plays. `sample_number` is exact, so memory and samples stay in step.
-    ///
-    /// The C++ reads all that is left each time. This stops at what the next frame can use; the rest is read in the
-    /// frames that use it.
-    fn refresh(&mut self, memory: &GuestMemory) {
-        let Self { voice, samples, .. } = self;
-        let current = &voice.current;
-        let reread = std::mem::take(&mut voice.reread);
-        let loops = current.is_looping && current.format == Format::Pcm16 && current.physical_address != 0;
-        if samples.is_empty() || !(reread || loops) {
-            return;
-        }
-        let count = if reread { samples.len() } else { voice.interpolator.reach(voice.rate, SAMPLES_PER_FRAME) };
-        let count = count.min(samples.len());
-
+    /// Reads the first `count` of the samples that are left once more.
+    fn read_again(&self, memory: &GuestMemory, samples: &mut Samples, count: usize) {
+        let current = &self.current;
         let size = current.pcm16_bytes();
-        let address = PAddr(current.start().wrapping_add(voice.sample_number.wrapping_mul(size)));
+        let address = PAddr(current.start().wrapping_add(self.sample_number.wrapping_mul(size)));
         let bytes = (count as u32 * size).min(memory.phys_len_from(address));
         let Some(source) = memory.phys(address, bytes) else {
             // All that is left lies past the end of memory. Kept, it would be silence for as long as the length says.
@@ -578,6 +559,23 @@ impl Playing {
             *sample = read;
         }
     }
+}
+
+impl Playing {
+    /// Reads samples again that the game may have changed since they were decoded: a looping PCM16 buffer is written
+    /// while it plays. `sample_number` is exact, so memory and samples stay in step.
+    ///
+    /// The C++ reads all that is left each time. This stops at what the next frame can use; the rest is read in the
+    /// frames that use it.
+    fn refresh(&mut self, memory: &GuestMemory) {
+        let Self { voice, samples, .. } = self;
+        let current = &voice.current;
+        let loops = current.is_looping && current.format == Format::Pcm16 && current.physical_address != 0;
+        if loops && !samples.is_empty() {
+            let count = voice.interpolator.reach(voice.rate, SAMPLES_PER_FRAME).min(samples.len());
+            voice.read_again(memory, samples, count);
+        }
+    }
 
     /// Takes the next buffer from the queue and decodes it. `false` if there is none.
     fn dequeue(&mut self, memory: &GuestMemory, index: usize) -> bool {
@@ -585,7 +583,6 @@ impl Playing {
         let Some((next, _)) = self.queue.iter().enumerate().min_by_key(|(_, buffer)| buffer.id) else { return false };
         let mut buffer = self.queue.remove(next);
         let voice = &mut self.voice;
-        voice.reread = false;
         if buffer.adpcm_dirty {
             voice.adpcm_history = buffer.adpcm_history;
         }

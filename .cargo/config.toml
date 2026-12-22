@@ -1,0 +1,3 @@
+# The aes crate uses the AES instructions of ARMv8 only with this. It still asks the processor for them at run time.
+[target.aarch64-linux-android]
+rustflags = ["--cfg", "aes_armv8"]

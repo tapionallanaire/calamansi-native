@@ -30,8 +30,7 @@ pub const ALWAYS: u8 = 14;
 /// The operands stay in `raw`; the methods take out the group that a handler needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodedOp {
-    /// Number of a [`Handler`], which `handler()` gives.
-    pub handler: u16,
+    pub handler: Handler,
     /// 0 to 14. The instructions without a condition have [`ALWAYS`]. An undefined instruction has one as well: if it
     /// does not hold, nothing happens.
     pub condition: u8,
@@ -50,15 +49,11 @@ pub struct DecodedBlock {
 }
 
 impl DecodedOp {
-    pub fn handler(&self) -> Handler {
-        Handler::ALL[usize::from(self.handler)]
-    }
-
     /// Whether a block ends here. An instruction for which writing the PC is unpredictable, such as `ldrb pc`, does not
     /// end one, as in the C++, so whoever runs it has to notice.
     pub fn ends_block(&self) -> bool {
         use Handler::*;
-        match self.handler() {
+        match self.handler {
             Undefined | B | Bx | Bxj | BlxImmediate | BlxRegister | Rfe => true,
             ThumbB | ThumbBCond | ThumbBlSuffix | ThumbBlxSuffix => true,
             Adc | Add | And | Bic | Eor | Mov | Mvn | Orr | Rsb | Rsc | Sbc | Sub => self.rd() == 15,
@@ -80,7 +75,7 @@ pub fn decode_arm(instruction: u32) -> DecodedOp {
         handler => handler,
     };
     DecodedOp {
-        handler: handler as u16,
+        handler,
         condition: ALWAYS.min((instruction >> 28) as u8),
         size: 4,
         ticks: ticks_of_arm(instruction) as u8,
@@ -88,13 +83,12 @@ pub fn decode_arm(instruction: u32) -> DecodedOp {
     }
 }
 
-/// Thumb is translated to the ARM instruction that does the same. `second` is the next halfword.
-///
-/// It is not needed: the halves of `bl` are decoded one by one, and the ARMv6 has no other instruction of 32 bits.
-pub fn decode_thumb(instruction: u16, _second: u16) -> DecodedOp {
+/// Thumb is translated to the ARM instruction that does the same. The halves of `bl` are decoded one by one, and the
+/// ARMv6 has no other instruction of 32 bits.
+pub fn decode_thumb(instruction: u16) -> DecodedOp {
     let halfword = u32::from(instruction);
     let (size, ticks) = (2, ticks_of_thumb(halfword) as u8);
-    let branch = |handler, condition| DecodedOp { handler: handler as u16, condition, size, ticks, raw: halfword };
+    let branch = |handler, condition| DecodedOp { handler, condition, size, ticks, raw: halfword };
     match thumb::translate(instruction) {
         Thumb::Arm(arm) => DecodedOp { size, ticks, ..decode_arm(arm) },
         Thumb::Branch(Handler::ThumbBCond) => branch(Handler::ThumbBCond, (halfword >> 8 & 15) as u8),
@@ -114,11 +108,7 @@ pub fn decode_block(space: &AddressSpace, pc: VAddr, thumb: bool) -> DecodedBloc
     let mut at = VAddr(pc.0 & !(size - 1));
     let mut ops = Vec::new();
     loop {
-        let op = if thumb {
-            space.try_read(at).map(|halfword| decode_thumb(halfword, 0))
-        } else {
-            space.try_read(at).map(decode_arm)
-        };
+        let op = if thumb { space.try_read(at).map(decode_thumb) } else { space.try_read(at).map(decode_arm) };
         let Some(op) = op else { break };
         ops.push(op);
         at = at.offset(size);
@@ -172,7 +162,7 @@ mod tests {
     /// or address.
     fn describe(op: &DecodedOp) -> String {
         use Handler::*;
-        let extra = match op.handler() {
+        let extra = match op.handler {
             Adc | Add | And | Bic | Cmn | Cmp | Eor | Mov | Mvn | Orr | Rsb | Rsc | Sbc | Sub | Teq | Tst => {
                 let shift = |shift| match shift {
                     Shift::Lsl => "LogicalShiftLeft",
@@ -190,7 +180,7 @@ mod tests {
             Ldr | Ldrb | Ldrbt | Ldrd | Ldrh | Ldrsb | Ldrsh | Ldrt | Str | Strb | Strbt | Strd | Strh | Strt => {
                 let LoadStore { offset, index, .. } = op.load_store();
                 // The C++ takes the scaled form for `ldrt` even if the amount is 0.
-                let unprivileged = matches!(op.handler(), Ldrt | Ldrbt | Strt | Strbt);
+                let unprivileged = matches!(op.handler, Ldrt | Ldrbt | Strt | Strbt);
                 let offset = match offset {
                     Offset::Immediate(_) => "Immediate",
                     Offset::Register { shift: Shift::Lsl, amount: 0, .. } if !unprivileged => "Register",
@@ -212,7 +202,7 @@ mod tests {
             Undefined => return "Undefined".into(),
             _ => String::new(),
         };
-        format!("{:?} {extra}", op.handler())
+        format!("{:?} {extra}", op.handler)
     }
 
     fn digest(texts: impl Iterator<Item = String>) -> u64 {
@@ -255,8 +245,8 @@ mod tests {
         });
         assert_eq!(hash, 0x77F7_8715_9CF0_B552);
 
-        let branches = (0xD000..=u16::MAX).map(|t| decode_thumb(t, 0)).filter(|op| op.raw >> 28 == 0);
-        let hash = branches.filter(|op| op.handler() != Handler::Undefined).fold(start, |hash, op| {
+        let branches = (0xD000..=u16::MAX).map(decode_thumb).filter(|op| op.raw >> 28 == 0);
+        let hash = branches.filter(|op| op.handler != Handler::Undefined).fold(start, |hash, op| {
             let hash = op.branch_offset().to_le_bytes().into_iter().fold(hash, step);
             step(hash, op.ends_block().into())
         });
@@ -315,7 +305,7 @@ mod tests {
             (0xE320_F002, Wfe), (0xE320_F003, Wfi), (0xE320_F001, Yield), (0xED81_0500, Stc), (0xED91_0500, Ldc),
         ];
         for (raw, handler) in vectors {
-            assert_eq!(decode_arm(raw).handler(), handler, "{raw:08X}");
+            assert_eq!(decode_arm(raw).handler, handler, "{raw:08X}");
         }
         // Of later architectures: movw, movt, mls, sdiv, ubfx, bfi, ldrht, rbit; and udf, vmov.f32 with an immediate.
         for raw in [
@@ -330,7 +320,7 @@ mod tests {
             0xE7F0_00F0,
             0xEEB7_0A00,
         ] {
-            assert_eq!(decode_arm(raw).handler(), Undefined, "{raw:08X}");
+            assert_eq!(decode_arm(raw).handler, Undefined, "{raw:08X}");
         }
     }
 
@@ -338,14 +328,14 @@ mod tests {
     fn conditions_and_ticks() {
         assert_eq!(decode_arm(0x0282_1001).condition, 0);
         assert_eq!(decode_arm(0xF57F_F01F).condition, ALWAYS);
-        assert_eq!(decode_thumb(0xDDFE, 0).condition, 13);
+        assert_eq!(decode_thumb(0xDDFE).condition, 13);
         // The ticks are those of the halfword: `pop {r4, pc}` and a branch.
-        assert_eq!((decode_thumb(0xBD10, 0).ticks, decode_thumb(0xBD10, 0).size), (2, 2));
+        assert_eq!((decode_thumb(0xBD10).ticks, decode_thumb(0xBD10).size), (2, 2));
         assert_eq!(decode_arm(0xE1A0_F000).ticks, 7);
         // The two halves of `bl` and `blx` cost together what the other cores count for the pair.
         for (prefix, suffix) in [(0xF000, 0xF801), (0xF7FF, 0xEFFE)] {
             let pair = ticks_of_thumb(u32::from(prefix) << 16 | u32::from(suffix));
-            assert_eq!(u32::from(decode_thumb(prefix, 0).ticks + decode_thumb(suffix, 0).ticks), pair);
+            assert_eq!(u32::from(decode_thumb(prefix).ticks + decode_thumb(suffix).ticks), pair);
         }
     }
 
@@ -356,7 +346,7 @@ mod tests {
         space
     }
     fn handlers(block: &DecodedBlock) -> Vec<Handler> {
-        block.ops.iter().map(DecodedOp::handler).collect()
+        block.ops.iter().map(|op| op.handler).collect()
     }
 
     #[test]

@@ -91,7 +91,7 @@ impl Control {
 
 /// The number a text begins with, 0 if there is none: `strtol`. With base 0 the text says the base, as in C: `0x1F`,
 /// `017`, `15`.
-pub(super) fn leading_number(text: &str, base: u32) -> i64 {
+pub fn leading_number(text: &str, base: u32) -> i64 {
     let text = text.trim_start();
     let (sign, digits) = match text.strip_prefix('-') {
         Some(rest) => (-1, rest),

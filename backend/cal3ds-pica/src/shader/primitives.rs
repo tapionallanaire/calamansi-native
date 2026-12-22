@@ -7,7 +7,7 @@ use crate::regs::{RasterizerRegs, Semantic, TriangleTopology};
 use bytemuck::{Pod, Zeroable};
 use cal3ds_api::{State, StateError, StateReader, StateWriter};
 
-/// Vertex after the shader, by meaning. Layout of the hardware renderer's vertex buffer.
+/// Vertex after the shader, by meaning. The buffer of a hardware renderer has [`crate::accelerated::HardwareVertex`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct OutputVertex {

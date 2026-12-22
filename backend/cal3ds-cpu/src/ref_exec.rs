@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-ref-interp-exec`: Reference interpreter, execution half (DynCom behaviours on top of the existing Rust interpreter).
 
-use crate::ref_decode::{DecodedBlock, DecodedOp};
+use crate::ref_decode::{BlockCache, DecodedOp};
 use crate::{CpuCore, RunContext};
 use cal3ds_api::{CpuState, Halt, VAddr};
-use std::collections::HashMap;
 
 /// DynCom: slow, simple, and what the others are checked against.
 #[derive(Default)]
 pub struct RefInterpreter {
-    blocks: HashMap<(u32, bool), DecodedBlock>,
+    blocks: BlockCache,
 }
 
 impl RefInterpreter {

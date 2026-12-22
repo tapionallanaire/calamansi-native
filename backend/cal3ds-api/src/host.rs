@@ -172,9 +172,15 @@ pub enum HostCommand {
 /// Implemented by the app. Called from backend threads, so it must not call back into the backend and
 /// must return quickly.
 pub trait Host: Send + Sync {
+    /// A press shorter than the time between two calls must still be in one of them.
     fn input(&self) -> InputState;
     fn event(&self, event: HostEvent);
-    /// One RGB565 frame of a camera of the console, or `None` for the still picture of the settings.
+    /// A game opened a camera of the console (0 outer right, 1 inner, 2 outer left), or is through with it. Until then
+    /// the host may keep the device open, or the picture that the user chose. Count the calls: one camera is opened before
+    /// the one it replaces is closed.
+    fn camera_in_use(&self, _which: u8, _in_use: bool) {}
+    /// One RGB565 frame of a camera, of the device or a still picture as the settings say. `None` is a black frame. On a
+    /// worker, so it may wait, for the user to choose a picture for one.
     fn camera(&self, _which: u8, _width: u32, _height: u32) -> Option<Vec<u16>> {
         None
     }
@@ -183,7 +189,7 @@ pub trait Host: Send + Sync {
         0
     }
     fn rumble(&self, _strength: f32) {}
-    /// Percent and charging.
+    /// Percent and charging. `None` counts as full and charging.
     fn battery(&self) -> Option<(u8, bool)> {
         None
     }

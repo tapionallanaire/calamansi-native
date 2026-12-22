@@ -29,6 +29,9 @@ pub struct Machine {
     pub host: Arc<dyn Host>,
     /// Swapped between frames, never during one.
     pub settings: Arc<Settings>,
+    /// The speed a program set with `svcKernelSetState`, in place of `Settings::frame_limit`; `None` once it takes that
+    /// back. `Backend` puts it into the settings between frames. New settings from the host with another limit end it.
+    pub frame_limit_override: Option<f64>,
     pub pacing: Arc<Pacing>,
     pub perf: PerfStats,
     pub dirs: UserDirs,
@@ -124,6 +127,7 @@ impl Machine {
             dsp: parts.dsp,
             host: parts.host,
             settings: parts.settings,
+            frame_limit_override: None,
             pacing: parts.pacing,
             perf,
             dirs: parts.dirs,

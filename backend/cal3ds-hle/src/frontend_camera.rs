@@ -26,16 +26,10 @@ pub trait Camera: Send {
     fn frame(&mut self) -> Vec<u16>;
 }
 
-/// As `open_camera`, for a caller that does not say which camera of the console it opens: the inner one if the user
-/// chose the front camera of the device for it, else the outer right one.
-pub fn open(host: &Arc<dyn Host>, source: &str, config: &str, flip: Flip) -> Box<dyn Camera> {
-    open_camera(host, u8::from(config == "_front"), source, config, flip)
-}
-
-/// Opens camera `which` of the console (0 outer right, 1 inner, 2 outer left). `source` and `config` are the camera
-/// settings: `blank`, or `image` and `ndk` with something only the host understands. `flip` is the setting too; what
-/// the game asks for comes on top of it.
-pub fn open_camera(host: &Arc<dyn Host>, which: u8, source: &str, config: &str, flip: Flip) -> Box<dyn Camera> {
+/// Opens camera `which` of the console (0 outer right, 1 inner, 2 outer left). `source` is the setting `name`: `blank`,
+/// or `image` and `ndk`, which are the host's; it knows the `config` that goes with them. `flip` is the setting too;
+/// what the game asks for comes on top of it.
+pub fn open(host: &Arc<dyn Host>, which: u8, source: &str, flip: Flip) -> Box<dyn Camera> {
     let host = match source {
         "image" | "ndk" => Some(host.clone()),
         "blank" => None,
@@ -44,6 +38,9 @@ pub fn open_camera(host: &Arc<dyn Host>, which: u8, source: &str, config: &str, 
             None
         }
     };
+    if let Some(host) = &host {
+        host.camera_in_use(which, true);
+    }
     Box::new(FrontendCamera {
         host,
         which,
@@ -69,6 +66,14 @@ struct FrontendCamera {
     base_flip: [bool; 2],
     flip: [bool; 2],
     format: OutputFormat,
+}
+
+impl Drop for FrontendCamera {
+    fn drop(&mut self) {
+        if let Some(host) = &self.host {
+            host.camera_in_use(self.which, false);
+        }
+    }
 }
 
 impl Camera for FrontendCamera {
@@ -164,11 +169,34 @@ mod tests {
     }
     fn camera(which: u8, source: &str, flip: Flip, picture: Option<Vec<u16>>, size: (u16, u16)) -> Box<dyn Camera> {
         let host: Arc<dyn Host> = Arc::new(Device(picture));
-        let mut camera = open_camera(&host, which, source, "", flip);
+        let mut camera = open(&host, which, source, flip);
         let (width, height) = size;
         camera.set_resolution(Resolution { width, height, crop_from: (0, 0), crop_to: (width - 1, height - 1) });
         camera.set_format(OutputFormat::Rgb565);
         camera
+    }
+
+    #[test]
+    fn the_host_hears_which_cameras_are_in_use() {
+        #[derive(Default)]
+        struct Listener(std::sync::Mutex<Vec<(u8, bool)>>);
+        impl Host for Listener {
+            fn input(&self) -> InputState {
+                InputState::default()
+            }
+            fn event(&self, _: HostEvent) {}
+            fn camera_in_use(&self, which: u8, in_use: bool) {
+                self.0.lock().unwrap().push((which, in_use));
+            }
+        }
+        let listener = Arc::new(Listener::default());
+        let host: Arc<dyn Host> = listener.clone();
+        let mut camera = open(&host, 1, "image", Flip::None);
+        // The new one before the old one goes, so a host that counts keeps its picture.
+        camera = open(&host, 1, "image", Flip::Vertical);
+        drop(open(&host, 0, "blank", Flip::None));
+        drop(camera);
+        assert_eq!(*listener.0.lock().unwrap(), [(1, true), (1, true), (1, false), (1, false)]);
     }
 
     #[test]

@@ -83,14 +83,14 @@ fn position(status: SourceStatus) -> u32 {
 /// Results of the C++ for the scenarios of `scenario`, 30 of them each: a program that linked source.cpp, filter.cpp,
 /// codec.cpp and interpolate.cpp ran the same steps and printed the hashes.
 const HASHES_OF_THE_CPP: [u64; 8] = [
-    0xA1A1D1FC8E26B4B5,
-    0x98C6CA173036079A,
-    0x2F7F5D03086B79D0,
-    0xD2272CFEEB9DA9E0,
-    0x366E3B4B4CF354E2,
-    0xAD9E27ADBF19A813,
-    0x65EB514959CD2FDB,
-    0xEDF06E8C051E57AF,
+    0xD4830596CE729749,
+    0xD0D4721658701356,
+    0x6A484DDEEB60F4A3,
+    0xC769EC355A46C5D2,
+    0x62B593B3C4CBCCD2,
+    0xCFD57AD955BBB04C,
+    0x017D352BCD6DE98D,
+    0x76B9E97EFEC18C32,
 ];
 
 struct Random(u64);
@@ -224,8 +224,7 @@ fn scenario(memory: &GuestMemory, seed: u64, reload: bool, hash: &mut Hash) {
             }
             c.dirty = Word::new(bits);
         }
-        // Not together with partial updates, which are read a little later here than in the C++.
-        if seed % 2 == 0 && r.chance(20) {
+        if r.chance(20) {
             let at = r.below(SIZE / 8) * 8;
             fill(r, at, 1024);
         }
@@ -241,7 +240,7 @@ fn scenario(memory: &GuestMemory, seed: u64, reload: bool, hash: &mut Hash) {
             source.tick_ahead(memory);
         } else {
             let status = if kind < 25 {
-                source.tick_without_frame(&mut c, &coefficients)
+                source.tick_without_frame(memory, &mut c, &coefficients)
             } else {
                 source.tick(memory, &mut c, &coefficients)
             };
@@ -481,11 +480,11 @@ fn a_buffer_changes_its_length_while_it_plays() {
     bench.embed(1, BASE, 170, MONO_PCM16, false);
     bench.tick();
     bench.tick();
-    // Longer, and the configuration arrives in a tick without memory.
+    // Longer, and the configuration arrives in a tick without a frame.
     bench.config.length = Dsp32::new(400);
     bench.config.physical_address = Dsp32::new(0x100);
     bench.mark(PARTIAL_EMBEDDED_BUFFER);
-    let status = bench.source.tick_without_frame(&mut bench.config, &bench.coefficients);
+    let status = bench.source.tick_without_frame(&bench.memory, &mut bench.config, &bench.coefficients);
     assert_eq!(position(status), 159);
     assert_eq!(bench.source.frames_left(), Some(1));
     bench.tick();
@@ -503,21 +502,27 @@ fn a_buffer_changes_its_length_while_it_plays() {
 }
 
 #[test]
-fn a_new_length_is_read_at_once_even_while_off() {
-    let mut bench = Bench::new();
-    bench.write(BASE, &[1; 1000]);
-    bench.embed(1, BASE, 170, MONO_PCM16, false);
-    bench.tick();
-    bench.tick();
-    bench.config.length = Dsp32::new(1000);
-    bench.config.enable = 0;
-    bench.mark(PARTIAL_EMBEDDED_BUFFER | ENABLE);
-    bench.tick();
-    bench.write(BASE, &[2; 1000]);
-    bench.config.enable = 1;
-    bench.mark(ENABLE);
-    bench.tick();
-    assert_eq!(bench.left(), [1; 160]);
+fn a_new_length_is_read_at_once_even_while_off_or_without_a_frame() {
+    for with_frame in [true, false] {
+        let mut bench = Bench::new();
+        bench.write(BASE, &[1; 1000]);
+        bench.embed(1, BASE, 170, MONO_PCM16, false);
+        bench.tick();
+        bench.tick();
+        bench.config.length = Dsp32::new(1000);
+        bench.config.enable = 0;
+        bench.mark(PARTIAL_EMBEDDED_BUFFER | ENABLE);
+        if with_frame {
+            bench.tick();
+        } else {
+            bench.source.tick_without_frame(&bench.memory, &mut bench.config, &bench.coefficients);
+        }
+        bench.write(BASE, &[2; 1000]);
+        bench.config.enable = 1;
+        bench.mark(ENABLE);
+        bench.tick();
+        assert_eq!(bench.left(), [1; 160]);
+    }
 }
 
 #[test]

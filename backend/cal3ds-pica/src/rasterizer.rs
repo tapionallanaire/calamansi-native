@@ -82,7 +82,8 @@ pub trait Rasterizer: Send {
     fn wants_depth_resets(&self, stencil_too: bool) -> bool {
         false
     }
-    /// Memory whose surfaces were only partly drawn, because a rule left the rest out.
+    /// The render target whose parts are still to be fetched from elsewhere (`MemoryWithPartsLeftBehind`), as start and
+    /// end. A draw that samples it has the renderer fetch them.
     fn partly_left_out(&self) -> Option<(PAddr, PAddr)> {
         None
     }

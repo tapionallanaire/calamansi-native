@@ -6,7 +6,6 @@
 //! The arithmetic is the one of the C++ to the bit, so sizes wrap where they wrap there: a padding wider than the
 //! window, say, gives a rectangle with its edges the other way round.
 
-pub mod image_interface;
 mod touch;
 
 pub use touch::{TouchReader, TouchState};

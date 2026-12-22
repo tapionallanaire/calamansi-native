@@ -22,7 +22,8 @@ impl AndroidHost {
     pub fn axis(&self, code: i32, x: f32, y: f32) -> bool {
         todo!("rf-delta-host-devices")
     }
-    /// A pixel of the bottom screen, or the end of the touch.
+    /// A pixel of the bottom screen, or the end of the touch. A tap that ends before the next `input` must still be in it:
+    /// `cal3ds_video::layout::TouchState` keeps one.
     pub fn touch(&self, position: Option<[u16; 2]>) {
         todo!("rf-delta-host-devices")
     }
@@ -45,6 +46,9 @@ impl Host for AndroidHost {
         todo!("rf-delta-host-devices")
     }
     fn event(&self, event: HostEvent) {
+        todo!("rf-delta-host-devices")
+    }
+    fn camera_in_use(&self, which: u8, in_use: bool) {
         todo!("rf-delta-host-devices")
     }
     fn camera(&self, which: u8, width: u32, height: u32) -> Option<Vec<u16>> {

@@ -18,8 +18,9 @@
 use crate::Machine;
 use crate::framework::Target;
 use crate::kernel::Kernel;
-use cal3ds_api::{KRef, KResult, ObjId, PAddr, Pod, ResultCode, VAddr};
-use cal3ds_mem::AddressSpace;
+use cal3ds_api::{KRef, KResult, ObjId, PAddr, Pod, ResultCode, StateError, StateReader, StateWriter, VAddr};
+use cal3ds_mem::{AddressSpace, GuestMemory};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Words of a command buffer.
@@ -157,7 +158,8 @@ impl Request {
     }
 
     /// Puts the client thread to sleep. `Module::woken` gets `wake` once the returned event is signalled
-    /// or the timeout is over, and writes the reply then. The handler returns `Ok` without a reply.
+    /// or the timeout is over, and writes the reply then. The handler returns `Ok` without a reply. A timeout of 0 is
+    /// none: `Kernel::wait_on` gets -1 for both, because the C++ schedules a wakeup only for one above 0.
     pub fn sleep(&mut self, m: &mut Machine, why: &'static str, timeout: Option<Duration>, wake: Wake) -> KRef {
         todo!("kernel-ipc")
     }
@@ -171,6 +173,13 @@ impl Request {
         work: impl FnOnce(&[MappedBuffer]) -> (T, Duration) + Send + 'static,
         done: impl FnOnce(&mut Machine, &mut Request, T) -> KResult + Send + 'static,
     ) {
+        todo!("kernel-ipc")
+    }
+    /// For a thread that sleeps in this request. `finish` cannot be saved: a state is only taken without async work.
+    pub(crate) fn save_state(&self, w: &mut StateWriter<'_>) {
+        todo!("kernel-ipc")
+    }
+    pub(crate) fn load_state(r: &mut StateReader<'_>, mem: &Arc<GuestMemory>) -> Result<Self, StateError> {
         todo!("kernel-ipc")
     }
     /// The module's reply is not written yet: the thread sleeps or waits for async work.

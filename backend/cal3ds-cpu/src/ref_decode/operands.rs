@@ -327,7 +327,7 @@ impl DecodedOp {
     /// What a branch adds. For ARM to the address of the instruction and 8. For Thumb to that and 4 (`ThumbB`,
     /// `ThumbBCond`; `ThumbBlPrefix` puts the sum into `lr`), or to `lr` (the two suffixes).
     pub fn branch_offset(&self) -> i32 {
-        match self.handler() {
+        match self.handler {
             Handler::B => sign_extend(self.raw, 24) << 2,
             // Bit 24 is the halfword of the target.
             Handler::BlxImmediate => sign_extend(self.raw, 24) << 2 | i32::from(self.bit(24)) << 1,
@@ -362,7 +362,7 @@ impl DecodedOp {
     /// The word of [`ThreadContext::fpr`](cal3ds_api::ThreadContext::fpr) that a move is about. Moves of two registers use
     /// the next one too, which for the last single register is past the ones it can name.
     pub fn vfp_word(&self) -> usize {
-        match self.handler() {
+        match self.handler {
             Handler::VmovSingle => self.vfp_register(true, 16, 7),
             Handler::VmovToElement | Handler::VmovFromElement => {
                 self.vfp_register(false, 16, 7) * 2 + usize::from(self.bit(21))
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!((ldm.user, ldm.before, ldm.add, ldm.write_back), (true, false, true, false));
 
         let vpush = decode_arm(0xED2D_8B10); // vpush {d8-d15}
-        assert_eq!(vpush.handler(), Handler::Vstm);
+        assert_eq!(vpush.handler, Handler::Vstm);
         let expected =
             VfpTransfer { single: false, first: 8, rn: 13, add: false, write_back: true, offset: 64, count: 8 };
         assert_eq!(vpush.vfp_transfer(), expected);
@@ -466,7 +466,7 @@ mod tests {
     #[test]
     fn system() {
         let get = decode_arm(0xEE1D_0F70); // mrc p15, #0, r0, c13, c0, #3
-        assert_eq!(get.handler(), Handler::Mrc);
+        assert_eq!(get.handler, Handler::Mrc);
         assert_eq!(get.coprocessor(), Coprocessor { number: 15, op1: 0, crn: 13, crm: 0, op2: 3, rd: 0 });
 
         let msr = decode_arm(0xE328_F20F); // msr APSR_nzcvq, #0xf0000000
@@ -482,8 +482,8 @@ mod tests {
         let cps = |interrupts, mask, mode| ChangeState { interrupts, mask, mode };
         assert_eq!(decode_arm(0xF10C_01D3).change_state(), cps(Some(true), 0x1C0, None)); // cpsid aif, without the mode
         assert_eq!(decode_arm(0xF10A_0093).change_state(), cps(Some(false), 0x80, Some(0x13))); // cpsie i, #19
-        assert_eq!(decode_thumb(0xB672, 0).change_state(), cps(Some(true), 0x80, None)); // cpsid i
-        assert!(decode_arm(0xF101_0200).big_endian() && decode_thumb(0xB658, 0).big_endian());
+        assert_eq!(decode_thumb(0xB672).change_state(), cps(Some(true), 0x80, None)); // cpsid i
+        assert!(decode_arm(0xF101_0200).big_endian() && decode_thumb(0xB658).big_endian());
         assert_eq!(decode_arm(0xEF00_0032).svc_number(), 0x32);
         assert_eq!(decode_arm(0xE12A_BC7D).breakpoint_number(), 0xABCD);
     }
@@ -495,11 +495,11 @@ mod tests {
         assert!(decode_arm(0xEB00_0000).links() && !decode_arm(0xEA00_0000).links());
         assert_eq!(decode_arm(0xFBFF_FFFE).branch_offset(), -6);
         assert_eq!(decode_arm(0xFA00_0001).branch_offset(), 4);
-        assert_eq!(decode_thumb(0xE7FE, 0).branch_offset(), -4);
-        assert_eq!(decode_thumb(0xD07F, 0).branch_offset(), 254);
+        assert_eq!(decode_thumb(0xE7FE).branch_offset(), -4);
+        assert_eq!(decode_thumb(0xD07F).branch_offset(), 254);
         // bl to 0x1000 bytes behind and 2 before: f7ff fffe is a branch to itself.
-        assert_eq!(decode_thumb(0xF7FF, 0).branch_offset() + decode_thumb(0xFFFE, 0).branch_offset(), -4);
-        assert_eq!(decode_thumb(0xF3FF, 0).branch_offset(), 0x003F_F000);
-        assert_eq!(decode_thumb(0xEFFE, 0).branch_offset(), 0xFFC);
+        assert_eq!(decode_thumb(0xF7FF).branch_offset() + decode_thumb(0xFFFE).branch_offset(), -4);
+        assert_eq!(decode_thumb(0xF3FF).branch_offset(), 0x003F_F000);
+        assert_eq!(decode_thumb(0xEFFE).branch_offset(), 0xFFC);
     }
 }

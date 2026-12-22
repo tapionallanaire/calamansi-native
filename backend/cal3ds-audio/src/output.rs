@@ -21,9 +21,10 @@ mod tests;
 pub use microphone::{MicFormat, Microphone};
 
 use cal3ds_api::Settings;
-use cal3ds_api::dsp::{SAMPLE_RATE, SAMPLES_PER_FRAME, StereoFrame};
+use cal3ds_api::dsp::{Record, SAMPLE_RATE, SAMPLES_PER_FRAME, StereoFrame};
 use cal3ds_api::pacing::{Gauge, Pacing};
 use cal3ds_api::settings::SinkType;
+use cal3ds_common::hitch_tracker::OutputReport;
 use cal3ds_common::logging::experiments::Experiment;
 use cal3ds_common::logging::trace_markers::trace_counter;
 use pacer::{Fifo, OutputPacer};
@@ -70,36 +71,13 @@ pub fn lock_briefly<T: ?Sized>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
     mutex.try_lock()
 }
 
-/// What the output did when the device asked it for sound, in frames. `NoteAudioOutput` of the C++ hitch tracker.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct OutputReport {
-    pub sample_rate: u32,
-    /// The device asked for.
-    pub wanted: u32,
-    /// Of those, that were not there to give.
-    pub missing: u32,
-    /// Were waiting when it asked.
-    pub buffered: u32,
-    /// The source has to leave out to shorten the delay.
-    pub dropped: u32,
-    /// Mixed ahead of the emulation, which was late with them.
-    pub ahead: u32,
-    /// The output aims to have left at the least. 0 if it has no aim.
-    pub margin: u32,
-    /// Speed the sound was played at, relative to the nominal one.
-    pub rate: f32,
-}
-
 static REPORT: OnceLock<fn(&OutputReport)> = OnceLock::new();
 
-/// Who hears of each request of the device: the hitch tracker. Called on the audio thread, so it must not block. Only
+/// Who hears of each request of the device: `hitch_tracker::note_audio_output`. Called on the audio thread, so it must not block. Only
 /// the first call has an effect.
 pub fn on_report(report: fn(&OutputReport)) {
     let _ = REPORT.set(report);
 }
-
-/// Takes the sound of a video that is recorded. Called on the emulation thread.
-pub type Record = Box<dyn FnMut(&[[i16; 2]]) + Send>;
 
 /// What makes sound, and the writing end of the queue.
 struct Production {
@@ -386,8 +364,7 @@ impl Output {
     /// opening it again each time cuts the sound for as long as that takes and leaves the pacer to find its footing
     /// again.
     ///
-    /// `frame_limit` must be the limit in force. While a turbo speed replaces it for a time, apply settings that hold
-    /// that one: at 100 the sound keeps its own pace, and holds up a game that waits for it to end.
+    /// While a turbo speed is in force it must be in `frame_limit`: at 100 the sound keeps its own pace, and holds up a game that waits for it to end.
     pub fn apply_settings(&mut self, settings: &Settings) {
         self.shared.apply(settings);
         if self.device.0 != settings.output_type || self.device.1 != settings.output_device {

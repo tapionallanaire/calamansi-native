@@ -4,7 +4,7 @@
 //! The DSP firmware in Rust: state machine, pipes, and frames that the output asks for ahead of time.
 
 use crate::output::{MixAhead, Output};
-use cal3ds_api::dsp::{DspEvent, DspPipe, DspPort, StereoFrame};
+use cal3ds_api::dsp::{DspEvent, DspPipe, DspPort, Record, StereoFrame};
 use cal3ds_api::{Settings, State, StateError, StateReader, StateWriter};
 use cal3ds_mem::GuestMemory;
 use parking_lot::Mutex;
@@ -63,6 +63,12 @@ impl DspPort for DspHle {
         todo!("audio-dsp-hle-core")
     }
     fn set_run_ahead(&mut self, muted: bool, depth: u32) {
+        todo!("audio-dsp-hle-core")
+    }
+    fn allow_mix_ahead(&mut self, allowed: bool) {
+        todo!("audio-dsp-hle-core")
+    }
+    fn set_recording(&mut self, record: Option<Record>) {
         todo!("audio-dsp-hle-core")
     }
     fn apply_settings(&mut self, settings: &Settings) {

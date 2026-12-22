@@ -156,6 +156,8 @@ impl Certificate {
     pub fn parse(data: &[u8]) -> LoadResult<(Self, usize)> {
         todo!("fs-title-formats")
     }
+    /// The signature with its type is padded to 0x40 bytes (0x80 for ECDSA), and the signed part behind it to a multiple
+    /// of 0x40 above its size.
     pub fn to_bytes(&self) -> Vec<u8> {
         todo!("fs-title-formats")
     }
@@ -187,15 +189,26 @@ impl Certificate {
 }
 
 /// `otp.bin` of the user's console.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Otp {
     pub device_id: u32,
-    pub is_dev: bool,
+    /// 0 on a retail console. The name of its certificate ends with it.
+    pub system_type: u8,
+    /// Big endian in the file if the version of the OTP is below 5.
     pub certificate_expiration: u32,
     pub certificate_private_key: [u8; 0x20],
     pub certificate_signature: [u8; 0x3C],
 }
+/// Not derived: that would print the private key.
+impl std::fmt::Debug for Otp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Otp").field("system_type", &self.system_type).finish_non_exhaustive()
+    }
+}
 impl Otp {
+    pub fn is_dev(&self) -> bool {
+        self.system_type != 0
+    }
     pub fn parse(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Result<Self, LoadError> {
         todo!("fs-title-formats")
     }

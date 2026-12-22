@@ -168,7 +168,6 @@ fn use_a_real_device(driver: Option<Arc<libloading::Library>>) {
     eprintln!("{:#?}\n{:?}", device.features, device.budget);
     assert!(Device::list().contains(&device.features.name));
     assert_eq!(device.graphics.0, device.present.0);
-    assert!(device.memory_budget() > 0);
 
     assert_eq!(device.format(PixelFormat::Invalid), &Format::default());
     for format in [PixelFormat::Rgba8, PixelFormat::D16, PixelFormat::D24S8, PixelFormat::Etc1A4] {

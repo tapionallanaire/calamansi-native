@@ -222,6 +222,7 @@ pub struct Process {
 pub struct MemoryRegion {
     pub base: PAddr,
     pub size: u32,
+    /// `free` counts it down again. A state keeps the free blocks as what `allocate_heap(size - used)` gives on a copy.
     pub used: u32,
     free: BTreeMap<u32, u32>,
 }
@@ -245,7 +246,8 @@ impl MemoryRegion {
 pub struct SharedMemory {
     pub name: String,
     pub owner: Option<ObjId>,
-    /// Address in the owner when a process made it from its own memory.
+    /// Address in the owner when a process made it from its own memory. `blocks` stay that process's then. In any
+    /// other case, so also without an owner or with a base of 0, they go back to their region with this object.
     pub base: VAddr,
     pub size: u32,
     pub permissions: u32,
@@ -272,7 +274,8 @@ impl Kernel {
     pub fn init_memory(&mut self, mode: MemoryMode, new_3ds: bool, init_time: Option<u64>) {
         todo!("kernel-memory-process")
     }
-    /// A launched title may ask for another layout; `restore_memory_layout` undoes it.
+    /// A launched title may ask for another layout; `restore_memory_layout` undoes it. The caller sets the clock with
+    /// `set_running_804mhz`, which needs the timing.
     pub fn apply_memory_layout(&mut self, title_id: u64, mode: MemoryMode, caps: New3dsCapabilities) {
         todo!("kernel-memory-process")
     }
@@ -371,7 +374,7 @@ impl Kernel {
     ) -> KResult<KRef> {
         todo!("kernel-memory-process")
     }
-    /// Part of the memory that applets share with the application.
+    /// Part of the memory that applets share with the application. It has no owner.
     pub fn create_applet_shared_memory(
         &mut self,
         offset: u32,

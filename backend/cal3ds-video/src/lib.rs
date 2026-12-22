@@ -13,6 +13,7 @@ pub mod eye_rules;
 pub mod frame_liveness;
 pub mod frame_output;
 pub mod gpu;
+pub mod image_interface;
 pub mod layout;
 pub mod liveness;
 pub mod policies;

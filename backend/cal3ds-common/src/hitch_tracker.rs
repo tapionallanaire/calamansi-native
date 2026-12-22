@@ -54,6 +54,33 @@ pub fn move_time(from: Category, to: Category, time: Duration) {
 pub fn note_guest_slice(core: usize, idle: bool, thread: u32, priority: u32, ticks: u64) {
     todo!("common-hitch-tracker")
 }
+/// Emulation thread: a guest thread began to wait. The kernel calls it through `Scheduler::on_thread_waits`.
+pub fn note_guest_thread_waits(thread: u32) {
+    todo!("common-hitch-tracker")
+}
+/// What the audio output did when the device asked it for sound, in frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OutputReport {
+    pub sample_rate: u32,
+    /// The device asked for.
+    pub wanted: u32,
+    /// Of those, that were not there to give.
+    pub missing: u32,
+    /// Were waiting when it asked.
+    pub buffered: u32,
+    /// The source has to leave out to shorten the delay.
+    pub dropped: u32,
+    /// Mixed ahead of the emulation, which was late with them.
+    pub ahead: u32,
+    /// The output aims to have left at the least. 0 if it has no aim.
+    pub margin: u32,
+    /// Speed the sound was played at, relative to the nominal one.
+    pub rate: f32,
+}
+/// Audio thread, each time the device asks for sound: must not block. The output calls it through `output::on_report`.
+pub fn note_audio_output(report: &OutputReport) {
+    todo!("common-hitch-tracker")
+}
 pub fn note_command_list_done(thread: u32) {
     todo!("common-hitch-tracker")
 }

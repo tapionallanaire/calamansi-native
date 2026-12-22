@@ -34,10 +34,7 @@ mod without {
 }
 fn left_out() -> u32 {
     let value = if PROFILING { diagnostics::property("debug.azahar.vk_without") } else { None };
-    let bits = value.map_or(0, |text| match text.trim().strip_prefix("0x") {
-        Some(digits) => u32::from_str_radix(digits, 16).unwrap_or(0),
-        None => text.trim().parse().unwrap_or(0),
-    });
+    let bits = value.map_or(0, |text| diagnostics::leading_number(&text, 0) as u32);
     if bits != 0 {
         log::warn!(target: "Render.Vulkan", "debug.azahar.vk_without = {bits}");
     }

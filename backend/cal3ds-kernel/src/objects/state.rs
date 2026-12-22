@@ -157,21 +157,6 @@ fn get_map(r: Reader) -> Loaded<KRefMap> {
     Ok(get_list(r, |r| Ok((r.text()?, get_ref(r)?)))?.into_iter().collect())
 }
 
-/// Stands in for functions of the same names and arguments in `ipc.rs`, whose fields are private there. Once `Request`
-/// has them they are called instead of these, because a type's own functions go first; then this can go.
-trait RequestState: Sized {
-    fn save_state(&self, w: &mut StateWriter<'_>);
-    fn load_state(r: &mut StateReader<'_>, mem: &Arc<GuestMemory>) -> Result<Self, StateError>;
-}
-impl RequestState for Request {
-    fn save_state(&self, _w: &mut StateWriter<'_>) {
-        log::error!("The state has a sleeping HLE request, which cannot be saved yet");
-    }
-    fn load_state(_r: &mut StateReader<'_>, _mem: &Arc<GuestMemory>) -> Result<Self, StateError> {
-        Err(StateError::Invalid("a sleeping HLE request was not saved"))
-    }
-}
-
 fn put_object(w: &mut StateWriter<'_>, object: &KObject) {
     match object {
         KObject::Event(Event { name, reset, signalled, waiters, limit, notifier: _ }) => {

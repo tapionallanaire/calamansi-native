@@ -2,7 +2,7 @@
 //! Unit `common-container-files`: Encrypted, sub-range and compressed files (AES-CTR, Z3DS seekable zstd) and TAR bundles.
 
 use crate::files::RandomRead;
-use std::io;
+use std::io::{self, Seek, Write};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,6 +22,33 @@ pub fn compress_z3ds(
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> io::Result<()> {
     todo!("common-container-files")
+}
+/// Compresses what is written to it (`Z3DSWriteIOFile`). A title that is installed compressed is written through it into
+/// a file that may be encrypted for the console. The size in the header comes last, so `W` has to seek back for it.
+pub struct Z3dsWriter<W: Write + Seek> {
+    file: W,
+}
+impl<W: Write + Seek> Z3dsWriter<W> {
+    pub const DEFAULT_FRAME_SIZE: usize = 256 * 1024;
+    /// For CIA files.
+    pub const CIA_FRAME_SIZE: usize = 32 * 1024 * 1024;
+
+    /// `magic` is that of the content.
+    pub fn new(file: W, magic: [u8; 4], frame_size: usize) -> io::Result<Self> {
+        todo!("common-container-files")
+    }
+    /// Ends the last frame and writes seek table and header. Without this the file is of no use.
+    pub fn finish(self) -> io::Result<W> {
+        todo!("common-container-files")
+    }
+}
+impl<W: Write + Seek> Write for Z3dsWriter<W> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        todo!("common-container-files")
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        todo!("common-container-files")
+    }
 }
 pub fn compress(data: &[u8], level: i32) -> Vec<u8> {
     todo!("common-container-files")

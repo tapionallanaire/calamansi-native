@@ -7,7 +7,7 @@
 use crate::output::Output;
 use crate::teak::Teak;
 use crate::teak_bus::{TeakBus, TeakInterrupts};
-use cal3ds_api::dsp::{DspEvent, DspPipe, DspPort, StereoFrame};
+use cal3ds_api::dsp::{DspEvent, DspPipe, DspPort, Record, StereoFrame};
 use cal3ds_api::{Settings, State, StateError, StateReader, StateWriter};
 use cal3ds_mem::GuestMemory;
 use std::sync::Arc;
@@ -83,6 +83,12 @@ impl DspPort for DspLle {
         todo!("audio-dsp-lle")
     }
     fn set_run_ahead(&mut self, muted: bool, depth: u32) {
+        todo!("audio-dsp-lle")
+    }
+    fn allow_mix_ahead(&mut self, allowed: bool) {
+        todo!("audio-dsp-lle")
+    }
+    fn set_recording(&mut self, record: Option<Record>) {
         todo!("audio-dsp-lle")
     }
     fn apply_settings(&mut self, settings: &Settings) {
