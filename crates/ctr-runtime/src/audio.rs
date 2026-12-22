@@ -254,7 +254,7 @@ fn run_audio_thread(
         let playing = match output.device.as_mut() {
             Some(device) => {
                 if opened {
-                    pacer.start(device.target_seconds());
+                    pacer.start(device.as_ref());
                     telemetry.sample_rate.store(device.sample_rate(), Ordering::Relaxed);
                     telemetry.low_latency.store(device.low_latency(), Ordering::Relaxed);
                 }
@@ -312,11 +312,17 @@ const DRIFT: f64 = 0.005;
 const TRIM_GAIN: f64 = 3e-5;
 /// How much sound to keep while there is no output to play it.
 const KEEP_SECONDS: f64 = 0.05;
+/// The longest a frame may take without the queue running dry at its shortest.
+const UNEVEN_FRAME: f64 = 0.025;
+/// How far above that least the target stays, so holding the queue there takes no stretching.
+const SLACK: f64 = 0.01;
 
 struct Pacer {
     stretch: Stretch,
     managed: bool,
     target: f64,
+    /// Below this the queue may run dry before the next sound comes, so sound is stretched.
+    least: f64,
     ratio: f64,
     applied: f64,
     /// A steady difference between the rates, learned from how far the queue sits off its target:
@@ -339,6 +345,7 @@ impl Pacer {
             stretch: Stretch { matched: managed, ..Stretch::default() },
             managed,
             target: 0.0,
+            least: 0.0,
             ratio: 1.0,
             applied: 1.0,
             trim: 0.0,
@@ -353,8 +360,13 @@ impl Pacer {
     }
 
     /// Starts on an output opened just now.
-    fn start(&mut self, target_seconds: f64) {
-        self.target = AUDIO_SAMPLE_RATE * target_seconds;
+    fn start(&mut self, device: &dyn AudioOutput) {
+        self.target = AUDIO_SAMPLE_RATE * device.target_seconds();
+        self.least = 0.0;
+        if self.managed {
+            self.least = Self::enough(device);
+            self.target = self.target.max(self.least + AUDIO_SAMPLE_RATE * SLACK);
+        }
         self.ratio = 1.0;
         self.trim = 0.0;
         self.refill = None;
@@ -373,6 +385,12 @@ impl Pacer {
     /// The queue length below which the output's next burst finds too little.
     fn dry(device: &dyn AudioOutput) -> f64 {
         device.burst_source_frames() + AUDIO_SAMPLE_RATE * 0.005
+    }
+
+    /// The least sound that keeps the queue from running dry: what the output takes at once, an
+    /// uneven frame, and what the stretcher holds back.
+    fn enough(device: &dyn AudioOutput) -> f64 {
+        Self::dry(device) + AUDIO_SAMPLE_RATE * UNEVEN_FRAME + (SEGMENT + SEEK) as f64
     }
 
     /// How long the next sound may take before the queue has to be looked at.
@@ -394,7 +412,7 @@ impl Pacer {
             return true;
         }
         self.ran_dry += 1;
-        self.refill = Some((self.target / 4.0) as usize + SEGMENT + SEEK);
+        self.refill = Some((self.least + AUDIO_SAMPLE_RATE * SLACK) as usize);
         self.chunk.clear();
         self.stretch.flush(&mut self.chunk);
         ramp(&mut self.chunk, &mut self.gain, 0.0);
@@ -404,11 +422,15 @@ impl Pacer {
     /// Pauses the output while the game is stopped.
     fn hold(&mut self, device: &mut dyn AudioOutput) {
         device.set_idle(true);
-        self.idle = true;
         if self.managed {
+            // It ran dry because the game stopped
+            if !self.idle && self.refill.is_some() {
+                self.ran_dry -= 1;
+            }
             self.refill = Some(self.target as usize);
             self.gain = 0.0;
         }
+        self.idle = true;
     }
 
     /// Queues `input`. False once the output is lost.
@@ -430,7 +452,7 @@ impl Pacer {
         let wanted = (1.0 - error).clamp(0.75, 2.5);
         self.ratio += (wanted - self.ratio) * 0.1;
         // Deadzone keeps locked-FPS gameplay free of splices while catching low-buffer dips before xruns.
-        let low_margin = self.target * 0.30;
+        let low_margin = (self.target * 0.30).min(self.target - self.least);
         let high_margin = self.target * 0.60 + (SEGMENT + SEEK) as f64;
         let ratio = if behind >= self.target - low_margin && behind <= self.target + high_margin {
             1.0
@@ -643,7 +665,7 @@ mod android_aaudio {
     const AAUDIO_SESSION_ID_ALLOCATE: i32 = 0;
     /// Seconds of sound to keep queued, and of silence to start with.
     const NORMAL: (f64, f64) = (0.14, 0.09);
-    const LOW_LATENCY: (f64, f64) = (0.07, 0.045);
+    const LOW_LATENCY: (f64, f64) = (0.07, 0.06);
     /// Writes in a row that may time out, 100 ms each, before the output counts as lost.
     const MOST_STALLS: u32 = 10;
 
@@ -903,12 +925,19 @@ mod tests {
         assert_eq!(out, square[..out.len()]);
     }
 
-    /// An output that plays `drain` frames whenever told to.
-    #[derive(Default)]
+    /// An output that plays only when told to.
     struct Speaker {
         queued: f64,
+        burst: f64,
+        target: f64,
         played: Vec<[i16; 2]>,
         lost: bool,
+    }
+
+    impl Default for Speaker {
+        fn default() -> Self {
+            Self { queued: 0.0, burst: 0.0, target: 0.14, played: Vec::new(), lost: false }
+        }
     }
 
     impl AudioOutput for Speaker {
@@ -924,7 +953,10 @@ mod tests {
             !self.lost
         }
         fn target_seconds(&self) -> f64 {
-            0.14
+            self.target
+        }
+        fn burst_source_frames(&self) -> f64 {
+            self.burst
         }
     }
 
@@ -997,7 +1029,7 @@ mod tests {
             assert!(pacer.behind <= AUDIO_SAMPLE_RATE * KEEP_SECONDS);
             assert!(pacer.stretch.input.len() < 3000);
             let mut speaker = Speaker { lost: true, ..Speaker::default() };
-            pacer.start(speaker.target_seconds());
+            pacer.start(&speaker);
             assert!(!pacer.take(&mut speaker, &noise(1500), 1.0), "a lost output is reported");
         }
     }
@@ -1009,7 +1041,7 @@ mod tests {
         for speed in [1.003, 0.997] {
             let mut speaker = Speaker { queued: AUDIO_SAMPLE_RATE * 0.09, ..Speaker::default() };
             let mut pacer = Pacer::new(true);
-            pacer.start(speaker.target_seconds());
+            pacer.start(&speaker);
             let (mut made, mut at) = (0.0, 0);
             for frame in 0..60 * 240 {
                 made += AUDIO_SAMPLE_RATE * speed / 60.0;
@@ -1032,7 +1064,7 @@ mod tests {
     fn a_queue_that_ran_dry_fades_out_and_waits_to_fill_up() {
         let mut speaker = Speaker { queued: AUDIO_SAMPLE_RATE * 0.09, ..Speaker::default() };
         let mut pacer = Pacer::new(true);
-        pacer.start(speaker.target_seconds());
+        pacer.start(&speaker);
         let steady = [[8000i16; 2]; 547];
         for _ in 0..20 {
             assert!(pacer.take(&mut speaker, &steady, 1.0));
@@ -1055,6 +1087,39 @@ mod tests {
         assert!(speaker.played.len() > faded);
         assert!(speaker.played[faded][0] < 100, "it fades in");
         assert_eq!(*speaker.played.last().unwrap(), [8000; 2]);
+    }
+
+    /// Plays a game at full speed for a while after its queue ran dry, looking at the queue as the
+    /// audio thread does. Starting again on too little would run it dry over and over.
+    #[test]
+    fn a_queue_that_ran_dry_does_so_only_once() {
+        for (target, burst_ms) in [(0.07, 4.0), (0.07, 10.0), (0.14, 4.0), (0.14, 20.0), (0.14, 40.0)] {
+            let mut speaker = Speaker { target, burst: AUDIO_SAMPLE_RATE * burst_ms / 1000.0, ..Speaker::default() };
+            let mut pacer = Pacer::new(true);
+            pacer.start(&speaker);
+            assert!(pacer.fade_if_dry(&mut speaker));
+            for frame in 0..60 * 30 {
+                assert!(pacer.take(&mut speaker, &[[1000; 2]; 546], 1.0));
+                // frames are never quite even
+                let mut left = if frame % 2 == 0 { 0.0127 } else { 0.0207 };
+                loop {
+                    let wait = pacer.patience(&mut speaker).as_secs_f64();
+                    speaker.play(wait.min(left));
+                    if wait >= left {
+                        break;
+                    }
+                    left -= wait;
+                    assert!(pacer.fade_if_dry(&mut speaker));
+                }
+            }
+            assert_eq!(pacer.ran_dry, 1, "{target} s queued, {burst_ms} ms bursts");
+            // stopping the game is not running dry
+            speaker.queued = 0.0;
+            assert!(pacer.fade_if_dry(&mut speaker));
+            pacer.hold(&mut speaker);
+            pacer.hold(&mut speaker);
+            assert_eq!(pacer.ran_dry, 1);
+        }
     }
 
     #[test]

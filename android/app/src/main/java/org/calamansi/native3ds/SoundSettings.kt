@@ -36,7 +36,7 @@ object SoundSettings {
             )
         }
         switchRow(MUTED, "Mute", "Silences the game and keeps the volume")
-        switchRow(LOW_LATENCY, "Low-Latency Output", "Halves the sound delay; may crackle when a game runs slow")
+        switchRow(LOW_LATENCY, "Low-Latency Output", "Shortens the sound delay; may crackle when a game runs slow")
     }
 
     private fun volumeRow(act: Activity, prefs: SharedPreferences): LinearLayout {
