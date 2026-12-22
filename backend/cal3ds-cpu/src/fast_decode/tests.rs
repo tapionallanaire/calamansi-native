@@ -447,6 +447,37 @@ fn a_block_has_a_slot_for_its_end() {
     assert_eq!((ops.len(), ops[30].handler, ops[31].handler), (32, Adc, EndBlock));
 }
 
+/// A read of an unmapped page is reported as an error of the guest.
+#[test]
+fn decoding_does_not_read_unmapped_pages_ahead() {
+    use std::sync::{Arc, Mutex};
+    let space = guest();
+    let reads = Arc::new(Mutex::new(vec![]));
+    let log = reads.clone();
+    space.set_watch_handler(Some(Arc::new(move |addr: VAddr, _, _| log.lock().unwrap().push(addr.0))));
+    let end = BASE + 2 * PAGE_SIZE;
+
+    // The code behind these would be decoded as well, or looked at for a branch: ldmia sp!, {pc}; cmp r0, #1;
+    // add r0, r0, #4; and the last with cmp r0, r1 behind it.
+    for (code, last) in [(&[0xE8BD_8000][..], Ldm), (&[0xE350_0001], Cmp), (&[0xE280_0004], Add)] {
+        assert_eq!(handlers(&arm(&space, end - 4, code)), [last, EndBlock]);
+    }
+    assert_eq!(handlers(&arm(&space, end - 8, &[0xE280_0004, 0xE150_0001])), [Add, Cmp, EndBlock]);
+    // pop {pc}; cmp r0, #1; and two of them, the second at the last halfword
+    assert_eq!(handlers(&thumb(&space, end - 2, &[0xBD00])), [ThumbPop, EndBlock]);
+    assert_eq!(handlers(&thumb(&space, end - 2, &[0x2801])), [ThumbCmpImm8, EndBlock]);
+    let mut ops = vec![];
+    space.write(VAddr(end - 4), [0x2801u16, 0x2801]);
+    assert_eq!(decode(&space, end - 4, true, &mut ops), 2);
+    assert_eq!(*reads.lock().unwrap(), []);
+
+    // Code that is really to run there.
+    ops.clear();
+    decode(&space, end, false, &mut ops);
+    assert!(reads.lock().unwrap().iter().all(|&addr| addr == end));
+    assert!(!reads.lock().unwrap().is_empty());
+}
+
 #[test]
 fn flags_are_kept_where_the_block_is_left() {
     let space = guest();

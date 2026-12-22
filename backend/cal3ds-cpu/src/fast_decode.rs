@@ -52,7 +52,8 @@ use cal3ds_mem::AddressSpace;
 /// | Thumb data processing | as for ARM, but the amount of `ThumbLslReg`, `LsrReg`, `AsrReg` and `Ror` is in `rm`, and `ThumbNeg` negates `rm` |
 /// | `ThumbAddHi`, `ThumbCmpHi`, `ThumbMovHi` | `rd` is the first operand, `rm` the second |
 /// | Thumb load and store | `rd`, base `rn`, offset `rm` or `imm`; `ThumbLdrPc` has the address in `imm` |
-/// | fused | `rn` compared with `imm` if `rm` is [`NO_REG`] or [`IMM_SETS_CARRY`], else with `rm`; branch condition `rs`, target `aux`. `rd` as in the first instruction |
+/// | fused | `rn` compared with `imm` if `rm` is [`NO_REG`] or [`IMM_SETS_CARRY`], else with `rm`; branch condition `rs`, target `aux`. `FusedSubs*` put the difference into `rd` |
+/// | `FusedAddCmpBcc` | `rd` = `rn` + `imm`, then `rd` compared with `rm`; condition and target as above |
 ///
 /// A handler with `cond` other than [`ALWAYS`] tests it first. The PC moves on by `size`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -588,6 +589,11 @@ fn word(space: &AddressSpace, addr: u32) -> u32 {
 fn half(space: &AddressSpace, addr: u32) -> u16 {
     space.read(VAddr(addr))
 }
+/// Whether decoding may look at `addr` before the guest gets there. A read of an unmapped page counts as an error of
+/// the guest, and can stop the title.
+fn can_look_ahead(space: &AddressSpace, addr: u32, len: u32) -> bool {
+    space.is_mapped(VAddr(addr), len)
+}
 
 fn build(
     space: &AddressSpace,
@@ -603,7 +609,9 @@ fn build(
     let mut pc = start;
     stats.blocks_decoded += 1;
 
-    while room(out) > 0 {
+    // The first instruction is about to run, so an error there is real. The C++ reads on into unmapped pages behind a
+    // `pop {pc}` or the like; here the block ends before them.
+    while room(out) > 0 && (pc == start || can_look_ahead(space, pc, 4)) {
         let mut op = if thumb { thumb::decode(space, pc) } else { arm::decode(word(space, pc), pc) };
         op.ticks = match op.handler {
             Opcode::Invalid => 0,
