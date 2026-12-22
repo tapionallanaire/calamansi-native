@@ -227,7 +227,9 @@ impl Pacer {
         if behind > self.over {
             self.dropped += self.stretch.skip((behind - self.to) as usize);
         }
-        let wanted = ((1.0 + (self.target - behind) / self.target) / self.speed).clamp(0.75 / self.speed, 2.5);
+        // a game at a quarter of its speed needs four times the sound, past the usual most
+        let most = f64::max(2.5, 1.25 / self.speed);
+        let wanted = ((1.0 + (self.target - behind) / self.target) / self.speed).clamp(0.75 / self.speed, most);
         self.ratio += (wanted - self.ratio) * 0.1;
         // Deadzone keeps locked-FPS gameplay bit-exact 1:1 while catching low-buffer dips before xruns.
         let low_margin = self.target * 0.30;
@@ -587,7 +589,7 @@ mod tests {
 
     #[test]
     fn sound_keeps_up_with_the_speed_of_the_game() {
-        for speed in [0.5, 2.0, 3.0] {
+        for speed in [0.25, 0.5, 2.0, 3.0, 8.0] {
             let mut pacer = Pacer::new(0.14, (0.56, 0.14));
             pacer.speed = speed;
             let mut device = Playing(AUDIO_SAMPLE_RATE * 0.09);
@@ -600,7 +602,9 @@ mod tests {
                 dry += i32::from(device.0 < 0.0);
                 device.0 = device.0.max(0.0);
             }
-            assert_eq!((pacer.dropped, dry), (0, 0), "at {speed}x");
+            // at a quarter of the speed one stretched segment takes longer to come in than the first queue lasts
+            let starting = if speed < 0.5 { 10 } else { 0 };
+            assert!(pacer.dropped == 0 && dry <= starting, "at {speed}x: dropped {}, dry {dry}", pacer.dropped);
         }
     }
 }

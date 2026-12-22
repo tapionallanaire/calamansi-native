@@ -41,9 +41,10 @@ impl PaceSettings {
         if self.speed == 0 { Duration::ZERO } else { console_frame() * 100 / self.speed }
     }
 
-    /// How many times the normal speed is asked for, rounded up (4 without a limit).
+    /// The fast forward level that may leave pictures undrawn. Without a limit there is no speed to miss, so all
+    /// are drawn.
     fn level(self) -> u32 {
-        if self.speed == 0 { 4 } else { self.speed.div_ceil(100) }
+        self.speed / 100
     }
 
     fn normal(self) -> bool {
@@ -263,7 +264,9 @@ pub struct Performance {
     second: Second,
     /// The game's speed in the last second, unknown right after a change of the one asked for.
     measured_speed: Option<f64>,
+    /// Whole frames and their emulation alone, as vsync's wait hides in the first.
     samples: Vec<f32>,
+    work_samples: Vec<f32>,
     cpu_screens: [u32; 2],
     hitch_at: Option<Instant>,
     hitch_compiles: [u32; 2],
@@ -310,6 +313,7 @@ impl Performance {
             second: Second::new(now, Counters::now(0)),
             measured_speed: None,
             samples: Vec::with_capacity(Self::SAMPLES),
+            work_samples: Vec::with_capacity(Self::SAMPLES),
             cpu_screens: [0; 2],
             hitch_at: None,
             hitch_compiles: compiles(),
@@ -489,6 +493,7 @@ impl Performance {
         second.slow += u32::from(frame > Duration::from_millis(20));
         second.cpu += self.usage.cpu;
         self.samples.push(ms(frame));
+        self.work_samples.push(ms(self.work));
         if frame > Duration::from_millis(25) && self.hitch_at.is_none_or(|at| now - at >= Duration::from_secs(1)) {
             self.hitch_at = Some(now);
             self.log_hitch(frame);
@@ -516,12 +521,14 @@ impl Performance {
             self.stats.frame_ms = percentiles(&mut self.samples);
             self.stats.cpu_screens = std::mem::take(&mut self.cpu_screens);
             self.samples.clear();
+            let [emu_p50, emu_p95, emu_p99] = percentiles(&mut self.work_samples);
+            self.work_samples.clear();
             let [p50, p95, p99] = self.stats.frame_ms;
             let s = &self.stats;
             let ([fence, acquire, submit, queue], presents) = zakuro_gpu::backend::vulkan::take_present_stats();
             let (waits, wait_time, reads, read_time) = zakuro_gpu::take_wait_stats();
             log::info!(
-                "PERF300 speed={:.1}% game_fps={:.1} distinct_fps={:.1} shown_fps={:.1} frame_p50={p50:.2} frame_p95={p95:.2} frame_p99={p99:.2} worst_ms={:.1} cpu_ms={:.2} compiles={} cpu_screens={}/{} undrawn={} interpolating={} twins_rested={} display_paced={} panel={:?} presents={presents} fence_ms={fence:.2} acquire_ms={acquire:.2} submit_ms={submit:.2} queue_ms={queue:.2} gpu_waits={waits}/{:.1}ms readbacks={reads}/{:.1}ms",
+                "PERF300 speed={:.1}% game_fps={:.1} distinct_fps={:.1} shown_fps={:.1} frame_p50={p50:.2} frame_p95={p95:.2} frame_p99={p99:.2} emu_p50={emu_p50:.2} emu_p95={emu_p95:.2} emu_p99={emu_p99:.2} worst_ms={:.1} cpu_ms={:.2} compiles={} cpu_screens={}/{} undrawn={} interpolating={} twins_rested={} display_paced={} panel={:?} presents={presents} fence_ms={fence:.2} acquire_ms={acquire:.2} submit_ms={submit:.2} queue_ms={queue:.2} gpu_waits={waits}/{:.1}ms readbacks={reads}/{:.1}ms",
                 s.speed_pct, s.game_fps, s.distinct_fps, s.shown_fps, s.worst_ms, s.cpu_ms, s.compiles,
                 s.cpu_screens[0], s.cpu_screens[1], s.skipped_per_drawn, s.interpolating, self.twins.take_rested(),
                 s.display_paced, self.panel.rate, ms(wait_time), ms(read_time),
@@ -580,9 +587,9 @@ mod tests {
     #[test]
     fn settings_are_kept_in_range_and_scale_the_interval() {
         let at = |speed, frame_cap| PaceSettings { speed, frame_cap, interpolate: false }.clamped();
-        assert_eq!((at(0, 60).interval(), at(0, 60).level()), (Duration::ZERO, 4));
+        assert_eq!((at(0, 60).interval(), at(0, 60).level()), (Duration::ZERO, 0));
         assert_eq!(at(100, 60).interval(), console_frame());
-        assert_eq!((at(150, 60).level(), at(200, 60).level(), at(50, 60).level()), (2, 2, 1));
+        assert_eq!((at(150, 60).level(), at(200, 60).level(), at(300, 60).level()), (1, 2, 3));
         assert_eq!((at(3, 0).speed, at(9_999, 0).speed, at(100, 0).frame_cap, at(100, 500).frame_cap), (25, 400, 10, 60));
     }
 

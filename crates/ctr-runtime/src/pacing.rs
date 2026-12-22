@@ -41,15 +41,21 @@ pub struct PanelWatch {
     pub rate: PanelRate,
     since: Instant,
     frames: u32,
-    work: Duration,
+    last: Instant,
+    /// No frame of this window was heavy or came late.
+    steady: bool,
+    /// Windows above 60.5 Hz in a row.
+    fast: u32,
 }
 
 impl PanelWatch {
     /// Frames between looks, 2 s on a 60 Hz panel.
     const WINDOW: u32 = 120;
+    /// One window can run fast on a 60 Hz panel too, while the display queue fills up again after a long frame.
+    const FAST_WINDOWS: u32 = 2;
 
     pub fn new(now: Instant) -> Self {
-        Self { rate: PanelRate::Console, since: now, frames: 0, work: Duration::ZERO }
+        Self { rate: PanelRate::Console, since: now, frames: 0, last: now, steady: true, fast: 0 }
     }
 
     /// Frames stopped coming from vsync (another speed): the next window starts over.
@@ -60,20 +66,22 @@ impl PanelWatch {
     /// Takes one frame that waited for vsync and the time its emulation took.
     pub fn frame(&mut self, now: Instant, work: Duration) {
         self.frames += 1;
-        self.work += work;
+        // heavy frames and stalls miss vsyncs on their own, and say nothing about a slow panel
+        self.steady &= work < Duration::from_millis(10) && now.saturating_duration_since(self.last) < Duration::from_millis(25);
+        self.last = now;
         if self.frames < Self::WINDOW {
             return;
         }
         let elapsed = now.saturating_duration_since(self.since);
         let rate = f64::from(self.frames) / elapsed.as_secs_f64().max(1e-9);
-        // only light frames say something about the panel: heavy ones miss vsyncs on their own
-        let light = self.work < elapsed.mul_f32(0.6);
-        if rate > 60.5 {
+        let fast = if rate > 60.5 { self.fast + 1 } else { 0 };
+        if fast >= Self::FAST_WINDOWS {
             self.rate = PanelRate::Faster;
-        } else if light && (55.0..59.5).contains(&rate) {
+        } else if self.steady && (55.0..59.5).contains(&rate) {
             self.rate = PanelRate::Slower;
         }
         self.restart(now);
+        self.fast = fast;
     }
 }
 
@@ -224,14 +232,16 @@ mod tests {
 
     #[test]
     fn the_panel_is_judged_by_light_frames_only() {
-        let rate = |hz: f64, work: Duration| {
+        let watched = |windows: u32, hz: f64, work: Duration, stall: Duration| {
             let start = Instant::now();
             let mut watch = PanelWatch::new(start);
-            for frame in 1..=PanelWatch::WINDOW {
-                watch.frame(start + Duration::from_secs_f64(f64::from(frame) / hz), work);
+            for frame in 1..=PanelWatch::WINDOW * windows {
+                let late = if frame > 50 { stall } else { Duration::ZERO };
+                watch.frame(start + Duration::from_secs_f64(f64::from(frame) / hz) + late, work);
             }
             watch.rate
         };
+        let rate = |hz, work| watched(2, hz, work, Duration::ZERO);
         assert_eq!(rate(60.04, ms(6)), PanelRate::Console);
         assert_eq!(rate(59.94, ms(6)), PanelRate::Console);
         assert_eq!(rate(61.0, ms(6)), PanelRate::Faster);
@@ -239,6 +249,9 @@ mod tests {
         assert_eq!(rate(58.93, ms(6)), PanelRate::Slower);
         assert_eq!(rate(58.0, ms(15)), PanelRate::Console);
         assert_eq!(rate(30.0, ms(6)), PanelRate::Console);
+        // one stall makes a 60 Hz window average 58.5, and refilling the queue makes one run at 61
+        assert_eq!(watched(1, 60.0, ms(6), ms(50)), PanelRate::Console);
+        assert_eq!(watched(1, 61.0, ms(6), Duration::ZERO), PanelRate::Console);
     }
 
     #[test]

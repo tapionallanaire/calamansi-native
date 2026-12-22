@@ -127,8 +127,12 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     val audDrop = audio?.optLong("dropped_ms", 0L) ?: 0L
 
                     if (pace.deviceBar || hudMode == 3 || sidePanel?.isOpen() == true) deviceStatus.refresh()
-                    if (hudMode != 2) {
+                    // one screen has no strip for the device bar, so it goes here even when the numbers are hidden
+                    val barHere = pace.deviceBar && bottomPresentation == null
+                    hudView?.visibility = if (hudMode == 2 && !barHere) View.GONE else View.VISIBLE
+                    if (hudMode != 2 || barHere) {
                         val numbers = when (hudMode) {
+                            2 -> null
                             1 -> String.format("● %.1f FPS • %dx Vk", fps, scale)
                             else -> String.format(
                                 "● %.1f FPS (%.1fms) • %dx Vk • AOT %.1f%% • Aud %.0fms/%dxrun",
@@ -139,7 +143,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                         hudView?.text = listOfNotNull(
                             numbers,
                             if (hudMode == 3 && perf != null) PerfGraphView.detail(perf, deviceStatus) else null,
-                            if (pace.deviceBar && bottomPresentation == null) deviceStatus.line() else null,
+                            if (barHere) deviceStatus.line() else null,
                         ).joinToString("\n")
                     }
                     bottomPresentation?.showDeviceBar(if (pace.deviceBar) deviceStatus.line() else null)
