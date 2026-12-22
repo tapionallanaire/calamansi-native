@@ -194,6 +194,11 @@ fn compare_with_real_frames(name: &str, program: &[u32], depth: u32, frames: usi
         assert!(!real.backend.run_ahead.is_active());
     }
     assert_eq!((real.ticks(), real.count()), (ahead.ticks(), ahead.count()));
+    if ahead.backend.machine.settings.use_cpu_jit {
+        let mut blocks = Vec::new();
+        ahead.backend.cores[0].cpu.dump_block_locations(0, &mut blocks).unwrap();
+        assert!(!blocks.is_empty(), "translated code ran");
+    }
     let (real, ahead_state) = (real.state(), ahead.state());
     assert_eq!(real.len(), ahead_state.len());
     let different = real.iter().zip(&ahead_state).position(|(a, b)| a != b);
