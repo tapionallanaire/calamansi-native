@@ -5,6 +5,8 @@
 //! `cecd:u`, `cecd:s` and `cecd:ndm`: StreetPass. The boxes of the titles are files, and nobody is ever met.
 
 mod boxes;
+#[cfg(test)]
+mod tests;
 
 use crate::cfg::Cfg;
 use boxes::{Boxes, MessageHeader, PathType, header_of};
