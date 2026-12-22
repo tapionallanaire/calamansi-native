@@ -20,6 +20,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -30,6 +31,7 @@ import org.calamansi.native3ds.settings.SettingsTable
 import org.calamansi.native3ds.ui.PadFocus
 import org.calamansi.native3ds.ui.RunningGame
 import org.calamansi.native3ds.ui.Sheet
+import org.calamansi.native3ds.ui.Themes
 import org.calamansi.native3ds.ui.Ui
 
 /**
@@ -46,7 +48,8 @@ internal class CustomLayoutEditor(private val act: Activity, private val tid: St
     private val layouts = listOf(false, true).associateWithTo(HashMap()) { docked -> CustomLayout.read(store.value(row, tid, docked) as String) }
     private val touched = HashSet<Boolean>()
 
-    private val dialog = Dialog(act, R.style.Theme_Calamansi)
+    // the dialog's style brings the colours of the first theme, the player's go over them
+    private val dialog = Dialog(act, R.style.Theme_Calamansi).also { Themes.apply(it.context) }
     private val board = Board(dialog.context)
     private val says: TextView = Ui.small(dialog.context, "")
 
@@ -109,7 +112,13 @@ internal class CustomLayoutEditor(private val act: Activity, private val tid: St
         dialog.setContentView(page)
         dialog.setOnKeyListener { _, code, event -> key(code, event) }
         dialog.show()
-        dialog.window?.let(PadFocus::watch)
+        dialog.window?.let { window ->
+            PadFocus.watch(window)
+            WindowCompat.getInsetsController(window, window.decorView).run {
+                isAppearanceLightStatusBars = Themes.light(context, Themes.current(context))
+                isAppearanceLightNavigationBars = isAppearanceLightStatusBars
+            }
+        }
         board.follow()
         board.requestFocus()
     }
@@ -159,6 +168,7 @@ internal class CustomLayoutEditor(private val act: Activity, private val tid: St
 
         init {
             isFocusable = true
+            isFocusedByDefault = true // opened by touch, the first press of a controller comes here, not to Back
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             setOnClickListener { moving = !moving }
             setOnFocusChangeListener { _, has -> if (!has) moving = false }
@@ -284,7 +294,8 @@ internal class CustomLayoutEditor(private val act: Activity, private val tid: St
                     val down = ((event.y - fromY) * Box.FULL / display.height()).roundToInt()
                     change(if (resizing) start.sized(start.width + right, shape(chosen)) else start.moved(right, down))
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> grabbed = null
+                // with a second finger down the first index may be the other one: the screen would jump to it
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> grabbed = null
             }
             return true
         }
