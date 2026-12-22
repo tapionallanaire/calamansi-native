@@ -297,7 +297,7 @@ impl Fnv {
 
 /// 20,000 random register writes with sound between them, on all channels. The hashes, one per 2,500 writes, are those of
 /// `csnd.cpp` itself, compiled with clang and driven the same way. Periods stay at or below 0x8000, where its
-/// interpolation does not overflow. Now and then the chip is replaced by one loaded from its state.
+/// interpolation does not overflow; that is why the timers do not start at 0, the longest period. Now and then the chip is replaced by one loaded from its state.
 #[test]
 fn random_register_writes_sound_as_in_the_cpp() {
     let memory = GuestMemory::new(false).unwrap();
@@ -306,6 +306,9 @@ fn random_register_writes_sound_as_in_the_cpp() {
     assert!(memory.write_phys(PAddr(FCRAM_PADDR), &bytes));
 
     let mut csnd = Csnd::new();
+    for channel in 0..Csnd::CHANNELS {
+        csnd.set_timer(channel, 0x8000);
+    }
     let mut hash = Fnv(0x811C_9DC5);
     let mut hashes = Vec::new();
     for i in 1..=20_000 {
@@ -345,6 +348,6 @@ fn random_register_writes_sound_as_in_the_cpp() {
     }
     assert_eq!(
         format!("{hashes:08X?}"),
-        "[BD7332E4, E922B6EE, B97DDBA4, 623EF373, 9765B690, E48AF92C, C44C5270, 02613C52]"
+        "[470739A9, 13D5DE2C, 19B6FA9E, BB486A3D, 46B4A28E, 15BBC106, 25E713E2, B8256994]"
     );
 }
