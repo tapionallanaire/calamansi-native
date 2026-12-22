@@ -31,8 +31,8 @@ void main() {
     }
     ivec2 src_coord = src_offset + ivec2(gl_GlobalInvocationID.xy);
     ivec2 dst_coord = dst_offset + ivec2(gl_GlobalInvocationID.xy);
-    highp uint depth_val =
-        uint(texelFetch(depth, src_coord, 0).x * (exp2(32.0) - 1.0));
+    // (To the nearest: the float the 24 bits come as is a hair off them)
+    highp uint depth_val = uint(round(texelFetch(depth, src_coord, 0).x * 16777215.0));
 #ifdef STENCIL_BYTES
     lowp uint stencil_val =
         texelFetch(stencil_bytes, stencil_at.x + src_coord.y * stencil_at.y + src_coord.x).x;
@@ -40,6 +40,6 @@ void main() {
     lowp uint stencil_val = texelFetch(stencil, src_coord, 0).x;
 #endif
     highp uvec4 components =
-        uvec4(stencil_val, (uvec3(depth_val) >> uvec3(24u, 16u, 8u)) & 0x000000FFu);
+        uvec4(stencil_val, (uvec3(depth_val) >> uvec3(16u, 8u, 0u)) & 0x000000FFu);
     imageStore(color, dst_coord, vec4(components) / (exp2(8.0) - 1.0));
 }

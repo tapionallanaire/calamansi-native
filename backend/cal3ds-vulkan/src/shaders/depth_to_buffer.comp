@@ -28,6 +28,7 @@ layout(push_constant, std140) uniform ComputeInfo {
 };
 
 void main() {
+    // Depth is taken to the nearest of its 24 bits: the float they come as is a hair off them.
     ivec2 rect = ivec2(gl_NumWorkGroups.xy) * ivec2(8);
     ivec2 dst_coord = ivec2(gl_GlobalInvocationID.xy);
     ivec2 tex_icoord = src_offset + dst_coord;
@@ -37,12 +38,12 @@ void main() {
     // either side of it)
     highp ivec2 size = textureSize(depth, 0);
     highp ivec2 texel = min((tex_icoord * size) / extent, size - 1);
-    highp uint depth_val = uint(texelFetch(depth, texel, 0).x * (exp2(24.0) - 1.0));
+    highp uint depth_val = uint(round(texelFetch(depth, texel, 0).x * 16777215.0));
     lowp uint stencil_val =
         texelFetch(stencil_bytes, stencil_at.x + texel.y * stencil_at.y + texel.x).x;
 #else
     highp vec2 tex_coord = vec2(tex_icoord) / vec2(extent);
-    highp uint depth_val = uint(texture(depth, tex_coord).x * (exp2(24.0) - 1.0));
+    highp uint depth_val = uint(round(texture(depth, tex_coord).x * 16777215.0));
     lowp uint stencil_val = texture(stencil, tex_coord).x;
 #endif
     highp uint value = stencil_val | (depth_val << 8);

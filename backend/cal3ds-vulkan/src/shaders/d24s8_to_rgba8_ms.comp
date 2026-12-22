@@ -26,9 +26,10 @@ void main() {
     int sample_count = textureSamples(depth);
     for(int sample_index = 0; sample_index < sample_count; ++sample_index)
     {
-        highp uint depth_val = uint(texelFetch(depth, src_coord, sample_index).x * (exp2(32.0) - 1.0));
+        // (To the nearest: the float the 24 bits come as is a hair off them)
+        highp uint depth_val = uint(round(texelFetch(depth, src_coord, sample_index).x * 16777215.0));
         lowp uint stencil_val = texelFetch(stencil, src_coord, sample_index).x;
-        highp uvec4 components = uvec4(stencil_val, (uvec3(depth_val) >> uvec3(24u, 16u, 8u)) & 0x000000FFu);
+        highp uvec4 components = uvec4(stencil_val, (uvec3(depth_val) >> uvec3(16u, 8u, 0u)) & 0x000000FFu);
         imageStore(color, dst_coord, sample_index, vec4(components) / (exp2(8.0) - 1.0));
     }
 }

@@ -12,6 +12,9 @@
 //!   passes that draw leave that out, and D24S8 to RGBA8 only thinks of transfers and discards the rest of its target.
 //! - A depth blit goes by coordinates from 0 to 1, which its sampler wants, and writes the stencil. The C++ gives texels,
 //!   so that nearly every pixel gets the last one of the source, and leaves the stencil test off, so that none is written.
+//! - Shaders that take the 24 bits of a depth round to the nearest. The C++ cuts off, which gives one too many for most of
+//!   the farther half, so that a depth that goes to RGBA8 and back moves each time. The farthest one it also shifts out of
+//!   32 bits, which is undefined.
 //! - Filters and depth blits into images with several samples are refused: the render pass has one.
 //!
 //! Anime4K is its last step alone, as in the C++: only the OpenGL renderer, which is not ported, runs `x_gradient.frag` and

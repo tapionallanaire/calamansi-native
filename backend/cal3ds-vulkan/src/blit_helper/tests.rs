@@ -186,6 +186,15 @@ impl Lab {
         };
         depth.into_iter().zip(stencil).map(|(depth, stencil)| bits(depth) << 8 | u32::from(stencil)).collect()
     }
+    /// Exact, but for one step of the 24 bits where the driver itself is off by that when it reads such an image.
+    fn assert_depths(&self, found: &[u32], wanted: &[u32], what: &str) {
+        let slack = (self.device.features.driver == vk::DriverId::MESA_LLVMPIPE) as u32;
+        assert_eq!(found.len(), wanted.len());
+        for (at, (found, wanted)) in found.iter().zip(wanted).enumerate() {
+            let near = (found >> 8).abs_diff(wanted >> 8) <= slack && found & 0xFF == wanted & 0xFF;
+            assert!(near, "{what}: {found:08X} instead of {wanted:08X} at {at}");
+        }
+    }
     /// `bytes`: the stencil goes by way of the buffer.
     fn source(&mut self, texture: &Texture, bytes: bool) -> Source {
         let stencil = texture.stencil.map(|view| match bytes {
@@ -232,15 +241,6 @@ fn depths(count: u32, seed: u32) -> Vec<u32> {
 fn as_colour(value: u32) -> u32 {
     value.rotate_right(8).swap_bytes()
 }
-/// The shaders of the C++ take 24 bits of depth through a float without rounding, which gives one too many for the farther
-/// half. Drivers that are not exact when they read such an image (lavapipe) add another.
-fn assert_depths_near(found: &[u32], wanted: &[u32], what: &str) {
-    assert_eq!(found.len(), wanted.len());
-    for (at, (found, wanted)) in found.iter().zip(wanted).enumerate() {
-        let near = (found >> 8).abs_diff(wanted >> 8) <= 2 && found & 0xFF == wanted & 0xFF;
-        assert!(near, "{what}: {found:08X} instead of {wanted:08X} at {at}");
-    }
-}
 fn copy(src_offset: (u32, u32), dst_offset: (u32, u32), extent: (u32, u32)) -> TextureCopy {
     TextureCopy { src_offset, dst_offset, extent, ..Default::default() }
 }
@@ -275,7 +275,7 @@ fn depth_and_stencil_to_colour_and_back() {
         lab.blits.depth_to_colour(&mut lab.gfx, false, source, stored(&to), &part);
         let found: Vec<_> = lab.colours_of(&to).into_iter().map(|c| c.swap_bytes().rotate_left(8)).collect();
         let wanted = copied(&values, 37, &[MARK; 40 * 32], 40, &part);
-        assert_depths_near(&found, &wanted, if bytes { "bytes" } else { "sampled" });
+        lab.assert_depths(&found, &wanted, if bytes { "bytes" } else { "sampled" });
         // The source is as it was.
         assert_eq!(lab.depths_of(&from), values);
     }
@@ -286,7 +286,8 @@ fn depth_and_stencil_to_colour_and_back() {
         let to = lab.depth(to_size, &[MARK; 40 * 32]);
         let (source, target) = (lab.source(&from, false), lab.target(&to));
         lab.blits.draw_converted(&mut lab.gfx, Fragment::Rgba8ToD24S8, source, &target, &part);
-        assert_depths_near(&lab.depths_of(&to), &copied(&values, 37, &[MARK; 40 * 32], 40, &part), "back");
+        let found = lab.depths_of(&to);
+        lab.assert_depths(&found, &copied(&values, 37, &[MARK; 40 * 32], 40, &part), "back");
     } else {
         eprintln!("not tested, shaders export no stencil here");
     }
@@ -486,7 +487,7 @@ fn other_layouts_of_the_same_bytes() {
                 let values = |colours: Vec<u32>| -> Vec<u32> {
                     colours.into_iter().map(|colour| colour.swap_bytes().rotate_left(8)).collect()
                 };
-                assert_depths_near(&values(found), &values(wanted), &format!("case {number} {compute:?}"));
+                lab.assert_depths(&values(found), &values(wanted), &format!("case {number} {compute:?}"));
             } else {
                 assert!(found == wanted, "case {number} {compute:?}");
             }
@@ -515,7 +516,7 @@ fn depth_at_the_scale_of_the_console() {
         .flat_map(|y| (8..40).map(move |x| (x, y)))
         .map(|(x, y)| values[(y * 3 * width * 3 + x * 3) as usize])
         .collect();
-    assert_depths_near(&found, &wanted, "bytes");
+    lab.assert_depths(&found, &wanted, "bytes");
     let memory = &lab.memory(buffer)[..4096];
     assert!(memory[..256].iter().chain(&memory[256 + 2048..]).all(|byte| *byte == 0xEE));
 
@@ -527,8 +528,8 @@ fn depth_at_the_scale_of_the_console() {
     lab.blits.depth_into(&mut lab.gfx, source, (width, height), handle, &buffer_copy);
     lab.gfx.finish();
     let found: Vec<u32> = bytemuck::pod_collect_to_vec(&lab.memory(buffer)[256..][..2048]);
-    assert_depths_near(&found[..7 * 32], &[0x4000_0011; 7 * 32], "sampled");
-    assert_depths_near(&found[9 * 32..], &[0x8000_0022; 7 * 32], "sampled");
+    lab.assert_depths(&found[..7 * 32], &[0x4000_0011; 7 * 32], "sampled");
+    lab.assert_depths(&found[9 * 32..], &[0x8000_0022; 7 * 32], "sampled");
     assert_no_misuse();
 }
 
@@ -554,7 +555,8 @@ fn depth_blits_scale_depth_and_stencil() {
         for (x, y) in (0..32).flat_map(|y| (0..32).map(move |x| (x, y))) {
             wanted[(y + 20) * 64 + x + 10] = values[(y / 2 + 2) * 32 + x / 2 + 4];
         }
-        assert_depths_near(&lab.depths_of(&to), &wanted, if bytes { "bytes" } else { "sampled" });
+        let found = lab.depths_of(&to);
+        lab.assert_depths(&found, &wanted, if bytes { "bytes" } else { "sampled" });
     }
     assert_no_misuse();
 }
@@ -673,7 +675,7 @@ fn all_samples_are_converted_and_averaged() {
             assert_eq!(found, 0x3333_3333, "at {at}");
         } else {
             // 0.25 is one of two values next to it with 24 bits.
-            assert_depths_near(&[found.swap_bytes().rotate_left(8)], &[0x4000_005A], "resolved");
+            lab.assert_depths(&[found.swap_bytes().rotate_left(8)], &[0x4000_005A], "resolved");
         }
     }
     assert_no_misuse();
