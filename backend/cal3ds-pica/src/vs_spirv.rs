@@ -21,7 +21,7 @@ use module::Module;
 use rspirv::spirv::{Capability, ExecutionMode, ExecutionModel, Op, StorageClass};
 use stage::{Features, Stage};
 
-mod control_flow;
+pub(crate) mod control_flow;
 mod module;
 mod program;
 mod stage;

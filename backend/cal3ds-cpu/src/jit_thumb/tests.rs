@@ -13,6 +13,9 @@ use cal3ds_api::{CpuState, Halt, PAddr, SvcExit, regions::*};
 use cal3ds_mem::{AddressSpace, GuestMemory, PageTable};
 use std::collections::HashMap;
 
+#[cfg(all(target_arch = "aarch64", unix))]
+mod running;
+
 const CODE: u32 = HEAP_VADDR;
 const DATA: u32 = HEAP_VADDR + PAGE_SIZE;
 const DATA_BYTES: u32 = 2 * PAGE_SIZE;
@@ -103,9 +106,10 @@ impl Machine {
         }
         self
     }
+    /// All that is mapped, from the code on.
     fn data(&self) -> Vec<u8> {
-        let mut data = vec![0; DATA_BYTES as usize];
-        self.space.read_block(VAddr(DATA), &mut data);
+        let mut data = vec![0; (PAGE_SIZE + DATA_BYTES) as usize];
+        self.space.read_block(VAddr(CODE), &mut data);
         data
     }
 
@@ -126,16 +130,23 @@ impl Machine {
         let ctx = &self.state.ctx;
         Location::new(VAddr(ctx.r[15]), ctx.cpsr, ctx.fpscr)
     }
-    /// One block, with those that are only the rest of it.
     fn block(&mut self) -> Result<(), Exception> {
-        let mut at = self.here();
-        loop {
-            let block = self.translate(at);
-            match self.evaluate(&block)? {
-                Some(next) if next.0 & PASSED != 0 => at = next,
-                _ => return Ok(()),
-            }
-        }
+        let block = self.translate(self.here());
+        self.evaluate(&block)
+    }
+    fn holds(&self, condition: u8) -> bool {
+        assert!(condition < ALWAYS);
+        let [n, z, c, v] = [31, 30, 29, 28].map(|bit| self.state.ctx.cpsr >> bit & 1 != 0);
+        let holds = match condition / 2 {
+            0 => z,
+            1 => c,
+            2 => n,
+            3 => v,
+            4 => c && !z,
+            5 => n == v,
+            _ => !z && n == v,
+        };
+        holds == (condition % 2 == 0)
     }
     fn blocks(mut self, count: usize) -> Self {
         for _ in 0..count {
@@ -161,13 +172,35 @@ impl Machine {
         assert!(!to.single_step());
     }
 
-    /// What the module's documentation says of each operation. The location that the block goes to, if it names one.
-    fn evaluate(&mut self, block: &IrBlock) -> Result<Option<Location>, Exception> {
+    /// What the module's documentation says of each operation.
+    fn evaluate(&mut self, block: &IrBlock) -> Result<(), Exception> {
+        if let Some(all) = block.condition
+            && !self.holds(all.cond)
+        {
+            self.ticks += all.ticks;
+            self.enter(all.failed);
+            return Ok(());
+        }
         self.ticks += block.ticks;
         let mut values: Vec<u64> = Vec::new();
         let (mut jumped, mut left) = (false, false);
+        // Where the instructions begin whose values may be used, and whether they are left out.
+        let (mut region, mut in_region, mut skips) = (0, false, false);
         for inst in &block.insts {
             assert!(!left, "{block:?}");
+            if let IrOp::CondBegin { .. } | IrOp::CondEnd = inst.op {
+                let begins = inst.op != IrOp::CondEnd;
+                assert_ne!(begins, in_region, "{block:?}");
+                in_region = begins;
+                skips = matches!(inst.op, IrOp::CondBegin { cond } if !self.holds(cond));
+                region = values.len() as u32;
+            }
+            let old = |arg: &&Option<Operand>| matches!(arg, Some(Operand::Value(ValueId(id))) if *id < region);
+            assert_eq!(inst.args.iter().find(old), None, "{block:?}");
+            if skips || matches!(inst.op, IrOp::CondBegin { .. } | IrOp::CondEnd) {
+                values.push(0);
+                continue;
+            }
             let arg = |n: usize| match inst.args[n] {
                 Some(Operand::Value(ValueId(id))) => values[id as usize],
                 Some(Operand::Imm(value)) => value,
@@ -217,6 +250,10 @@ impl Machine {
                 IrOp::GetCpsr => cpsr.into(),
                 IrOp::SetNzcv => {
                     flags(0xF000_0000, word(0));
+                    0
+                }
+                IrOp::SetNz => {
+                    flags(0xC000_0000, word(0) & 1 << 31 | u32::from(word(0) == 0) << 30);
                     0
                 }
                 IrOp::SetQ => {
@@ -451,35 +488,28 @@ impl Machine {
                     (jumped, left) = (true, true);
                     0
                 }
+                op => panic!("{op:?} is not made by the front end"),
             };
             values.push(result);
         }
 
-        let to = match block.terminal {
-            Terminal::Next(to) => to,
-            Terminal::Branch { condition, taken, other } => {
-                assert!(condition < ALWAYS);
-                let [n, z, c, v] = [31, 30, 29, 28].map(|bit| self.state.ctx.cpsr >> bit & 1 != 0);
-                let holds = match condition / 2 {
-                    0 => z,
-                    1 => c,
-                    2 => n,
-                    3 => v,
-                    4 => c && !z,
-                    5 => n == v,
-                    _ => !z && n == v,
-                };
-                if holds == (condition % 2 == 0) { taken } else { other }
+        assert!(!in_region, "{block:?}");
+        let mut terminal = &block.terminal;
+        loop {
+            match terminal {
+                Terminal::Next(to) => {
+                    assert!(!jumped);
+                    self.enter(*to);
+                    return Ok(());
+                }
+                Terminal::If { cond, then, other } => terminal = if self.holds(*cond) { then } else { other },
+                Terminal::Dynamic | Terminal::Return => {
+                    assert!(jumped);
+                    return Ok(());
+                }
+                _ => panic!("{block:?}"),
             }
-            Terminal::Dynamic | Terminal::Return => {
-                assert!(jumped);
-                return Ok(None);
-            }
-            Terminal::Halt => panic!("{block:?}"),
-        };
-        assert!(!jumped);
-        self.enter(to);
-        Ok(Some(to))
+        }
     }
 }
 
@@ -647,7 +677,8 @@ fn thumb_instructions_do_what_the_interpreter_does() {
 /// Programs without branches, but with conditions: what is known of the flags goes on from one to the next.
 #[test]
 fn programs_do_what_the_interpreter_does() {
-    const END: u32 = 0xEAFF_FFFE; // b .
+    // A call of the kernel, which looks at all registers. What nobody looks at is not made.
+    const END: u32 = 0xEF00_0000;
     let mut random = Random(3);
     let [mut ours, mut reference] = both();
     let is_plain = |word: u32| {
@@ -659,11 +690,13 @@ fn programs_do_what_the_interpreter_does() {
             && word & 0x0E10_8000 != 0x0810_8000 // `ldm` with it
     };
     let mut finished = 0;
+    #[cfg(all(target_arch = "aarch64", unix))]
+    let mut jit = running::Jit::new();
     for case in 0..30_000 {
         let thumb = case % 2 != 0;
         let mut code = [END; 16];
         if thumb {
-            let mut halves = [0xE7FE_u16; 32];
+            let mut halves = [0xDF00_u16; 32];
             for half in &mut halves[..12] {
                 *half = loop {
                     // Up to the end of the loads and stores, and most of them set flags.
@@ -693,11 +726,14 @@ fn programs_do_what_the_interpreter_does() {
         for machine in [&mut ours, &mut reference] {
             machine.space.write_block(VAddr(CODE), bytemuck::cast_slice(&code));
             machine.state = state;
+            machine.env.calls.clear();
+            machine.monitor.clear(0);
         }
         ours.config.most_instructions = 1 + random.next() as usize % 12;
-        let end = CODE + if thumb { 24 } else { 40 };
+        let end = (0, CODE + if thumb { 26 } else { 44 });
+        let data = cfg!(all(target_arch = "aarch64", unix)).then(|| ours.data());
         let mut left = 60;
-        while ours.state.ctx.r[15] != end && left != 0 && ours.block().is_ok() {
+        while ours.env.calls.last() != Some(&end) && left != 0 && ours.block().is_ok() {
             left -= 1;
         }
         // It ran into something unpredictable, or changed to big endian data in the middle.
@@ -710,9 +746,25 @@ fn programs_do_what_the_interpreter_does() {
                 ours.state.ctx.r[15]
             );
         }
-        finished += usize::from(ours.state.ctx.r[15] == end);
+        let is_finished = ours.env.calls.last() == Some(&end);
+        finished += usize::from(is_finished);
         assert_eq!(ours.state, reference.state, "{code:08X?} from {state:X?}");
         assert!(case % 64 != 0 || ours.data() == reference.data());
+        #[cfg(all(target_arch = "aarch64", unix))]
+        if let Some(data) = data
+            && is_finished
+            // The interpreter forgets the sign of what it takes for zero, and the processor does not.
+            && (state.ctx.fpscr | ours.state.ctx.fpscr) & 1 << 24 == 0
+        {
+            let (mut state, data) = jit.run(&state, &data, ours.config.most_instructions);
+            // The interpreter keeps the bits of FPSCR that mean nothing to dynarmic, and notes denormal numbers also
+            // where they are not taken for zero (bit 7).
+            let mut want = ours.state;
+            want.ctx.fpscr &= 0xFFF7_001F;
+            state.ctx.fpscr &= !(1 << 7);
+            assert_eq!(state, want, "{code:08X?}");
+            assert!(data == ours.data(), "{code:08X?} from {state:X?}");
+        }
     }
     assert!(finished > 15_000, "{finished}");
 }
@@ -1006,16 +1058,31 @@ fn a_write_of_the_pc_changes_to_thumb_as_configured() {
 #[test]
 fn conditions_and_where_blocks_end() {
     let at = |offset: u32| Location((CODE + offset).into());
-    // cmp r0, #0; addeq r1, r1, #1; addeq r2, r2, #1; add r3, r3, #1; bne .-16
-    let machine = Machine::arm(&[0xE350_0000, 0x0281_1001, 0x0282_2001, 0xE283_3001, 0x1AFF_FFFA]);
-    let first = machine.translate(at(0));
-    let passed = Location(at(4).0 | PASSED);
-    assert_eq!(first.terminal, Terminal::Branch { condition: 0, taken: passed, other: at(8) });
-    assert_eq!((first.ticks, &first.guest[..]), (2, &[(VAddr(CODE), 8)][..]));
-    // The two of one condition stay together, and their time is counted once.
-    let second = machine.translate(passed);
-    assert_eq!(second.terminal, Terminal::Branch { condition: 1, taken: at(0), other: at(20) });
-    assert_eq!((second.ticks, &second.guest[..]), (3, &[(VAddr(CODE + 4), 16)][..]));
+    // cmp r0, #0; addeq r1, r1, #1; addne r2, r2, #1; add r3, r3, #1; bne .-16
+    let machine = Machine::arm(&[0xE350_0000, 0x0281_1001, 0x1282_2001, 0xE283_3001, 0x1AFF_FFFA]);
+    let conditions = |block: &IrBlock| {
+        let begins = block.insts.iter().filter_map(|inst| match inst.op {
+            IrOp::CondBegin { cond } => Some(cond),
+            _ => None,
+        });
+        begins.collect::<Vec<_>>()
+    };
+    let all = machine.translate(at(0));
+    assert_eq!((all.condition, conditions(&all)), (None, vec![0, 1]));
+    assert_eq!(all.terminal, Terminal::branch(1, at(0), at(20)));
+    assert_eq!((all.ticks, &all.guest[..]), (5, &[(VAddr(CODE), 20)][..]));
+    // At the start of a block the condition is that of the block, up to where it changes.
+    let machine = Machine::arm(&[0x0281_1001, 0x0282_2001, 0xE283_3001, 0x0283_3001, 0x1283_3001, 0x0A00_0000]);
+    let block = machine.translate(at(0));
+    assert_eq!(block.condition, Some(Condition { cond: 0, failed: at(8), ticks: 2 }));
+    assert_eq!((conditions(&block), &block.terminal), (vec![1], &Terminal::Next(at(28))));
+    // A return has to leave the block: addne r1, r1, #1; bxeq lr
+    let machine = Machine::arm(&[0xE281_1001, 0x012F_FF1E]);
+    let block = machine.translate(at(0));
+    assert_eq!((block.terminal.clone(), block.ticks, conditions(&block).len()), (Terminal::Next(at(4)), 1, 0));
+    let block = machine.translate(at(4));
+    assert_eq!(block.condition, Some(Condition { cond: 0, failed: at(8), ticks: 1 }));
+    assert_eq!(block.terminal, Terminal::Return);
 
     // Where the direct translator takes over the block ends, but it has the first instruction in any case.
     let mut machine = Machine::arm(&[0xE350_0000; 1024]);
@@ -1048,7 +1115,7 @@ fn flags_that_nobody_looks_at_are_not_made() {
     // Eight `adds`-like logic instructions, of which only the last counts.
     let machine = Machine::thumb(&[0x4008, 0x4048, 0x4308, 0x4388, 0x43C8, 0x4008, 0x4048, 0x4308, 0xE7FE]);
     let block = machine.translate(machine.here());
-    assert_eq!(block.insts.iter().filter(|inst| inst.op == IrOp::SetNzcv).count(), 1);
+    assert_eq!(block.insts.iter().filter(|inst| inst.op == IrOp::SetNz).count(), 1);
 }
 
 #[test]

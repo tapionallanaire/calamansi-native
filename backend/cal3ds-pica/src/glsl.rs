@@ -29,10 +29,8 @@
 use crate::fs_config::FsConfig;
 use crate::shader::ShaderSetup;
 use crate::shader_gen::{GsConfig, Profile, VsConfig, VsExtra};
+use crate::vs_spirv::control_flow;
 
-// The analysis is private to the SPIR-V generator. Once that lends it out, this is a `use`.
-#[path = "vs_spirv/control_flow.rs"]
-mod control_flow;
 mod fragment;
 mod helpers;
 mod program;

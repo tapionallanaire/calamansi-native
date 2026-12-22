@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-jit-remaining-ops`: floating point. The host's instructions in the guest's modes, which the host's FPCR has.
 
-use super::{Args, Emitter, Fixed, Op, Rounding, STATE, TMP0};
+use super::{Args, Emitter, STATE, TMP0};
 use crate::jit_asm::Location;
 use crate::jit_asm::assembler::{AddSub, HostShift};
-use crate::jit_ir::{FpBinary, FpType, FpUnary, IrOp, Operand};
+use crate::jit_ir::{Fixed, FpBinary, FpType, FpUnary, IrOp, Operand, Rounding};
 use crate::jit_runtime::state::State;
 use std::mem::offset_of;
 
@@ -104,24 +104,24 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    pub(super) fn more_float(&mut self, op: Op, args: &Args) {
+    pub(super) fn more_float(&mut self, op: IrOp, args: &Args) {
         let d = self.dv();
         match op {
-            Op::FpMulAdd { double, subtract } => {
+            IrOp::FpMulAdd { double, subtract } => {
                 let (a, n, m) = (self.v(args[0], double, 0), self.v(args[1], double, 1), self.v(args[2], double, 2));
                 self.status_to_host();
                 let kind = of_double(double) | (subtract as u32) << 15 | (a as u32) << 10 | (m as u32) << 16;
                 self.code.word(0x1F00_0000 | kind | registers(d, n));
                 self.done_v(double, d);
             }
-            Op::FpMinMax { double, max } => {
+            IrOp::FpMinMax { double, max } => {
                 let (a, b) = (self.v(args[0], double, 0), self.v(args[1], double, 1));
                 self.status_to_host();
                 let base = if max { 0x1E20_6800 } else { 0x1E20_7800 };
                 self.code.word(base | of_double(double) | (b as u32) << 16 | registers(d, a));
                 self.done_v(double, d);
             }
-            Op::FpRound { double, rounding } => {
+            IrOp::FpRound { double, rounding } => {
                 let a = self.v(args[0], double, 0);
                 self.status_to_host();
                 let to = match rounding {
@@ -131,20 +131,20 @@ impl<'a> Emitter<'a> {
                 self.code.word(0x1E24_4000 | of_double(double) | to << 15 | registers(d, a));
                 self.done_v(double, d);
             }
-            Op::FpFromHalf { double } => {
+            IrOp::FpFromHalf { double } => {
                 let a = self.v(args[0], false, 0);
                 self.status_to_host();
                 self.code.word(0x1EE2_4000 | (double as u32) << 15 | registers(d, a));
                 self.done_v(double, d);
             }
-            Op::FpToHalf { double } => {
+            IrOp::FpToHalf { double } => {
                 let a = self.v(args[0], double, 0);
                 self.status_to_host();
                 self.code.word(0x1E23_C000 | of_double(double) | registers(d, a));
                 self.done_v(false, d);
             }
-            Op::FpToFixed { double, fixed, rounding } => self.convert_to_fixed(double, fixed, rounding, args),
-            Op::FpFromFixed { double, fixed, rounding } => self.convert_from_fixed(double, fixed, rounding, args),
+            IrOp::FpToFixed { double, fixed, rounding } => self.convert_to_fixed(double, fixed, rounding, args),
+            IrOp::FpFromFixed { double, fixed, rounding } => self.convert_from_fixed(double, fixed, rounding, args),
             _ => unreachable!("{op:?} is not floating point"),
         }
     }

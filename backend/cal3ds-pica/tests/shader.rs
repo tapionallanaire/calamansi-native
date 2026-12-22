@@ -520,7 +520,6 @@ fn tangent_basis_of_fragment_shaders() {
 }
 
 #[test]
-#[ignore = "waits for pica-glsl-gen"]
 fn tangent_basis_of_glsl() {
     let basis = glsl::trivial_vertex(true, false, true);
     for text in ["EmitTangentBasis", "out vec3 basis_normal", "out vec3 basis_tangent"] {

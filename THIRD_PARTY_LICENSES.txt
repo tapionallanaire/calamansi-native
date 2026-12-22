@@ -63,6 +63,8 @@ permission notice below, as that license requires.
    comes from which C++ file.
    Its ARM recompiler (`backend/cal3ds-cpu/src/jit_*`) and some CPU tests come from dynarmic
    (Zero-Clause BSD), https://github.com/rfandango/dynarmic
+   `backend/cal3ds-fs/src/ncch_archive/*.romfs` are replacements for system archives, made by
+   https://github.com/B3n30/citra_system_archives (commit 0baa5f5773432f04e3e671859780ded965c4248c)
 
 3. LLVM / Clang / LLD 18.1.8 (Apache License v2.0 with LLVM Exceptions)
    https://llvm.org/LICENSE.txt

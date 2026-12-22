@@ -167,14 +167,14 @@ impl Machine {
         self.next - 0x40
     }
 
-    fn run(&mut self, ticks: u64, mut code: impl FnMut(Location) -> (Program, Vec<Place>)) -> Halt {
+    fn run(&mut self, ticks: u64, mut code: impl FnMut(Location) -> (IrBlock, Vec<Place>)) -> Halt {
         self.env.left = ticks;
         let (fastmem, translated) = (self.fastmem, &mut self.translated);
         let mut translate = |cx: &TranslateContext<'_>, location: Location| {
             *translated += 1;
             let (program, places) = code(location);
             let cx = TranslateContext { fastmem: fastmem && cx.fastmem, ..*cx };
-            Translated::Ir(emit_program(&cx, &program, &places))
+            Translated::Ir(emit_placed(&cx, &program, &places))
         };
         let mut cx = RunContext { core: 0, space: &self.space, monitor: &self.monitor, env: &mut self.env };
         self.runtime.run(&mut self.state, &mut cx, &mut translate)
@@ -292,28 +292,28 @@ impl Machine {
     }
 }
 
-fn block_of(location: Location, steps: &Steps) -> Program {
+fn block_of(location: Location, steps: &Steps) -> IrBlock {
     let next = location.advance_pc(4);
     // An address that the program sets itself is where it goes on
-    let writes_pc = steps.0.iter().any(|(op, args)| {
-        matches!(op, Op::BxWritePc { .. }) || *op == Op::Ir(IrOp::SetReg) && args[0] == Some(Operand::Reg(15))
+    let writes_pc = steps.0.iter().any(|Inst { op, args }| {
+        matches!(op, IrOp::BxWritePc { .. }) || *op == IrOp::SetReg && args[0] == Some(Operand::Reg(15))
     });
-    let steps = steps.0.iter().map(|(op, args)| match op {
-        Op::BxWritePc { .. } => (Op::BxWritePc { end: next }, *args),
-        _ => (*op, *args),
+    let insts = steps.0.iter().map(|Inst { op, args }| match op {
+        IrOp::BxWritePc { .. } => Inst { op: IrOp::BxWritePc { end: next }, args: *args },
+        _ => Inst { op: *op, args: *args },
     });
-    Program {
+    IrBlock {
         location,
         condition: None,
-        steps: steps.collect(),
-        exit: if writes_pc { Exit::Dynamic } else { Exit::Link(next) },
+        insts: insts.collect(),
+        terminal: if writes_pc { Terminal::Dynamic } else { Terminal::Next(next) },
         ticks: 1,
         guest: vec![(location.pc(), 4)],
     }
 }
 
 /// Each value in a place of its own.
-fn anywhere(steps: &[(Op, Args)], random: &mut Random) -> Vec<Place> {
+fn anywhere(steps: &[Inst], random: &mut Random) -> Vec<Place> {
     let mut free: Vec<Place> =
         (0..6).map(Place::X).chain((3..8).map(Place::V)).chain((0..12).map(Place::Spill)).collect();
     steps
@@ -330,32 +330,32 @@ fn anywhere(steps: &[(Op, Args)], random: &mut Random) -> Vec<Place> {
 
 /// Values that are read from the guest's registers stay there, and those that go there are made there, where nobody
 /// needs what was there.
-fn in_guest_registers(steps: &[(Op, Args)]) -> Vec<Place> {
-    let uses = |value: usize, step: &(Op, Args)| step.1.contains(&Some(Operand::Value(ValueId(value as u32))));
+fn in_guest_registers(steps: &[Inst]) -> Vec<Place> {
+    let uses = |value: usize, step: &Inst| step.args.contains(&Some(Operand::Value(ValueId(value as u32))));
     let mut places: Vec<_> =
         (0..steps.len()).map(|n| if n < 6 { Place::X(n as u8) } else { Place::Spill(n as u16) }).collect();
     let fp = |double: bool, n: u8| (!double && n < 24).then(|| Place::V(abi::guest_fpr(n)));
-    for (at, (op, args)) in steps.iter().enumerate() {
+    for (at, Inst { op, args }) in steps.iter().enumerate() {
         match (op, args[0], args[1]) {
-            (Op::Ir(IrOp::GetReg), Some(Operand::Reg(r)), _) if r < 15 => {
+            (IrOp::GetReg, Some(Operand::Reg(r)), _) if r < 15 => {
                 places[at] = Place::X(abi::GUEST_GPR[r as usize]);
             }
-            (Op::Ir(IrOp::GetFp { double }), Some(Operand::Fp(n)), _) => {
+            (IrOp::GetFp { double }, Some(Operand::Fp(n)), _) => {
                 places[at] = fp(*double, n).unwrap_or(places[at]);
             }
-            (Op::Ir(IrOp::SetReg | IrOp::SetFp { .. }), Some(to), Some(Operand::Value(value))) => {
+            (IrOp::SetReg | IrOp::SetFp { .. }, Some(to), Some(Operand::Value(value))) => {
                 let made = value.0 as usize;
-                let still_read = |(n, (op, args)): (usize, &(Op, Args))| {
-                    let reads = matches!(op, Op::Ir(IrOp::GetReg | IrOp::GetFp { .. })) && args[0] == Some(to);
+                let still_read = |(n, Inst { op, args }): (usize, &Inst)| {
+                    let reads = matches!(op, IrOp::GetReg | IrOp::GetFp { .. }) && args[0] == Some(to);
                     reads && steps.iter().enumerate().any(|(user, step)| user > made && uses(n, step))
                 };
-                let is_read = matches!(steps[made].0, Op::Ir(IrOp::GetReg | IrOp::GetFp { .. }));
+                let is_read = matches!(steps[made].op, IrOp::GetReg | IrOp::GetFp { .. });
                 if is_read || steps.iter().enumerate().any(still_read) {
                     continue;
                 }
                 let place = match (op, to) {
                     (_, Operand::Reg(r)) if r < 15 => Some(Place::X(abi::GUEST_GPR[r as usize])),
-                    (Op::Ir(IrOp::SetFp { double }), Operand::Fp(n)) => fp(*double, n),
+                    (IrOp::SetFp { double }, Operand::Fp(n)) => fp(*double, n),
                     _ => None,
                 };
                 places[made] = place.unwrap_or(places[made]);
@@ -394,25 +394,25 @@ fn store(log2: u8) -> IrOp {
 
 impl Steps {
     /// `op` of r1 and r2 into r0
-    fn two(&mut self, op: impl Into<Op>) -> Operand {
+    fn two(&mut self, op: IrOp) -> Operand {
         let (a, b) = (self.r(1), self.r(2));
         let result = self.op(op, &[a, b]);
         self.set(0, result);
         result
     }
     /// `op` of r1 and a number into r0
-    fn one(&mut self, op: impl Into<Op>, number: u32) -> Operand {
+    fn one(&mut self, op: IrOp, number: u32) -> Operand {
         let a = self.r(1);
         let result = self.op(op, &[a, imm(number as u64)]);
         self.set(0, result);
         result
     }
     fn nz(&mut self, value: Operand) {
-        self.op(Op::SetNz, &[value]);
+        self.op(IrOp::SetNz, &[value]);
     }
     /// r0 and r3 of a long value
     fn long(&mut self, value: Operand) {
-        let (low, high) = (self.op(Op::LowWord, &[value]), self.op(Op::HighWord, &[value]));
+        let (low, high) = (self.op(IrOp::LowWord, &[value]), self.op(IrOp::HighWord, &[value]));
         self.set(0, low);
         self.set(3, high);
     }
@@ -421,7 +421,7 @@ impl Steps {
         let result = self.op(op, &[a, b]);
         self.set_fp(double, d, result);
     }
-    fn fp_one(&mut self, op: impl Into<Op>, from: bool, to: bool, [d, m]: [u8; 2]) {
+    fn fp_one(&mut self, op: IrOp, from: bool, to: bool, [d, m]: [u8; 2]) {
         let a = self.fp(from, m);
         let result = self.op(op, &[a]);
         self.set_fp(to, d, result);
@@ -465,12 +465,12 @@ const CASES: &[(&str, u32, Make)] = &[
     ("sbcs r0, r1, r2", 0xE0D1_0002, |s| { s.two(IrOp::Sub { carry: true, flags: true }); }),
     // The guest's C is a value, and its flags are put aside for it
     ("sbc r0, r1, r2", 0xE0C1_0002, |s| {
-        let (a, b, c) = (s.r(1), s.r(2), s.op(Op::GetC, &[]));
+        let (a, b, c) = (s.r(1), s.r(2), s.op(IrOp::GetC, &[]));
         let result = s.op(IrOp::Sub { carry: true, flags: false }, &[a, b, c]);
         s.set(0, result);
     }),
     ("adcs r0, r1, #1", 0xE2B1_0001, |s| {
-        let (a, c) = (s.r(1), s.op(Op::GetC, &[]));
+        let (a, c) = (s.r(1), s.op(IrOp::GetC, &[]));
         let result = s.op(IrOp::Add { carry: true, flags: true }, &[a, imm(1), c]);
         s.set(0, result);
     }),
@@ -489,7 +489,7 @@ const CASES: &[(&str, u32, Make)] = &[
         let a = s.r(1);
         let value = s.op(IrOp::Xor, &[a, imm(0x8000_0000)]);
         s.nz(value);
-        s.op(Op::SetC, &[imm(1)]);
+        s.op(IrOp::SetC, &[imm(1)]);
     }),
     ("lsls r0, r1, #7", 0xE1B0_0381, |s| { let value = s.one(shift(Lsl, true), 7); s.nz(value); }),
     ("lsls r0, r1, #0", 0xE1B0_0001, |s| { let value = s.one(shift(Lsl, true), 0); s.nz(value); }),
@@ -509,49 +509,49 @@ const CASES: &[(&str, u32, Make)] = &[
     ("asr r0, r1, r2", 0xE1A0_0251, |s| { s.two(shift(Asr, false)); }),
     ("ror r0, r1, r2", 0xE1A0_0271, |s| { s.two(shift(Ror, false)); }),
     ("mul r0, r1, r2", 0xE000_0291, |s| { s.two(mul(false, false)); }),
-    ("umull r0, r3, r1, r2", 0xE083_0291, |s| { let (a, b) = (s.r(1), s.r(2)); let v = s.op(Op::MulLong { signed: false }, &[a, b]); s.long(v); }),
-    ("smull r0, r3, r1, r2", 0xE0C3_0291, |s| { let (a, b) = (s.r(1), s.r(2)); let v = s.op(Op::MulLong { signed: true }, &[a, b]); s.long(v); }),
+    ("umull r0, r3, r1, r2", 0xE083_0291, |s| { let (a, b) = (s.r(1), s.r(2)); let v = s.op(IrOp::MulLong { signed: false }, &[a, b]); s.long(v); }),
+    ("smull r0, r3, r1, r2", 0xE0C3_0291, |s| { let (a, b) = (s.r(1), s.r(2)); let v = s.op(IrOp::MulLong { signed: true }, &[a, b]); s.long(v); }),
     ("smlal r0, r3, r1, r2", 0xE0E3_0291, |s| {
         let (a, b, low, high) = (s.r(1), s.r(2), s.r(0), s.r(3));
-        let product = s.op(Op::MulLong { signed: true }, &[a, b]);
-        let sum = s.op(Op::Pack, &[low, high]);
-        let sum = s.op(Op::AddLong, &[sum, product]);
+        let product = s.op(IrOp::MulLong { signed: true }, &[a, b]);
+        let sum = s.op(IrOp::Pack, &[low, high]);
+        let sum = s.op(IrOp::AddLong, &[sum, product]);
         s.long(sum);
     }),
     ("umaal r0, r3, r1, r2", 0xE043_0291, |s| {
         let (a, b, low, high) = (s.r(1), s.r(2), s.r(0), s.r(3));
-        let product = s.op(Op::MulLong { signed: false }, &[a, b]);
-        let low = s.op(Op::Widen { signed: false }, &[low]);
-        let high = s.op(Op::Widen { signed: false }, &[high]);
-        let sum = s.op(Op::AddLong, &[product, low]);
-        let sum = s.op(Op::AddLong, &[sum, high]);
+        let product = s.op(IrOp::MulLong { signed: false }, &[a, b]);
+        let low = s.op(IrOp::Widen { signed: false }, &[low]);
+        let high = s.op(IrOp::Widen { signed: false }, &[high]);
+        let sum = s.op(IrOp::AddLong, &[product, low]);
+        let sum = s.op(IrOp::AddLong, &[sum, high]);
         s.long(sum);
     }),
     ("smmulr r0, r1, r2", 0xE750_F231, |s| {
         let (a, b) = (s.r(1), s.r(2));
-        let product = s.op(Op::MulLong { signed: true }, &[a, b]);
-        let high = s.op(Op::HighWord, &[product]);
-        let round = s.op(Op::Bit, &[product, imm(31)]);
+        let product = s.op(IrOp::MulLong { signed: true }, &[a, b]);
+        let high = s.op(IrOp::HighWord, &[product]);
+        let round = s.op(IrOp::Bit, &[product, imm(31)]);
         let result = s.op(IrOp::Add { carry: true, flags: false }, &[high, imm(0), round]);
         s.set(0, result);
     }),
     ("smlatb r0, r1, r2, r3", 0xE100_32A1, |s| {
         let product = s.half_product(true, false);
         let c = s.r(3);
-        let q = s.op(Op::Overflow { subtract: false }, &[product, c]);
+        let q = s.op(IrOp::Overflow { subtract: false }, &[product, c]);
         s.op(IrOp::SetQ, &[q]);
         let result = s.op(ADD, &[product, c]);
         s.set(0, result);
     }),
     ("smlawt r0, r1, r2, r3", 0xE120_32C1, |s| {
         let (a, b, c) = (s.r(1), s.r(2), s.r(3));
-        let a = s.op(Op::Widen { signed: true }, &[a]);
+        let a = s.op(IrOp::Widen { signed: true }, &[a]);
         let b = s.op(shift(Asr, false), &[b, imm(16)]);
-        let low = s.op(Op::LowWord, &[a]);
-        let product = s.op(Op::MulLong { signed: true }, &[low, b]);
-        let product = s.op(Op::ShiftLong { kind: Lsr }, &[product, imm(16)]);
-        let product = s.op(Op::LowWord, &[product]);
-        let q = s.op(Op::Overflow { subtract: false }, &[product, c]);
+        let low = s.op(IrOp::LowWord, &[a]);
+        let product = s.op(IrOp::MulLong { signed: true }, &[low, b]);
+        let product = s.op(IrOp::ShiftLong { kind: Lsr }, &[product, imm(16)]);
+        let product = s.op(IrOp::LowWord, &[product]);
+        let q = s.op(IrOp::Overflow { subtract: false }, &[product, c]);
         s.op(IrOp::SetQ, &[q]);
         let result = s.op(ADD, &[product, c]);
         s.set(0, result);
@@ -569,47 +569,47 @@ const CASES: &[(&str, u32, Make)] = &[
         s.set(0, result);
     }),
     ("clz r0, r1", 0xE16F_0F11, |s| { s.one(IrOp::CountLeadingZeros, 0); }),
-    ("ssat r0, #1, r1", 0xE6A0_0011, |s| { s.one(Op::SaturateNoted { signed: true }, 1); }),
-    ("ssat r0, #9, r1", 0xE6A8_0011, |s| { s.one(Op::SaturateNoted { signed: true }, 9); }),
-    ("ssat r0, #16, r1", 0xE6AF_0011, |s| { s.one(Op::SaturateNoted { signed: true }, 16); }),
-    ("ssat r0, #32, r1", 0xE6BF_0011, |s| { s.one(Op::SaturateNoted { signed: true }, 32); }),
-    ("usat r0, #0, r1", 0xE6E0_0011, |s| { s.one(Op::SaturateNoted { signed: false }, 0); }),
-    ("usat r0, #8, r1", 0xE6E8_0011, |s| { s.one(Op::SaturateNoted { signed: false }, 8); }),
-    ("usat r0, #31, r1", 0xE6FF_0011, |s| { s.one(Op::SaturateNoted { signed: false }, 31); }),
-    ("qadd r0, r1, r2", 0xE102_0051, |s| { s.two(Op::SaturatedAdd { subtract: false }); }),
-    ("qsub r0, r1, r2", 0xE122_0051, |s| { s.two(Op::SaturatedAdd { subtract: true }); }),
-    ("usad8 r0, r1, r2", 0xE780_F211, |s| { s.two(Op::AbsoluteDifferences); }),
+    ("ssat r0, #1, r1", 0xE6A0_0011, |s| { s.one(IrOp::SaturateNoted { signed: true }, 1); }),
+    ("ssat r0, #9, r1", 0xE6A8_0011, |s| { s.one(IrOp::SaturateNoted { signed: true }, 9); }),
+    ("ssat r0, #16, r1", 0xE6AF_0011, |s| { s.one(IrOp::SaturateNoted { signed: true }, 16); }),
+    ("ssat r0, #32, r1", 0xE6BF_0011, |s| { s.one(IrOp::SaturateNoted { signed: true }, 32); }),
+    ("usat r0, #0, r1", 0xE6E0_0011, |s| { s.one(IrOp::SaturateNoted { signed: false }, 0); }),
+    ("usat r0, #8, r1", 0xE6E8_0011, |s| { s.one(IrOp::SaturateNoted { signed: false }, 8); }),
+    ("usat r0, #31, r1", 0xE6FF_0011, |s| { s.one(IrOp::SaturateNoted { signed: false }, 31); }),
+    ("qadd r0, r1, r2", 0xE102_0051, |s| { s.two(IrOp::SaturatedAdd { subtract: false }); }),
+    ("qsub r0, r1, r2", 0xE122_0051, |s| { s.two(IrOp::SaturatedAdd { subtract: true }); }),
+    ("usad8 r0, r1, r2", 0xE780_F211, |s| { s.two(IrOp::AbsoluteDifferences); }),
     ("sel r0, r1, r2", 0xE681_0FB2, |s| {
-        let (a, b, ge) = (s.r(1), s.r(2), s.op(Op::GetGe, &[]));
-        let result = s.op(Op::Select, &[ge, a, b]);
+        let (a, b, ge) = (s.r(1), s.r(2), s.op(IrOp::GetGe, &[]));
+        let result = s.op(IrOp::Select, &[ge, a, b]);
         s.set(0, result);
     }),
     ("addeq r0, r1, r2", 0x0081_0002, |s| {
-        s.op(Op::CondBegin { cond: 0 }, &[]);
+        s.op(IrOp::CondBegin { cond: 0 }, &[]);
         s.two(ADD);
-        s.op(Op::CondEnd, &[]);
+        s.op(IrOp::CondEnd, &[]);
     }),
     ("addshi r0, r1, r2", 0x8091_0002, |s| {
-        s.op(Op::CondBegin { cond: 8 }, &[]);
+        s.op(IrOp::CondBegin { cond: 8 }, &[]);
         s.two(ADDS);
-        s.op(Op::CondEnd, &[]);
+        s.op(IrOp::CondEnd, &[]);
     }),
     ("mrs r0, cpsr", 0xE10F_0000, |s| { let value = s.op(IrOp::GetCpsr, &[]); s.set(0, value); }),
-    ("msr cpsr_f, r1", 0xE128_F001, |s| { let a = s.r(1); s.op(Op::SetNzcvq, &[a]); }),
-    ("msr cpsr_s, r1", 0xE124_F001, |s| { let a = s.r(1); s.op(Op::SetGeFromCpsr, &[a]); }),
-    ("bx r1", 0xE12F_FF11, |s| { let a = s.r(1); s.op(Op::BxWritePc { end: HERE }, &[a]); }),
+    ("msr cpsr_f, r1", 0xE128_F001, |s| { let a = s.r(1); s.op(IrOp::SetNzcvq, &[a]); }),
+    ("msr cpsr_s, r1", 0xE124_F001, |s| { let a = s.r(1); s.op(IrOp::SetGeFromCpsr, &[a]); }),
+    ("bx r1", 0xE12F_FF11, |s| { let a = s.r(1); s.op(IrOp::BxWritePc { end: HERE }, &[a]); }),
     ("bx r1", 0xE12F_FF11, |s| {
         // The same where the modes are written: the short way is not taken
         let (a, fpscr) = (s.r(1), s.op(IrOp::GetFpscr, &[]));
         s.op(IrOp::SetFpscr, &[fpscr]);
-        s.op(Op::BxWritePc { end: HERE }, &[a]);
+        s.op(IrOp::BxWritePc { end: HERE }, &[a]);
     }),
     ("mrc p15, 0, r0, c13, c0, 3", 0xEE1D_0F70, |s| { let v = s.op(IrOp::CoprocessorRead, &[imm(3)]); s.set(0, v); }),
     ("mrc p15, 0, r0, c13, c0, 2", 0xEE1D_0F50, |s| { let v = s.op(IrOp::CoprocessorRead, &[imm(2)]); s.set(0, v); }),
     ("mcr p15, 0, r1, c13, c0, 2", 0xEE0D_1F50, |s| { let v = s.r(1); s.op(IrOp::CoprocessorWrite, &[imm(2), v]); }),
     ("mcr p15, 0, r1, c7, c10, 5", 0xEE07_1FBA, |s| {
-        s.op(Op::DataMemoryBarrier, &[]);
-        s.op(Op::DataSynchronizationBarrier, &[]);
+        s.op(IrOp::DataMemoryBarrier, &[]);
+        s.op(IrOp::DataSynchronizationBarrier, &[]);
     }),
 
     ("vadd.f32 s0, s1, s2", 0xEE30_0A81, |s| s.fp_two(fp2(B::Add, false), false, [0, 1, 2])),
@@ -653,16 +653,16 @@ const CASES: &[(&str, u32, Make)] = &[
         s.op(IrOp::FpCompare { double: false, signal: true }, &[a, imm(0)]);
     }),
     ("vmrs r0, fpscr", 0xEEF1_0A10, |s| { let value = s.op(IrOp::GetFpscr, &[]); s.set(0, value); }),
-    ("vmrs apsr_nzcv, fpscr", 0xEEF1_FA10, |s| { let v = s.op(Op::GetFpscrNzcv, &[]); s.op(IrOp::SetNzcv, &[v]); }),
+    ("vmrs apsr_nzcv, fpscr", 0xEEF1_FA10, |s| { let v = s.op(IrOp::GetFpscrNzcv, &[]); s.op(IrOp::SetNzcv, &[v]); }),
     ("vmov r0, r3, d5", 0xEC53_0B15, |s| { let v = s.fp(true, 5); s.long(v); }),
     ("vmov d13, r1, r2", 0xEC42_1B1D, |s| {
         let (a, b) = (s.r(1), s.r(2));
-        let value = s.op(Op::Pack, &[a, b]);
+        let value = s.op(IrOp::Pack, &[a, b]);
         s.set_fp(true, 13, value);
     }),
     ("vmov d1, r1, r2", 0xEC42_1B11, |s| {
         let (a, b) = (s.r(1), s.r(2));
-        let value = s.op(Op::Pack, &[a, b]);
+        let value = s.op(IrOp::Pack, &[a, b]);
         s.set_fp(true, 1, value);
     }),
     ("vmov s0, r1", 0xEE00_1A10, |s| { let a = s.r(1); s.set_fp(false, 0, a); }),
@@ -696,34 +696,34 @@ const MEMORY: &[(&str, u32, Make)] = &[
     ("vstr d5, [r1]", 0xED81_5B00, |s| { let (a, v) = (s.r(1), s.fp(true, 5)); s.op(store(3), &[a, v]); }),
     ("ldmia r1, {r0, r3}", 0xE891_0009, |s| {
         let a = s.r(1);
-        let host = s.op(Op::HostAddress, &[a]);
-        let first = s.op(Op::LoadAt { log2: 2 }, &[host, imm(0)]);
-        let second = s.op(Op::LoadAt { log2: 2 }, &[host, imm(4)]);
+        let host = s.op(IrOp::HostAddress, &[a]);
+        let first = s.op(IrOp::LoadAt { log2: 2 }, &[host, imm(0)]);
+        let second = s.op(IrOp::LoadAt { log2: 2 }, &[host, imm(4)]);
         s.set(0, first);
         s.set(3, second);
     }),
     ("stmdb r2, {r0, r3}", 0xE902_0009, |s| {
         let (a, first, second) = (s.r(2), s.r(0), s.r(3));
-        let host = s.op(Op::HostAddress, &[a]);
-        s.op(Op::StoreAt { log2: 2 }, &[host, imm(-8i32 as u32 as u64), first]);
-        s.op(Op::StoreAt { log2: 2 }, &[host, imm(-4i32 as u32 as u64), second]);
+        let host = s.op(IrOp::HostAddress, &[a]);
+        s.op(IrOp::StoreAt { log2: 2 }, &[host, imm(-8i32 as u32 as u64), first]);
+        s.op(IrOp::StoreAt { log2: 2 }, &[host, imm(-4i32 as u32 as u64), second]);
     }),
     ("ldr r0, [r1, #0x3fc]", 0xE591_03FC, |s| {
         let a = s.r(1);
-        let host = s.op(Op::HostAddress, &[a]);
-        let v = s.op(Op::LoadAt { log2: 2 }, &[host, imm(0x3FC)]);
+        let host = s.op(IrOp::HostAddress, &[a]);
+        let v = s.op(IrOp::LoadAt { log2: 2 }, &[host, imm(0x3FC)]);
         s.set(0, v);
     }),
     ("ldrb r0, [r1, #-0x101]", 0xE551_0101, |s| {
         let a = s.r(1);
-        let host = s.op(Op::HostAddress, &[a]);
-        let v = s.op(Op::LoadAt { log2: 0 }, &[host, imm(-0x101i32 as u32 as u64)]);
+        let host = s.op(IrOp::HostAddress, &[a]);
+        let v = s.op(IrOp::LoadAt { log2: 0 }, &[host, imm(-0x101i32 as u32 as u64)]);
         s.set(0, v);
     }),
     // Flags that are aside and a status that is in the state stay where they are at a call of the runtime
     ("usat r0, #8, r1", 0xE6E8_0011, |s| {
         let a = s.r(1);
-        let v = s.op(Op::SaturateNoted { signed: false }, &[a, imm(8)]);
+        let v = s.op(IrOp::SaturateNoted { signed: false }, &[a, imm(8)]);
         s.op(load(2), &[a]);
         s.set(0, v);
     }),
@@ -776,7 +776,7 @@ fn packed_numbers() {
                 continue;
             }
             if exchange {
-                s.two(Op::PackedExchange { signed, halving, subtract_low: operation == 1 });
+                s.two(IrOp::PackedExchange { signed, halving, subtract_low: operation == 1 });
             } else {
                 let half = operation == 0 || operation == 3;
                 let subtract = operation == 3 || operation == 7;
@@ -784,7 +784,7 @@ fn packed_numbers() {
                 if saturate || halving {
                     s.two(op);
                 } else {
-                    s.two(Op::PackedAddGe { half, signed, subtract });
+                    s.two(IrOp::PackedAddGe { half, signed, subtract });
                     // The same without GE
                     let mut plain = Steps::default();
                     plain.two(op);
@@ -822,7 +822,7 @@ fn memory() {
             };
             let mut steps = Steps::default();
             let a = aligned(&mut steps);
-            let v = steps.op(Op::LoadOrdered { log2 }, &[a]);
+            let v = steps.op(IrOp::LoadOrdered { log2 }, &[a]);
             if log2 == 3 {
                 steps.long(v)
             } else {
@@ -838,8 +838,8 @@ fn memory() {
             });
             let mut steps = Steps::default();
             let (a, low, high) = (aligned(&mut steps), steps.r(4), steps.r(5));
-            let v = if log2 == 3 { steps.op(Op::Pack, &[low, high]) } else { low };
-            steps.op(Op::StoreOrdered { log2 }, &[a, v]);
+            let v = if log2 == 3 { steps.op(IrOp::Pack, &[low, high]) } else { low };
+            steps.op(IrOp::StoreOrdered { log2 }, &[a, v]);
             machine.compare("ordered store", &steps, Content::Addresses, |c, m| {
                 let at = VAddr(c.ctx.r[1] & !7);
                 let value = (c.ctx.r[5] as u64) << 32 | c.ctx.r[4] as u64;
@@ -855,13 +855,13 @@ fn accesses_that_are_refused() {
     let mut machine = Machine::new();
     let mut steps = Steps::default();
     let a = steps.r(1);
-    let host = steps.op(Op::HostAddress, &[a]);
+    let host = steps.op(IrOp::HostAddress, &[a]);
     let first = steps.op(load(2), &[a]);
-    let second = steps.op(Op::LoadAt { log2: 3 }, &[host, imm(0x2000)]);
-    let third = steps.op(Op::LoadOrdered { log2: 1 }, &[a]);
-    steps.op(Op::StoreAt { log2: 2 }, &[host, imm(-4i32 as u32 as u64), a]);
+    let second = steps.op(IrOp::LoadAt { log2: 3 }, &[host, imm(0x2000)]);
+    let third = steps.op(IrOp::LoadOrdered { log2: 1 }, &[a]);
+    steps.op(IrOp::StoreAt { log2: 2 }, &[host, imm(-4i32 as u32 as u64), a]);
     steps.op(store(3), &[a, second]);
-    let low = steps.op(Op::LowWord, &[second]);
+    let low = steps.op(IrOp::LowWord, &[second]);
     steps.set(0, first);
     steps.set(2, low);
     steps.set(3, third);
@@ -899,7 +899,7 @@ fn exclusive_accesses() {
         }
         let mut store = Steps::default();
         let (a, low, high) = (store.r(1), store.r(4), store.r(5));
-        let value = if log2 == 3 { store.op(Op::Pack, &[low, high]) } else { low };
+        let value = if log2 == 3 { store.op(IrOp::Pack, &[low, high]) } else { low };
         let failed = store.op(IrOp::Store { log2, exclusive: true }, &[a, value]);
         store.set(6, failed);
         let mut clear = Steps::default();
@@ -954,16 +954,16 @@ fn other_whole_numbers() {
     }
     fn packed(s: &mut Steps) -> Operand {
         let (a, b) = (s.r(1), s.r(2));
-        s.op(Op::Pack, &[a, b])
+        s.op(IrOp::Pack, &[a, b])
     }
     fn by_register(s: &mut Steps, kind: ShiftKind) {
         let (value, amount) = (packed(s), s.r(4));
-        let result = s.op(Op::ShiftLong { kind }, &[value, amount]);
+        let result = s.op(IrOp::ShiftLong { kind }, &[value, amount]);
         s.long(result);
     }
     fn by(s: &mut Steps, kind: ShiftKind, amount: u64) {
         let value = packed(s);
-        let result = s.op(Op::ShiftLong { kind }, &[value, imm(amount)]);
+        let result = s.op(IrOp::ShiftLong { kind }, &[value, imm(amount)]);
         s.long(result);
     }
     check("lsl 64", |s| by_register(s, Lsl), |c| set(c, long(c).checked_shl(c.ctx.r[4] & 0xFF).unwrap_or(0)));
@@ -1003,8 +1003,8 @@ fn other_whole_numbers() {
         "sub 64",
         |s| {
             let (a, b, c) = (packed(s), s.r(4), s.r(5));
-            let b = s.op(Op::Pack, &[b, c]);
-            let result = s.op(Op::SubLong, &[a, b]);
+            let b = s.op(IrOp::Pack, &[b, c]);
+            let result = s.op(IrOp::SubLong, &[a, b]);
             s.long(result);
         },
         |c| set(c, long(c).wrapping_sub((c.ctx.r[5] as u64) << 32 | c.ctx.r[4] as u64)),
@@ -1013,7 +1013,7 @@ fn other_whole_numbers() {
         "rev 64",
         |s| {
             let v = packed(s);
-            let v = s.op(Op::ByteReverseLong, &[v]);
+            let v = s.op(IrOp::ByteReverseLong, &[v]);
             s.long(v);
         },
         |c| set(c, long(c).swap_bytes()),
@@ -1022,7 +1022,7 @@ fn other_whole_numbers() {
         "sxtw",
         |s| {
             let v = s.r(1);
-            let v = s.op(Op::Widen { signed: true }, &[v]);
+            let v = s.op(IrOp::Widen { signed: true }, &[v]);
             s.long(v);
         },
         |c| set(c, c.ctx.r[1] as i32 as u64),
@@ -1031,7 +1031,7 @@ fn other_whole_numbers() {
         "add a long number",
         |s| {
             let v = packed(s);
-            let v = s.op(Op::AddLong, &[v, imm(0x1_0000_FFFF_8000)]);
+            let v = s.op(IrOp::AddLong, &[v, imm(0x1_0000_FFFF_8000)]);
             s.long(v);
         },
         |c| set(c, long(c).wrapping_add(0x1_0000_FFFF_8000)),
@@ -1040,7 +1040,7 @@ fn other_whole_numbers() {
         "is zero",
         |s| {
             let v = packed(s);
-            let v = s.op(Op::IsZero { wide: true }, &[v]);
+            let v = s.op(IrOp::IsZero { wide: true }, &[v]);
             s.set(0, v);
         },
         |c| c.ctx.r[0] = (long(c) == 0) as u32,
@@ -1048,7 +1048,7 @@ fn other_whole_numbers() {
     check(
         "is zero 32",
         |s| {
-            s.one(Op::IsZero { wide: false }, 0);
+            s.one(IrOp::IsZero { wide: false }, 0);
         },
         |c| c.ctx.r[0] = (c.ctx.r[1] == 0) as u32,
     );
@@ -1056,7 +1056,7 @@ fn other_whole_numbers() {
         "bit 40",
         |s| {
             let v = packed(s);
-            let v = s.op(Op::Bit, &[v, imm(40)]);
+            let v = s.op(IrOp::Bit, &[v, imm(40)]);
             s.set(0, v);
         },
         |c| c.ctx.r[0] = c.ctx.r[2] >> 8 & 1,
@@ -1064,14 +1064,14 @@ fn other_whole_numbers() {
     check(
         "overflow",
         |s| {
-            s.two(Op::Overflow { subtract: true });
+            s.two(IrOp::Overflow { subtract: true });
         },
         |c| c.ctx.r[0] = (c.ctx.r[1] as i32).overflowing_sub(c.ctx.r[2] as i32).1 as u32,
     );
     check(
         "sdiv",
         |s| {
-            s.two(Op::Divide { signed: true });
+            s.two(IrOp::Divide { signed: true });
         },
         |c| {
             let (a, b) = (c.ctx.r[1] as i32, c.ctx.r[2] as i32);
@@ -1081,14 +1081,14 @@ fn other_whole_numbers() {
     check(
         "udiv",
         |s| {
-            s.two(Op::Divide { signed: false });
+            s.two(IrOp::Divide { signed: false });
         },
         |c| c.ctx.r[0] = c.ctx.r[1].checked_div(c.ctx.r[2]).unwrap_or(0),
     );
     check(
         "choose",
         |s| {
-            s.two(Op::Choose { cond: 12, wide: false });
+            s.two(IrOp::Choose { cond: 12, wide: false });
         },
         |c| {
             let flags = c.ctx.cpsr >> 28;
@@ -1100,8 +1100,8 @@ fn other_whole_numbers() {
         "choose 64",
         |s| {
             let (a, b, c) = (packed(s), s.r(4), s.r(5));
-            let b = s.op(Op::Pack, &[b, c]);
-            let v = s.op(Op::Choose { cond: 2, wide: true }, &[a, b]);
+            let b = s.op(IrOp::Pack, &[b, c]);
+            let v = s.op(IrOp::Choose { cond: 2, wide: true }, &[a, b]);
             s.long(v);
         },
         |c| {
@@ -1158,7 +1158,7 @@ fn packed_numbers_of_the_c_tests() {
     // The registers of the C++ test in the places of `two`
     let halved = run(
         |s| {
-            s.two(Op::PackedExchange { signed: true, halving: true, subtract_low: false });
+            s.two(IrOp::PackedExchange { signed: true, halving: true, subtract_low: false });
         },
         &[(1, 0x4000_9D9D), (2, 0x4000_9D9D)],
     );
@@ -1166,7 +1166,7 @@ fn packed_numbers_of_the_c_tests() {
     assert_eq!(halved, (0x5131_EECE, 0x1D0));
     let uasx = run(
         |s| {
-            s.two(Op::PackedExchange { signed: false, halving: false, subtract_low: true });
+            s.two(IrOp::PackedExchange { signed: false, halving: false, subtract_low: true });
         },
         &[(1, 0x8000_8000), (2, 0x5B77_8000)],
     );
@@ -1176,7 +1176,7 @@ fn packed_numbers_of_the_c_tests() {
         |s| {
             let low = s.half_product(false, false);
             let high = s.half_product(true, true);
-            let q = s.op(Op::Overflow { subtract: false }, &[low, high]);
+            let q = s.op(IrOp::Overflow { subtract: false }, &[low, high]);
             s.op(IrOp::SetQ, &[q]);
             let sum = s.op(ADD, &[low, high]);
             s.set(0, sum);
@@ -1190,7 +1190,7 @@ fn packed_numbers_of_the_c_tests() {
         assert_eq!(
             run(
                 |s| {
-                    s.two(Op::AbsoluteDifferences);
+                    s.two(IrOp::AbsoluteDifferences);
                 },
                 &[(1, a), (2, b)]
             )
@@ -1245,13 +1245,13 @@ fn other_floating_point() {
     for subtract in [false, true] {
         let sum = run(0, [-1.0, a, b], [0.0; 3], &|s| {
             let args = [s.fp(false, 1), s.fp(false, 2), s.fp(false, 4)];
-            let v = s.op(Op::FpMulAdd { double: false, subtract }, &args);
+            let v = s.op(IrOp::FpMulAdd { double: false, subtract }, &args);
             s.set_fp(false, 0, v);
         });
         assert_eq!(single(sum), (if subtract { -a } else { a }).mul_add(b, -1.0));
         let sum = run(0, [0.0; 3], [0.5, 1.0 / 3.0, 3.0], &|s| {
             let args = [s.fp(true, 5), s.fp(true, 6), s.fp(true, 7)];
-            let v = s.op(Op::FpMulAdd { double: true, subtract }, &args);
+            let v = s.op(IrOp::FpMulAdd { double: true, subtract }, &args);
             s.set_fp(true, 0, v);
         });
         assert_eq!(double(sum), (if subtract { -1.0f64 / 3.0 } else { 1.0 / 3.0 }).mul_add(3.0, 0.5));
@@ -1259,13 +1259,13 @@ fn other_floating_point() {
     for (max, want) in [(true, 7.0), (false, 7.0)] {
         let v = run(0, [f32::NAN, 7.0, 0.0], no.map(f64::from), &|s| {
             let args = [s.fp(false, 1), s.fp(false, 2)];
-            let v = s.op(Op::FpMinMax { double: false, max }, &args);
+            let v = s.op(IrOp::FpMinMax { double: false, max }, &args);
             s.set_fp(false, 0, v);
         });
         assert_eq!(single(v), want);
         let v = run(0, no, [-1.0, 2.0, 0.0], &|s| {
             let args = [s.fp(true, 5), s.fp(true, 6)];
-            let v = s.op(Op::FpMinMax { double: true, max }, &args);
+            let v = s.op(IrOp::FpMinMax { double: true, max }, &args);
             s.set_fp(true, 0, v);
         });
         assert_eq!(double(v), if max { 2.0 } else { -1.0 });
@@ -1282,19 +1282,19 @@ fn other_floating_point() {
         ] {
             // The mode is down
             let v = run(2 << 22, [value, 0.0, 0.0], [value.into(), 0.0, 0.0], &|s| {
-                s.fp_one(Op::FpRound { double: false, rounding }, false, false, [0, 1])
+                s.fp_one(IrOp::FpRound { double: false, rounding }, false, false, [0, 1])
             });
             assert_eq!(single(v), want, "{value} {rounding:?}");
             assert_eq!(v.2, if rounding == Current && want != value { 0x10 } else { 0 }, "inexact");
             let v = run(2 << 22, no, [value.into(), 0.0, 0.0], &|s| {
-                s.fp_one(Op::FpRound { double: true, rounding }, true, true, [0, 5])
+                s.fp_one(IrOp::FpRound { double: true, rounding }, true, true, [0, 5])
             });
             assert_eq!(double(v), want.into());
             // To a whole number
             for double in [false, true] {
                 let whole = Fixed { signed: true, half: false, fraction: 0 };
                 let v = run(2 << 22, [value, 0.0, 0.0], [value.into(), 0.0, 0.0], &|s| {
-                    let op = Op::FpToFixed { double, fixed: whole, rounding };
+                    let op = IrOp::FpToFixed { double, fixed: whole, rounding };
                     s.fp_one(op, double, false, [0, if double { 5 } else { 1 }])
                 });
                 assert_eq!(v.0, want as i32 as u32, "{value} {rounding:?}");
@@ -1320,7 +1320,7 @@ fn other_floating_point() {
         let fixed = Fixed { signed, half, fraction };
         for double in [false, true] {
             let v = run(0, [value, 0.0, 0.0], [value.into(), 0.0, 0.0], &|s| {
-                let op = Op::FpToFixed { double, fixed, rounding: Zero };
+                let op = IrOp::FpToFixed { double, fixed, rounding: Zero };
                 s.fp_one(op, double, false, [0, if double { 5 } else { 1 }])
             });
             assert_eq!(v.0, want, "{value} {fixed:?}");
@@ -1336,7 +1336,7 @@ fn other_floating_point() {
         let fixed = Fixed { signed, half, fraction };
         for to in [false, true] {
             let v = run(3 << 22, [f32::from_bits(word), 0.0, 0.0], [0.0; 3], &|s| {
-                s.fp_one(Op::FpFromFixed { double: to, fixed, rounding: Nearest }, false, to, [0, 1])
+                s.fp_one(IrOp::FpFromFixed { double: to, fixed, rounding: Nearest }, false, to, [0, 1])
             });
             assert_eq!(if to { double(v) } else { single(v).into() }, want, "{word:x} {fixed:?}");
         }
@@ -1346,7 +1346,7 @@ fn other_floating_point() {
     for (rounding, want) in [(Nearest, 2147483648.0f32), (Down, 2147483520.0), (Current, 2147483520.0)] {
         let v = run(3 << 22, [f32::from_bits(third), 1.0, 3.0], [0.0; 3], &|s| {
             let whole = Fixed { signed: true, half: false, fraction: 0 };
-            s.fp_one(Op::FpFromFixed { double: false, fixed: whole, rounding }, false, false, [0, 1]);
+            s.fp_one(IrOp::FpFromFixed { double: false, fixed: whole, rounding }, false, false, [0, 1]);
             s.fp_two(fp2(B::Div, false), false, [1, 2, 4]);
         });
         assert_eq!(single(v), want, "{rounding:?}");
@@ -1356,11 +1356,11 @@ fn other_floating_point() {
     for bits in [0x3C00u16, 0xC000, 0x0001, 0x7BFF, 0x3555] {
         for wide in [false, true] {
             let v = run(0, [f32::from_bits(bits as u32 | 0xABCD_0000), 0.0, 0.0], [0.0; 3], &|s| {
-                s.fp_one(Op::FpFromHalf { double: wide }, false, wide, [0, 1])
+                s.fp_one(IrOp::FpFromHalf { double: wide }, false, wide, [0, 1])
             });
             assert_eq!(if wide { double(v) } else { single(v).into() }, half_of(bits));
             let v = run(0, [half_of(bits) as f32, 0.0, 0.0], [half_of(bits), 0.0, 0.0], &|s| {
-                s.fp_one(Op::FpToHalf { double: wide }, wide, false, [0, if wide { 5 } else { 1 }])
+                s.fp_one(IrOp::FpToHalf { double: wide }, wide, false, [0, if wide { 5 } else { 1 }])
             });
             assert_eq!(v.0, bits as u32);
         }
@@ -1396,7 +1396,7 @@ fn status_registers() {
 
     let mut cpsr = Steps::default();
     let v = cpsr.r(1);
-    cpsr.op(Op::SetCpsr, &[v]);
+    cpsr.op(IrOp::SetCpsr, &[v]);
     let read = cpsr.op(IrOp::GetCpsr, &[]);
     cpsr.set(0, read);
     m.compare("cpsr", &cpsr, Content::Any, |c, _| {
@@ -1417,7 +1417,7 @@ fn kernel_calls() {
         let mut s = Steps::default();
         let a = s.r(1);
         // Flags aside, status in the state, and the stack pointer a plain address
-        let v = s.op(Op::SaturateNoted { signed: true }, &[a, imm(8)]);
+        let v = s.op(IrOp::SaturateNoted { signed: true }, &[a, imm(8)]);
         s.set(0, v);
         let sum = s
             .op(IrOp::PackedAdd { half: true, signed: true, saturate: true, halving: false, subtract: false }, &[a, a]);
@@ -1446,15 +1446,16 @@ fn kernel_calls() {
     s.op(IrOp::Interpret, &[Operand::Imm(Location::new(VAddr(pc), USER, m.state.ctx.fpscr).0)]);
     m.state.ctx.r[15] = pc;
     let want = m.state.ctx.r[1].wrapping_add(m.state.ctx.r[2]);
-    let halt = m
-        .run(1, |location| (Program { exit: Exit::Dynamic, ..block_of(location, &s) }, anywhere(&s.0, &mut Random(1))));
+    let halt = m.run(1, |location| {
+        (IrBlock { terminal: Terminal::Dynamic, ..block_of(location, &s) }, anywhere(&s.0, &mut Random(1)))
+    });
     assert_eq!((halt, m.state.ctx.r[0], m.state.ctx.r[15]), (Halt::SliceEnd, want, pc + 4));
 
     // Hints come to nothing
     let mut s = Steps::default();
     let pc = m.place();
-    s.op(Op::SetPc, &[imm(pc as u64 + 4)]);
-    s.op(Op::Raise(Exception::Yield), &[imm(pc as u64)]);
+    s.op(IrOp::SetPc, &[imm(pc as u64 + 4)]);
+    s.op(IrOp::Raise(Exception::Yield), &[imm(pc as u64)]);
     let mut want = m.any_state(Content::Any);
     want.ctx.r[15] = pc;
     m.state = want;
@@ -1476,7 +1477,7 @@ fn kernel_calls() {
         let got = m.run(1, |location| {
             let mut s = Steps::default();
             s.op(IrOp::Interpret, &[imm(location.0), imm(exception as u64)]);
-            (Program { exit: Exit::Dynamic, ..block_of(location, &s) }, vec![Place::X(0)])
+            (IrBlock { terminal: Terminal::Dynamic, ..block_of(location, &s) }, vec![Place::X(0)])
         });
         want.ctx.r[15] += bytes;
         let halt = if let Halt::Fault { .. } = halt { Halt::Fault { pc: VAddr(pc) } } else { halt };
@@ -1488,7 +1489,7 @@ fn kernel_calls() {
 #[test]
 fn ways_out() {
     let mut m = Machine::new();
-    let mut go = |condition: Option<u8>, exit: &dyn Fn(Location) -> Exit, bit: Option<u32>, cpsr: u32| {
+    let mut go = |condition: Option<u8>, exit: &dyn Fn(Location) -> Terminal, bit: Option<u32>, cpsr: u32| {
         let pc = m.place();
         m.state = CpuState::default();
         (m.state.ctx.cpsr, m.state.ctx.r[15], m.state.ctx.r[1]) = (cpsr | USER, pc, bit.unwrap_or(0));
@@ -1501,28 +1502,28 @@ fn ways_out() {
             let mut s = Steps::default();
             if bit.is_some() {
                 let v = s.r(1);
-                s.op(Op::SetCheckBit, &[v]);
+                s.op(IrOp::SetCheckBit, &[v]);
             }
             let condition = condition.map(|cond| Condition { cond, failed: location.advance_pc(0x20), ticks: 7 });
-            let program = Program { condition, exit: exit(location), ..block_of(location, &s) };
-            let places = in_guest_registers(&program.steps);
+            let program = IrBlock { condition, terminal: exit(location), ..block_of(location, &s) };
+            let places = in_guest_registers(&program.insts);
             (program, places)
         });
         (m.state.ctx.r[15].wrapping_sub(pc), m.state.ctx.cpsr & 1 << 5 != 0, m.env.ran - ran)
     };
-    let to = |bytes: i32| move |location: Location| Exit::Link(location.advance_pc(bytes));
+    let to = |bytes: i32| move |location: Location| Terminal::Next(location.advance_pc(bytes));
     const Z: u32 = 1 << 30;
     assert_eq!(go(None, &to(0), None, 0), (0, false, 1));
     assert_eq!(go(Some(0), &to(0), None, Z), (0, false, 1));
-    let thumb = |location: Location| Exit::Link(location.advance_pc(0x10).with_thumb(true));
-    let branch = move |location: Location| Exit::If {
+    let thumb = |location: Location| Terminal::Next(location.advance_pc(0x10).with_thumb(true));
+    let branch = move |location: Location| Terminal::If {
         cond: 0,
         then: Box::new(thumb(location)),
-        other: Box::new(Exit::Link(location)),
+        other: Box::new(Terminal::Next(location)),
     };
-    let check = move |location: Location| Exit::CheckBit {
-        then: Box::new(Exit::Link(location.advance_pc(0))),
-        other: Box::new(Exit::CheckHalt(Box::new(Exit::Link(location.advance_pc(-8).with_thumb(true))))),
+    let check = move |location: Location| Terminal::CheckBit {
+        then: Box::new(Terminal::Next(location.advance_pc(0))),
+        other: Box::new(Terminal::CheckHalt(Box::new(Terminal::Next(location.advance_pc(-8).with_thumb(true))))),
     };
     assert_eq!(go(None, &check, Some(1), 0), (0, false, 1));
     assert_eq!(go(None, &check, Some(0), 0), (-8i32 as u32, true, 1));
@@ -1538,10 +1539,10 @@ fn ways_out() {
             let first = location.pc().0 == pc;
             let condition =
                 condition.filter(|_| first).map(|cond| Condition { cond, failed: location.advance_pc(0x20), ticks: 7 });
-            let exit = if first { branch(location) } else { Exit::Leave };
-            let mut program = Program { condition, exit, ..block_of(location, &Steps::default()) };
+            let exit = if first { branch(location) } else { Terminal::Halt };
+            let mut program = IrBlock { condition, terminal: exit, ..block_of(location, &Steps::default()) };
             if first && cpsr == 0 && condition.is_none() {
-                program.exit = Exit::LinkFast(location.advance_pc(8));
+                program.terminal = Terminal::NextFast(location.advance_pc(8));
             }
             (program, vec![])
         });

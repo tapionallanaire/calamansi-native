@@ -390,7 +390,6 @@ fn encrypted_cia() {
 }
 
 #[test]
-#[ignore = "needs fs-ncch-container"]
 fn cia_with_an_icon() {
     let mut image = cia_image(&[PLAIN], 0x400 + 0x36C0);
     let at = image.len() - 0x36C0;

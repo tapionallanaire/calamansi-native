@@ -6,7 +6,7 @@
 //!
 //! # What the operations mean
 //!
-//! Those of [`IrOp`] mean what the front end says of them, see `jit_thumb`. In short:
+//! They mean what the front end says of them, see `jit_thumb`. In short, for the main ones:
 //!
 //! A value is the result of the instruction at its index in the block. One of 32 bits or fewer is in the lower half of
 //! its register, and what is above it says nothing: whoever needs an extended one asks for that. Loads of bytes and
@@ -32,12 +32,10 @@
 //! | `FpConvert` | value | to an integer without `toward_zero`: as FPSCR of the block's location rounds |
 //! | `CoprocessorRead`, `CoprocessorWrite` | opcode 2 of `p15, 0, c13, c0`; the same, value | |
 //! | `Svc` | number, location to go on at | |
-//! | `Interpret` | location, and an [`Exception`] to raise that in place of it | the reference interpreter moves the PC. After an exception that is a hint it is behind the instruction (4 bytes, or 2 in Thumb) |
+//! | `Interpret` | location, and an [`Exception`](crate::jit_runtime::Exception) to raise that in place of it | the reference interpreter moves the PC. After an exception that is a hint it is behind the instruction (4 bytes, or 2 in Thumb) |
 //!
-//! `Svc`, `Interpret` and [`Op::Raise`] may change every register, so no value lives across them, and the block goes to
-//! the dispatcher next. No value lives across [`Op::CondBegin`] and [`Op::CondEnd`] either: there are two ways there.
-//!
-//! [`Op`] has what `IrOp` is missing for the instructions of the ARM11.
+//! `Svc`, `Interpret` and [`IrOp::Raise`] may change every register, so no value lives across them, and the block goes to
+//! the dispatcher next. No value lives across [`IrOp::CondBegin`] and [`IrOp::CondEnd`] either: there are two ways there.
 //!
 //! # What of the C++ is not here
 //!
@@ -59,9 +57,9 @@ mod tests;
 use crate::jit_asm::abi;
 use crate::jit_asm::assembler::{AddSub, Assembler, HostExtend, HostShift, Label, SP, ZR, is_add_sub_imm};
 use crate::jit_asm::{Location, host_reg};
-use crate::jit_ir::{self, IrBlock, IrOp, Operand, Place, ShiftKind, Terminal};
+use crate::jit_ir::{self, Args, Condition, Inst, IrBlock, IrOp, Operand, Place, ShiftKind, Terminal};
 use crate::jit_runtime::state::{PC, StackFrame, State};
-use crate::jit_runtime::{Block, Callout, Exception, Link, TranslateContext};
+use crate::jit_runtime::{Block, Callout, Link, TranslateContext};
 use crate::ref_decode::{decode_arm, decode_thumb};
 use cal3ds_api::VAddr;
 use parking_lot::Mutex;
@@ -77,263 +75,6 @@ const UPPER: u32 = offset_of!(State, upper) as u32;
 
 /// Where the guest's stack pointer is: between blocks it is a host address, for the direct translator.
 const GUEST_SP: u8 = abi::GUEST_GPR[13];
-
-pub type Args = [Option<Operand>; 4];
-
-/// All operations there is code for: those of the IR, and those it has no name for yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Op {
-    Ir(IrOp),
-
-    // Registers and flags
-    /// The whole register, as MSR may write it: value.
-    SetCpsr,
-    /// N, Z, C, V and Q from bits 31 to 27: value.
-    SetNzcvq,
-    /// N and Z of a value, C and V stay.
-    SetNz,
-    /// C: bit.
-    SetC,
-    GetC,
-    /// A byte of ones for each of GE that is set.
-    GetGe,
-    /// GE from such bytes: value.
-    SetGeBytes,
-    /// GE from bits 19 to 16: value.
-    SetGeFromCpsr,
-    /// `a` under a condition of the guest's flags, or else `b`.
-    Choose {
-        cond: u8,
-        wide: bool,
-    },
-    GetFpscrNzcv,
-    /// Value with them in bits 31 to 28.
-    SetFpscrNzcv,
-
-    // Where the program goes on
-    /// Address, stored as it is.
-    SetPc,
-    /// To an address whose lowest bit says Thumb: address. `end` is the location behind the block, with the modes that
-    /// hold there.
-    BxWritePc {
-        end: Location,
-    },
-    /// The modes that hold at the block's end into the state, unless a [`Self::BxWritePc`] does it.
-    UpdateUpper {
-        end: Location,
-    },
-    /// What follows up to the next [`Self::CondEnd`] is left out where the condition does not hold.
-    CondBegin {
-        cond: u8,
-    },
-    CondEnd,
-    /// Address of the instruction. After a hint the program goes on where the PC in the state says: that is to be set
-    /// before.
-    Raise(Exception),
-    /// Bit, for [`Exit::CheckBit`].
-    SetCheckBit,
-    DataSynchronizationBarrier,
-    DataMemoryBarrier,
-
-    // Whole numbers
-    /// Whether `a + b` or `a - b` is out of the range of signed numbers: a bit.
-    Overflow {
-        subtract: bool,
-    },
-    /// With signed saturation, and Q if it did: a, b.
-    SaturatedAdd {
-        subtract: bool,
-    },
-    /// As `Saturate`, and Q if it was out of range: value, number of bits.
-    SaturateNoted {
-        signed: bool,
-    },
-    /// The whole product: a, b.
-    MulLong {
-        signed: bool,
-    },
-    Divide {
-        signed: bool,
-    },
-    IsZero {
-        wide: bool,
-    },
-    /// Of a value of up to 64 bits: value, number of the bit.
-    Bit,
-    /// 64 bits of 32.
-    Widen {
-        signed: bool,
-    },
-    /// Low word, high word.
-    Pack,
-    LowWord,
-    HighWord,
-    AddLong,
-    SubLong,
-    /// Of 64 bits: value, amount (its lowest 8 bits). No `Rrx`.
-    ShiftLong {
-        kind: ShiftKind,
-    },
-    ByteReverseLong,
-
-    // Packed numbers
-    /// As `PackedAdd`, and GE: the result is not negative, or a sum without signs did not fit.
-    PackedAddGe {
-        half: bool,
-        signed: bool,
-        subtract: bool,
-    },
-    /// `asx` (`subtract_low`: the upper half is a sum) and `sax`: a, b. GE unless it halves.
-    PackedExchange {
-        signed: bool,
-        halving: bool,
-        subtract_low: bool,
-    },
-    /// Bytes of `a` where the mask has ones and of `b` elsewhere: mask, a, b.
-    Select,
-    /// Sum of the four absolute differences of bytes: a, b.
-    AbsoluteDifferences,
-
-    // Floating point
-    /// `a + n * m` in one step, `subtract`: `a - n * m`. Arguments: a, n, m.
-    FpMulAdd {
-        double: bool,
-        subtract: bool,
-    },
-    /// Of a number and a NaN the number: a, b.
-    FpMinMax {
-        double: bool,
-        max: bool,
-    },
-    /// To a whole number.
-    FpRound {
-        double: bool,
-        rounding: Rounding,
-    },
-    /// Half precision in the lowest 16 bits.
-    FpFromHalf {
-        double: bool,
-    },
-    FpToHalf {
-        double: bool,
-    },
-    FpToFixed {
-        double: bool,
-        fixed: Fixed,
-        rounding: Rounding,
-    },
-    FpFromFixed {
-        double: bool,
-        fixed: Fixed,
-        rounding: Rounding,
-    },
-
-    // Memory
-    /// Loads that see all that stores before them did, and stores that all those after them see.
-    LoadOrdered {
-        log2: u8,
-    },
-    StoreOrdered {
-        log2: u8,
-    },
-    /// Where the host has what is at an address: address. For the next two, which take it and an immediate distance
-    /// (signed) in place of an address.
-    HostAddress,
-    LoadAt {
-        log2: u8,
-    },
-    /// Host address, distance, value.
-    StoreAt {
-        log2: u8,
-    },
-}
-
-/// To where a floating point number is rounded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rounding {
-    /// The first four as FPSCR has them.
-    Nearest = 0,
-    Up = 1,
-    Down = 2,
-    Zero = 3,
-    AwayFromZero = 4,
-    /// As the block's location says, and that it was not exact is noted ([`Op::FpRound`] only).
-    Current = 5,
-}
-
-/// A number with `fraction` bits behind the point.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fixed {
-    pub signed: bool,
-    /// Of 16 bits, or else 32.
-    pub half: bool,
-    pub fraction: u8,
-}
-
-/// How control leaves a block. [`Terminal`] has not all of them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Exit {
-    /// Looks at the time where it goes backwards.
-    Link(Location),
-    /// Does not look at the time. For the next piece of the same code.
-    LinkFast(Location),
-    /// To where the state says.
-    Dynamic,
-    Leave,
-    If {
-        cond: u8,
-        then: Box<Exit>,
-        other: Box<Exit>,
-    },
-    /// By [`Op::SetCheckBit`].
-    CheckBit {
-        then: Box<Exit>,
-        other: Box<Exit>,
-    },
-    /// To the dispatcher if a halt was asked for.
-    CheckHalt(Box<Exit>),
-}
-
-/// The block runs under a condition. If it does not hold it costs `ticks` and goes on at `failed`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Condition {
-    pub cond: u8,
-    pub failed: Location,
-    pub ticks: u32,
-}
-
-/// What code is made of.
-#[derive(Clone, Debug)]
-pub struct Program {
-    pub location: Location,
-    pub condition: Option<Condition>,
-    pub steps: Vec<(Op, Args)>,
-    pub exit: Exit,
-    pub ticks: u32,
-    pub guest: Vec<(VAddr, u32)>,
-}
-
-impl Program {
-    pub fn of(block: &IrBlock) -> Self {
-        let link = |to| Box::new(Exit::Link(to));
-        Self {
-            location: block.location,
-            condition: None,
-            steps: block.insts.iter().map(|inst| (Op::Ir(inst.op), inst.args)).collect(),
-            exit: match block.terminal {
-                Terminal::Next(to) => Exit::Link(to),
-                Terminal::Branch { condition, taken, other } => {
-                    Exit::If { cond: condition, then: link(taken), other: link(other) }
-                }
-                // There is no prediction: the dispatcher's table finds both.
-                Terminal::Dynamic | Terminal::Return => Exit::Dynamic,
-                Terminal::Halt => Exit::Leave,
-            },
-            ticks: block.ticks,
-            guest: block.guest.clone(),
-        }
-    }
-}
 
 /// For each instruction that translated code leaves to the reference interpreter, the blocks that were made with it:
 /// what code is missing for. A block that is made again counts again.
@@ -360,13 +101,13 @@ fn note_interpreted(cx: &TranslateContext<'_>, at: Location) {
 }
 
 pub fn emit(cx: &TranslateContext<'_>, block: &IrBlock) -> Block {
-    emit_program(cx, &Program::of(block), &jit_ir::allocate(block))
+    emit_placed(cx, block, &jit_ir::allocate(block))
 }
 
-/// `places`: of each step's result, by the index of the step.
-pub fn emit_program(cx: &TranslateContext<'_>, program: &Program, places: &[Place]) -> Block {
-    let mut used = vec![false; program.steps.len()];
-    for (_, args) in &program.steps {
+/// `places`: of each instruction's result, by its index.
+pub fn emit_placed(cx: &TranslateContext<'_>, program: &IrBlock, places: &[Place]) -> Block {
+    let mut used = vec![false; program.insts.len()];
+    for Inst { args, .. } in &program.insts {
         for arg in args {
             if let Some(Operand::Value(value)) = arg {
                 used[value.0 as usize] = true;
@@ -378,7 +119,7 @@ pub fn emit_program(cx: &TranslateContext<'_>, program: &Program, places: &[Plac
         program,
         places,
         used,
-        keep: flags_to_keep(&program.steps),
+        keep: flags_to_keep(&program.insts),
         at: 0,
         code: Assembler::default(),
         block: Block { guest: program.guest.clone(), storable: true, ..Block::default() },
@@ -411,34 +152,34 @@ const V: u8 = 1;
 const NZCV: u8 = N | Z | C | V;
 
 /// Which of the guest's flags an operation looks at, and which it sets whatever they were.
-fn flags_of(op: Op, args: &Args) -> (u8, u8) {
+fn flags_of(op: IrOp, args: &Args) -> (u8, u8) {
     use IrOp::*;
     let bit = |bit: bool, flags: u8| if bit { flags } else { 0 };
     match op {
-        Op::Ir(Add { carry, flags } | Sub { carry, flags }) => (bit(carry && args[2].is_none(), C), bit(flags, NZCV)),
-        Op::Ir(Shift { kind: ShiftKind::Rrx, carry_out }) => (C, bit(carry_out, C)),
-        Op::Ir(Shift { carry_out: true, .. }) => {
+        Add { carry, flags } | Sub { carry, flags } => (bit(carry && args[2].is_none(), C), bit(flags, NZCV)),
+        Shift { kind: ShiftKind::Rrx, carry_out } => (C, bit(carry_out, C)),
+        Shift { carry_out: true, .. } => {
             (bit(!matches!(args[1], Some(Operand::Imm(amount)) if amount as u8 != 0), C), C)
         }
-        Op::Ir(GetCpsr | Svc | Interpret) | Op::Raise(_) | Op::CondBegin { .. } | Op::Choose { .. } => (NZCV, 0),
-        Op::Ir(SetNzcv) | Op::SetCpsr | Op::SetNzcvq => (0, NZCV),
-        Op::SetNz => (0, N | Z),
-        Op::SetC => (0, C),
-        Op::GetC => (C, 0),
+        GetCpsr | Svc | Interpret | IrOp::Raise(_) | IrOp::CondBegin { .. } | IrOp::Choose { .. } => (NZCV, 0),
+        SetNzcv | IrOp::SetCpsr | IrOp::SetNzcvq => (0, NZCV),
+        IrOp::SetNz => (0, N | Z),
+        IrOp::SetC => (0, C),
+        IrOp::GetC => (C, 0),
         _ => (0, 0),
     }
 }
 
 /// For each step, which flags someone looks at later that the step itself does not set.
-fn flags_to_keep(steps: &[(Op, Args)]) -> Vec<u8> {
+fn flags_to_keep(steps: &[Inst]) -> Vec<u8> {
     let mut live = NZCV;
     let mut behind_end = 0;
     let mut keep = vec![0; steps.len()];
-    for (at, (op, args)) in steps.iter().enumerate().rev() {
+    for (at, Inst { op, args }) in steps.iter().enumerate().rev() {
         match op {
-            Op::CondEnd => behind_end = live,
+            IrOp::CondEnd => behind_end = live,
             // Those behind the end are also looked at if all in between is left out
-            Op::CondBegin { .. } => live |= behind_end,
+            IrOp::CondBegin { .. } => live |= behind_end,
             _ => {}
         }
         let (reads, writes) = flags_of(*op, args);
@@ -453,7 +194,7 @@ type Cold<'a> = Box<dyn FnOnce(&mut Emitter<'a>) + 'a>;
 
 struct Emitter<'a> {
     cx: &'a TranslateContext<'a>,
-    program: &'a Program,
+    program: &'a IrBlock,
     places: &'a [Place],
     used: Vec<bool>,
     keep: Vec<u8>,
@@ -484,7 +225,7 @@ impl<'a> Emitter<'a> {
             self.link(failed, false);
             self.code.bind(pass);
         }
-        for (at, (op, args)) in program.steps.iter().enumerate() {
+        for (at, Inst { op, args }) in program.insts.iter().enumerate() {
             self.at = at;
             self.step(*op, args);
         }
@@ -498,7 +239,7 @@ impl<'a> Emitter<'a> {
         }
         abi::emit_direct_bases(&mut self.code);
         self.take_ticks(program.ticks);
-        self.exit(&program.exit);
+        self.exit(&program.terminal);
         // A test of a bit does not reach far
         self.code.make_islands();
         for cold in std::mem::take(&mut self.cold) {
@@ -506,106 +247,104 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn step(&mut self, op: Op, args: &Args) {
+    fn step(&mut self, op: IrOp, args: &Args) {
         use IrOp::*;
         match op {
-            Op::Ir(op) => match op {
-                GetReg
-                | SetReg
-                | GetFp { .. }
-                | SetFp { .. }
-                | GetCpsr
-                | SetNzcv
-                | SetQ
-                | SetGe
-                | GetFpscr
-                | SetFpscr
-                | CoprocessorRead
-                | CoprocessorWrite
-                | Svc
-                | Interpret => self.state_step(op, args),
-                Load { log2, exclusive } => self.load(log2, exclusive, args),
-                Store { log2, exclusive } => self.store(log2, exclusive, args),
-                ClearExclusive => self.code.str_w(ZR, STATE, offset_of!(State, exclusive) as u32),
-                PackedAdd { half, signed, saturate, halving, subtract } => {
-                    self.packed_add(half, signed, saturate, halving, subtract, args)
-                }
-                FpBinary { .. } | FpUnary { .. } | FpCompare { .. } | FpConvert { .. } => self.float_step(op, args),
-                Add { .. }
-                | Sub { .. }
-                | Mul { .. }
-                | And
-                | Or
-                | Xor
-                | AndNot
-                | Shift { .. }
-                | ExtendByte { .. }
-                | ExtendHalf { .. }
-                | ByteReverse
-                | HalfReverse
-                | CountLeadingZeros
-                | Saturate { .. } => self.integer_step(op, args),
-            },
+            GetReg
+            | SetReg
+            | GetFp { .. }
+            | SetFp { .. }
+            | GetCpsr
+            | SetNzcv
+            | SetQ
+            | SetGe
+            | GetFpscr
+            | SetFpscr
+            | CoprocessorRead
+            | CoprocessorWrite
+            | Svc
+            | Interpret => self.state_step(op, args),
+            Load { log2, exclusive } => self.load(log2, exclusive, args),
+            Store { log2, exclusive } => self.store(log2, exclusive, args),
+            ClearExclusive => self.code.str_w(ZR, STATE, offset_of!(State, exclusive) as u32),
+            PackedAdd { half, signed, saturate, halving, subtract } => {
+                self.packed_add(half, signed, saturate, halving, subtract, args)
+            }
+            FpBinary { .. } | FpUnary { .. } | FpCompare { .. } | FpConvert { .. } => self.float_step(op, args),
+            Add { .. }
+            | Sub { .. }
+            | Mul { .. }
+            | And
+            | Or
+            | Xor
+            | AndNot
+            | Shift { .. }
+            | ExtendByte { .. }
+            | ExtendHalf { .. }
+            | ByteReverse
+            | HalfReverse
+            | CountLeadingZeros
+            | Saturate { .. } => self.integer_step(op, args),
             _ => self.more_steps(op, args),
         }
     }
 
-    fn more_steps(&mut self, op: Op, args: &Args) {
+    fn more_steps(&mut self, op: IrOp, args: &Args) {
         match op {
-            Op::Ir(_) => unreachable!("a step of its own"),
-            Op::SetCpsr
-            | Op::SetNzcvq
-            | Op::SetNz
-            | Op::SetC
-            | Op::GetC
-            | Op::GetGe
-            | Op::SetGeBytes
-            | Op::SetPc
-            | Op::SetGeFromCpsr
-            | Op::Choose { .. }
-            | Op::GetFpscrNzcv
-            | Op::SetFpscrNzcv
-            | Op::BxWritePc { .. }
-            | Op::UpdateUpper { .. }
-            | Op::CondBegin { .. }
-            | Op::CondEnd
-            | Op::Raise(_)
-            | Op::SetCheckBit
-            | Op::DataSynchronizationBarrier
-            | Op::DataMemoryBarrier => self.more_state(op, args),
-            Op::Overflow { .. }
-            | Op::SaturatedAdd { .. }
-            | Op::SaturateNoted { .. }
-            | Op::MulLong { .. }
-            | Op::Divide { .. }
-            | Op::IsZero { .. }
-            | Op::Bit
-            | Op::Widen { .. }
-            | Op::Pack
-            | Op::LowWord
-            | Op::HighWord
-            | Op::AddLong
-            | Op::SubLong
-            | Op::ShiftLong { .. }
-            | Op::ByteReverseLong => self.more_integer(op, args),
-            Op::PackedAddGe { half, signed, subtract } => self.packed_add_ge(half, signed, subtract, args),
-            Op::PackedExchange { signed, halving, subtract_low } => {
+            IrOp::SetCpsr
+            | IrOp::SetNzcvq
+            | IrOp::SetNz
+            | IrOp::SetC
+            | IrOp::GetC
+            | IrOp::GetGe
+            | IrOp::SetGeBytes
+            | IrOp::SetPc
+            | IrOp::SetGeFromCpsr
+            | IrOp::Choose { .. }
+            | IrOp::GetFpscrNzcv
+            | IrOp::SetFpscrNzcv
+            | IrOp::BxWritePc { .. }
+            | IrOp::UpdateUpper { .. }
+            | IrOp::CondBegin { .. }
+            | IrOp::CondEnd
+            | IrOp::Raise(_)
+            | IrOp::SetCheckBit
+            | IrOp::DataSynchronizationBarrier
+            | IrOp::DataMemoryBarrier => self.more_state(op, args),
+            IrOp::Overflow { .. }
+            | IrOp::SaturatedAdd { .. }
+            | IrOp::SaturateNoted { .. }
+            | IrOp::MulLong { .. }
+            | IrOp::Divide { .. }
+            | IrOp::IsZero { .. }
+            | IrOp::Bit
+            | IrOp::Widen { .. }
+            | IrOp::Pack
+            | IrOp::LowWord
+            | IrOp::HighWord
+            | IrOp::AddLong
+            | IrOp::SubLong
+            | IrOp::ShiftLong { .. }
+            | IrOp::ByteReverseLong => self.more_integer(op, args),
+            IrOp::PackedAddGe { half, signed, subtract } => self.packed_add_ge(half, signed, subtract, args),
+            IrOp::PackedExchange { signed, halving, subtract_low } => {
                 self.packed_exchange(signed, halving, subtract_low, args)
             }
-            Op::Select => self.select(args),
-            Op::AbsoluteDifferences => self.absolute_differences(args),
-            Op::FpMulAdd { .. }
-            | Op::FpMinMax { .. }
-            | Op::FpRound { .. }
-            | Op::FpFromHalf { .. }
-            | Op::FpToHalf { .. }
-            | Op::FpToFixed { .. }
-            | Op::FpFromFixed { .. } => self.more_float(op, args),
-            Op::LoadOrdered { log2 } => self.load_ordered(log2, args),
-            Op::StoreOrdered { log2 } => self.store_ordered(log2, args),
-            Op::HostAddress => self.host_address(args),
-            Op::LoadAt { log2 } => self.load_at(log2, args),
-            Op::StoreAt { log2 } => self.store_at(log2, args),
+            IrOp::Select => self.select(args),
+            IrOp::AbsoluteDifferences => self.absolute_differences(args),
+            IrOp::FpMulAdd { .. }
+            | IrOp::FpMinMax { .. }
+            | IrOp::FpRound { .. }
+            | IrOp::FpFromHalf { .. }
+            | IrOp::FpToHalf { .. }
+            | IrOp::FpToFixed { .. }
+            | IrOp::FpFromFixed { .. } => self.more_float(op, args),
+            IrOp::LoadOrdered { log2 } => self.load_ordered(log2, args),
+            IrOp::StoreOrdered { log2 } => self.store_ordered(log2, args),
+            IrOp::HostAddress => self.host_address(args),
+            IrOp::LoadAt { log2 } => self.load_at(log2, args),
+            IrOp::StoreAt { log2 } => self.store_at(log2, args),
+            _ => unreachable!("{op:?} is for step"),
         }
     }
 
@@ -831,20 +570,21 @@ impl<'a> Emitter<'a> {
         self.call(Callout::ReturnToDispatcher);
     }
 
-    fn exit(&mut self, exit: &Exit) {
+    fn exit(&mut self, exit: &Terminal) {
         match exit {
-            Exit::Link(to) => self.link(*to, false),
-            Exit::LinkFast(to) => self.link(*to, true),
-            Exit::Dynamic => self.call(Callout::ReturnToDispatcher),
-            Exit::Leave => self.call(Callout::ReturnFromRun),
-            Exit::If { cond, then, other } => {
+            Terminal::Next(to) => self.link(*to, false),
+            Terminal::NextFast(to) => self.link(*to, true),
+            // There is no prediction: the dispatcher's table finds both.
+            Terminal::Dynamic | Terminal::Return => self.call(Callout::ReturnToDispatcher),
+            Terminal::Halt => self.call(Callout::ReturnFromRun),
+            Terminal::If { cond, then, other } => {
                 let pass = self.code.new_label();
                 self.code.branch_if(*cond, pass);
                 self.exit(other);
                 self.code.bind(pass);
                 self.exit(then);
             }
-            Exit::CheckBit { then, other } => {
+            Terminal::CheckBit { then, other } => {
                 let clear = self.code.new_label();
                 self.code.ldr_w(TMP0, SP, offset_of!(StackFrame, check_bit) as u32);
                 self.code.cbz(false, false, TMP0, clear);
@@ -852,7 +592,7 @@ impl<'a> Emitter<'a> {
                 self.code.bind(clear);
                 self.exit(other);
             }
-            Exit::CheckHalt(other) => {
+            Terminal::CheckHalt(other) => {
                 let halt = self.code.new_label();
                 self.code.ldr_x(TMP1, SP, offset_of!(StackFrame, halt) as u32);
                 self.code.ldar_w(TMP0, TMP1);

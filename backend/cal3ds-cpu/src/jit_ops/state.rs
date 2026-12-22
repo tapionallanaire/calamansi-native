@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-jit-remaining-ops`: registers, status registers, coprocessor, and calls of the kernel.
 
-use super::{Args, Emitter, Op, STATE, TMP0, TMP1, TMP2, UPPER};
+use super::{Args, Emitter, STATE, TMP0, TMP1, TMP2, UPPER};
 use crate::jit_asm::assembler::{Access, AddSub, HostShift, Logic, SP, ZR, bit_imm, cond};
 use crate::jit_asm::{ItState, Location, abi, host_reg};
-use crate::jit_ir::{IrOp, Operand, Place};
+use crate::jit_ir::{Inst, IrOp, Operand, Place};
 use crate::jit_runtime::Callout;
 use crate::jit_runtime::state::{PC, StackFrame, State};
 use cal3ds_api::VAddr;
@@ -182,17 +182,17 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    pub(super) fn more_state(&mut self, op: Op, args: &Args) {
+    pub(super) fn more_state(&mut self, op: IrOp, args: &Args) {
         match op {
-            Op::SetCpsr => self.set_cpsr(args),
-            Op::SetNzcvq => {
+            IrOp::SetCpsr => self.set_cpsr(args),
+            IrOp::SetNzcvq => {
                 let value = self.x(args[0], false, TMP0);
                 self.code.msr_nzcv(value);
                 self.host_flags_are_guest_flags();
                 self.code.logic_imm(Logic::And, TMP1, value, bits(1 << 27));
                 self.code.str_w(TMP1, STATE, Q);
             }
-            Op::SetNz => {
+            IrOp::SetNz => {
                 let value = self.x(args[0], false, TMP0);
                 let keeps = self.keep[self.at] != 0;
                 self.use_flags();
@@ -206,34 +206,34 @@ impl<'a> Emitter<'a> {
                     self.host_flags_are_guest_flags();
                 }
             }
-            Op::SetC => {
+            IrOp::SetC => {
                 let bit = self.x(args[0], false, TMP0);
                 self.set_carry(bit);
             }
-            Op::GetC => {
+            IrOp::GetC => {
                 let d = self.d();
                 self.carry_to(d);
                 self.done_x(false, d);
             }
-            Op::GetGe => {
+            IrOp::GetGe => {
                 let d = self.d();
                 self.code.ldr_w(d, STATE, GE);
                 self.done_x(false, d);
             }
-            Op::SetGeBytes => {
+            IrOp::SetGeBytes => {
                 let bytes = self.x(args[0], false, TMP0);
                 self.code.str_w(bytes, STATE, GE);
             }
-            Op::SetPc => {
+            IrOp::SetPc => {
                 let address = self.x(args[0], false, TMP0);
                 self.code.str_w(address, STATE, PC);
             }
-            Op::SetGeFromCpsr => {
+            IrOp::SetGeFromCpsr => {
                 let value = self.x(args[0], false, TMP0);
                 self.expand_ge(value, 16);
                 self.code.str_w(TMP0, STATE, GE);
             }
-            Op::Choose { cond, wide } => {
+            IrOp::Choose { cond, wide } => {
                 let a = self.x(args[0], wide, TMP0);
                 let b = self.x(args[1], wide, TMP1);
                 self.flags_to_host();
@@ -245,23 +245,23 @@ impl<'a> Emitter<'a> {
                 }
                 self.done_x(wide, d);
             }
-            Op::GetFpscrNzcv => {
+            IrOp::GetFpscrNzcv => {
                 let d = self.d();
                 self.code.ldr_w(d, STATE, FPSR_NZCV);
                 self.done_x(false, d);
             }
-            Op::SetFpscrNzcv => {
+            IrOp::SetFpscrNzcv => {
                 let value = self.x(args[0], false, TMP0);
                 self.code.logic_imm(Logic::And, TMP0, value, bits(0xF000_0000));
                 self.code.str_w(TMP0, STATE, FPSR_NZCV);
             }
-            Op::BxWritePc { end } => self.bx_write_pc(end, args[0]),
-            Op::UpdateUpper { end } => {
-                if !self.program.steps.iter().any(|(op, _)| matches!(op, Op::BxWritePc { .. })) {
+            IrOp::BxWritePc { end } => self.bx_write_pc(end, args[0]),
+            IrOp::UpdateUpper { end } => {
+                if !self.program.insts.iter().any(|inst| matches!(inst.op, IrOp::BxWritePc { .. })) {
                     self.set_upper(end);
                 }
             }
-            Op::CondBegin { cond } => {
+            IrOp::CondBegin { cond } => {
                 self.status_to_host();
                 self.flags_to_host();
                 let end = self.code.new_label();
@@ -270,7 +270,7 @@ impl<'a> Emitter<'a> {
                 // The lowest bit turns a condition around
                 self.code.branch_if(cond ^ 1, end);
             }
-            Op::CondEnd => {
+            IrOp::CondEnd => {
                 // Both ways here leave everything in the same place
                 self.status_to_host();
                 self.flags_to_host();
@@ -278,20 +278,20 @@ impl<'a> Emitter<'a> {
                 let end = self.skipped.take().expect("a condition began");
                 self.code.bind(end);
             }
-            Op::Raise(exception) => {
+            IrOp::Raise(exception) => {
                 self.before_kernel();
                 self.code.mov_imm(TMP0, exception as u32);
                 self.number_to(TMP1, args[0]);
                 self.call(Callout::Exception);
                 self.after_kernel();
             }
-            Op::SetCheckBit => {
+            IrOp::SetCheckBit => {
                 let bit = self.x(args[0], false, TMP0);
                 self.code.str_w(bit, SP, offset_of!(StackFrame, check_bit) as u32);
             }
             // Of the whole system, as the guest's are: the other side may be another process or a device
-            Op::DataSynchronizationBarrier => self.code.word(0xD503_3F9F),
-            Op::DataMemoryBarrier => self.code.word(0xD503_3FBF),
+            IrOp::DataSynchronizationBarrier => self.code.word(0xD503_3F9F),
+            IrOp::DataMemoryBarrier => self.code.word(0xD503_3FBF),
             _ => unreachable!("{op:?} is not about the state"),
         }
     }
@@ -502,10 +502,10 @@ impl<'a> Emitter<'a> {
         let to = self.x(to, false, TMP0);
         // From ARM code to ARM code, which nearly every return is, the upper half of the location stays what the state
         // holds since the block was entered, and the address alone is stored. A target in Thumb takes the long way.
-        let writes_upper = |(op, _): &(Op, Args)| matches!(op, Op::Ir(IrOp::SetFpscr) | Op::SetCpsr);
+        let writes_upper = |inst: &Inst| matches!(inst.op, IrOp::SetFpscr | IrOp::SetCpsr);
         let upper_stays = !self.program.location.thumb()
             && Self::upper_of(self.program.location) == upper
-            && !self.program.steps.iter().any(writes_upper);
+            && !self.program.insts.iter().any(writes_upper);
         if !upper_stays {
             self.bx_anywhere(to, without_t);
             return;

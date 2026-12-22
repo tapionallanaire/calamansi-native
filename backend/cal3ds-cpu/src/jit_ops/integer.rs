@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-jit-remaining-ops`: arithmetic, logic and shifts.
 
-use super::{Args, Emitter, Op, TMP0, TMP1, TMP2};
+use super::{Args, Emitter, TMP0, TMP1, TMP2};
 use crate::jit_asm::assembler::{AddSub, HostShift, Logic, ZR, bit_imm, cond, is_add_sub_imm};
 use crate::jit_asm::host_reg;
 use crate::jit_ir::{IrOp, Operand, ShiftKind};
@@ -86,17 +86,17 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    pub(super) fn more_integer(&mut self, op: Op, args: &Args) {
+    pub(super) fn more_integer(&mut self, op: IrOp, args: &Args) {
         let d = self.d();
         match op {
-            Op::Overflow { subtract } => {
+            IrOp::Overflow { subtract } => {
                 let (a, b) = (self.x(args[0], false, TMP0), self.x(args[1], false, TMP1));
                 self.use_flags();
                 self.code.add_sub_reg(AddSub { sub: subtract, ..AddSub::ADDS }, ZR, a, b, HostShift::Lsl, 0);
                 self.set_if(d, cond::VS);
                 self.done_x(false, d);
             }
-            Op::SaturatedAdd { subtract } => {
+            IrOp::SaturatedAdd { subtract } => {
                 let (a, b) = (self.x(args[0], false, TMP0), self.x(args[1], false, TMP1));
                 self.use_flags();
                 self.code.add_sub_reg(AddSub { sub: subtract, ..AddSub::ADDS }, TMP2, a, b, HostShift::Lsl, 0);
@@ -107,22 +107,22 @@ impl<'a> Emitter<'a> {
                 self.or_q_if(cond::VS);
                 self.done_x(false, TMP2);
             }
-            Op::MulLong { signed } => {
+            IrOp::MulLong { signed } => {
                 let (a, b) = (self.x(args[0], false, TMP0), self.x(args[1], false, TMP1));
                 self.mul_long(signed, d, a, b);
                 self.done_x(true, d);
             }
-            Op::SaturateNoted { signed } => {
+            IrOp::SaturateNoted { signed } => {
                 let bits = number(args[1]).expect("the number of bits is known");
                 self.saturate(signed, bits, true, args[0]);
             }
-            Op::Divide { signed } => {
+            IrOp::Divide { signed } => {
                 // By zero both processors make a zero of it
                 let (a, b) = (self.x(args[0], false, TMP0), self.x(args[1], false, TMP1));
                 self.code.word(0x1AC0_0800 | (signed as u32) << 10 | (b as u32) << 16 | (a as u32) << 5 | d as u32);
                 self.done_x(false, d);
             }
-            Op::IsZero { wide } => {
+            IrOp::IsZero { wide } => {
                 let value = self.x(args[0], wide, TMP0);
                 self.use_flags();
                 let value = self.not_sp(value);
@@ -130,13 +130,13 @@ impl<'a> Emitter<'a> {
                 self.set_if(d, cond::EQ);
                 self.done_x(false, d);
             }
-            Op::Bit => {
+            IrOp::Bit => {
                 let bit = number(args[1]).expect("which bit is known");
                 let value = self.x(args[0], bit > 31, TMP0);
                 self.code.ubfm(true, d, value, bit, bit);
                 self.done_x(false, d);
             }
-            Op::Widen { signed } => {
+            IrOp::Widen { signed } => {
                 let value = self.x(args[0], false, TMP0);
                 if signed {
                     self.code.sbfm(true, d, value, 0, 31)
@@ -145,7 +145,7 @@ impl<'a> Emitter<'a> {
                 }
                 self.done_x(true, d);
             }
-            Op::Pack => {
+            IrOp::Pack => {
                 let low = self.x(args[0], false, TMP0);
                 let high = self.x(args[1], false, TMP1);
                 if low != TMP0 {
@@ -154,23 +154,23 @@ impl<'a> Emitter<'a> {
                 self.code.bfi(true, TMP0, high, 32, 32);
                 self.done_x(true, TMP0);
             }
-            Op::LowWord => {
+            IrOp::LowWord => {
                 let value = self.x(args[0], false, TMP0);
                 self.done_x(false, value);
             }
-            Op::HighWord => {
+            IrOp::HighWord => {
                 let value = self.x(args[0], true, TMP0);
                 self.code.lsr_x(d, value, 32);
                 self.done_x(false, d);
             }
-            Op::AddLong | Op::SubLong => {
-                let op = if op == Op::AddLong { AddSub::ADD } else { AddSub::SUB };
+            IrOp::AddLong | IrOp::SubLong => {
+                let op = if op == IrOp::AddLong { AddSub::ADD } else { AddSub::SUB };
                 let (a, b) = (self.x(args[0], true, TMP0), self.x(args[1], true, TMP1));
                 self.code.add_sub_reg(op.x(), d, a, b, HostShift::Lsl, 0);
                 self.done_x(true, d);
             }
-            Op::ShiftLong { kind } => self.shift_long(kind, args),
-            Op::ByteReverseLong => {
+            IrOp::ShiftLong { kind } => self.shift_long(kind, args),
+            IrOp::ByteReverseLong => {
                 let value = self.x(args[0], true, TMP0);
                 self.code.word(0xDAC0_0C00 | (value as u32) << 5 | d as u32);
                 self.done_x(true, d);

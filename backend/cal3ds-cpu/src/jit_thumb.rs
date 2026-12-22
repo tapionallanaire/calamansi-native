@@ -33,11 +33,13 @@
 //!   go to the dispatcher behind them, also where [`Terminal::Dynamic`] would find a block on its own. With a second
 //!   argument, which is an [`Exception`], dynarmic raises that. The interpreter comes to the same for all but unpredictable
 //!   instructions, which it makes something of.
-//! - Terminals have no other effect on the state than its location, all of which may change: Thumb, big endian, IT and
-//!   [`PASSED`]. That one is for the block it leads to and nothing behind it: whatever leaves such a block, also a jump by
-//!   the entry table, has to find the upper half of the state without it, or a condition elsewhere is taken for true.
-//!   Such a location is not for [`jit_direct::translate`] either, whose exits would keep the bit. From a block of a single step ([`Location::single_step`]) nothing may be linked or looked up, and the
-//!   locations it names are without that bit.
+//! - `SetNz` sets N and Z as of its argument, and C and V stay.
+//! - [`IrBlock::condition`] is for the whole block: where it does not hold, nothing of the block happens. What is between
+//!   `CondBegin` and `CondEnd` is left out where their condition does not hold. There is one such pair for each instruction
+//!   that is not at the start of the block, none inside another, and no value is used on the other side of either.
+//! - Terminals have no other effect on the state than its location, all of which may change: Thumb, big endian and IT. From
+//!   a block of a single step ([`Location::single_step`]) nothing may be linked or looked up, and the locations it names are
+//!   without that bit.
 
 mod arm;
 mod table;
@@ -46,35 +48,28 @@ mod vfp;
 use crate::interface::{ticks_of_arm, ticks_of_thumb};
 use crate::jit_asm::{ItState, Location};
 use crate::jit_direct;
-use crate::jit_ir::{Inst, IrBlock, IrOp, Operand, ShiftKind, Terminal, ValueId};
+use crate::jit_ir::{Condition, Inst, IrBlock, IrOp, Operand, ShiftKind, Terminal, ValueId};
 use crate::jit_runtime::{Exception, TranslateContext};
 use crate::ref_decode::{ALWAYS, Thumb, translate_thumb};
 use cal3ds_api::VAddr;
 use table::{Op, decode};
 
-/// Bit of a [`Location`] that no register has: the condition of the first instruction holds. The IR has no condition for
-/// a part of a block, so a block ends at a conditional instruction with a branch to the same place with this bit. It gets
-/// lost where the program's code is left, and then the condition is looked at once more.
-///
-/// ponytail: one block for each run of a condition. With an operation to skip some instructions, as
-/// `conditional_instructions_in_blocks` of dynarmic has, they could stay in the block.
-pub const PASSED: u64 = 1 << 35;
-
 pub fn translate(cx: &TranslateContext<'_>, location: Location) -> IrBlock {
     let mut translator = Translator {
         cx,
         start: location,
-        at: Location(location.0 & !PASSED).with_single_step(false),
+        at: location.with_single_step(false),
         size: 0,
         count: 0,
         ticks: 0,
         insts: Vec::new(),
         nz: None,
         passed: None,
+        condition: None,
         end: None,
     };
     let terminal = loop {
-        if let Some(terminal) = translator.end {
+        if let Some(terminal) = translator.end.take() {
             break terminal;
         }
         translator.instruction();
@@ -83,6 +78,7 @@ pub fn translate(cx: &TranslateContext<'_>, location: Location) -> IrBlock {
     let length = translator.at.pc().0.wrapping_sub(location.pc().0);
     IrBlock {
         location,
+        condition: translator.condition,
         insts: translator.insts,
         terminal,
         ticks: translator.ticks,
@@ -93,7 +89,7 @@ pub fn translate(cx: &TranslateContext<'_>, location: Location) -> IrBlock {
 struct Translator<'a> {
     cx: &'a TranslateContext<'a>,
     start: Location,
-    /// Of the instruction, without a single step and [`PASSED`]. At the end it is behind the last one that was looked at.
+    /// Of the instruction, without a single step. At the end it is behind the last one that was looked at.
     at: Location,
     /// Of the instruction, in bytes.
     size: u32,
@@ -104,6 +100,8 @@ struct Translator<'a> {
     nz: Option<Operand>,
     /// This condition is known to hold.
     passed: Option<u8>,
+    /// Of the whole block. It fails to behind the last of the first instructions that have it.
+    condition: Option<Condition>,
     end: Option<Terminal>,
 }
 
@@ -170,7 +168,6 @@ impl Translator<'_> {
 
         self.size = size;
         let op = if thumb { Op::Udf } else { decode(word) };
-        let again = self.count == 0 && self.start.0 & PASSED != 0;
         let condition = match thumb {
             false => (word >> 28) as u8,
             // `bkpt` breaks in any case, and `hlt` is undefined in any.
@@ -180,25 +177,31 @@ impl Translator<'_> {
         // The interpreter looks at it itself, and to do nothing or to raise an exception it does not matter.
         let is_tested = condition < ALWAYS
             && (thumb || !matches!(op, Op::Udf | Op::Missing | Op::Interpret | Op::Coprocessor | Op::Nop));
-        let cost = if thumb { ticks_of_thumb(word) } else { ticks_of_arm(word) };
-        // The block that came here has counted it.
-        self.ticks += if again { 0 } else { cost };
-        if again {
-            self.passed = Some(condition);
-        }
+        let next = self.next();
 
-        if is_tested && self.passed != Some(condition) {
-            if op == Op::B {
-                let taken = self.at.advance_pc(arm::branch_offset(word));
-                self.end = Some(Terminal::Branch { condition, taken, other: self.next() });
-            } else if step && !thumb {
-                self.interpret(None);
-            } else {
-                // A step in an IT block does not get past this. The console has none.
-                let taken = Location(self.at.0 | PASSED);
-                self.end = Some(Terminal::Branch { condition, taken, other: self.next() });
+        if is_tested && op == Op::B && self.passed != Some(condition) {
+            let taken = self.at.advance_pc(arm::branch_offset(word));
+            self.end = Some(Terminal::branch(condition, taken, next));
+        } else if is_tested && step && !thumb {
+            self.interpret(None);
+        } else if is_tested && self.count != 0 && self.passed != Some(condition) {
+            // Tried first: it has to go on behind itself, and may do nothing that the code is left for.
+            if thumb || !self.skipped_in_place(op, word, condition) {
+                return self.go(self.at);
             }
         } else {
+            if is_tested && self.count == 0 {
+                self.passed = Some(condition);
+                self.condition = Some(Condition { cond: condition, failed: self.at, ticks: 0 });
+            }
+            match &mut self.condition {
+                Some(all) if is_tested && all.failed == self.at => {
+                    all.failed = next;
+                    // As in the C++, whatever the instruction is.
+                    all.ticks += 1;
+                }
+                _ => {}
+            }
             let before = (self.insts.len(), self.nz);
             let lifted = if thumb { self.thumb(word) } else { self.arm(op, word) };
             if let Err(exception) = lifted {
@@ -208,11 +211,36 @@ impl Translator<'_> {
             }
         }
 
+        self.ticks += if thumb { ticks_of_thumb(word) } else { ticks_of_arm(word) };
         self.count += 1;
         self.at = self.next();
         if step && self.end.is_none() {
             self.go(self.at);
         }
+    }
+
+    /// Makes an instruction that is jumped over where its condition does not hold. `false`, and nothing is made, for one
+    /// that needs a block of its own.
+    fn skipped_in_place(&mut self, op: Op, word: u32, condition: u8) -> bool {
+        use IrOp::*;
+        let before = (self.insts.len(), self.nz, self.passed);
+        self.store_nz();
+        self.emit(CondBegin { cond: condition }, &[]);
+        let made = self.arm(op, word);
+        self.store_nz();
+        let stays = |inst: &Inst| match inst.op {
+            SetReg => inst.args[0] != Some(Operand::Reg(15)),
+            Load { exclusive, .. } | Store { exclusive, .. } => !exclusive,
+            Svc | Interpret | SetFpscr | CoprocessorRead | CoprocessorWrite | ClearExclusive => false,
+            _ => true,
+        };
+        if made.is_err() || self.end.is_some() || !self.insts[before.0..].iter().all(stays) {
+            self.insts.truncate(before.0);
+            (self.nz, self.passed, self.end) = (before.1, before.2, None);
+            return false;
+        }
+        self.emit(CondEnd, &[]);
+        true
     }
 
     fn next(&self) -> Location {
@@ -298,7 +326,7 @@ impl Translator<'_> {
                     return unpredictable();
                 }
                 let taken = self.at.advance_pc((sign_extend(word, 8) << 1) + 4);
-                self.end = Some(Terminal::Branch { condition: bits(word, 8, 4) as u8, taken, other: next });
+                self.end = Some(Terminal::branch(bits(word, 8, 4) as u8, taken, next));
                 return Ok(());
             }
             0xE0..=0xE7 => {
@@ -343,7 +371,7 @@ impl Translator<'_> {
             }
             let offset = sign_extend(sign << 19 | j2 << 18 | j1 << 17 | (high & 63) << 11 | low, 20) << 1;
             let taken = self.at.advance_pc(offset + 4);
-            self.end = Some(Terminal::Branch { condition: bits(word, 22, 4) as u8, taken, other: next });
+            self.end = Some(Terminal::branch(bits(word, 22, 4) as u8, taken, next));
             return Ok(());
         }
         stays?;
@@ -465,15 +493,9 @@ impl Translator<'_> {
         self.emit(op, args)
     }
     fn store_nz(&mut self) {
-        let Some(value) = self.nz.take() else { return };
-        let cpsr = self.emit(IrOp::GetCpsr, &[]);
-        let kept = self.and(cpsr, imm(0x3000_0000));
-        let n = self.and(value, imm(0x8000_0000));
-        let z = self.is_zero(value);
-        let z = self.lsl(z, 30);
-        let nz = self.or(n, z);
-        let nzcv = self.or(nz, kept);
-        self.emit(IrOp::SetNzcv, &[nzcv]);
+        if let Some(value) = self.nz.take() {
+            self.emit(IrOp::SetNz, &[value]);
+        }
     }
 
     fn load(&mut self, address: Operand, log2: u8, exclusive: bool) -> Operand {
