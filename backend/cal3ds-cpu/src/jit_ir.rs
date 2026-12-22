@@ -9,10 +9,11 @@
 //! says of itself.
 
 use crate::jit_asm::Location;
-use crate::jit_runtime::Exception;
+use crate::jit_runtime::{Exception, TranslateContext};
 use cal3ds_api::VAddr;
 
 mod alloc;
+mod passes;
 
 /// Result of an instruction in the same block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -392,13 +393,23 @@ pub struct IrBlock {
     pub guest: Vec<(VAddr, u32)>,
 }
 
-/// Takes out what a block does twice or for nothing, without a look at the guest's memory.
+/// Takes out what a block does twice or for nothing, without a look at the guest's memory. See [`optimize_for`].
 ///
 /// No value may come to live across a [`IrOp::CondBegin`] or [`IrOp::CondEnd`], and what is known of registers and flags in
 /// between is not known behind the end.
 pub fn optimize(block: &mut IrBlock) {
-    let _ = block;
-    todo!("arm-jit-ir-regalloc")
+    passes::run(block, None);
+}
+
+/// The same, and loads from memory that nothing writes become what is there
+/// ([`Guest::read_only_word`](crate::jit_direct::Guest::read_only_word)), and accesses around one address share a host
+/// address. `cx` has to be the one that code is made with then.
+///
+/// The words that went into the block belong into [`Block::constants`](crate::jit_runtime::Block::constants): the code is
+/// only right as long as they are what they were.
+#[must_use = "the block has to go when one of these words changes"]
+pub fn optimize_for(cx: &TranslateContext<'_>, block: &mut IrBlock) -> Vec<VAddr> {
+    passes::run(block, Some(cx))
 }
 
 /// Where a value lives, from the instruction that makes it to the one that uses it last.
