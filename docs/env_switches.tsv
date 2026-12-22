@@ -3,11 +3,15 @@ CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` F
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
 CALAMANSI_HUD_MODE	player			In-game performance HUD mode: `0` Full, `1` Compact, `2` Hidden
+CALAMANSI_INTERPRET	diagnostic			`1` starts a game whose recompiled library is missing in the interpreter, which is far too slow to play; without it the launch stops and offers to build the game again (`ctr-runtime`)
 CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution multiplier (`1` to `4`; default from `game.tsv` `res_scale`, usually `2`)
+CALAMANSI_SHORT_VSYNC	switch			`1` keeps the fewest swapchain images the display allows while presenting in `fifo` mode, for less input delay; a GPU that runs late then stalls sooner (`ctr-runtime`, `VulkanPresenter::set_short_queue`)
+CALAMANSI_SKIP_REPEATS	switch	6	0	Presents that would only repeat the last picture: `1` leaves them out while the GPU has not finished the last one, `2` always, `0` shows them all (`ctr-runtime`); games with `baseline < 6` stay on `0`
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
 CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver
 MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
+RAYON_NUM_THREADS	switch	6	0	Threads of the worker pool that decodes textures and shades vertices, `0` for one per core; `3` leaves the other cores to the game's own threads. The pool is made once per process, so the first game started decides; games with `baseline < 6` stay on `0`
 ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)
 ZAKURO_CAMERA	path			Headless runner camera image source path
 ZAKURO_CHECK_REUSE	diagnostic			`1` works out the color words the OpenGL ES renderer uses again and checks them (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)

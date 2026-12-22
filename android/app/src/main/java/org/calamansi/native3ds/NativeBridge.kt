@@ -33,12 +33,10 @@ object NativeBridge {
         customDriverPath: String,
         resScale: Int,
         swapScreens: Boolean,
-        primarySurface: Surface?,
-        primaryW: Int,
-        primaryH: Int,
     ): String
 
-    external fun nativeSetSurface(slot: Int, surface: Surface?, width: Int, height: Int)
+    /** Gives (or with null takes away) the top (0) or bottom (1) screen's surface; [generation] is its view's, see [SurfaceGeneration]. */
+    external fun nativeSetSurface(slot: Int, generation: Int, surface: Surface?, width: Int, height: Int)
 
     external fun nativeStepFrame(
         buttonsMask: Int,
@@ -51,11 +49,18 @@ object NativeBridge {
         touchY: Int,
         tiltX: Float,
         tiltY: Float,
-    )
+    ): Int
+
+    // nativeStepFrame and nativeIdle: 0, -1 once the game ended (nativeTakeEndedMessage says why), or the
+    // generation of a bottom surface that failed for good. Both on the game thread only.
+    external fun nativeIdle(): Int
+    external fun nativeTakeEndedMessage(): String
+    external fun nativeClearShaderCache(buildDir: String): Long
 
     external fun nativeGetKeyboardPromptJson(): String
     external fun nativeAnswerKeyboard(text: String, button: Int)
     external fun nativeSetResScale(scale: Int)
+    external fun nativeSetHalfResBottom(on: Boolean)
     external fun nativeSetSwapScreens(swap: Boolean)
     external fun nativeSetAntiAliasing(mode: Int)
     external fun nativeGetStatsJson(): String

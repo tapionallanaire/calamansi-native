@@ -269,6 +269,8 @@ pub fn apply_profile_env(
         ("ZAKURO_FRAGMENT_TRANSFERS", "1"),
         ("ZAKURO_RIGHT_EYE", "0"),
         ("ZAKURO_REQUEST_WAIT", "0"),
+        ("CALAMANSI_SKIP_REPEATS", "1"),
+        ("RAYON_NUM_THREADS", "3"),
     ] {
         let switch = resolve_switch(key, new_default, profile, &explicit);
         set_managed(&switch.key, &switch.value);
@@ -400,6 +402,8 @@ mod tests {
             ("ZAKURO_FRAGMENT_TRANSFERS", "1", "0"),
             ("ZAKURO_RIGHT_EYE", "0", "1"),
             ("ZAKURO_REQUEST_WAIT", "0", "1"),
+            ("CALAMANSI_SKIP_REPEATS", "1", "0"),
+            ("RAYON_NUM_THREADS", "3", "0"),
         ] {
             let gated = resolve_switch(key, new_default, Some(&sov), &empty);
             assert_eq!((gated.value.as_str(), gated.source.as_str()), (old_default, "gate"), "{key}");

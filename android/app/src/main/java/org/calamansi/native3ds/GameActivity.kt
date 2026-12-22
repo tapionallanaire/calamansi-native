@@ -3,8 +3,11 @@ package org.calamansi.native3ds
 import android.app.AlertDialog
 import android.app.Presentation
 import android.content.Context
+import android.content.DialogInterface
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -21,7 +24,6 @@ import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -31,7 +33,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.textures.TexturePackManager
@@ -49,6 +50,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     companion object {
         private const val TAG = "CalamansiNative"
         private const val FRAME_NS = 16_713_680L // exact 3DS VBlank cadence (268111856 / 4481136 = 59.8312 Hz)
+        private const val START = 1
+        private const val START_WITHOUT_SHADERS = 2
+        private const val STOPPED_MESSAGE = "stopped_message"
+        private const val STOPPED_REBUILD = "stopped_rebuild"
     }
 
     private val running = AtomicBoolean(false)
@@ -56,6 +61,13 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private val backgroundPaused = AtomicBoolean(false)
     private val sessionStarted = AtomicBoolean(false)
     private val keyboardShowing = AtomicBoolean(false)
+    /** The start the game thread is asked for: 0, [START] or [START_WITHOUT_SHADERS]. */
+    private val startRequest = AtomicInteger(START)
+    /** Whether a game is loaded and has not ended. Written by the game thread. */
+    @Volatile private var gameLive = false
+    private var gameEnded = false
+    private val runState = RunStateLog(TAG)
+    private val topGeneration = SurfaceGeneration.next()
     private val buttonsMask = AtomicInteger(0)
     private val latchedButtonsMask = AtomicInteger(0)
     private val latchedFramesLeft = AtomicInteger(0)
@@ -79,6 +91,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var resScale = 2
     private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
     private var swapScreens = false
+    private var halfResBottom = false
     private var hudMode = 0 // 0=Full, 1=Compact, 2=Hidden
     @Volatile private var hybridFramePace = true
     @Volatile private var allowBgPause = true
@@ -91,6 +104,18 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var displayListener: DisplayManager.DisplayListener? = null
     private var bottomPresentation: BottomScreenPresentation? = null
     private var bottomAway = false
+    private val bottomRetry = SecondScreenRetry()
+    private var bottomRetryPending = false
+    /** The display whose bottom screen failed last, and the state it was in: a change starts the tries over. */
+    private var failedDisplay = -1
+    private var failedDisplayState = Display.STATE_UNKNOWN
+    private val retryBottom = Runnable {
+        bottomRetryPending = false
+        attachSecondaryDisplayIfPresent()
+    }
+    private var stoppedDialog: AlertDialog? = null
+    private var stoppedMessage: String? = null
+    private var stoppedRebuild = false
     private var bottomDimmed = false
     private var sensorManager: SensorManager? = null
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -102,12 +127,13 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private val hudUpdater = object : Runnable {
         override fun run() {
             if (!running.get()) return
-            if (sessionStarted.get()) {
+            if (gameLive) {
                 val json = NativeBridge.nativeGetStatsJson()
                 try {
                     val obj = JSONObject(json)
                     lastStatsObj = obj
                     val fps = obj.optDouble("fps", 0.0)
+                    val speed = obj.optDouble("speed_pct", 0.0)
                     val frameMs = obj.optDouble("frame_ms", 0.0)
                     val emuMs = obj.optDouble("emu_ms", 0.0)
                     val presMs = obj.optDouble("present_ms", 0.0)
@@ -123,10 +149,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     val audDrop = audio?.optLong("dropped_ms", 0L) ?: 0L
 
                     hudView?.text = when (hudMode) {
-                        1 -> String.format("● %.1f FPS • %dx Vk", fps, scale)
+                        1 -> String.format("● %.1f FPS (%.0f%%) • %dx Vk", fps, speed, scale)
                         else -> String.format(
-                            "● %.1f FPS (%.1fms) • %dx Vk • AOT %.1f%% • Aud %.0fms/%dxrun",
-                            fps, frameMs, scale, aotPct, audBehind, audXruns,
+                            "● %.1f FPS (%.0f%%, %.1fms) • %dx Vk • AOT %.1f%% • Aud %.0fms/%dxrun",
+                            fps, speed, frameMs, scale, aotPct, audBehind, audXruns,
                         )
                     }
                     bottomPresentation?.updateStripStats(
@@ -141,10 +167,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                         Log.i(
                             TAG,
                             String.format(
-                                "PERF fps=%.1f frame_ms=%.2f emu_ms=%.2f pres_ms=%.2f scale=%dx dual=%b aot=%.2f%% vs=%d pipes=%d audio_behind=%.1fms audio_ratio=%.3f xruns=%d drop_ms=%d backend=%s",
+                                "PERF fps=%.1f frame_ms=%.2f emu_ms=%.2f pres_ms=%.2f scale=%dx dual=%b aot=%.2f%% vs=%d pipes=%d audio_behind=%.1fms audio_ratio=%.3f xruns=%d drop_ms=%d backend=%s speed=%.0f%% present_fps=%.1f",
                                 fps, frameMs, emuMs, presMs, scale, dual, aotPct, vs, pipes,
                                 audBehind, audRatio, audXruns, audDrop,
-                                obj.optString("backend_label", ""),
+                                obj.optString("backend_label", ""), speed, obj.optDouble("present_fps", 0.0),
                             ),
                         )
                     }
@@ -178,6 +204,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         resScale = intent.getIntExtra("res_scale", 2).coerceIn(1, 4)
         antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 3)
         swapScreens = intent.getBooleanExtra("swap_screens", false)
+        halfResBottom = prefs.getBoolean("half_bottom_$titleId", false)
         hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 2)
         keyMap = Controls.load(prefs)
 
@@ -190,16 +217,15 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 override fun surfaceCreated(holder: SurfaceHolder) {}
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                     BottomDisplayHelper.voteThreeDsFrameRate(holder.surface)
+                    runState.set("surface", true)
+                    NativeBridge.nativeSetSurface(0, topGeneration, holder.surface, width, height)
                     if (sessionStarted.compareAndSet(false, true)) {
-                        startNativeSessionAndLoop(holder.surface, width, height)
-                    } else {
-                        NativeBridge.nativeSetSurface(0, holder.surface, width, height)
+                        startNativeSessionAndLoop()
                     }
                 }
                 override fun surfaceDestroyed(holder: SurfaceHolder) {
-                    if (sessionStarted.get()) {
-                        NativeBridge.nativeSetSurface(0, null, 0, 0)
-                    }
+                    runState.set("surface", false)
+                    NativeBridge.nativeSetSurface(0, topGeneration, null, 0, 0)
                 }
             })
             setOnTouchListener { v, ev ->
@@ -261,6 +287,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun isPaused(): Boolean = paused.get()
             override fun setPaused(p: Boolean) {
                 paused.set(p)
+                runState.set("paused", p)
                 bottomPresentation?.updateStripButtons(paused.get(), swapScreens, bottomDimmed)
             }
             override fun currentResScale(): Int = resScale
@@ -268,6 +295,12 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 resScale = scale.coerceIn(1, 4)
                 if (titleId.isNotBlank()) prefs.edit().putInt("scale_$titleId", resScale).apply()
                 NativeBridge.nativeSetResScale(resScale)
+            }
+            override fun isHalfResBottom(): Boolean = halfResBottom
+            override fun setHalfResBottom(on: Boolean) {
+                halfResBottom = on
+                if (titleId.isNotBlank()) prefs.edit().putBoolean("half_bottom_$titleId", on).apply()
+                NativeBridge.nativeSetHalfResBottom(on)
             }
             override fun currentAntiAliasing(): Int = antiAliasing
             override fun setAntiAliasing(mode: Int) {
@@ -301,6 +334,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             override fun controlsChanged() {
                 keyMap = Controls.load(prefs)
             }
+            override fun restartGame(clearShaders: Boolean) = confirmRestart(clearShaders)
             override fun exitGame() {
                 finish()
             }
@@ -322,12 +356,18 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
 
         setupSecondaryDisplay()
+        // the game that stopped before Android made this activity again is not started behind its message
+        savedInstanceState?.getString(STOPPED_MESSAGE)?.let {
+            sessionStarted.set(true)
+            showStopped(it, savedInstanceState.getBoolean(STOPPED_REBUILD))
+        }
         running.set(true)
         uiHandler.postDelayed(hudUpdater, 1000L)
     }
 
     override fun onStart() {
         super.onStart()
+        resetBottomRetry()
         if (bottomAway) {
             bottomAway = false
             val p = bottomPresentation
@@ -347,17 +387,34 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         backgroundPaused.set(false)
+        runState.set("resumed", true)
         hideSystemBars()
     }
 
     override fun onPause() {
         backgroundPaused.set(true)
+        runState.set("resumed", false)
         touchPressed = false
+        if (isFinishing) endGame()
         super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        runState.set("focused", hasFocus)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        stoppedMessage?.let {
+            outState.putString(STOPPED_MESSAGE, it)
+            outState.putBoolean(STOPPED_REBUILD, stoppedRebuild)
+        }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStop() {
         bottomAway = true
+        resetBottomRetry()
         touchPressed = false
         try {
             bottomPresentation?.hide()
@@ -366,45 +423,122 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         super.onStop()
     }
 
-    private fun startNativeSessionAndLoop(surface: Surface, width: Int, height: Int) {
+    /** Starts the game (again) on the game thread. False when it could not, which the player is told. */
+    private fun launchGame(clearShaders: Boolean): Boolean {
+        if (clearShaders) NativeBridge.nativeClearShaderCache(buildDir)
+        val startJson = NativeBridge.nativeStartSession(
+            buildDir,
+            saveRoot,
+            customDriver,
+            resScale,
+            swapScreens,
+        )
+        val startObj = try { JSONObject(startJson) } catch (_: Exception) { null }
+        val err = if (startObj == null) "The game could not start." else startObj.optString("error", "")
+        if (startObj == null || err.isNotBlank()) {
+            Log.e(TAG, "Session launch failed: $err")
+            val rebuild = startObj?.optBoolean("rebuild", false) ?: false
+            runOnUiThread { showStopped(err, rebuild) }
+            return false
+        }
+        Log.i(TAG, "SESSION_STARTED $startJson")
+        lastStatsObj = startObj
+        hybridFramePace = startObj.optString("frame_pace", "hybrid") == "hybrid"
+        allowBgPause = startObj.optBoolean("bg_pause", true)
+        if (antiAliasing != 0) {
+            NativeBridge.nativeSetAntiAliasing(antiAliasing)
+        }
+        NativeBridge.nativeSetHalfResBottom(halfResBottom)
+        return true
+    }
+
+    /** What a turn of the game returned, see [NativeBridge.nativeIdle]. Game thread. */
+    private fun handleTurn(result: Int) {
+        if (result == 0) return
+        if (result > 0) {
+            runOnUiThread { bottomScreenFailed(result) }
+            return
+        }
+        setGameLive(false)
+        val message = NativeBridge.nativeTakeEndedMessage()
+        runOnUiThread { showStopped(message, false) }
+    }
+
+    private fun setGameLive(live: Boolean) {
+        gameLive = live
+        runState.set("game", live)
+    }
+
+    /** Tells the player why the game stopped and leads back to the library, or starts it again. */
+    private fun showStopped(message: String, canRebuild: Boolean) {
+        if (isFinishing || isDestroyed || stoppedDialog != null) return
+        stoppedMessage = message
+        stoppedRebuild = canRebuild
+        fun acknowledged() {
+            stoppedDialog = null
+            stoppedMessage = null
+        }
+        stoppedDialog = gameStoppedDialog(
+            this,
+            message,
+            canRebuild,
+            onRestart = { acknowledged(); restart(START) },
+            onRebuild = {
+                acknowledged()
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra("action", "build")
+                        .putExtra("title_id", titleId),
+                )
+                finish()
+            },
+            onLeave = { acknowledged(); finish() },
+        ).also { it.getButton(DialogInterface.BUTTON_POSITIVE)?.requestFocus() }
+    }
+
+    private fun confirmRestart(clearShaders: Boolean) {
+        AlertDialog.Builder(this)
+            .setTitle(if (clearShaders) "Clear the shader cache and restart?" else "Restart the game?")
+            .setMessage(
+                if (clearShaders) "Progress since your last save is lost, and scenes can stutter until their shaders are compiled again."
+                else "Progress since your last save is lost.",
+            )
+            .setPositiveButton("Restart") { _, _ ->
+                sidePanel?.close()
+                restart(if (clearShaders) START_WITHOUT_SHADERS else START)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun restart(kind: Int) {
+        paused.set(false)
+        runState.set("paused", false)
+        bottomPresentation?.updateStripButtons(false, swapScreens, bottomDimmed)
+        startRequest.set(kind)
+        // none yet when this activity was made again with a stopped game's message
+        if (gameThread == null) startNativeSessionAndLoop()
+    }
+
+    private fun startNativeSessionAndLoop() {
         // Explicit 8 MiB native stack so recomp_abi::stack_limit() (1 MiB below SP) never underflows ART's 1 MiB default stack
         gameThread = Thread(null, {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
-            val startJson = NativeBridge.nativeStartSession(
-                buildDir,
-                saveRoot,
-                customDriver,
-                resScale,
-                swapScreens,
-                surface,
-                width,
-                height,
-            )
-            val startObj = try { JSONObject(startJson) } catch (_: Exception) { null }
-            val err = startObj?.optString("error", "") ?: ""
-            if (err.isNotBlank()) {
-                Log.e(TAG, "Session launch failed: $err")
-                runOnUiThread {
-                    Toast.makeText(this, "Launch failed: $err", Toast.LENGTH_LONG).show()
-                    finish()
-                }
-                return@Thread
-            }
-            Log.i(TAG, "SESSION_STARTED $startJson")
-            if (startObj != null) {
-                lastStatsObj = startObj
-                hybridFramePace = startObj.optString("frame_pace", "hybrid") == "hybrid"
-                allowBgPause = startObj.optBoolean("bg_pause", true)
-            }
-            if (antiAliasing != 0) {
-                NativeBridge.nativeSetAntiAliasing(antiAliasing)
-            }
 
             // Lock-step 59.8312 Hz (60 FPS) 3DS VBlank pacing gated by CALAMANSI_FRAME_PACE
             // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).
             var nextFrameNs = System.nanoTime()
             while (running.get()) {
-                if (paused.get() || (allowBgPause && backgroundPaused.get())) {
+                val start = startRequest.getAndSet(0)
+                if (start != 0) {
+                    setGameLive(false)
+                    setGameLive(launchGame(clearShaders = start == START_WITHOUT_SHADERS))
+                    nextFrameNs = System.nanoTime()
+                }
+                if (!gameLive || paused.get() || (allowBgPause && backgroundPaused.get())) {
+                    // a paused game still takes new surfaces and settings, and shows its picture on them
+                    if (gameLive) handleTurn(NativeBridge.nativeIdle())
                     try { Thread.sleep(16) } catch (_: InterruptedException) {}
                     nextFrameNs = System.nanoTime()
                     continue
@@ -417,7 +551,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 if (touchLatchFrames > 0) {
                     touchLatchFrames--
                 }
-                NativeBridge.nativeStepFrame(
+                val result = NativeBridge.nativeStepFrame(
                     effectiveButtons,
                     stickX,
                     stickY,
@@ -429,6 +563,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     tiltX,
                     tiltY,
                 )
+                handleTurn(result)
                 nextFrameNs += FRAME_NS
                 var now = System.nanoTime()
                 val sleepNs = nextFrameNs - now
@@ -495,11 +630,15 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         displayManager = dm
         val listener = object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) {
-                runOnUiThread { attachSecondaryDisplayIfPresent() }
+                runOnUiThread {
+                    resetBottomRetry()
+                    attachSecondaryDisplayIfPresent()
+                }
             }
 
             override fun onDisplayRemoved(displayId: Int) {
                 runOnUiThread {
+                    resetBottomRetry()
                     if (bottomPresentation?.display?.displayId == displayId) {
                         try {
                             bottomPresentation?.dismiss()
@@ -511,7 +650,17 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 }
             }
 
-            override fun onDisplayChanged(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                runOnUiThread {
+                    // changes come often, only the failed display turning on or off is worth new tries
+                    val state = dm.getDisplay(displayId)?.state
+                    if (displayId == failedDisplay && state != null && state != failedDisplayState) {
+                        failedDisplayState = state
+                        resetBottomRetry()
+                        attachSecondaryDisplayIfPresent()
+                    }
+                }
+            }
         }
         displayListener = listener
         dm.registerDisplayListener(listener, null)
@@ -520,6 +669,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     private fun attachSecondaryDisplayIfPresent() {
         if (bottomPresentation != null || bottomAway || isFinishing || isDestroyed) return
+        if (bottomRetryPending || bottomRetry.givenUp()) return
         val dm = displayManager ?: (getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager) ?: return
         val secondary = BottomDisplayHelper.secondDisplay(this, dm)
         if (secondary != null) {
@@ -527,9 +677,38 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 bottomPresentation = BottomScreenPresentation(this, secondary).apply { show() }
                 Log.i(TAG, "Attached secondary display id=${secondary.displayId} \"${secondary.name}\"")
             } catch (e: Exception) {
-                Log.w(TAG, "Secondary presentation attach failed: ${e.message}")
+                retryBottomLater(secondary, "could not be shown: ${e.message}")
             }
         }
+    }
+
+    /** The native side gave up on the bottom surface of this generation. */
+    private fun bottomScreenFailed(generation: Int) {
+        val failed = bottomPresentation?.takeIf { it.generation == generation } ?: return
+        try {
+            failed.dismiss()
+        } catch (_: RuntimeException) {
+        }
+        bottomPresentation = null
+        retryBottomLater(failed.display, "lost its surface")
+    }
+
+    private fun retryBottomLater(display: Display, why: String) {
+        failedDisplay = display.displayId
+        failedDisplayState = display.state
+        val delay = bottomRetry.failed()
+        val next = if (delay < 0) "no more tries until the game is on screen again or a display changes" else "next try in $delay ms"
+        Log.w(TAG, "Bottom screen on display $failedDisplay $why; $next")
+        if (delay >= 0 && !bottomAway) {
+            bottomRetryPending = true
+            uiHandler.postDelayed(retryBottom, delay)
+        }
+    }
+
+    private fun resetBottomRetry() {
+        bottomRetry.reset()
+        bottomRetryPending = false
+        uiHandler.removeCallbacks(retryBottom)
     }
 
     private fun handleTouchEvent(viewW: Int, viewH: Int, ev: MotionEvent) {
@@ -560,6 +739,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private inner class BottomScreenPresentation(ctx: Context, display: Display) : Presentation(ctx, display) {
+        val generation = SurfaceGeneration.next()
         private var brightnessFollower: BottomDisplayHelper.BrightnessFollower? = null
         private var stripStats: TextView? = null
         private var pauseBtn: TextView? = null
@@ -572,6 +752,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             )
+            // the theme's own background would flash before the first picture
+            window?.setBackgroundDrawable(ColorDrawable(Color.BLACK))
             window?.let { BottomDisplayHelper.preferSixtyHz(it, display) }
             brightnessFollower = BottomDisplayHelper.BrightnessFollower(context, window).also {
                 it.setDimmed(bottomDimmed)
@@ -596,10 +778,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     override fun surfaceCreated(holder: SurfaceHolder) {}
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                         BottomDisplayHelper.voteThreeDsFrameRate(holder.surface)
-                        NativeBridge.nativeSetSurface(1, holder.surface, width, height)
+                        NativeBridge.nativeSetSurface(1, generation, holder.surface, width, height)
                     }
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        NativeBridge.nativeSetSurface(1, null, 0, 0)
+                        NativeBridge.nativeSetSurface(1, generation, null, 0, 0)
                     }
                 })
                 setOnTouchListener { v, ev ->
@@ -688,6 +870,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             pauseBtn = stripPill(if (paused.get()) "Resume" else "Pause", CalamansiTheme.CITRUS_GOLD) {
                 runOnUiThread {
                     paused.set(!paused.get())
+                    runState.set("paused", paused.get())
                     updateStripButtons(paused.get(), swapScreens, bottomDimmed)
                 }
             }
@@ -816,19 +999,31 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             )
     }
 
-    override fun onDestroy() {
-        sensorManager?.unregisterListener(this)
-        uiHandler.removeCallbacks(hudUpdater)
+    /**
+     * Closes the game, once. Done as soon as this activity is paused for good: Android may destroy it only after the
+     * next game's activity has started, and would then close that game and let save sync at its open saves.
+     */
+    private fun endGame() {
+        if (gameEnded) return
+        gameEnded = true
         running.set(false)
         try { gameThread?.join(2000) } catch (_: InterruptedException) {}
         try { bottomPresentation?.dismiss() } catch (_: RuntimeException) {}
         bottomPresentation = null
+        NativeBridge.nativeStopSession()
+        CalamansiNativeSaveSync.gameEnded(applicationContext)
+    }
+
+    override fun onDestroy() {
+        sensorManager?.unregisterListener(this)
+        uiHandler.removeCallbacks(hudUpdater)
+        uiHandler.removeCallbacks(retryBottom)
+        stoppedDialog?.dismiss()
+        endGame()
         displayListener?.let { l ->
             try { displayManager?.unregisterDisplayListener(l) } catch (_: RuntimeException) {}
         }
         displayListener = null
-        NativeBridge.nativeStopSession()
-        CalamansiNativeSaveSync.gameEnded(applicationContext)
         super.onDestroy()
     }
 }

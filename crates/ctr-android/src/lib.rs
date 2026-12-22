@@ -5,13 +5,17 @@
 
 #![allow(non_snake_case)]
 
+#[cfg(any(target_os = "android", test))]
+mod log_level;
+mod session;
+
 use ctr_runtime::builder::{
     build_title_package, inspect_ctr_dump, judge_android_device, load_build_manifest,
 };
 use ctr_runtime::profiles::supported_titles;
-use ctr_runtime::{CtrInputState, NativeTitleSession};
+use ctr_runtime::{CtrInputState, NativeTitleSession, NeedsBuild};
 use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jfloat, jint, jstring};
+use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 use std::ffi::c_void;
@@ -22,7 +26,7 @@ use std::sync::OnceLock;
 #[cfg(target_os = "android")]
 mod android_log {
     use libloading::Library;
-    use log::{Level, LevelFilter, Log, Metadata, Record};
+    use log::{Level, Log, Metadata, Record};
     use std::ffi::{c_char, c_int, CString};
     use std::sync::OnceLock;
 
@@ -31,13 +35,15 @@ mod android_log {
     struct Logger {
         _lib: Library,
         write: FnLogWrite,
+        filter: crate::log_level::Filter,
+        floor: c_int,
     }
     unsafe impl Send for Logger {}
     unsafe impl Sync for Logger {}
 
     impl Log for Logger {
         fn enabled(&self, metadata: &Metadata) -> bool {
-            metadata.level() <= Level::Info && !metadata.target().starts_with("cranelift")
+            metadata.level() <= self.filter.level(metadata.target())
         }
         fn log(&self, record: &Record) {
             if !self.enabled(record.metadata()) {
@@ -49,7 +55,8 @@ mod android_log {
                 Level::Info => 4,
                 Level::Debug => 3,
                 Level::Trace => 2,
-            };
+            }
+            .max(self.floor);
             let msg = format!("[{}] {}", record.target(), record.args());
             if let Ok(cmsg) = CString::new(msg.replace('\0', " ")) {
                 unsafe {
@@ -67,9 +74,12 @@ mod android_log {
             if let Ok(lib) = unsafe { Library::new("liblog.so") } {
                 if let Ok(sym) = unsafe { lib.get::<FnLogWrite>(b"__android_log_write\0") } {
                     let write = *sym;
-                    let logger = Box::leak(Box::new(Logger { _lib: lib, write }));
+                    let (filter, floor) = crate::log_level::from_properties();
+                    let most = filter.most();
+                    let logger = Box::leak(Box::new(Logger { _lib: lib, write, filter, floor }));
                     let _ = log::set_logger(logger);
-                    log::set_max_level(LevelFilter::Info);
+                    log::set_max_level(most);
+                    crate::session::log_panics();
                 }
             }
         });
@@ -144,18 +154,15 @@ mod android_window {
 
 struct SessionHolder {
     session: Option<NativeTitleSession>,
-    windows: [*mut c_void; 2],
-    window_sizes: [(u32, u32); 2],
+    /// the top and the bottom screen's surfaces, with the generation of the view each is of
+    windows: [Option<(i32, session::Window)>; 2],
 }
-
-unsafe impl Send for SessionHolder {}
 
 impl SessionHolder {
     fn new() -> Self {
         Self {
             session: None,
-            windows: [std::ptr::null_mut(); 2],
-            window_sizes: [(0, 0); 2],
+            windows: [None, None],
         }
     }
 }
@@ -207,7 +214,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeJudgeDevi
     _cls: JClass,
 ) -> jstring {
     android_log::init();
-    let json = serde_json::to_string(&judge_android_device()).unwrap_or_else(|_| "{}".to_owned());
+    let json = session::caught(|| Ok(serde_json::to_string(&judge_android_device())?)).unwrap_or_else(|_| "{}".to_owned());
     ret_jstr(&env, &json)
 }
 
@@ -219,7 +226,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeInspectDu
 ) -> jstring {
     android_log::init();
     let path_s = jstr(&mut env, &dump_path);
-    let out = match inspect_ctr_dump(&PathBuf::from(&path_s)) {
+    let out = match session::caught(|| inspect_ctr_dump(&PathBuf::from(&path_s))) {
         Ok(info) => serde_json::to_string(&info).unwrap_or_else(|_| "{}".to_owned()),
         Err(e) => serde_json::json!({ "error": format!("{e:#}") }).to_string(),
     };
@@ -234,7 +241,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeGetBuildM
 ) -> jstring {
     android_log::init();
     let dir_s = jstr(&mut env, &build_dir);
-    let out = match load_build_manifest(&PathBuf::from(&dir_s)) {
+    let out = match session::caught(|| load_build_manifest(&PathBuf::from(&dir_s))) {
         Ok(m) => serde_json::to_string(&m).unwrap_or_default(),
         Err(_) => String::new(),
     };
@@ -327,9 +334,6 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStartSess
     custom_driver_path: JString,
     res_scale: jint,
     swap_screens: jboolean,
-    primary_surface: JObject,
-    primary_w: jint,
-    primary_h: jint,
 ) -> jstring {
     android_log::init();
     let dir_s = jstr(&mut env, &build_dir);
@@ -341,55 +345,21 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStartSess
         Some(PathBuf::from(&drv_s))
     };
 
-    let mut holder = state().lock();
-    if let Some(old) = holder.session.take() {
-        old.save_caches();
-        drop(old);
-    }
-    // Preserve slot 1 if BottomScreenPresentation already attached before launch!
-    if !holder.windows[0].is_null() {
-        unsafe { android_window::release(holder.windows[0]) };
-        holder.windows[0] = std::ptr::null_mut();
-        holder.window_sizes[0] = (0, 0);
-    }
-
-    let primary_win = if !primary_surface.is_null() && primary_w > 0 && primary_h > 0 {
-        let win = unsafe {
-            android_window::from_surface(
-                env.get_raw() as *mut c_void,
-                primary_surface.as_raw() as *mut c_void,
-            )
-        };
-        holder.windows[0] = win;
-        holder.window_sizes[0] = (primary_w as u32, primary_h as u32);
-        win
-    } else {
-        std::ptr::null_mut()
-    };
-
-    let out = match NativeTitleSession::launch(
-        &PathBuf::from(&dir_s),
-        &PathBuf::from(&save_s),
-        drv_pb.as_deref(),
-        res_scale.clamp(1, 4) as u32,
-        swap_screens != 0,
-        primary_win,
-        primary_w.max(0) as u32,
-        primary_h.max(0) as u32,
-    ) {
-        Ok(mut sess) => {
-            if !holder.windows[1].is_null() && holder.window_sizes[1].0 > 0 && holder.window_sizes[1].1 > 0 {
-                let (sw, sh) = holder.window_sizes[1];
-                if let Err(e) = sess.set_android_surface(1, holder.windows[1], sw, sh) {
-                    log::error!("late attach of secondary surface failed: {e:#}");
-                }
-            }
-            let stats = serde_json::to_string(&sess.stats()).unwrap_or_else(|_| "{}".to_owned());
-            holder.session = Some(sess);
-            stats
-        }
-        Err(e) => serde_json::json!({ "error": format!("{e:#}") }).to_string(),
-    };
+    let started = session::start(|window, width, height| {
+        NativeTitleSession::launch(
+            &PathBuf::from(&dir_s),
+            &PathBuf::from(&save_s),
+            drv_pb.as_deref(),
+            res_scale.clamp(1, 4) as u32,
+            swap_screens != 0,
+            window,
+            width,
+            height,
+        )
+    });
+    let out = started.unwrap_or_else(|e| {
+        serde_json::json!({ "error": format!("{e:#}"), "rebuild": e.is::<NeedsBuild>() }).to_string()
+    });
     ret_jstr(&env, &out)
 }
 
@@ -398,6 +368,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSurfac
     env: JNIEnv,
     _cls: JClass,
     slot: jint,
+    generation: jint,
     surface: JObject,
     width: jint,
     height: jint,
@@ -406,34 +377,20 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSurfac
         return;
     }
     let idx = slot as usize;
-    let mut holder = state().lock();
-
-    // Detach old swapchain BEFORE releasing old ANativeWindow (Vulkan WSI spec!)
-    if let Some(sess) = holder.session.as_mut() {
-        let _ = sess.set_android_surface(idx, std::ptr::null_mut(), 0, 0);
+    if surface.is_null() || width <= 0 || height <= 0 {
+        session::detach_surface(idx, generation);
+        return;
     }
-    if !holder.windows[idx].is_null() {
-        unsafe { android_window::release(holder.windows[idx]) };
-        holder.windows[idx] = std::ptr::null_mut();
-        holder.window_sizes[idx] = (0, 0);
-    }
-
-    if !surface.is_null() && width > 0 && height > 0 {
-        let win = unsafe {
-            android_window::from_surface(
-                env.get_raw() as *mut c_void,
-                surface.as_raw() as *mut c_void,
-            )
-        };
-        if !win.is_null() {
-            holder.windows[idx] = win;
-            holder.window_sizes[idx] = (width as u32, height as u32);
-            if let Some(sess) = holder.session.as_mut() {
-                if let Err(e) = sess.set_android_surface(idx, win, width as u32, height as u32) {
-                    log::error!("set_android_surface(slot={idx}) failed: {e:#}");
-                }
-            }
-        }
+    // SAFETY: both are valid for this call, and the window's reference goes to `Window`
+    let ptr = unsafe {
+        android_window::from_surface(
+            env.get_raw() as *mut c_void,
+            surface.as_raw() as *mut c_void,
+        )
+    };
+    if !ptr.is_null() {
+        let window = session::Window { ptr, width: width as u32, height: height as u32 };
+        session::attach_surface(idx, generation, window);
     }
 }
 
@@ -451,10 +408,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStepFrame
     touch_y: jint,
     tilt_x: jfloat,
     tilt_y: jfloat,
-) {
-    let mut holder = state().lock();
-    if let Some(sess) = holder.session.as_mut() {
-        let _ = sess.step_frame(CtrInputState {
+) -> jint {
+    session::turn(&mut state().lock(), |sess, _| {
+        sess.step_frame(CtrInputState {
             buttons_mask: buttons_mask as u32,
             stick_x,
             stick_y,
@@ -465,7 +421,54 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStepFrame
             touch_y: touch_y.clamp(0, 239) as u16,
             tilt_x,
             tilt_y,
-        });
+        })
+    })
+}
+
+/// The game thread's turn while the game is paused: what changed since is applied and shown.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeIdle(
+    _env: JNIEnv,
+    _cls: JClass,
+) -> jint {
+    session::turn(&mut state().lock(), |sess, changed| {
+        if changed {
+            sess.redraw();
+        }
+        zakuro_core::FrameOutcome::Completed
+    })
+}
+
+/// Why the game ended by itself, once `nativeStepFrame` or `nativeIdle` said it did.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeTakeEndedMessage(
+    env: JNIEnv,
+    _cls: JClass,
+) -> jstring {
+    ret_jstr(&env, &session::take_ended())
+}
+
+/// Deletes the pipelines kept for the game in `build_dir`, closing it first if it runs. The bytes freed, or -1.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeClearShaderCache(
+    mut env: JNIEnv,
+    _cls: JClass,
+    build_dir: JString,
+) -> jlong {
+    let dir = PathBuf::from(jstr(&mut env, &build_dir));
+    let mut holder = state().lock();
+    if holder.session.as_ref().is_some_and(|sess| sess.build_dir == dir) {
+        session::close(&mut holder);
+    }
+    match session::caught(|| Ok(ctr_runtime::clear_shader_cache(&dir)?)) {
+        Ok(freed) => {
+            log::info!("cleared {} KB of kept pipelines in {}", freed / 1024, dir.display());
+            freed as jlong
+        }
+        Err(error) => {
+            log::error!("could not clear the kept pipelines in {}: {error:#}", dir.display());
+            -1
+        }
     }
 }
 
@@ -474,14 +477,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeGetKeyboa
     env: JNIEnv,
     _cls: JClass,
 ) -> jstring {
-    let holder = state().lock();
-    let json = holder
-        .session
-        .as_ref()
-        .and_then(|s| s.keyboard_prompt())
-        .and_then(|p| serde_json::to_string(&p).ok())
-        .unwrap_or_default();
-    ret_jstr(&env, &json)
+    ret_jstr(&env, &session::keyboard_json())
 }
 
 #[unsafe(no_mangle)]
@@ -492,10 +488,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeAnswerKey
     button: jint,
 ) {
     let t = jstr(&mut env, &text);
-    let mut holder = state().lock();
-    if let Some(sess) = holder.session.as_mut() {
-        sess.answer_keyboard(&t, button.max(0) as usize);
-    }
+    session::answer_keyboard(t, button.max(0) as usize);
 }
 
 #[unsafe(no_mangle)]
@@ -504,10 +497,16 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetResSca
     _cls: JClass,
     scale: jint,
 ) {
-    let mut holder = state().lock();
-    if let Some(sess) = holder.session.as_mut() {
-        sess.set_resolution_scale(scale.clamp(1, 4) as u32);
-    }
+    session::post(move |sess| sess.set_resolution_scale(scale.clamp(1, 4) as u32));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetHalfResBottom(
+    _env: JNIEnv,
+    _cls: JClass,
+    on: jboolean,
+) {
+    session::post(move |sess| sess.set_half_res_bottom(on != 0));
 }
 
 #[unsafe(no_mangle)]
@@ -516,10 +515,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSwapSc
     _cls: JClass,
     swap: jboolean,
 ) {
-    let mut holder = state().lock();
-    if let Some(sess) = holder.session.as_mut() {
-        sess.set_swap_screens(swap != 0);
-    }
+    session::post(move |sess| sess.set_swap_screens(swap != 0));
 }
 
 #[unsafe(no_mangle)]
@@ -528,10 +524,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetAntiAl
     _cls: JClass,
     mode: jint,
 ) {
-    let mut holder = state().lock();
-    if let Some(sess) = holder.session.as_mut() {
-        sess.set_anti_aliasing(mode.max(0) as u32);
-    }
+    session::post(move |sess| sess.set_anti_aliasing(mode.max(0) as u32));
 }
 
 #[unsafe(no_mangle)]
@@ -539,12 +532,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeGetStatsJ
     env: JNIEnv,
     _cls: JClass,
 ) -> jstring {
-    let holder = state().lock();
-    let json = match holder.session.as_ref() {
-        Some(sess) => serde_json::to_string(&sess.stats()).unwrap_or_else(|_| "{}".to_owned()),
-        None => "{}".to_owned(),
-    };
-    ret_jstr(&env, &json)
+    ret_jstr(&env, &session::stats_json())
 }
 
 #[unsafe(no_mangle)]
@@ -552,14 +540,5 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStopSessi
     _env: JNIEnv,
     _cls: JClass,
 ) {
-    let mut holder = state().lock();
-    if let Some(sess) = holder.session.take() {
-        sess.save_caches();
-        drop(sess);
-    }
-    for w in &mut holder.windows {
-        unsafe { android_window::release(*w) };
-        *w = std::ptr::null_mut();
-    }
-    holder.window_sizes = [(0, 0); 2];
+    session::stop();
 }

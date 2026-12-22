@@ -86,5 +86,6 @@ opt-level = 3
 opt-level = 3
 lto = "thin"
 codegen-units = 2
-panic = "abort"
+# a panic in the game ends its session with a message (crates/ctr-android/src/session.rs), not the app
+panic = "unwind"
 strip = "symbols"
