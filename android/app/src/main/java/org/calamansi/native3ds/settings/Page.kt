@@ -14,7 +14,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -25,6 +24,7 @@ import org.calamansi.native3ds.ui.BackdropView
 import org.calamansi.native3ds.ui.Icons
 import org.calamansi.native3ds.ui.Motion
 import org.calamansi.native3ds.ui.PadFocus
+import org.calamansi.native3ds.ui.PageScroll
 import org.calamansi.native3ds.ui.RunningGame
 import org.calamansi.native3ds.ui.Themes
 import org.calamansi.native3ds.ui.Ui
@@ -161,11 +161,7 @@ abstract class Page(protected val act: Activity) {
     }
 
     /** [column] in a scroll with [left] and [right] pixels beside it, and [top] and [bottom] dp. */
-    protected fun scroller(column: View, left: Int, top: Int, right: Int, bottom: Int) = ScrollView(act).apply {
-        isFillViewport = true
-        isFocusable = false // or the first stop of a controller could be the whole page
-        clipToPadding = false
-        scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+    protected fun scroller(column: View, left: Int, top: Int, right: Int, bottom: Int) = PageScroll(act).apply {
         addView(column, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val own = Ui.dp(act, bottom.toFloat())
         setPadding(left, Ui.dp(act, top.toFloat()), right, own + under)

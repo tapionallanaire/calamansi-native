@@ -337,11 +337,7 @@ public final class PUi {
         WindowCompat.setDecorFitsSystemWindows(a.getWindow(), false);
         View scrim = new View(a);
         ThemeParts.paint(scrim, ThemeParts.Part.TOPBAR, (col(a, R.color.pn_bg) & 0x00FFFFFF) | 0xEE000000);
-        ScrollView scroll = new ScrollView(a);
-        scroll.setFillViewport(true);
-        scroll.setFocusable(false);   // else a pad's first focus could be the whole page, framed; it still scrolls from the part that has the focus
-        scroll.setClipToPadding(false);
-        scroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        ScrollView scroll = new PageScroll(a);
         LinearLayout content = new LinearLayout(a);
         content.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

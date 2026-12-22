@@ -48,6 +48,7 @@ import org.calamansi.native3ds.ui.GamePages
 import org.calamansi.native3ds.ui.Icons
 import org.calamansi.native3ds.ui.Motion
 import org.calamansi.native3ds.ui.PadFocus
+import org.calamansi.native3ds.ui.PageScroll
 import org.calamansi.native3ds.ui.Route
 import org.calamansi.native3ds.ui.RowAction
 import org.calamansi.native3ds.ui.Rows
@@ -321,20 +322,13 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
         val column = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         if (enter) ViewCompat.setAccessibilityPaneTitle(column, inside ?: area ?: facts.name)
-        val scroll = ScrollView(act).apply {
-            isFocusable = false // else a pad's first focus is the whole page
-            isFillViewport = true
-            clipToPadding = false
-            scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+        val scroll = PageScroll(act).apply {
             addView(column, FrameLayout.LayoutParams(FILL, WRAP))
         }
         pane = scroll
         val now = area
         if (wide) {
-            val panel = ScrollView(act).apply {
-                isFocusable = false
-                isFillViewport = true
-                clipToPadding = false
+            val panel = PageScroll(act).apply {
                 isVerticalScrollBarEnabled = false
                 addView(panel(), FrameLayout.LayoutParams(FILL, WRAP))
             }
