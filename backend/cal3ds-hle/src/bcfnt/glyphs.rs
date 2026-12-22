@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `svc-a-apt-ipc`: APT:A/S/U and NS:C/S commands, shared font, BCFNT.
 //!
-//! A glyph of 8x8 pixels for each printable character of ASCII, drawn by the authors of the Zakuro engine
-//! (`engine/core/src/services/glyphs.rs`). Not a font of the console.
+//! A glyph of 8x8 pixels for each printable character of ASCII. Not a font of the console: this is `font8x8_basic` with the
+//! bits of a row the other way round, by Daniel Hepper after Marcel Sondaar and the VGA fonts of IBM, in the public domain
+//! (<https://github.com/dhepper/font8x8>). The Zakuro engine has the same one.
 
 /// From ' ' to '~'. A row is a byte, with the leftmost pixel in the highest bit.
 pub(super) const GLYPHS: [[u8; 8]; 95] = [

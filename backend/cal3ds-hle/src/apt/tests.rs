@@ -9,6 +9,7 @@ use crate::services::testing::Rig;
 use cal3ds_api::host::{Host, HostEvent, InputState, button};
 use cal3ds_api::{Settings, StateMode};
 use cal3ds_common::files::UserDirs;
+use cal3ds_fs::title::TitleMetadata;
 use cal3ds_fs::{LoadError, LoadResult};
 use cal3ds_kernel::framework::install;
 use cal3ds_kernel::ipc::{
@@ -533,6 +534,43 @@ fn what_apt_says_of_a_title() {
     ] {
         let reply = program.send(0x4D, &[low, flags], &[]);
         assert_eq!(reply[..3], [header(0x4D, 2, 0), code, 0], "{flags:#X} {:08X}", reply[1]);
+    }
+}
+
+#[test]
+fn the_version_of_an_installed_title() {
+    let folder = Folder::new("version");
+    let mut program = Program::new();
+    program.rig.m.dirs = folder.dirs();
+    install::<Cfg>(&mut program.rig.m);
+    let install_title = |medium, title_id: u64, title_version| {
+        let path = title_paths::metadata_path(&folder.dirs(), medium, title_id, false);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut tmd = TitleMetadata::default();
+        tmd.signature_type = cal3ds_fs::title::signature_type::RSA_2048_SHA256;
+        tmd.signature = vec![0; 0x100];
+        (tmd.title_id, tmd.title_version) = (title_id, title_version);
+        tmd.save(&path).unwrap();
+    };
+    let low = GAME as u32;
+    install_title(MediaType::Nand, GAME, 0x410);
+    install_title(MediaType::Sdmc, GAME, 0x820);
+    install_title(MediaType::Sdmc, GAME + 0x100, 0xC30);
+    // A title of the system with the same lower half, and the HOME menu of America.
+    install_title(MediaType::Nand, 0x0004_0010_0000_0000 | u64::from(low), 0x1040);
+    install_title(MediaType::Nand, 0x0004_0030_0000_8F02, 0x7000);
+    // NAND is 1, SD is 2, card is 4. The NAND comes first, and the next one if it does not have the title.
+    for (number, flags, version) in [
+        (low, 0x21, 0x410),
+        (low, 0x22, 0x820),
+        (low, 0x27, 0x410),
+        (low + 0x100, 0x27, 0xC30),
+        (low, 0x121, 0x1040),
+        (HOME, 0x11, 0x7000),
+        // Both kinds: it is an applet.
+        (HOME, 0x31, 0x7000),
+    ] {
+        assert_eq!(program.ok(0x4D, &[number, flags], &[])[..3], [header(0x4D, 2, 0), 0, version], "{flags:#X}");
     }
 }
 
