@@ -10,7 +10,7 @@ use cal3ds_api::{
     ErrorLevel, ErrorModule, ErrorSummary, KResult, ResultCode, State, StateError, StateReader, StateWriter,
 };
 use cal3ds_kernel::Machine;
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
 
 /// What it knows is `Apt`'s.
@@ -21,6 +21,8 @@ impl Module for Ns {
         Port { name: "ns:s", kind: PortKind::Service, max_sessions: 3, commands: NS_S },
         Port { name: "ns:c", kind: PortKind::Service, max_sessions: 1, commands: NS_C },
     ];
+    /// The state of the host is in `Apt`, which keeps it.
+    const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: true, keeps_host_state: false };
 
     fn create(_: &mut Machine) -> Self {
         Self
