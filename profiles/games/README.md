@@ -51,6 +51,7 @@ Run `python tools/check_profiles.py --gates` after editing `docs/env_switches.ts
 | [Kirby: Triple Deluxe](000400000010BF00/game.tsv) | `000400000010BF00` | `CTR-P-BALE` | USA | 0 | Built & Boot Verified |
 | [Metroid: Samus Returns](00040000001BB200/game.tsv) | `00040000001BB200` | `CTR-P-A9AE` | USA | 0 | Built & Boot Verified |
 | [Fire Emblem: Awakening](00040000000A0500/game.tsv) | `00040000000A0500` | `CTR-P-AFEE` | USA | 0 | Built & Boot Verified |
+| [Fire Emblem: Awakening](000400000009F100/game.tsv) | `000400000009F100` | `CTR-P-AFEP` | EUR | 0 | Supported |
 | [Fire Emblem Fates: Birthright](0004000000179400/game.tsv) | `0004000000179400` | `CTR-P-BFWE` | USA | 0 | Built & Boot Verified |
 | [Fire Emblem Fates: Conquest](0004000000179600/game.tsv) | `0004000000179600` | `CTR-P-BFXE` | USA | 0 | Built & Boot Verified |
 | [Fire Emblem Echoes: Shadows of Valentia](00040000001B4000/game.tsv) | `00040000001B4000` | `CTR-P-AJJE` | USA | 3 | Verified (Baseline 3) |

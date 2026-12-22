@@ -1,0 +1,24 @@
+# Fire Emblem: Awakening (CTR-P-AFEP, EUR)
+
+# ---- Identity ----
+title_id	000400000009F100
+product_code	CTR-P-AFEP
+name	Fire Emblem: Awakening
+region	EUR
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Engine & Runtime Overrides ----
+env	ZAKURO_ENHANCE=Combat 60 fps (original speed)
+
+# ---- Build & Discovery ----
+search_tokens	fire emblem awakening
+notes	Not run on a device yet. Takes the overrides of 00040000000A0500, moved to this release's addresses as it is built (crates/awakening-mods/src/awakening_eur.txt)
