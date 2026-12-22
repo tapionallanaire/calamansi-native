@@ -184,7 +184,7 @@ impl GameCheats {
     /// Adds a cheat file's cheats, off, but for those whose names are already in the list.
     fn import(&mut self, text: &str) -> Result<String> {
         let found = cheats::parse(text);
-        ensure!(!found.is_empty(), "No cheats were found in that file. Citra's [Name] format, Luma's cheats.txt and a JSON database are read.");
+        ensure!(!found.is_empty(), "No cheats were found in that file. The app reads text files with each cheat's name in [brackets] over its codes, and JSON lists.");
         let (mut added, mut there, mut cant_run) = (0, 0, 0);
         for mut cheat in found {
             if self.taken(&cheat.name) {

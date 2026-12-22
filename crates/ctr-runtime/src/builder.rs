@@ -245,7 +245,7 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
     let say = |pct: u32, detail: String| on_progress(BuildProgress { pct, detail, seconds_left: None });
     let stopped = || request.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed));
     let failed = |e: String| if e == "stopped" { anyhow!("the build was stopped") } else { anyhow!("AOT build failed: {e}") };
-    say(3, "Inspecting 3DS NCCH / ExHeader & CRO modules...".to_owned());
+    say(3, "Reading the game".to_owned());
 
     let info = inspect_ctr_dump(request.dump)?;
     let title_id = info.title_id;
@@ -288,7 +288,7 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
         log::warn!("no overrides are made for {:?} of {title_id:016X}, it is built without any", sources.build());
     }
 
-    say(8, format!("Discovering functions & CRO modules in {}...", info.app_title));
+    say(8, "Finding the game's code".to_owned());
     let changes = zakuro_core::recompile_changes::Changes::read(request.dump, request.update, title_id, request.mods_dir)
         .map_err(|e| anyhow!("the code of the update or of a mod can't be read: {e}"))?;
     if let Some(changes) = &changes {
@@ -306,10 +306,8 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
             generated_files.store(files, Ordering::Relaxed);
             generated_bytes.store(bytes, Ordering::Relaxed);
             override_count.store(overrides, Ordering::Relaxed);
-            say(
-                COMPILE_FROM,
-                format!("Generated {files} C units ({:.1} MiB, {overrides} overrides); compiling native arm64...", bytes as f64 / (1024.0 * 1024.0)),
-            );
+            log::info!("generated {files} C units ({:.1} MiB, {overrides} overrides)", bytes as f64 / (1024.0 * 1024.0));
+            say(COMPILE_FROM, "Making the game for this device".to_owned());
         }
         Event::Note(note) => log::info!("recomp: {note}"),
         _ => {}
@@ -342,18 +340,14 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
         let bytes = compiled.load(Ordering::Relaxed);
         on_progress(BuildProgress {
             pct: compile_percent(bytes, to_compile),
-            detail: if reused > 0 {
-                format!("Compiling native AOT code ({done}/{total} units, {reused} reused)...")
-            } else {
-                format!("Compiling native AOT code ({done}/{total} units)...")
-            },
+            detail: format!("Making the game for this device, part {done} of {total}"),
             seconds_left: seconds_left(compiling.elapsed(), bytes, to_compile),
         });
         !stopped()
     };
     compile::objects(&compiler, &c.dir, &plan.compile, &progress, false).map_err(failed)?;
 
-    say(COMPILE_TO, "Linking the native library...".to_owned());
+    say(COMPILE_TO, "Putting the parts together".to_owned());
     let objects: Vec<PathBuf> = c.sources.iter().map(|source| c.dir.join(source).with_extension("o")).collect();
     let library_name = if request.toolchain.is_none() && cfg!(windows) {
         format!("{}.dll", info.title_id_hex)
@@ -373,7 +367,7 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
     let _ = fs::remove_dir_all(&generated);
 
     // Extract all DVLB vertex shaders from ExeFS + RomFS (GARC / mini / LZ11 / SARC / darc / NARC)
-    say(91, "Extracting vertex shaders (GARC/BCH/DVLB) for zero-stutter pre-warm...".to_owned());
+    say(91, "Collecting the game's effects".to_owned());
     let vertex_shaders_extracted = match Title::load(request.dump) {
         Ok(title) => {
             let found = recomp3ds::shaders::find(&title);
@@ -424,7 +418,8 @@ fn build(request: &BuildRequest, work: &Path, on_progress: &(dyn Fn(BuildProgres
     }
     remove_other_code(request.out_dir, &code_dir, &library_name);
 
-    say(100, format!("Build complete in {:.1}s ({vertex_shaders_extracted} vertex shaders extracted)!", manifest.build_secs));
+    log::info!("built in {:.1} s, {vertex_shaders_extracted} vertex shaders", manifest.build_secs);
+    say(100, "Built".to_owned());
     Ok(manifest)
 }
 

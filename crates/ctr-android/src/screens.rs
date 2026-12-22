@@ -91,9 +91,3 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeDismissTo
     }
     jboolean::from(floated)
 }
-
-/// The credit PokeDaisy's licence asks for where the app shows its credits.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeOneScreenCredit(env: JNIEnv, _cls: JClass) -> jstring {
-    ret_jstr(&env, ctr_runtime::one_screen::ATTRIBUTION)
-}
