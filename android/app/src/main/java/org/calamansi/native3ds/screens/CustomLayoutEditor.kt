@@ -243,6 +243,7 @@ internal class CustomLayoutEditor(private val act: Activity, private val tid: St
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = if (screen == chosen) 2 * edge else edge
                 paint.color = colours[screen]
+                box.inset(paint.strokeWidth / 2, paint.strokeWidth / 2)
                 canvas.drawRect(box, paint)
                 paint.style = Paint.Style.FILL
                 if (screen == chosen) canvas.drawCircle(box.right, box.bottom, 4 * edge, paint)
