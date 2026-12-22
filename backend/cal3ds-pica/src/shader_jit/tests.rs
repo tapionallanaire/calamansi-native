@@ -189,3 +189,7 @@ fn every_program_compiles() {
     let long = [0x38 << 26 | 1 << 22 | 0x20 << 10; PROGRAM_WORDS];
     assert!(check(&long, &[0b0101 | 1 << 4 | 1 << 13 | 1 << 22 | 0x1B << 6; PROGRAM_WORDS]) < 1 << 18);
 }
+
+/// These run what was compiled.
+#[cfg(target_arch = "aarch64")]
+mod on_arm64;
