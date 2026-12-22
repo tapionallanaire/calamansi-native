@@ -236,6 +236,35 @@ fn values_are_brought_into_range() {
     assert_eq!((settings.custom_second_layer_opacity, settings.gdbstub_port), (62, 24689));
 }
 
+/// `std::stoll` takes no other base, and the C++ keeps the value from before if it throws.
+#[test]
+fn the_time_is_a_decimal_number() {
+    let time = |text: &str| stored(&format!("[System]\ninit_time = {text}\n"), "").init_time;
+    assert_eq!((time("0946731602"), time("+12 s"), time("0x10")), (946731602, 12, 0));
+    for text in ["", "soon", "-", "99999999999999999999"] {
+        assert_eq!(time(text), 946731601, "{text}");
+    }
+}
+
+/// The files that the Kotlin side wrote have `turbo_limit` below `[Core]`, here behind `[Renderer]`.
+#[test]
+fn a_new_turbo_limit_is_not_hidden_by_that_of_another_section() {
+    let folder = Folder::new();
+    let title = format!("custom/{TITLE:016X}.ini");
+    let own = folder.write(&title, "[Renderer]\nframe_limit = 90\n[Core]\nturbo_limit = 150\n");
+    let turbo = || load(&folder.0, Some(TITLE)).unwrap().turbo_limit;
+    assert_eq!(turbo(), 150.0);
+    set_current(&folder.0, Some(TITLE), "turbo_limit", "300").unwrap();
+    assert_eq!(turbo(), 300.0);
+    std::fs::write(&own, "[Core]\nturbo_limit = 150\n").unwrap();
+    set_value(&own, "Renderer", "turbo_limit", None).unwrap();
+    assert!(!own.exists());
+    // What the core reads counts in its section only, and stays in the others.
+    let global = folder.write("config.ini", "[Core]\nframe_limit = 1\n");
+    set_value(&global, "Renderer", "frame_limit", Some("50")).unwrap();
+    assert!(std::fs::read_to_string(&global).unwrap().starts_with("[Core]\nframe_limit = 1\n"));
+}
+
 #[test]
 fn without_the_limiter_there_is_no_limit() {
     let global = "[Renderer]\nuse_frame_limit = false\nframe_limit = 150\n";

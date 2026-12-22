@@ -124,6 +124,14 @@ impl Ini {
             .filter(|entry| entry.key == key && !entry.value.is_empty())
             .find_map(|e| read(&e.value))
     }
+
+    /// The sections besides `section` in which [`Ini::last`] would find the key.
+    pub fn other_sections(&self, section: &str, key: &str) -> Vec<String> {
+        let found = |entry: &&Entry| {
+            entry.key == key && !entry.value.is_empty() && !entry.section.eq_ignore_ascii_case(section)
+        };
+        self.entries.iter().filter(found).map(|entry| entry.section.clone()).collect()
+    }
 }
 
 /// `text` with the key set, or without it. The rest stays, comments and line ends too. `None` if the value would not be

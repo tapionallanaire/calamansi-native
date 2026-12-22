@@ -80,6 +80,13 @@ impl Key {
                 usable.then(|| Value::Text(numbers.join(",")))
             }
             (_, Value::Text(_)) => Some(text).filter(|text| !text.is_empty()).map(|text| Value::Text(text.into())),
+            // `std::stoll`: base 10, unlike the other numbers. One that does not fit is no value.
+            (_, Value::Int(_)) if self.name == "init_time" => {
+                let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+                let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+                let number = text[..text.len() - digits.len() + end].parse::<i64>().ok()?;
+                Some(Value::Int(number.into()))
+            }
             (Reader::Core, Value::Bool(_)) => ini::boolean(text).map(Value::Bool),
             (Reader::Core, Value::Int(_)) => ini::integer(text).map(|number| Value::Int(number.into())),
             (Reader::Core, Value::Float(_)) => ini::real(text).map(Value::Float),
@@ -231,6 +238,9 @@ pub fn default_ini() -> String {
 
 /// Sets one `section/key` and leaves the rest of the file, comments included, as it is.
 ///
+/// A value that the app would find in another section goes, or it could hide the new one: the Kotlin side writes
+/// `turbo_limit` below `[Core]`, and the sections of a title's file come in any order.
+///
 /// Makes the file if there is none. `None` takes the key out, and the file away with it if that was all it held.
 pub fn set_value(file: &Path, section: &str, key: &str, value: Option<&str>) -> io::Result<()> {
     let old = match files::read(file) {
@@ -239,7 +249,12 @@ pub fn set_value(file: &Path, section: &str, key: &str, value: Option<&str>) -> 
         Err(_) if !files::exists(file) => String::new(),
         Err(error) => return Err(error),
     };
-    let new = ini::with_value(&old, section, key, value).ok_or_else(|| {
+    let others = match Key::by_name(key) {
+        Some(Key { reader: Reader::App, .. }) => Ini::parse(&old).other_sections(section, key),
+        _ => Vec::new(),
+    };
+    let cleared = others.iter().try_fold(old.clone(), |text, other| ini::with_value(&text, other, key, None));
+    let new = cleared.and_then(|text| ini::with_value(&text, section, key, value)).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, format!("{section}/{key} cannot be {value:?} in a settings file"))
     })?;
     if new == old {
