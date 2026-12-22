@@ -9,6 +9,8 @@
     android:drawablePadding="20dp"
     android:gravity="center_vertical"
     android:paddingStart="20dp"
+    android:paddingTop="4dp"
     android:paddingEnd="24dp"
+    android:paddingBottom="4dp"
     android:textAppearance="?android:attr/textAppearanceMedium"
     android:textColor="?android:attr/textColorAlertDialogListItem" />

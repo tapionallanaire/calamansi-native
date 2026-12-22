@@ -37,11 +37,11 @@ class ButtonMap(private val act: Activity, private val tid: String, private val 
 
     fun shortcuts() = list("Shortcuts", AppAction.entries.map { it.label to it.target }, "shortcut") { column, redraw ->
         Ui.add(column, Ui.small(act, "Menu opens the game menu. Hold it for the quick menu."), 0)
-        val row = Ui.Setting(act, "", "Buttons to press at once", null)
+        val row = Ui.Setting(act, "", AppAction.COMBO.label, null)
         Icons.tile(row.tile, "addons")
         row.value(comboName(act, tid) ?: "None chosen").chevron(act)
         row.view.setOnClickListener { combo { row.value(comboName(act, tid) ?: "None chosen"); redraw() } }
-        Ui.add(column, row.view, 4)
+        Ui.add(column, Ui.listCard(act).also { it.addView(row.view, Ui.fill()) }, 6)
     }
 
     /** The buttons of [AppAction.COMBO]. */

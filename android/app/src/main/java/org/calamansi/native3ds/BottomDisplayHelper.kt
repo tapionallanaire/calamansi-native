@@ -198,7 +198,7 @@ object BottomDisplayHelper {
             }
             if (hint) {
                 val tv = TextView(dialog.context).apply {
-                    text = "Build continues in background. Tap either screen or press any button to wake."
+                    text = "The screens are off and the work goes on. Touch a screen or press a button to come back."
                     setTextColor(0xFF8A8A8A.toInt())
                     textSize = 15f
                     gravity = Gravity.CENTER

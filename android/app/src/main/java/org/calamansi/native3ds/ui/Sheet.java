@@ -122,6 +122,7 @@ public class Sheet extends AlertDialog.Builder {
         if (hasTitle) d.setTitle(title);   // the window's title, for TalkBack; Android's own title view stays hidden under the custom one
         PARTS.put(d, laid);
         d.create();
+        if (laid[0] != null) makeRoom(d.getWindow().getDecorView(), laid[0]);
         if (content != null) fixContrast(content, attr(d.getContext(), android.R.attr.colorBackground), attr(d.getContext(), android.R.attr.textColorPrimary), attr(d.getContext(), android.R.attr.textColorSecondary));
         buttonRow(d);
         Feel.dialog(d);   // a choice picked in the list clicks
@@ -150,6 +151,16 @@ public class Sheet extends AlertDialog.Builder {
         View f = d.getCurrentFocus();
         if (f != null && !f.isInTouchMode()) f.requestFocus();   // the frame shows on what the dialog focused first
         return d;
+    }
+
+    /** Held sideways, the keyboard leaves room for the field or for the title: then the title, which TalkBack has said, makes room */
+    private static void makeRoom(View decor, View title) {
+        android.graphics.Rect free = new android.graphics.Rect();
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            decor.getWindowVisibleDisplayFrame(free);
+            int now = free.height() < dp(decor.getContext(), 280) ? View.GONE : View.VISIBLE;
+            if (title.getVisibility() != now) title.setVisibility(now);
+        });
     }
 
     /** A dialog's title changes while it shows (a slider's value in it, a download that starts) */
@@ -238,6 +249,7 @@ public class Sheet extends AlertDialog.Builder {
             super(c);
             setOrientation(VERTICAL);
             setClipChildren(false);   // a slider's thumb reaches into the panel's side room
+            setClipToPadding(false);
         }
 
         /** A group (a text, the tabs, a slider, a list of rows), {@link #GROUP} under the one before */

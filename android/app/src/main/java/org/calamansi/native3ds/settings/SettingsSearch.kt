@@ -56,7 +56,7 @@ object SettingsSearch {
         }
         box.group(field)
         val results = box.group(Sheet.Body(act))
-        val sheet = Sheet(act).setTitle("Search settings").setView(box).setNegativeButton("Close", null).create()
+        val sheet = Sheet(act).setTitle("Search settings").setView(box).create() // no button: sideways the keyboard leaves room for that or for a result
 
         fun show(query: String) {
             results.removeAllViews()

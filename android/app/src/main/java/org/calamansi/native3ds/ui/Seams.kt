@@ -189,7 +189,7 @@ object Seams {
             Toasts.makeText(act, "This console has a new number.", 1).show()
             changed()
         },
-        "swap_faces" to RowAction { act, tid, changed -> Controls.swapFaceButtons(appPrefs(act), tid.orEmpty()); changed() },
+        "swap_faces" to RowAction { act, tid, changed -> Controls.swapFaceButtons(appPrefs(act), tid.orEmpty()); changed(); Toasts.makeText(act, "The buttons are swapped.", 0).show() },
         "reset_controls" to RowAction { act, tid, changed -> Controls.reset(appPrefs(act), tid.orEmpty()); changed() },
         "fg_files" to RowAction({ act, _ -> if (FrameGeneration.ready(act)) "Added" else "Not added" }, { act, _ -> act is ComponentActivity }) { act, _, changed ->
             FrameGeneration.pick(act, changed)
