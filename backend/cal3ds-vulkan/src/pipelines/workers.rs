@@ -423,7 +423,8 @@ mod tests {
         assert_eq!(workers.take_optimized(quiet, 100), 0);
     }
 
-    /// Runs on any Linux in a binary for Android.
+    /// Runs on any Linux in a binary for Android. Android lets an app take a thread's priority back up, a container only
+    /// with `--ulimit nice=40`.
     #[cfg(target_os = "android")]
     #[test]
     fn a_held_back_worker_is_let_go() {
@@ -435,6 +436,14 @@ mod tests {
             }
             // SAFETY: no pointers.
             unsafe { (sched_getscheduler(thread), getpriority(0, thread as _)) }
+        }
+        let may_go_up = std::thread::spawn(|| {
+            cal3ds_common::host::set_low_priority(true);
+            cal3ds_common::host::set_low_priority(false);
+            scheduling(builder_id()).1 == 0
+        });
+        if !may_go_up.join().unwrap() {
+            return eprintln!("not tested, priorities cannot be raised here");
         }
         const IDLE: i32 = 5;
         set_background_throttled(true);

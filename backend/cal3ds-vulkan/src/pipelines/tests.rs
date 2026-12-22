@@ -607,6 +607,11 @@ fn pipelines_of_the_session_before() {
     assert!(scene.draw(&state, &all, 0.5, BuildFor::Draw));
     assert_eq!(scene.pixel(), RED);
     scene.cache.builds.core.driver.save();
+    // SAFETY: nothing builds with it now.
+    let size = |cache: &Cache| unsafe {
+        let handle = cache.builds.core.driver.handle();
+        scene.gfx.device.raw.get_pipeline_cache_data(handle.handle).unwrap().len()
+    };
 
     // The next session. The flag of one that crashed is seen, that of this process is not.
     std::fs::write(&flag, []).unwrap();
@@ -614,9 +619,8 @@ fn pipelines_of_the_session_before() {
     assert!(next.load_crashed(5) && !scene.cache.load_crashed(5));
     next.load(5, &progress, |_| {});
     assert!(!next.load_crashed(5));
-    // SAFETY: nothing else uses it.
-    let data = unsafe { scene.gfx.device.raw.get_pipeline_cache_data(next.builds.core.driver.handle().handle) };
-    assert!(data.unwrap().len() > 32, "the driver was given nothing");
+    // Only a header with drivers that keep nothing, as lavapipe.
+    assert!(size(&next) >= size(&scene.cache), "the driver was not given what the session before had");
     let files = std::fs::read_dir(driver_cache::folder(&dirs)).unwrap();
     let names: Vec<_> = files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
     assert!(names.iter().any(|name| name.starts_with("0000000000000005-") && name.ends_with(".bin")), "{names:?}");

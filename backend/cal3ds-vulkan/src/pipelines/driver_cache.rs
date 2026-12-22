@@ -286,7 +286,8 @@ impl Drop for CacheHandle {
 }
 
 struct Stored {
-    title: u64,
+    /// `None` until [`DriverCache::load`]. There is nothing to keep then, and no title to keep it for.
+    title: Option<u64>,
     /// How large the driver's data in the file is, as it was loaded or last written. A cache of that size is not written
     /// again.
     size: usize,
@@ -307,7 +308,7 @@ impl DriverCache {
             device: device.clone(),
             store: keep.then(|| Store { folder: folder(dirs), driver: Driver::new(device) }),
             handle: Mutex::new(handle),
-            stored: Mutex::new(Stored { title: 0, size: 0 }),
+            stored: Mutex::new(Stored { title: None, size: 0 }),
         }
     }
     pub fn handle(&self) -> Arc<CacheHandle> {
@@ -317,7 +318,7 @@ impl DriverCache {
     pub fn load(&self, title: u64) {
         let mut stored = self.stored.lock();
         // Nothing of this title is stored yet, whatever the title before had.
-        *stored = Stored { title, size: 0 };
+        *stored = Stored { title: Some(title), size: 0 };
         let data = self.store.as_ref().filter(|store| make_folder(&store.folder)).and_then(|store| store.load(title));
         let data = data.unwrap_or_default();
         if !data.is_empty() {
@@ -336,6 +337,7 @@ impl DriverCache {
     pub fn save(&self) {
         let Some(store) = &self.store else { return };
         let mut stored = self.stored.lock();
+        let Some(title) = stored.title else { return };
         let handle = self.handle();
         // SAFETY: the driver sees to it that others use the cache meanwhile.
         let data = match unsafe { self.device.raw.get_pipeline_cache_data(handle.handle) } {
@@ -352,12 +354,12 @@ impl DriverCache {
             return;
         }
         let start = Instant::now();
-        if let Err(error) = store.write(&store.folder.join(store.driver.file(stored.title)), &data) {
+        if let Err(error) = store.write(&store.folder.join(store.driver.file(title)), &data) {
             return log::error!(target: "Render.Vulkan", "Error during pipeline cache write: {error}");
         }
         // A title's first file for this driver: the files of drivers not used lately go.
         if stored.size == 0 {
-            store.prune(stored.title);
+            store.prune(title);
         }
         log::info!(
             target: "Render.Vulkan",

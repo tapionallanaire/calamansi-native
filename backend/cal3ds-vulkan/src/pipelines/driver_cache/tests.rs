@@ -151,6 +151,8 @@ fn a_cache_that_is_as_stored_is_not_written() {
     let folder = Folder::new("save");
     let dirs = folder.dirs();
     let cache = DriverCache::new(&device, &dirs, true);
+    cache.save();
+    assert_eq!(names(&folder), 0, "it is no title's yet");
     cache.load(TITLE);
     cache.save();
     let path = super::folder(&dirs).join(Driver::new(&device).file(TITLE));

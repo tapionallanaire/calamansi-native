@@ -41,7 +41,7 @@ fn to_spirv(shader: &Rewritten, stage: naga::ShaderStage) -> Result<Vec<u32>, St
     let mut module = naga::front::glsl::Frontend::default()
         .parse(&options, &shader.source)
         .map_err(|error| error.emit_to_string(&shader.source))?;
-    mend(&mut module);
+    mend(&mut module)?;
     // A texture and its sampler are at one binding, which naga takes for a mistake.
     let info = Validator::new(ValidationFlags::all() - ValidationFlags::BINDINGS, Capabilities::all())
         .validate(&module)
@@ -60,7 +60,7 @@ fn to_spirv(shader: &Rewritten, stage: naga::ShaderStage) -> Result<Vec<u32>, St
     fill_shells(words, &shader.shells)
 }
 
-fn mend(module: &mut Module) {
+fn mend(module: &mut Module) -> Result<(), String> {
     let arrays = mend_arrays(module);
     let Module { functions, entry_points, .. } = module;
     let functions = functions.iter_mut().map(|(_, function)| function);
@@ -68,7 +68,7 @@ fn mend(module: &mut Module) {
         let handles: Vec<_> = function.expressions.iter().map(|(handle, _)| handle).collect();
         for handle in handles {
             mend_element(&mut function.expressions, handle, &arrays);
-            mend_gather(&mut function.expressions, handle);
+            mend_gather(&mut function.expressions, handle)?;
         }
         // Undefined in GLSL if it comes to that, and an error for naga.
         if let Some(result) = &function.result {
@@ -76,6 +76,7 @@ fn mend(module: &mut Module) {
             mend_returns(&mut function.body, zero);
         }
     }
+    Ok(())
 }
 /// naga's front end makes an ordinary array of a `uniform texture2D name[3]`, which none of its back ends takes. The
 /// right type is there, only nothing in GLSL makes one.
@@ -114,7 +115,7 @@ fn mend_element(
 /// The gradient that says that a `textureGrad` was a `textureGather`. The other gradient is the component then.
 const GATHER: f32 = -7919.0;
 /// naga's front end has no `textureGather`, the rest of it does.
-fn mend_gather(expressions: &mut naga::Arena<Expression>, handle: Handle<Expression>) {
+fn mend_gather(expressions: &mut naga::Arena<Expression>, handle: Handle<Expression>) -> Result<(), String> {
     use naga::{Literal, SampleLevel, SwizzleComponent};
     let value = |mut at: Handle<Expression>| {
         loop {
@@ -133,15 +134,19 @@ fn mend_gather(expressions: &mut naga::Arena<Expression>, handle: Handle<Express
             }
         }
     };
-    let Expression::ImageSample { level: SampleLevel::Gradient { x, y }, .. } = expressions[handle] else { return };
+    let Expression::ImageSample { level: SampleLevel::Gradient { x, y }, .. } = expressions[handle] else {
+        return Ok(());
+    };
     if value(x) != Some(GATHER) {
-        return;
+        return Ok(());
     }
-    let component = value(y).and_then(|component| SwizzleComponent::XYZW.get(component as usize).copied());
-    // What is no component stays a gradient, which nobody should write.
-    if let (Some(component), Expression::ImageSample { level, gather, .. }) = (component, &mut expressions[handle]) {
+    let component = value(y).filter(|component| *component >= 0.0);
+    let component = component.and_then(|component| SwizzleComponent::XYZW.get(component as usize).copied());
+    let component = component.ok_or("the component of a textureGather is no constant from 0 to 3")?;
+    if let Expression::ImageSample { level, gather, .. } = &mut expressions[handle] {
         (*level, *gather) = (SampleLevel::Zero, Some(component));
     }
+    Ok(())
 }
 fn mend_returns(block: &mut naga::Block, zero: Handle<Expression>) {
     use naga::Statement;
@@ -224,7 +229,7 @@ fn tokens(source: &str) -> Vec<&str> {
             rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
             continue;
         } else if rest.starts_with("/*") {
-            let end = rest.find("*/").map_or(rest.len(), |at| at + 2);
+            let end = rest[2..].find("*/").map_or(rest.len(), |at| at + 4);
             rest = &rest[end..];
             result.push(" ");
             continue;

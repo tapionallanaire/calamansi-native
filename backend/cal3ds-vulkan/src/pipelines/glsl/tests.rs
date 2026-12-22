@@ -147,6 +147,33 @@ fn samplers_as_parameters_and_gathers() {
     assert!(all(&words, 88).iter().all(|sample| sample[4] & 4 == 0), "OpImageSampleExplicitLod with a gradient");
 }
 
+/// A component that is not understood would leave a `textureGrad` with the gradient that marks it.
+#[test]
+fn the_component_of_a_gather() {
+    let gather = |component: &str| {
+        format!(
+            "{HEAD}layout(set = 0, binding = 0) uniform sampler2D tex; const int GREEN = 1;
+             void main() {{ color = textureGather(tex, uv, {component}); }}"
+        )
+    };
+    for (component, number) in [("GREEN", 1), ("GREEN + 1", 2), ("3", 3), ("int(2)", 2)] {
+        let words = fragment(&gather(component), &[]);
+        let gathers = all(&words, 96);
+        assert_eq!(gathers.len(), 1, "{component}");
+        let used = all(&words, 43).into_iter().find(|constant| constant[1] == gathers[0][4]).unwrap()[2];
+        assert_eq!(used, number, "{component}");
+    }
+    for faulty in ["4", "-1", "int(uv.x)"] {
+        assert!(compile(&gather(faulty), vk::ShaderStageFlags::FRAGMENT, &[]).is_err(), "{faulty}");
+    }
+}
+
+#[test]
+fn comments() {
+    assert_eq!(tokens("a/*/ b /*/c//d\ne").concat(), "a c\ne");
+    assert_eq!(tokens("a/**/b/* c").concat(), "a b ");
+}
+
 #[test]
 fn a_function_may_end_without_a_value() {
     fragment(
