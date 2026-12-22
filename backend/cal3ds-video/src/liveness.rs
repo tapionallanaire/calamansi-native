@@ -2,136 +2,59 @@
 //! Unit `raster-cache-liveness`: Frame liveness graph, memory ranges, trust policy and run-ahead GPU skipping.
 //!
 //! Which work of a frame reaches the screen: ranges of memory followed from the display back to the
-//! draws. Pure functions; `frame_liveness` feeds them.
+//! draws. No GPU, registers or settings in here; `frame_liveness` feeds it.
+//!
+//! A mistake in here leaves out visible work, so wherever something is not known exactly, it counts as needed.
 
-use cal3ds_api::PAddr;
+mod column_use;
+mod memory_ranges;
+mod run_ahead;
+mod solver;
+mod trust;
 
-/// Kind of image in the top bits, then bits per pixel and width. 0 is unknown.
-pub type MemoryLayout = u32;
+pub use column_use::{ColumnUseTracker, DepthUseTracker, DrawKey};
+pub use memory_ranges::{
+    LayoutKind, LinePattern, MemoryLayout, MemoryRange, MemoryRanges, cut_out_range, layout_pixels, make_layout,
+};
+pub use run_ahead::{RunAheadSkip, SkipStats};
+pub use solver::{Edge, Link, Look, Outcome, ShownPlace, Solver, StaleRows, Step, StepKind, mix_hash};
+pub use trust::{Judgement, Leaving, Trust};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MemoryRange {
-    pub start: PAddr,
-    pub end: PAddr,
-    pub layout: MemoryLayout,
-}
-/// Lines with gaps, as one eye's half of a side by side picture.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LinePattern {
-    pub origin: PAddr,
-    pub line: u32,
-    pub gap: u32,
-}
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MemoryRanges {
-    ranges: Vec<MemoryRange>,
-    gaps: Vec<(MemoryRange, LinePattern)>,
-}
-impl MemoryRanges {
-    pub fn is_empty(&self) -> bool {
-        self.ranges.is_empty() && self.gaps.is_empty()
-    }
-    pub fn intersects(&self, range: &MemoryRange) -> bool {
-        todo!("raster-cache-liveness")
-    }
-    pub fn add(&mut self, range: MemoryRange) {
-        todo!("raster-cache-liveness")
-    }
-    pub fn remove(&mut self, range: &MemoryRange) {
-        todo!("raster-cache-liveness")
-    }
-    pub fn remove_lines(&mut self, range: &MemoryRange, lines: &LinePattern) {
-        todo!("raster-cache-liveness")
-    }
-}
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StepKind {
-    #[default]
-    Draw,
-    Copy,
-    Transfer,
-    Fill,
-    GuestRead,
-}
-/// How rows of an output come from rows of an input.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Link {
-    Whole,
-    Rows { buffer: u8 },
-    Mapped { buffer: u8, scale: f32, offset: f32, row_bytes: u32, rows: u32, edge: Edge },
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Edge {
-    Stops,
-    Repeats,
-    Mirrors,
-}
-/// One piece of work in a frame. Colour, depth and stencil are its three writes.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Step {
-    pub key: u64,
-    pub kind: StepKind,
-    pub writes: [MemoryRange; 3],
-    pub reads: Vec<(MemoryRange, Option<Link>)>,
-    pub rows: (u32, u32),
-    pub buffer_start: [PAddr; 3],
-    pub row_bytes: [u32; 3],
-    pub lines: LinePattern,
-    pub replaces: bool,
-    pub replaces_depth: bool,
-    pub replaces_stencil: bool,
-    pub renews: bool,
-    pub shown: bool,
-    pub always_carried_out: bool,
-    pub is_image: bool,
-}
-
+/// Hasher for step keys, which are hashes already.
 #[derive(Default)]
-pub struct Solver {
-    _private: (),
-}
-impl Solver {
-    /// Whether each step of `current` is needed, given that `previous` ran before and that `shown` was
-    /// on screen lately (range, last frame). `None` if it did not settle.
-    pub fn solve(&mut self, previous: &[Step], current: &[Step], shown: &[(MemoryRange, u32)]) -> Option<Vec<bool>> {
-        todo!("raster-cache-liveness")
+struct KeyHasher(u64);
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(byte.into());
+        }
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0 ^ value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     }
 }
+type KeyMap<T> = HashMap<u64, T, BuildHasherDefault<KeyHasher>>;
 
-/// How long a key must have been unseen before it is left out, and what it costs to be wrong.
-#[derive(Default)]
-pub struct Trust {
-    _private: (),
-}
-impl Trust {
-    pub fn note(&mut self, key: u64, unseen: bool, frame: u64) {
-        todo!("raster-cache-liveness")
-    }
-    pub fn may_leave_out(&self, key: u64, frame: u64) -> bool {
-        todo!("raster-cache-liveness")
-    }
-    pub fn was_wrong(&mut self, key: u64, frame: u64) {
-        todo!("raster-cache-liveness")
-    }
-}
-
-/// `run_ahead_gpu_skip_policy`: which work of a suppressed frame the following frames read.
-#[derive(Default)]
-pub struct RunAheadSkip {
-    _private: (),
-}
-impl RunAheadSkip {
-    pub fn learn(&mut self, suppressed: &[Step], next: &[Step]) {
-        todo!("raster-cache-liveness")
-    }
-    pub fn may_skip(&self, step: &Step) -> bool {
-        todo!("raster-cache-liveness")
-    }
-    pub fn may_skip_all(&self) -> bool {
-        todo!("raster-cache-liveness")
-    }
-    pub fn reset(&mut self) {
-        *self = Self::default();
+#[cfg(test)]
+mod test_random {
+    /// Small repeatable generator (splitmix64) for the comparisons with brute force.
+    pub struct Random(pub u64);
+    impl Random {
+        pub fn below(&mut self, limit: u32) -> u32 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) % u64::from(limit)) as u32
+        }
+        pub fn one_in(&mut self, n: u32) -> bool {
+            self.below(n) == 0
+        }
     }
 }
