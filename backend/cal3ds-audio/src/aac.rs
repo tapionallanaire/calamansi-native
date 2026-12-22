@@ -40,6 +40,8 @@ const ERROR: u32 = 1;
 const REPLY_RATES: [u32; 9] = [48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000];
 /// The rates of a stream, by the number they have there.
 const STREAM_RATES: [u32; 12] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000];
+/// The profile that headers and program configurations must have, and that a stream without headers has.
+const LOW_COMPLEXITY: u8 = 1;
 /// Of a stream without headers: 44100 Hz, the default of faad2.
 const DEFAULT_RATE: u8 = 4;
 /// Bytes that faad2 skips to find the next header.
@@ -168,7 +170,9 @@ impl AacDecoder {
     /// Appends to `channels`, and puts rate and channels of each frame into the reply.
     fn decode_all(&mut self, mut data: &[u8], channels: &mut [Vec<i16>; 2], reply: &mut Message) -> Result<(), String> {
         if self.stream.is_none() {
-            self.stream = Some(Stream::open(data).ok_or("this is no stream of low complexity")?);
+            let (stream, header) = Stream::open(data).ok_or("this is no stream of low complexity")?;
+            self.stream = Some(stream);
+            data = &data[header..];
         }
         let stream = self.stream.as_mut().expect("it was opened above");
         while !data.is_empty() {
@@ -187,7 +191,7 @@ impl AacDecoder {
 
 /// What faad2 keeps between frames. The first header counts for the whole stream.
 struct Stream {
-    /// Frames have ADTS headers. Otherwise a request is one raw data block.
+    /// Frames have ADTS headers. Otherwise raw data blocks follow each other.
     adts: bool,
     /// Index in [`STREAM_RATES`].
     rate: u8,
@@ -198,17 +202,54 @@ struct Stream {
 }
 
 impl Stream {
-    fn open(data: &[u8]) -> Option<Self> {
+    /// The stream, and where its first frame begins.
+    fn open(data: &[u8]) -> Option<(Self, usize)> {
         let adts = is_header(data);
-        let mut rate = DEFAULT_RATE;
-        if adts {
+        let (profile, rate, start) = if data.len() >= 8 && data.starts_with(b"ADIF") {
+            adif_header(data)?
+        } else if adts {
             let flags = *data.get(2)?;
-            rate = flags >> 2 & 15;
-            if flags >> 6 != 1 || usize::from(rate) >= STREAM_RATES.len() {
-                return None;
-            }
+            (flags >> 6, flags >> 2 & 15, 0)
+        } else {
+            (LOW_COMPLEXITY, DEFAULT_RATE, 0)
+        };
+        if data.is_empty() || profile != LOW_COMPLEXITY || usize::from(rate) >= STREAM_RATES.len() {
+            return None;
         }
-        (!data.is_empty()).then_some(Self { adts, rate, decoder: None, begun: false })
+        Some((Self { adts, rate, decoder: None, begun: false }, start))
+    }
+
+    fn new_decoder(&self, layout: u16) -> Result<Symphonia, String> {
+        // Low complexity, rate, layout: an audio specific config
+        let config = 2 << 11 | u16::from(self.rate) << 7 | layout << 3;
+        let mut params = AudioCodecParameters::new();
+        params.for_codec(CODEC_ID_AAC).with_extra_data(config.to_be_bytes().into());
+        Symphonia::try_new(&params, &AudioDecoderOptions::default()).map_err(|error| error.to_string())
+    }
+
+    /// Bytes of the raw data block that `data` begins with.
+    ///
+    /// symphonia does not tell how much it read. So this looks for the shortest piece that it can decode, with a decoder
+    /// of its own because decoding changes the overlap. Most requests are one block, which is seen at once.
+    fn block_len(&self, data: &[u8], layout: u16) -> Result<usize, String> {
+        let mut decoder = self.new_decoder(layout)?;
+        let mut decodes =
+            |data: &[u8]| decoder.decode_ref(&PacketRef::new(0, Timestamp::ZERO, Duration::new(1024), data)).is_ok();
+        // symphonia also takes a piece that stops between two elements. With zeros after it, which are one channel after
+        // another, such a piece has too many channels.
+        let mut has_end = |len: usize| decodes(&data[..len]) && decodes(&[&data[..len], &[0; 16]].concat());
+        if !has_end(data.len()) {
+            return Err("a block that is damaged or has no end".into());
+        }
+        let (mut short, mut enough) = (0, data.len());
+        if !has_end(enough - 1) {
+            return Ok(enough);
+        }
+        while enough - short > 1 {
+            let len = short.midpoint(enough);
+            *(if has_end(len) { &mut enough } else { &mut short }) = len;
+        }
+        Ok(enough)
     }
 
     /// Bytes used and channels of the next frame.
@@ -226,19 +267,18 @@ impl Stream {
         if data.len() >= 128 && data.starts_with(b"TAG") {
             return Err("an ID3 tag".into());
         }
-        // ponytail: without headers a request is taken for one block, because symphonia does not tell where a block
-        // ends. A game that sends several raw blocks at once would need a decoder that does.
-        let (block, end) = if self.adts { split_frame(data).ok_or("no ADTS header")? } else { (data, data.len()) };
+        let (block, mut end) = if self.adts { split_frame(data).ok_or("no ADTS header")? } else { (data, data.len()) };
         let block = skip_program_config(block).ok_or("the program configuration has no end")?;
         // Not what the header says: faad2 goes by the elements.
         let layout = layout(block).ok_or("a block without channels")?;
+        let mut block = block;
+        if !self.adts {
+            let start = data.len() - block.len();
+            block = &block[..self.block_len(block, layout)?];
+            end = start + block.len();
+        }
         if self.decoder.is_none() {
-            // Low complexity, rate, layout: an audio specific config
-            let config = 2 << 11 | u16::from(self.rate) << 7 | layout << 3;
-            let mut params = AudioCodecParameters::new();
-            params.for_codec(CODEC_ID_AAC).with_extra_data(config.to_be_bytes().into());
-            let decoder = Symphonia::try_new(&params, &AudioDecoderOptions::default());
-            self.decoder = Some(decoder.map_err(|error| error.to_string())?);
+            self.decoder = Some(self.new_decoder(layout)?);
         }
         let decoder = self.decoder.as_mut().expect("it was made above");
         let packet = PacketRef::new(0, Timestamp::ZERO, Duration::new(1024), block);
@@ -295,7 +335,14 @@ fn skip_program_config(block: &[u8]) -> Option<&[u8]> {
     if bits.take(3) != 5 {
         return Some(block);
     }
-    bits.at += 4 + 2 + 4; // Tag, profile, rate
+    program_config(&mut bits);
+    block.get(bits.at / 8..).filter(|block| !block.is_empty())
+}
+
+/// Profile and rate of a program configuration, which is read to its end.
+fn program_config(bits: &mut Bits<'_>) -> (u8, u8) {
+    bits.at += 4; // Tag
+    let (profile, rate) = (bits.take(2) as u8, bits.take(4) as u8);
     let [front, side, back] = [4; 3].map(|count| bits.take(count));
     let [low_frequency, data, coupling] = [2, 3, 4].map(|count| bits.take(count));
     // Mixes down to mono, to stereo, and from surround
@@ -303,9 +350,28 @@ fn skip_program_config(block: &[u8]) -> Option<&[u8]> {
         bits.at += bits.take(1) * detail;
     }
     bits.at += 5 * (front + side + back + coupling) + 4 * (low_frequency + data);
-    let comment = bits.at.div_ceil(8);
-    let len = usize::from(*block.get(comment)?);
-    block.get(comment + 1 + len..)
+    bits.at = bits.at.next_multiple_of(8);
+    bits.at += 8 * bits.take(8); // Comment
+    (profile, rate)
+}
+
+/// Profile and rate of a stream with one header for all of it, and where that ends.
+fn adif_header(data: &[u8]) -> Option<(u8, u8, usize)> {
+    let mut bits = Bits { block: data, at: 32 };
+    bits.at += bits.take(1) * 72; // Copyright
+    bits.at += 2; // Original, home
+    let has_fixed_rate = bits.take(1) == 0;
+    bits.at += 23; // Bits per second
+    let mut first = None;
+    for _ in 0..=bits.take(4) {
+        if has_fixed_rate {
+            bits.at += 20; // Fullness of the buffer
+        }
+        let config = program_config(&mut bits);
+        first.get_or_insert(config);
+    }
+    let (profile, rate) = first?;
+    (bits.at <= data.len() * 8).then_some((profile, rate, bits.at / 8))
 }
 
 /// Channels of the first element that has some: 1 or 2.

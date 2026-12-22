@@ -130,6 +130,94 @@ fn frames_without_headers_are_44100_hz() {
 }
 
 #[test]
+fn damaged_streams_do_not_end_the_program() {
+    let mut random = 1u32;
+    let mut next = |below: usize| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (random >> 8) as usize % below
+    };
+    let mut bench = Bench::new();
+    for round in 0..2000 {
+        let stream = [STEREO, MONO, CONFIGURED][round % 3];
+        let mut data = if round % 2 == 0 { stream.to_vec() } else { without_headers(stream) };
+        for _ in 0..1 + next(8) {
+            let at = next(data.len());
+            data[at] = next(256) as u8;
+        }
+        data.truncate(1 + next(data.len()));
+        bench.decode(&data);
+        bench.decoder.reset();
+    }
+}
+
+/// The frames of `data`, whose headers have 7 bytes, without these.
+fn without_headers(data: &[u8]) -> Vec<u8> {
+    frames(data).iter().flat_map(|frame| &frame[7..]).copied().collect()
+}
+
+#[test]
+fn several_blocks_without_headers_fit_in_a_request() {
+    let blocks = without_headers(STEREO);
+    let mut bench = Bench::new();
+    assert_eq!(bench.decode(&blocks), [1, 2, 7 * 1024]);
+    let channels = [bench.samples(LEFT, 7 * 1024), bench.samples(RIGHT, 7 * 1024)];
+    assert_as_faad2(&channels, include_bytes!("fixtures/stereo.s16"));
+
+    // Each begins with a program configuration. The rate is in the headers that are gone.
+    let mut bench = Bench::new();
+    assert_eq!(bench.decode(&without_headers(CONFIGURED)), [1, 2, 3 * 1024]);
+
+    // What follows the last block has to be one too.
+    let mut bench = Bench::new();
+    bench.fill_targets();
+    assert_eq!(bench.decode(&[&blocks[..], &[0; 5]].concat()), [1, 2, 1024]);
+    assert_eq!(bench.samples(LEFT, 2), [0x5555; 2]);
+}
+
+#[test]
+fn one_header_can_be_for_the_whole_stream() {
+    // `true` is a header with copyright and without the fullness of the buffer.
+    for (long, profile, expected) in [(false, 1, true), (true, 1, true), (false, 0, false)] {
+        let mut bits = String::new();
+        let mut put = |value: u32, count: usize| bits.push_str(&format!("{value:0count$b}"));
+        put(u32::from_be_bytes(*b"ADIF"), 32);
+        put(long.into(), 1);
+        if long {
+            [u32::MAX, u32::MAX, 0xFF].into_iter().zip([32, 32, 8]).for_each(|(value, count)| put(value, count));
+        }
+        // Original, home, variable rate, bits per second, program configurations but one
+        [(0, 1), (0, 1), (long.into(), 1), (128_000, 23), (0, 4)].into_iter().for_each(|(v, count)| put(v, count));
+        if !long {
+            put(0xF_FFFF, 20);
+        }
+        // Tag, profile, 16000 Hz, one element in front, none elsewhere, no mixing down, the element: single, tag 0
+        [(0, 4), (profile, 2), (8, 4), (1, 4), (0, 4 + 4 + 2 + 3 + 4), (0, 3), (0, 5)]
+            .into_iter()
+            .for_each(|(v, count)| put(v, count));
+        while bits.len() % 8 != 0 {
+            bits.push('0');
+        }
+        let mut data: Vec<u8> =
+            bits.as_bytes().chunks(8).map(|b| u8::from_str_radix(str::from_utf8(b).unwrap(), 2).unwrap()).collect();
+        data.extend([2, b'h', b'i']); // Comment
+        let header = data.clone();
+        data.extend(without_headers(MONO));
+
+        let mut bench = Bench::new();
+        if !expected {
+            assert_eq!(bench.decode(&data), [0, 2, 1024]);
+            continue;
+        }
+        assert_eq!(bench.decode(&data), [5, 1, 3 * 1024]);
+        assert_as_faad2(&[bench.samples(LEFT, 3 * 1024)], include_bytes!("fixtures/mono.s16"));
+        // The next request goes on without a header.
+        assert_eq!(bench.decode(&frames(MONO)[0][7..]), [5, 1, 1024]);
+        // A header that is cut off
+        assert_eq!(Bench::new().decode(&header[..header.len() - 1]), [0, 2, 1024]);
+    }
+}
+
+#[test]
 fn garbage_before_a_header_is_skipped() {
     let mut bench = Bench::new();
     assert_eq!(bench.decode(&ONE_FRAME), [0, 2, 0]);
