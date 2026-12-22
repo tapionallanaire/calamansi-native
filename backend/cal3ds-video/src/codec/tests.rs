@@ -209,6 +209,10 @@ fn sizes_that_do_not_fit() {
     decode(&params, params.interval(), &guest[..256], &mut half, false);
     assert!(half[..512] == [7; 512] && half[512 + 32..][..32] == [7; 32] && half[512..][..32] != [7; 32]);
 
+    let mut long = [7; 1024];
+    encode(&params, BASE.offset(8)..BASE.offset(20), &guest, &mut long, false);
+    assert!(long[..12] != [7; 12] && long[12..] == [7; 1012], "only the range is written");
+
     for (width, height) in [(0, 0), (4, 8), (8, 4), (12, 16), (20, 20), (u32::MAX, u32::MAX)] {
         let params = SurfaceParams { width, height, ..params.clone() };
         decode(&params, params.interval(), &guest, &mut half, false);

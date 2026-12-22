@@ -87,16 +87,20 @@ impl CustomImage {
     }
 }
 
-/// Pictures that replace one texture. Images are set once a worker has decoded them.
+/// Pictures that replace a texture. Images are set once a worker has decoded them.
+///
+/// Textures that a pack maps to the same files share one material, so that the files are decoded and kept once.
 #[derive(Debug)]
 pub struct Material {
+    /// One of the textures it is for, for the log. What was asked for may have another hash: an upload that has to know it
+    /// must keep it itself.
     pub hash: u64,
     /// Empty if the pack has only a normal map for the texture. Such a material cannot be decoded.
     pub colour_file: PathBuf,
     pub normal_file: Option<PathBuf>,
     /// Colour and normal map; `None` inside if decoding failed.
-    // ponytail: a file that is mapped to several textures is decoded and kept once for each of them. The C++ shares it;
-    // that needs an `Arc` around each `CustomImage` here.
+    // ponytail: a colour file that is used with different normal maps is decoded and kept once for each of them. The C++
+    // shares it; that needs an `Arc` around each `CustomImage` here.
     pub images: OnceLock<Option<(CustomImage, Option<CustomImage>)>>,
 }
 impl Material {
@@ -428,7 +432,10 @@ impl TexturePack {
             if stop.load(Relaxed) {
                 return;
             }
-            if let Some((colour, normal)) = entry.material.load(self.config.flip_png_files) {
+            let is_new = entry.material.images.get().is_none();
+            if let Some((colour, normal)) = entry.material.load(self.config.flip_png_files)
+                && is_new
+            {
                 bytes += colour.bytes() + normal.as_ref().map_or(0, CustomImage::bytes);
             }
             progress(LoadStage::Preload, done, self.file_count, "");
@@ -551,16 +558,21 @@ fn find_materials(folder: &Path, config: &Config) -> (HashMap<u64, Entry>, usize
             }
         }
     }
-    let entry = |(hash, [colour, normal]): (u64, [Option<&Path>; 2])| {
-        let material = Material {
-            hash,
-            colour_file: colour.unwrap_or(Path::new("")).into(),
-            normal_file: normal.map(Into::into),
-            images: OnceLock::new(),
+    let (mut materials, mut entries) = (HashMap::new(), HashMap::new());
+    for (hash, pictures) in found {
+        let new = || {
+            let [colour, normal] = pictures;
+            Arc::new(Material {
+                hash,
+                colour_file: colour.unwrap_or(Path::new("")).into(),
+                normal_file: normal.map(Into::into),
+                images: OnceLock::new(),
+            })
         };
-        (hash, Entry { material: Arc::new(material), queued: AtomicBool::new(false) })
-    };
-    (found.into_iter().map(entry).collect(), files.len())
+        let material = materials.entry(pictures).or_insert_with(new).clone();
+        entries.insert(hash, Entry { material, queued: AtomicBool::new(false) });
+    }
+    (entries, files.len())
 }
 
 #[cfg(test)]

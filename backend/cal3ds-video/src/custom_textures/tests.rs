@@ -268,3 +268,28 @@ fn preloading_ends_with_the_memory_or_the_user() {
     // 256 bytes each, and it stops after the one that goes over.
     assert_eq!((run(0, false), run(256, false), run(511, false)), (1, 2, 2));
 }
+
+/// A picture for many textures is in memory once, and counts once.
+#[test]
+fn textures_with_the_same_files_share_them() {
+    let user = User::new();
+    user.put(
+        "pack.json",
+        r#"{"textures": {"1": "a.png", "2": "a.png", "3": "a.png", "4": "b.png", "5": "a.norm.png"}}"#,
+    );
+    for name in ["a.png", "b.png", "a.norm.png"] {
+        user.put(name, png(8, 8));
+    }
+    let pack = user.load(|settings| settings.async_custom_loading = true);
+    let material = |hash| pack.material(hash).unwrap();
+    assert!(Arc::ptr_eq(&material(1), &material(2)) && Arc::ptr_eq(&material(1), &material(3)));
+    assert!(!Arc::ptr_eq(&material(1), &material(4)) && !Arc::ptr_eq(&material(1), &material(5)));
+    pack.decode(&material(3));
+    pack.workers().wait_idle();
+    assert!(material(1).is_decoded() && material(2).is_decoded() && !material(4).is_decoded());
+
+    let pack = user.load(|_| {});
+    // Two pictures of 256 bytes, whatever the order.
+    pack.preload_up_to(256, &AtomicBool::new(false), &|_, _, _, _| {});
+    assert!([1, 2, 3, 4].iter().all(|&hash| pack.material(hash).unwrap().is_decoded()));
+}

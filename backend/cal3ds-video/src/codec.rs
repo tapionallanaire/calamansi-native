@@ -101,6 +101,9 @@ impl Tiles {
         encode: impl Fn(Area<'_, H>, &mut [[u8; G]; N]),
     ) {
         let source = source.as_chunks::<H>().0;
+        // What lies behind the range is not of this picture, or not to be written back.
+        let len = dest.len().min(self.end.saturating_sub(self.start) as usize);
+        let dest = &mut dest[..len];
         self.each((G * N) as u32, |offset, pixels| {
             let Some(area) = source.get(pixels) else { return };
             let rows = Area { area, width: self.width as usize };
