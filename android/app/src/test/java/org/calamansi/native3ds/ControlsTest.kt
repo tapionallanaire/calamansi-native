@@ -1,11 +1,50 @@
 package org.calamansi.native3ds
 
+import android.content.SharedPreferences
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.lang.reflect.Proxy
 
 class ControlsTest {
+    /** Preferences in memory, as far as [Controls] uses them. */
+    private fun memoryPrefs(): SharedPreferences {
+        val values = HashMap<String, Any?>()
+        val loader = javaClass.classLoader
+        val edit = Proxy.newProxyInstance(loader, arrayOf(SharedPreferences.Editor::class.java)) { self, method, args ->
+            when (method.name) {
+                "putString", "putBoolean" -> if (args[1] == null) values.remove(args[0]) else values[args[0] as String] = args[1]
+                "remove" -> values.remove(args[0])
+                "apply" -> return@newProxyInstance null
+                else -> error(method.name)
+            }
+            self
+        }
+        return Proxy.newProxyInstance(loader, arrayOf(SharedPreferences::class.java)) { _, method, args ->
+            when (method.name) {
+                "edit" -> edit
+                "contains" -> args[0] in values
+                "getString", "getBoolean" -> values[args[0]] ?: args[1]
+                else -> error(method.name)
+            }
+        } as SharedPreferences
+    }
+
+    @Test
+    fun aGamesOwnControlsStartAsTheSharedOnesAndSurviveGoingBackToThose() {
+        val prefs = memoryPrefs()
+        Controls.rebind(prefs, "T", 0, KeyEvent.KEYCODE_BUTTON_L1)
+        Controls.setOwnScope(prefs, "T", true)
+        assertEquals(0, Controls.load(prefs, "T")[KeyEvent.KEYCODE_BUTTON_L1])
+        Controls.rebind(prefs, "T", 1, KeyEvent.KEYCODE_BUTTON_L1)
+        assertEquals(0, Controls.load(prefs, "other")[KeyEvent.KEYCODE_BUTTON_L1])
+        Controls.setOwnScope(prefs, "T", false)
+        assertEquals(0, Controls.load(prefs, "T")[KeyEvent.KEYCODE_BUTTON_L1])
+        Controls.setOwnScope(prefs, "T", true)
+        assertEquals(1, Controls.load(prefs, "T")[KeyEvent.KEYCODE_BUTTON_L1])
+    }
+
     @Test
     fun thorLayoutsSwapFaceButtons() {
         val xbox = Controls.thorDefaults(nintendo = false)
@@ -35,5 +74,15 @@ class ControlsTest {
         assertEquals(KeyEvent.KEYCODE_BUTTON_L1, Controls.keyFor(out, 0))
         assertNull(Controls.keyFor(out, 9))
         assertNull(out[KeyEvent.KEYCODE_DPAD_UP]) // fixed keys are never stored
+    }
+
+    @Test
+    fun clearingAndSwappingFaceButtonsKeepTheRest() {
+        val map = Controls.thorDefaults(nintendo = false) + (KeyEvent.KEYCODE_DPAD_UP to 6)
+        val cleared = Controls.cleared(map, 0)
+        assertNull(Controls.keyFor(cleared, 0))
+        assertEquals(Controls.thorDefaults(nintendo = false).size - 1, cleared.size)
+        assertEquals(Controls.thorDefaults(nintendo = true), Controls.faceSwapped(map))
+        assertEquals(emptyMap<Int, Int>(), Controls.parse(Controls.encode(emptyMap())))
     }
 }

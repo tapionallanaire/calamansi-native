@@ -83,11 +83,16 @@ pub(crate) fn post(command: impl FnOnce(&mut NativeTitleSession) + Send + 'stati
     SHARED.lock().commands.push(Box::new(command));
 }
 
-pub(crate) fn answer_keyboard(text: String, button: usize) {
-    let mut shared = SHARED.lock();
-    // gone at once, or the keyboard would open again before the game has the answer
-    shared.keyboard = None;
-    shared.commands.push(Box::new(move |session| session.answer_keyboard(&text, button)));
+/// Waits for the frame that runs, since the player is told whether the game takes the text. False when it does not.
+pub(crate) fn answer_keyboard(text: &str, button: usize) -> bool {
+    let mut holder = state().lock();
+    let Some(session) = holder.session.as_mut() else { return true };
+    let taken = caught(|| Ok(session.answer_keyboard(text, button))).unwrap_or(true);
+    if taken {
+        SHARED.lock().keyboard = None;
+        crate::input::see_keyboard(false);
+    }
+    taken
 }
 
 pub(crate) fn stats_json() -> String {
@@ -193,10 +198,9 @@ fn ending(failure: Option<&str>, outcome: FrameOutcome, debug_output: &str) -> O
 
 fn publish(session: &NativeTitleSession, now: bool) {
     let mut shared = SHARED.lock();
-    // an answer on its way: what the game asks for is out of date
-    if shared.commands.is_empty() {
-        shared.keyboard = session.keyboard_prompt();
-    }
+    shared.keyboard = session.keyboard_prompt();
+    // after the prompt, which the app reads once it sees a new keyboard
+    crate::input::see_keyboard(shared.keyboard.is_some());
     if now || shared.published.is_none_or(|last| last.elapsed() >= Duration::from_millis(500)) {
         shared.stats = Some(session.stats());
         shared.published = Some(Instant::now());
@@ -240,6 +244,7 @@ pub(crate) fn close(holder: &mut SessionHolder) {
     }
     let mut shared = SHARED.lock();
     (shared.stats, shared.published, shared.keyboard) = (None, None, None);
+    crate::input::see_keyboard(false);
 }
 
 /// The activity goes: closes the game and lets go of its surfaces.

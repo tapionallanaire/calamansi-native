@@ -1,0 +1,73 @@
+package org.calamansi.native3ds
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.text.InputFilter
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import org.json.JSONObject
+
+/** The 3DS software keyboard: the game's own buttons, which it is told of, and its rules for the text. */
+class GameKeyboard(private val act: Activity) {
+    private var dialog: AlertDialog? = null
+
+    /** Follows the game: [serial] is `nativeKeyboardSerial`, 0 when none is open any more (answered or cancelled). */
+    fun follow(serial: Int) {
+        dismiss()
+        if (serial == 0 || act.isFinishing || act.isDestroyed) return
+        val prompt = NativeBridge.nativeGetKeyboardPromptJson()
+        if (prompt.isNotBlank()) show(JSONObject(prompt))
+    }
+
+    fun dismiss() {
+        dialog?.dismiss()
+        dialog = null
+    }
+
+    private fun show(prompt: JSONObject) {
+        val hint = prompt.optString("hint", "")
+        val maxLength = prompt.optInt("max_length", 0)
+        val labels = prompt.optJSONArray("buttons")?.let { a -> List(a.length()) { a.optString(it) } }
+            .orEmpty().ifEmpty { listOf("OK") }
+        val last = labels.lastIndex
+
+        val edit = EditText(act).apply {
+            setSingleLine()
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setText(prompt.optString("text", ""))
+            if (maxLength > 0) filters = arrayOf(InputFilter.LengthFilter(maxLength))
+            setSelection(length())
+        }
+        // left to right as on the console, where the last button confirms: a dialog has a place for each of the three
+        val places = listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
+            .take(last) + AlertDialog.BUTTON_POSITIVE
+        val shown = AlertDialog.Builder(act)
+            .setTitle(hint.ifBlank { "Enter text" })
+            .setView(edit)
+            .setCancelable(false)
+            .create()
+        for ((button, place) in places.withIndex()) {
+            shown.setButton(place, labels[button].ifBlank { "OK" }) { _, _ -> }
+        }
+        fun answer(button: Int) {
+            if (NativeBridge.nativeAnswerKeyboard(edit.text.toString(), button)) {
+                shown.dismiss()
+            } else {
+                edit.error = if (edit.text.isBlank()) "The game needs some text here" else "The game does not take this text"
+                edit.requestFocus()
+            }
+        }
+        edit.setOnEditorActionListener { _, action, _ ->
+            (action == EditorInfo.IME_ACTION_DONE).also { if (it) answer(last) }
+        }
+        shown.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        shown.show()
+        // set after show(), so that a refused text leaves the dialog open
+        for ((button, place) in places.withIndex()) {
+            shown.getButton(place)?.setOnClickListener { answer(button) }
+        }
+        edit.requestFocus()
+        dialog = shown
+    }
+}

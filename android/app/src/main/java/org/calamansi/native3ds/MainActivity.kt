@@ -352,7 +352,16 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private val keyPresses = KeyPresses()
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) keyPresses.clear()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // a button still held from the game or a dialog does nothing here until it is pressed again
+        if (!keyPresses.accepts(event.action, event.keyCode, event.repeatCount)) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_BUTTON_L1 -> {

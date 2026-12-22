@@ -260,7 +260,7 @@ class StateMenu(
         val dialog = question.create()
         dialog.setOnDismissListener { release() }
         dialog.setOnKeyListener { _, code, event ->
-            val bit = Controls.load(prefs)[code]
+            val bit = Controls.load(prefs, files.titleId)[code]
             if (Controls.isFixed(code) || (bit != 0 && bit != 1)) return@setOnKeyListener false
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 if (bit == 1) dialog.cancel() else dialog.currentFocus?.performClick()

@@ -8,6 +8,7 @@
 #[cfg(any(target_os = "android", test))]
 mod log_level;
 mod content;
+mod input;
 mod performance;
 mod session;
 mod states;
@@ -432,6 +433,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStepFrame
             touch_y: touch_y.clamp(0, 239) as u16,
             tilt_x,
             tilt_y,
+            motion: input::motion(sess.device_motion()),
         })
     })
 }
@@ -497,9 +499,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeAnswerKey
     _cls: JClass,
     text: JString,
     button: jint,
-) {
+) -> jboolean {
     let t = jstr(&mut env, &text);
-    session::answer_keyboard(t, button.max(0) as usize);
+    session::answer_keyboard(&t, button.max(0) as usize).into()
 }
 
 #[unsafe(no_mangle)]

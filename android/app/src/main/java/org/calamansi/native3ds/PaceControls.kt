@@ -1,7 +1,6 @@
 package org.calamansi.native3ds
 
 import android.content.SharedPreferences
-import android.view.KeyEvent
 import org.json.JSONObject
 
 /** Fast forward's speed as a multiple of the normal one, 1 while it is off. */
@@ -28,6 +27,11 @@ class FastForward {
     fun release() {
         if (hold) level = 1
     }
+
+    /** One speed down, to the normal one at the lowest. */
+    fun slower() {
+        if (level > 1) level--
+    }
 }
 
 /**
@@ -37,8 +41,6 @@ class FastForward {
  */
 class PaceControls(private val prefs: SharedPreferences, private val titleId: String) {
     companion object {
-        /** SidePanel's key capture for the fast forward button, beside the 3DS bits. */
-        const val CAPTURE_KEY = -2
         val SPEEDS = intArrayOf(100, 125, 150, 200, 0, 50, 75)
         val FRAME_CAPS = intArrayOf(60, 30, 20)
         private const val CONSOLE_FRAME_NS = 16_713_680L
@@ -77,11 +79,6 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
 
     val fastForwardLevel: Int get() = fastForward.level
 
-    /** The key that fast forwards, none by default: ZL and ZR keep both triggers. */
-    var fastForwardKey: Int?
-        get() = prefs.getInt("fast_forward_key", KeyEvent.KEYCODE_UNKNOWN).takeIf { it != KeyEvent.KEYCODE_UNKNOWN }
-        private set(v) = prefs.edit().putInt("fast_forward_key", v ?: KeyEvent.KEYCODE_UNKNOWN).apply()
-
     init {
         configure()
     }
@@ -95,11 +92,6 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
         configure()
     }
 
-    /** Binds [keyCode], or clears the binding when it is that key already. */
-    fun bindKey(keyCode: Int) {
-        fastForwardKey = keyCode.takeIf { it != fastForwardKey }
-    }
-
     fun press() {
         fastForward.press()
         changed = true
@@ -107,6 +99,11 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
 
     fun release() {
         fastForward.release()
+        changed = true
+    }
+
+    fun slower() {
+        fastForward.slower()
         changed = true
     }
 

@@ -534,6 +534,42 @@ impl VulkanPresenter {
         }
     }
 
+    /// what the main window shows, alone or next to a second display
+    fn primary_arrangement(&self, second: bool) -> ScreenLayout {
+        match (second, self.swap_displays) {
+            (true, true) => ScreenLayout::BottomOnly,
+            (true, false) => ScreenLayout::TopOnly,
+            (false, _) => self.arrangement,
+        }
+    }
+
+    fn primary_places(&self, second: bool, right: bool) -> Vec<(Viewport, Shown)> {
+        // w/ a display per screen swap_displays says which shows which
+        let swap = self.swap_screens && !second;
+        let mut places = place_configured(self.extent.width, self.extent.height, self.primary_arrangement(second), self.orientation, self.top_width, self.integer, self.stereo, right, self.stretch, swap);
+        if self.dock_bottom {
+            super::dock_bottom(&mut places, self.extent.height);
+        }
+        if self.dock_top {
+            super::dock_top(&mut places, self.extent.width, self.extent.height);
+        }
+        places
+    }
+
+    fn second_places(&self, extent: vk::Extent2D) -> Vec<(Viewport, Shown)> {
+        let arrangement = if self.swap_displays { ScreenLayout::TopOnly } else { ScreenLayout::BottomOnly };
+        place_configured(extent.width, extent.height, arrangement, self.orientation, self.top_width, self.integer, Stereo::default(), false, self.stretch, false)
+    }
+
+    /// where the bottom screen goes: on the main window (0) or the second display (1), and its place there
+    pub fn bottom_place(&self) -> Option<(usize, Viewport)> {
+        let (slot, places) = match &self.second {
+            Some(second) if !self.swap_displays => (1, self.second_places(second.extent)),
+            second => (0, self.primary_places(second.is_some(), false)),
+        };
+        places.into_iter().find(|(_, shown)| *shown == Shown::Bottom).map(|(place, _)| (slot, place))
+    }
+
     pub fn set_geometry(&mut self, stretch: bool, swap_screens: bool, dock_bottom: bool, dock_top: bool) {
         self.stretch = stretch;
         self.swap_screens = swap_screens;
@@ -1396,25 +1432,8 @@ impl VulkanPresenter {
                     Some((self.gpu_sets[self.frame][index], [x, y, width, height, left, top, right, bottom], gpu.transposed))
                 }
             };
-            let primary_arrangement = if second_target.is_some() {
-                if self.swap_displays {
-                    ScreenLayout::BottomOnly
-                } else {
-                    ScreenLayout::TopOnly
-                }
-            } else {
-                self.arrangement
-            };
-            // w/ a display per screen swap_displays says which shows which
-            let swap = self.swap_screens && second_target.is_none();
-            let mut places = place_configured(self.extent.width, self.extent.height, primary_arrangement, self.orientation, self.top_width, self.integer, self.stereo, right, self.stretch, swap);
-            if self.dock_bottom {
-                super::dock_bottom(&mut places, self.extent.height);
-            }
-            if self.dock_top {
-                super::dock_top(&mut places, self.extent.width, self.extent.height);
-            }
-            for (viewport, shown) in places {
+            let primary_arrangement = self.primary_arrangement(second_target.is_some());
+            for (viewport, shown) in self.primary_places(second_target.is_some(), right) {
                 let index = match shown {
                     Shown::Top | Shown::Both => 0,
                     Shown::Bottom => 1,
@@ -1488,24 +1507,7 @@ impl VulkanPresenter {
                         .clear_values(&clear),
                     vk::SubpassContents::INLINE,
                 );
-                let sec_arrangement = if self.swap_displays {
-                    ScreenLayout::TopOnly
-                } else {
-                    ScreenLayout::BottomOnly
-                };
-                let sec_places = place_configured(
-                    sec.extent.width,
-                    sec.extent.height,
-                    sec_arrangement,
-                    self.orientation,
-                    self.top_width,
-                    self.integer,
-                    Stereo::default(),
-                    false,
-                    self.stretch,
-                    false,
-                );
-                for (viewport, shown) in sec_places {
+                for (viewport, shown) in self.second_places(sec.extent) {
                     let index = match shown {
                         Shown::Top | Shown::Both => 0,
                         Shown::Bottom => 1,

@@ -8,6 +8,7 @@ pub mod console_files;
 pub mod content;
 pub mod driver;
 pub mod gates;
+pub mod motion;
 mod object_cache;
 pub mod options;
 pub mod pacing;
@@ -37,6 +38,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use zakuro_common::Screen;
+pub use zakuro_core::services::hid::MotionSample;
 use zakuro_core::services::hid::{InputState, PadState};
 use zakuro_core::{Config, FrameOutcome, System};
 use zakuro_gpu::backend::vulkan::VulkanPresenter;
@@ -70,6 +72,8 @@ pub struct CtrInputState {
     pub touch_y: u16,
     pub tilt_x: f32,
     pub tilt_y: f32,
+    /// the handheld's own sensors, instead of the tilt
+    pub motion: Option<MotionSample>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -467,9 +471,29 @@ impl NativeTitleSession {
         })
     }
 
-    /// Submit the user's software keyboard response back to the game.
-    pub fn answer_keyboard(&mut self, text: &str, button: usize) {
-        self.system.answer_keyboard(text, button);
+    /// Submit the user's software keyboard response back to the game. False, with the keyboard still open,
+    /// when its last button, which confirms, does not take that text.
+    pub fn answer_keyboard(&mut self, text: &str, button: usize) -> bool {
+        let refused = self
+            .system
+            .keyboard_request()
+            .is_some_and(|request| button + 1 >= request.buttons.len() && !request.accepts(text));
+        if !refused {
+            self.system.answer_keyboard(text, button);
+        }
+        !refused
+    }
+
+    /// Whether the game gets the gyroscope as it reads (epoch 6) or, as before, a tilt made from gravity.
+    pub fn device_motion(&self) -> bool {
+        let switches = &self.resolved_env.active_switches;
+        switches.iter().any(|s| s.key == "CALAMANSI_DEVICE_MOTION" && s.value != "0")
+    }
+
+    /// Where the bottom screen is drawn, for a cursor over it: the display slot, then left, top, width and height.
+    pub fn bottom_place(&self) -> Option<(usize, [f32; 4])> {
+        let (slot, place) = self.presenter.as_ref()?.bottom_place()?;
+        Some((slot, [place.x, place.y, place.width, place.height]))
     }
 
     /// Step one full 3DS frame (~60 Hz VBlank), push stereo PCM to AAudio, and present zero-copy
@@ -507,7 +531,7 @@ impl NativeTitleSession {
             c_stick_y: input.cstick_y.clamp(-1.0, 1.0),
             touch: input.touch_pressed.then_some((input.touch_x.min(319), input.touch_y.min(239))),
             tilt: [input.tilt_x, input.tilt_y],
-            motion: None,
+            motion: input.motion,
         });
         self.system.set_input(input);
 
