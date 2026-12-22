@@ -145,6 +145,35 @@ fn frames_are_mixed_ahead_when_the_emulation_is_late() {
     assert_eq!(fill(&output, 160), [[0; 2]; 160]);
 }
 
+/// The audio thread already waits for the lock when the emulation thread begins a replay: it must not mix after that.
+#[test]
+fn no_frame_is_mixed_ahead_once_a_replay_began() {
+    let mut output = output(|_| {});
+    output.set_mix_ahead(Some(Arc::new(Ahead)));
+    for _ in 0..2000 {
+        output.set_run_ahead(false, 0);
+        output.frame(&[[700; 2]; FRAME]);
+        let started = AtomicBool::new(false);
+        let shared = output.shared.clone();
+        std::thread::scope(|scope| {
+            let held = shared.production.lock();
+            let audio = scope.spawn(|| {
+                started.store(true, Relaxed);
+                shared.queue_frame_ahead()
+            });
+            while !started.load(Relaxed) {
+                std::hint::spin_loop();
+            }
+            // What `set_run_ahead` does with the lock
+            shared.run_ahead_depth.store(1, Relaxed);
+            shared.muted.store(true, Relaxed);
+            drop(held);
+            assert!(!audio.join().unwrap());
+        });
+        queued(&output);
+    }
+}
+
 #[test]
 fn nothing_is_mixed_ahead_for_a_recording_or_at_another_speed() {
     let steady = |output: &mut Output| {

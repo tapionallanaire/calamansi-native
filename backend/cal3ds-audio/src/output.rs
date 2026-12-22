@@ -182,6 +182,9 @@ impl Shared {
 
     /// Has one more frame mixed and queues it. Audio thread.
     fn queue_frame_ahead(&self) -> bool {
+        let Some(mut production) = lock_briefly(&self.production) else { return false };
+        // With the lock: once the emulation thread has forbidden it, or muted a replay, no frame may change what it mixes
+        // from. The C++ looks first and then waits for the lock.
         if Experiment::NoAudioAhead.on()
             || !self.ahead_allowed.load(Relaxed)
             || self.run_ahead_depth.load(Relaxed) > 0
@@ -189,7 +192,6 @@ impl Shared {
         {
             return false;
         }
-        let Some(mut production) = lock_briefly(&self.production) else { return false };
         let mut frame = [[0; 2]; SAMPLES_PER_FRAME];
         if !production.source.as_ref().is_some_and(|source| source.mix_ahead(&mut frame)) {
             return false;
@@ -383,6 +385,9 @@ impl Output {
     /// Settings are applied anew whenever one of them changes, the layout of the screens for one. Closing the device and
     /// opening it again each time cuts the sound for as long as that takes and leaves the pacer to find its footing
     /// again.
+    ///
+    /// `frame_limit` must be the limit in force. While a turbo speed replaces it for a time, apply settings that hold
+    /// that one: at 100 the sound keeps its own pace, and holds up a game that waits for it to end.
     pub fn apply_settings(&mut self, settings: &Settings) {
         self.shared.apply(settings);
         if self.device.0 != settings.output_type || self.device.1 != settings.output_device {
@@ -498,16 +503,18 @@ impl Output {
     pub fn allow_mix_ahead(&mut self, allowed: bool) {
         self.mix_ahead_allowed = allowed;
         if !allowed {
+            let _production = self.shared.production.lock();
             self.shared.ahead_allowed.store(false, Relaxed);
         }
     }
 
     /// Hands over each sample the game makes, for a video. `None` ends it.
     pub fn set_recording(&mut self, record: Option<Record>) {
+        let mut production = self.shared.production.lock();
         if record.is_some() {
             self.shared.ahead_allowed.store(false, Relaxed);
         }
-        self.shared.production.lock().recording = record;
+        production.recording = record;
     }
 }
 
