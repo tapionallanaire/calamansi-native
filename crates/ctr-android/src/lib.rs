@@ -560,6 +560,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStopSessi
         sess.save_caches();
         drop(sess);
     }
-    // The windows stay: each goes when its surface is destroyed (nativeSetSurface with none). The next game's bottom
-    // screen may already be attached here while this one still closes.
+    for w in &mut holder.windows {
+        unsafe { android_window::release(*w) };
+        *w = std::ptr::null_mut();
+    }
+    holder.window_sizes = [(0, 0); 2];
 }

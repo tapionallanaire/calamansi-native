@@ -648,6 +648,7 @@ dependencies = [
  "jni",
  "libloading",
  "log",
+ "memmap2",
  "parking_lot",
  "serde",
  "serde_json",
