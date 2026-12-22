@@ -7,6 +7,7 @@
 
 #[cfg(any(target_os = "android", test))]
 mod log_level;
+mod performance;
 mod session;
 
 use ctr_runtime::builder::{

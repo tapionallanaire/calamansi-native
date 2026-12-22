@@ -940,7 +940,8 @@ impl VulkanPresenter {
         let wanted = match std::env::var("ZAKURO_PRESENT_MODE").as_deref() {
             Ok("fifo") => vec![vk::PresentModeKHR::FIFO],
             Ok("immediate") => vec![vk::PresentModeKHR::IMMEDIATE],
-            Ok("mailbox") => vec![vk::PresentModeKHR::MAILBOX],
+            // our gates always name a mode, and mailbox gives way to a frontend that lets vsync pace
+            Ok("mailbox") if !self.vsync => vec![vk::PresentModeKHR::MAILBOX],
             _ if self.vsync => vec![vk::PresentModeKHR::FIFO],
             _ => vec![vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO],
         };

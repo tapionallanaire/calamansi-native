@@ -32,6 +32,8 @@ struct SharedTelemetry {
     underruns: AtomicI32,
     dropped_ms: AtomicU64,
     packets_played: AtomicU64,
+    /// The game's speed in thousandths, 0 before it is set (AudioEngine::set_speed).
+    speed_milli: AtomicU32,
 }
 
 impl SharedTelemetry {
@@ -77,6 +79,11 @@ impl AudioEngine {
         if let Some(tx) = &self.tx {
             let _ = tx.send(samples);
         }
+    }
+
+    /// Sound plays this many times faster at the same pitch, as the game does (fast forward, the speed limit).
+    pub fn set_speed(&self, speed: f64) {
+        self.telemetry.speed_milli.store((speed * 1000.0) as u32, Ordering::Relaxed);
     }
 
     pub fn telemetry(&self) -> AudioTelemetry {
@@ -149,6 +156,10 @@ fn run_audio_thread(samples: mpsc::Receiver<Vec<[i16; 2]>>, telemetry: Arc<Share
             input.extend_from_slice(&more);
         }
 
+        pacer.speed = match telemetry.speed_milli.load(Ordering::Relaxed) {
+            0 => 1.0,
+            milli => f64::from(milli) / 1000.0,
+        };
         let behind = pacer.take(device.as_mut(), &input);
         let behind_ms = behind / AUDIO_SAMPLE_RATE * 1000.0;
         let dropped_now = std::mem::take(&mut pacer.dropped) as u64;
@@ -182,6 +193,8 @@ fn run_audio_thread(samples: mpsc::Receiver<Vec<[i16; 2]>>, telemetry: Arc<Share
 }
 
 struct Pacer {
+    /// How much faster than normal the game runs.
+    speed: f64,
     stretch: Stretch,
     target: f64,
     over: f64,
@@ -196,6 +209,7 @@ impl Pacer {
     fn new(target_seconds: f64, (over, to): (f64, f64)) -> Self {
         let frames = |s: f64| AUDIO_SAMPLE_RATE * s;
         Self {
+            speed: 1.0,
             stretch: Stretch::default(),
             target: frames(target_seconds),
             over: frames(over),
@@ -213,13 +227,15 @@ impl Pacer {
         if behind > self.over {
             self.dropped += self.stretch.skip((behind - self.to) as usize);
         }
-        let wanted = (1.0 + (self.target - behind) / self.target).clamp(0.75, 2.5);
+        // a game at a quarter of its speed needs four times the sound, past the usual most
+        let most = f64::max(2.5, 1.25 / self.speed);
+        let wanted = ((1.0 + (self.target - behind) / self.target) / self.speed).clamp(0.75 / self.speed, most);
         self.ratio += (wanted - self.ratio) * 0.1;
         // Deadzone keeps locked-FPS gameplay bit-exact 1:1 while catching low-buffer dips before xruns.
         let low_margin = self.target * 0.30;
         let high_margin = self.target * 0.60 + (SEGMENT + SEEK) as f64;
         let ratio = if behind >= self.target - low_margin && behind <= self.target + high_margin {
-            1.0
+            1.0 / self.speed
         } else {
             self.ratio
         };
@@ -302,7 +318,8 @@ impl Stretch {
             self.tail = self.input[start + HOP..start + SEGMENT].to_vec();
             self.at += step;
         }
-        let used = (self.at as usize).saturating_sub(SEEK);
+        // a fast game steps past what has come in so far
+        let used = (self.at as usize).saturating_sub(SEEK).min(self.input.len());
         if used > 0 {
             self.input.drain(..used);
             self.at -= used as f64;
@@ -553,5 +570,41 @@ mod tests {
         }
         assert!(out.len() > 40_000);
         assert_eq!(out, square[..out.len()]);
+    }
+
+    /// A device that plays at its own rate while the game's sound comes in.
+    struct Playing(f64);
+
+    impl AudioOutput for Playing {
+        fn sample_rate(&self) -> u32 {
+            AUDIO_SAMPLE_RATE as u32
+        }
+        fn queued_source_frames(&mut self) -> i64 {
+            self.0 as i64
+        }
+        fn write_source_frames(&mut self, frames: &[[i16; 2]]) {
+            self.0 += frames.len() as f64;
+        }
+    }
+
+    #[test]
+    fn sound_keeps_up_with_the_speed_of_the_game() {
+        for speed in [0.25, 0.5, 2.0, 3.0, 8.0] {
+            let mut pacer = Pacer::new(0.14, (0.56, 0.14));
+            pacer.speed = speed;
+            let mut device = Playing(AUDIO_SAMPLE_RATE * 0.09);
+            let frame = AUDIO_SAMPLE_RATE / 60.0;
+            let input = vec![[1000; 2]; (frame * speed) as usize];
+            let mut dry = 0;
+            for _ in 0..1200 {
+                pacer.take(&mut device, &input);
+                device.0 -= frame;
+                dry += i32::from(device.0 < 0.0);
+                device.0 = device.0.max(0.0);
+            }
+            // at a quarter of the speed one stretched segment takes longer to come in than the first queue lasts
+            let starting = if speed < 0.5 { 10 } else { 0 };
+            assert!(pacer.dropped == 0 && dry <= starting, "at {speed}x: dropped {}, dry {dry}", pacer.dropped);
+        }
     }
 }

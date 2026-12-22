@@ -5,6 +5,8 @@ pub mod build_identity;
 pub mod builder;
 pub mod gates;
 mod object_cache;
+pub mod pacing;
+pub mod performance;
 mod presentation;
 pub mod profiles;
 pub mod saves;
@@ -14,8 +16,9 @@ pub mod toolchain;
 use crate::audio::{AudioEngine, AudioTelemetry};
 use crate::builder::{load_build_manifest, BuildManifest};
 use crate::gates::{apply_profile_env, ResolvedProfileEnv, ResolvedSwitch};
-use crate::presentation::{cpu_pixels, rebuild, Counts, CpuImage, Rates, RateWindow, Repeats};
+use crate::performance::{PerfStats, Performance};
 pub use crate::presentation::clear_shader_cache;
+use crate::presentation::{cpu_pixels, rebuild, CpuImage, Repeats};
 use crate::profiles::profile_for_title;
 use crate::saves::maybe_import_existing_save;
 use anyhow::{anyhow, Context, Result};
@@ -97,6 +100,7 @@ pub struct RuntimeStats {
     pub max_epoch: u32,
     pub frame_pace: String,
     pub bg_pause: bool,
+    pub perf: PerfStats,
     pub active_switches: Vec<ResolvedSwitch>,
 }
 
@@ -112,10 +116,8 @@ pub struct NativeTitleSession {
     pub swap_screens: bool,
     pub custom_driver: Option<PathBuf>,
     pub resolved_env: ResolvedProfileEnv,
+    pub perf: Performance,
     frame_count: u64,
-    presents: u64,
-    rate_window: RateWindow,
-    rates: Rates,
     last_frame_ms: f32,
     last_emu_ms: f32,
     last_present_ms: f32,
@@ -286,11 +288,9 @@ impl NativeTitleSession {
             repeats: Repeats::from_switch(
                 resolved_env.active_switches.iter().find(|s| s.key == "CALAMANSI_SKIP_REPEATS").map_or("", |s| &s.value),
             ),
+            perf: Performance::new(&resolved_env),
             resolved_env,
             frame_count: 0,
-            presents: 0,
-            rate_window: RateWindow::new(Instant::now(), Counts::default()),
-            rates: Rates::default(),
             last_frame_ms: 0.0,
             last_emu_ms: 0.0,
             last_present_ms: 0.0,
@@ -339,6 +339,7 @@ impl NativeTitleSession {
 
     fn attach_window(&mut self, slot: usize, native_window: *mut c_void, width: u32, height: u32) -> Result<()> {
         if slot == 0 {
+            self.perf.surface_changed();
             if let Some(p) = self.presenter.as_mut() {
                 p.replace_android_window(native_window, (width, height))
                     .map_err(|e| anyhow!("replace primary surface: {e}"))?;
@@ -494,35 +495,29 @@ impl NativeTitleSession {
             motion: None,
         });
 
+        self.perf.begin(&mut self.system);
         let outcome = self.system.run_frame();
+        self.perf.emulated(&mut self.system);
         self.last_emu_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
         // Feed DSP audio to AAudio + WSOLA thread
         let audio_samples = self.system.take_audio();
         if !audio_samples.is_empty() {
+            self.audio.set_speed(self.perf.audio_speed());
             self.audio.push(audio_samples);
         }
 
         // Present zero-copy from Vulkan GPU images (fallback to CPU pixels for 2D/CPU LCD buffers)
         let t_pres = Instant::now();
-        self.present_screens(self.repeats);
+        if self.perf.wants_present() && self.present_screens(self.repeats) == Shown::Picture {
+            let waited = self.presenter.as_ref().is_some_and(VulkanPresenter::waits_for_display);
+            self.perf.presented(waited);
+        }
 
+        self.perf.end(self.system.cpu.cycles);
         self.last_present_ms = t_pres.elapsed().as_secs_f32() * 1000.0;
         self.last_frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
         self.frame_count = self.frame_count.wrapping_add(1);
-        let relaxed = std::sync::atomic::Ordering::Relaxed;
-        let counts = Counts {
-            cycles: self.system.cpu.cycles,
-            game: zakuro_core::GAME_FRAMES.load(relaxed),
-            distinct: zakuro_core::DISTINCT_PICTURES.load(relaxed),
-            presents: self.presents,
-        };
-        if self.frame_count == 1 {
-            // the counters go on from the last game's, and loading was no part of the first window
-            self.rate_window = RateWindow::new(Instant::now(), counts);
-        } else if let Some(rates) = self.rate_window.roll(Instant::now(), counts) {
-            self.rates = rates;
-        }
         outcome
     }
 
@@ -540,13 +535,17 @@ impl NativeTitleSession {
         let (Some(p), Some(window)) = (self.presenter.as_mut(), self.windows[0]) else {
             return Shown::Nothing;
         };
+        p.set_vsync(self.perf.wants_vsync());
         // zero-copy from the renderer's images, or the CPU's pixels for what the GPU didn't draw
         let shows = p.shows();
-        let system = &mut self.system;
+        let (system, perf) = (&mut self.system, &mut self.perf);
         let mut read = |screen: Screen, shown: bool| match shown.then(|| system.gpu_screen(screen)) {
             None => (None, None),
             Some(Some(gpu)) => (Some(gpu), None),
-            Some(None) => (None, Some(system.read_screen_scaled(screen))),
+            Some(None) => {
+                perf.read_back(screen as usize);
+                (None, Some(system.read_screen_scaled(screen)))
+            }
         };
         let top = read(Screen::Top, shows[0]);
         let bottom = read(Screen::Bottom, shows[1]);
@@ -582,10 +581,7 @@ impl NativeTitleSession {
             }
         }
         match result {
-            Ok(()) => {
-                self.presents += 1;
-                Shown::Picture
-            }
+            Ok(()) => Shown::Picture,
             Err(error) => {
                 self.cpu_images = [None, None];
                 if let PresentError::Backend(error) = error {
@@ -632,15 +628,16 @@ impl NativeTitleSession {
             .as_ref()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| self.manifest.info.app_title.clone());
+        let perf = self.perf.stats();
         RuntimeStats {
             title_id_hex: self.manifest.info.title_id_hex.clone(),
             title_name,
             res_scale: self.res_scale,
             swap_screens: self.swap_screens,
             dual_screen: self.presenter.as_ref().is_some_and(|p| p.has_second_display()),
-            fps: self.rates.fps,
-            present_fps: self.rates.present_fps,
-            speed_pct: self.rates.speed_pct,
+            fps: perf.picture_fps(),
+            present_fps: perf.shown_fps,
+            speed_pct: perf.speed_pct,
             frame_ms: self.last_frame_ms,
             emu_ms: self.last_emu_ms,
             present_ms: self.last_present_ms,
@@ -657,6 +654,7 @@ impl NativeTitleSession {
             max_epoch: self.resolved_env.max_epoch,
             frame_pace: self.resolved_env.frame_pace.clone(),
             bg_pause: self.resolved_env.bg_pause,
+            perf,
             active_switches: self.resolved_env.active_switches.clone(),
         }
     }

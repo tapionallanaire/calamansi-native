@@ -1,9 +1,8 @@
-//! What a present can leave out, how a failed surface is made again, and how fast the game itself
-//! runs (3comp's presentation.rs, pacing.rs and rebuild_second).
+//! What a present can leave out, and how a failed surface is made again (3comp's presentation.rs and
+//! rebuild_second).
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// A screen's pixels as the engine reads them: RGBA, width, height.
 pub(crate) type CpuImage = (Arc<Vec<u8>>, u32, u32);
@@ -64,63 +63,6 @@ pub(crate) fn rebuild(
     Err(error)
 }
 
-/// The console's clock, in cycles a second.
-const CLOCK: f64 = 268_111_856.0;
-
-/// Counters that only grow, read together.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Counts {
-    /// guest cycles
-    pub cycles: u64,
-    /// pictures the game handed over (`zakuro_core::GAME_FRAMES`)
-    pub game: u64,
-    /// different pictures put up (`zakuro_core::DISTINCT_PICTURES`)
-    pub distinct: u64,
-    /// presents, repeats included
-    pub presents: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Rates {
-    /// different pictures a second; the game's own count while the CPU draws the screens, which
-    /// the engine does not tell apart
-    pub fps: f32,
-    pub present_fps: f32,
-    /// 100 at the console's speed
-    pub speed_pct: f32,
-}
-
-/// Rates over windows of half a second.
-pub(crate) struct RateWindow {
-    since: Instant,
-    from: Counts,
-}
-
-impl RateWindow {
-    pub(crate) fn new(now: Instant, from: Counts) -> Self {
-        RateWindow { since: now, from }
-    }
-
-    /// The rates of the window that ends now, none while it goes on.
-    pub(crate) fn roll(&mut self, now: Instant, counts: Counts) -> Option<Rates> {
-        let elapsed = now.duration_since(self.since);
-        if elapsed < Duration::from_millis(500) {
-            return None;
-        }
-        // a loaded state can set the cycles back
-        let rate = |to: u64, from: u64| to.saturating_sub(from) as f64 / elapsed.as_secs_f64();
-        let distinct = rate(counts.distinct, self.from.distinct);
-        let game = rate(counts.game, self.from.game);
-        let rates = Rates {
-            fps: if distinct > 0.0 { distinct } else { game } as f32,
-            present_fps: rate(counts.presents, self.from.presents) as f32,
-            speed_pct: (rate(counts.cycles, self.from.cycles) / CLOCK * 100.0) as f32,
-        };
-        *self = RateWindow::new(now, counts);
-        Some(rates)
-    }
-}
-
 /// Deletes the pipelines kept for the game built in `build_dir`, and says how many bytes went.
 /// The game must be closed, since it writes them once more as it closes.
 pub fn clear_shader_cache(build_dir: &Path) -> std::io::Result<u64> {
@@ -170,20 +112,6 @@ mod tests {
         assert_eq!((tries, made), (2, 2));
         assert_eq!(rebuild(&mut tries, "test", "lost".into(), || Err("still no".into())), Err("still no".into()));
         assert_eq!(rebuild(&mut tries, "test", "lost".into(), || panic!("no try is left")), Err("lost".into()));
-    }
-
-    #[test]
-    fn a_30_fps_game_reads_30_at_full_speed() {
-        let start = Instant::now();
-        let mut window = RateWindow::new(start, Counts::default());
-        let second = Counts { cycles: CLOCK as u64, game: 30, distinct: 30, presents: 60 };
-        assert_eq!(window.roll(start + Duration::from_millis(400), second), None);
-        let rates = window.roll(start + Duration::from_secs(1), second).unwrap();
-        assert_eq!(rates, Rates { fps: 30.0, present_fps: 60.0, speed_pct: 100.0 });
-        // screens the CPU draws, at half speed
-        let next = Counts { cycles: second.cycles + CLOCK as u64 / 2, game: 45, ..second };
-        let rates = window.roll(start + Duration::from_secs(2), next).unwrap();
-        assert_eq!(rates, Rates { fps: 15.0, present_fps: 0.0, speed_pct: 50.0 });
     }
 
     #[test]

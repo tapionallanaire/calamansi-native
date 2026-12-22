@@ -46,8 +46,11 @@ class SidePanel(
         fun setAntiAliasing(mode: Int)
         fun isSwapScreens(): Boolean
         fun setSwapScreens(swap: Boolean)
-        fun currentHudMode(): Int // 0=Full, 1=Compact, 2=Hidden
+        fun currentHudMode(): Int // 0=Full, 1=Compact, 2=Hidden, 3=Graph
         fun setHudMode(mode: Int)
+        fun pace(): PaceControls
+        fun paceChanged()
+        fun deviceStatus(): DeviceStatus
         fun readStats(): JSONObject?
         fun releaseGameInputs()
         fun controlsChanged()
@@ -82,6 +85,9 @@ class SidePanel(
     private var aotVal: TextView? = null
     private var audioVal: TextView? = null
     private var shaderVal: TextView? = null
+    private var picturesVal: TextView? = null
+    private var worstVal: TextView? = null
+    private var deviceVal: TextView? = null
 
     private val liveTicker = object : Runnable {
         override fun run() {
@@ -231,6 +237,7 @@ class SidePanel(
                     Controls.applyThor(prefs, nintendo = code == KeyEvent.KEYCODE_BUTTON_A)
                 }
                 Controls.isFixed(code) -> return true
+                cap == PaceControls.CAPTURE_KEY -> host.pace().bindKey(code)
                 else -> Controls.rebind(prefs, cap, code)
             }
             capture = null
@@ -353,6 +360,9 @@ class SidePanel(
         aotVal = null
         audioVal = null
         shaderVal = null
+        picturesVal = null
+        worstVal = null
+        deviceVal = null
 
         when (activeTab) {
             TAB_PERF -> buildPerfTab()
@@ -465,6 +475,34 @@ class SidePanel(
         audRow.addView(audC)
         bodyBox.addView(audRow)
 
+        val picRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        val (picC, picV) = metricCard("Game / Distinct / Shown", "--")
+        val (worstC, worstV) = metricCard("Worst Frame (p99)", "--")
+        picturesVal = picV
+        worstVal = worstV
+        picRow.addView(picC)
+        picRow.addView(worstC)
+        bodyBox.addView(picRow)
+
+        val devRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        val (devC, devV) = metricCard("Battery & Temperatures", "--")
+        deviceVal = devV
+        devRow.addView(devC)
+        bodyBox.addView(devRow)
+
+        bodyBox.addView(sectionHeader("Speed"))
+        addPaceRows(
+            bodyBox,
+            act,
+            host.pace(),
+            capturing = capture == PaceControls.CAPTURE_KEY,
+            capture = { capture = PaceControls.CAPTURE_KEY },
+            rebuild = {
+                host.paceChanged()
+                rebuildKeepFocus()
+            },
+        )
+
         bodyBox.addView(sectionHeader("Session Controls"))
         val pausedNow = host.isPaused()
         bodyBox.addView(
@@ -479,8 +517,8 @@ class SidePanel(
             }
         )
 
-        val hudLabels = arrayOf("Full", "Compact", "Hidden")
-        val curHud = host.currentHudMode().coerceIn(0, 2)
+        val hudLabels = arrayOf("Full", "Compact", "Hidden", "Graph")
+        val curHud = host.currentHudMode().coerceIn(0, 3)
         bodyBox.addView(
             CalamansiTheme.settingRow(
                 act,
@@ -488,7 +526,7 @@ class SidePanel(
                 "Cycle top-left live metrics pill",
                 hudLabels[curHud],
             ) {
-                host.setHudMode((curHud + 1) % 3)
+                host.setHudMode((curHud + 1) % 4)
                 rebuild()
             }
         )
@@ -738,6 +776,17 @@ class SidePanel(
         val audRatio = audio?.optDouble("stretch_ratio", 1.0) ?: 1.0
         val audXruns = audio?.optInt("underruns", 0) ?: 0
 
+        obj.optJSONObject("perf")?.let { perf ->
+            picturesVal?.text = String.format(
+                "%.0f / %.0f / %.0f",
+                perf.optDouble("game_fps", 0.0), perf.optDouble("distinct_fps", 0.0), perf.optDouble("shown_fps", 0.0),
+            )
+            worstVal?.text = String.format(
+                "%.1f ms (%.1f)", perf.optDouble("worst_ms", 0.0), perf.optJSONArray("frame_ms")?.optDouble(2, 0.0) ?: 0.0,
+            )
+        }
+        val device = host.deviceStatus()
+        deviceVal?.text = listOf(device.battery, device.temperatures).filter { it.isNotEmpty() }.joinToString(" • ").ifEmpty { "--" }
         fpsVal?.text = String.format("%.1f (%.0f%% speed)", fps, obj.optDouble("speed_pct", 0.0))
         frameVal?.text = String.format("%.1f ms (%.1f/%.1f)", frameMs, emuMs, presMs)
         aotVal?.text = String.format("%.1f%%", aotPct)

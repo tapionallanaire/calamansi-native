@@ -16,6 +16,7 @@ import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.text.InputFilter
 import android.util.Log
 import android.view.Display
@@ -49,7 +50,6 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     companion object {
         private const val TAG = "CalamansiNative"
-        private const val FRAME_NS = 16_713_680L // exact 3DS VBlank cadence (268111856 / 4481136 = 59.8312 Hz)
         private const val START = 1
         private const val START_WITHOUT_SHADERS = 2
         private const val STOPPED_MESSAGE = "stopped_message"
@@ -92,8 +92,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var antiAliasing = 0 // 0=Off, 1=FXAA, 2=FXAA High, 3=Sharp
     private var swapScreens = false
     private var halfResBottom = false
-    private var hudMode = 0 // 0=Full, 1=Compact, 2=Hidden
-    @Volatile private var hybridFramePace = true
+    private var hudMode = 0 // 0=Full, 1=Compact, 2=Hidden, 3=Graph
     @Volatile private var allowBgPause = true
     @Volatile private var lastStatsObj: JSONObject? = null
 
@@ -120,6 +119,11 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private var sensorManager: SensorManager? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hudTickCount = 0
+    private var perfGraph: PerfGraphView? = null
+    private var fastForwardView: TextView? = null
+    private lateinit var pace: PaceControls
+    private lateinit var deviceStatus: DeviceStatus
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { Log.i(TAG, "THERMAL status $it") }
 
     private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
     private var keyMap: Map<Int, Int> = emptyMap()
@@ -148,13 +152,27 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     val audXruns = audio?.optInt("underruns", 0) ?: 0
                     val audDrop = audio?.optLong("dropped_ms", 0L) ?: 0L
 
-                    hudView?.text = when (hudMode) {
-                        1 -> String.format("● %.1f FPS (%.0f%%) • %dx Vk", fps, speed, scale)
-                        else -> String.format(
-                            "● %.1f FPS (%.0f%%, %.1fms) • %dx Vk • AOT %.1f%% • Aud %.0fms/%dxrun",
-                            fps, speed, frameMs, scale, aotPct, audBehind, audXruns,
-                        )
+                    if (pace.deviceBar || hudMode == 3 || sidePanel?.isOpen() == true) deviceStatus.refresh()
+                    // one screen has no strip for the device bar, so it goes here even when the numbers are hidden
+                    val barHere = pace.deviceBar && bottomPresentation == null
+                    hudView?.visibility = if (hudMode == 2 && !barHere) View.GONE else View.VISIBLE
+                    if (hudMode != 2 || barHere) {
+                        val numbers = when (hudMode) {
+                            2 -> null
+                            1 -> String.format("● %.1f FPS (%.0f%%) • %dx Vk", fps, speed, scale)
+                            else -> String.format(
+                                "● %.1f FPS (%.0f%%, %.1fms) • %dx Vk • AOT %.1f%% • Aud %.0fms/%dxrun",
+                                fps, speed, frameMs, scale, aotPct, audBehind, audXruns,
+                            )
+                        }
+                        val perf = obj.optJSONObject("perf")
+                        hudView?.text = listOfNotNull(
+                            numbers,
+                            if (hudMode == 3 && perf != null) PerfGraphView.detail(perf, deviceStatus) else null,
+                            if (barHere) deviceStatus.line() else null,
+                        ).joinToString("\n")
                     }
+                    bottomPresentation?.showDeviceBar(if (pace.deviceBar) deviceStatus.line() else null)
                     bottomPresentation?.updateStripStats(
                         String.format("%.1f FPS • %dx Vk • AOT %.0f%%", fps, scale, aotPct),
                         paused.get(),
@@ -205,7 +223,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         antiAliasing = intent.getIntExtra("anti_aliasing", prefs.getInt("aa_$titleId", 0)).coerceIn(0, 3)
         swapScreens = intent.getBooleanExtra("swap_screens", false)
         halfResBottom = prefs.getBoolean("half_bottom_$titleId", false)
-        hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 2)
+        hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 3)
+        pace = PaceControls(prefs, titleId)
+        deviceStatus = DeviceStatus(applicationContext)
+        getSystemService(PowerManager::class.java)?.addThermalStatusListener(mainExecutor, thermalListener)
         keyMap = Controls.load(prefs)
 
         val root = FrameLayout(this).apply {
@@ -249,18 +270,37 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 CalamansiTheme.dp(this@GameActivity, 12),
                 CalamansiTheme.dp(this@GameActivity, 4),
             )
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START,
-            ).apply {
-                topMargin = CalamansiTheme.dp(this@GameActivity, 8)
-                leftMargin = CalamansiTheme.dp(this@GameActivity, 10)
-            }
             visibility = if (hudMode == 2) View.GONE else View.VISIBLE
             setOnClickListener { sidePanel?.toggle() }
         }
-        root.addView(hudView)
+        val hudColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(CalamansiTheme.dp(context, 10), CalamansiTheme.dp(context, 8), 0, 0)
+        }
+        hudColumn.addView(hudView, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        perfGraph = PerfGraphView(this).apply { visibility = if (hudMode == 3) View.VISIBLE else View.GONE }
+        hudColumn.addView(
+            perfGraph,
+            LinearLayout.LayoutParams(CalamansiTheme.dp(this, 180), CalamansiTheme.dp(this, 40)).apply {
+                topMargin = CalamansiTheme.dp(this@GameActivity, 4)
+            },
+        )
+        root.addView(hudColumn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        fastForwardView = TextView(this).apply {
+            setTextColor(CalamansiTheme.LIME_BRIGHT)
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            background = CalamansiTheme.roundRect(this@GameActivity, 0xA80A120D.toInt(), CalamansiTheme.STROKE, 99, 1)
+            setPadding(CalamansiTheme.dp(context, 12), CalamansiTheme.dp(context, 4), CalamansiTheme.dp(context, 12), CalamansiTheme.dp(context, 4))
+            visibility = View.GONE
+        }
+        root.addView(
+            fastForwardView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = CalamansiTheme.dp(this@GameActivity, 8)
+                rightMargin = CalamansiTheme.dp(this@GameActivity, 10)
+            },
+        )
 
         sidePanel = SidePanel(this, object : SidePanel.Host {
             override fun titleName(): String = titleName
@@ -317,12 +357,18 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
             override fun currentHudMode(): Int = hudMode
             override fun setHudMode(mode: Int) {
-                hudMode = mode.coerceIn(0, 2)
+                hudMode = mode.coerceIn(0, 3)
                 prefs.edit().putInt("hud_mode", hudMode).apply()
                 hudView?.visibility = if (hudMode == 2) View.GONE else View.VISIBLE
+                perfGraph?.visibility = if (hudMode == 3) View.VISIBLE else View.GONE
             }
+            override fun pace(): PaceControls = pace
+            override fun paceChanged() = showFastForward()
+            override fun deviceStatus(): DeviceStatus = deviceStatus
             override fun readStats(): JSONObject? = lastStatsObj
             override fun releaseGameInputs() {
+                pace.release()
+                showFastForward()
                 buttonsMask.set(0)
                 latchedButtonsMask.set(0)
                 stickX = 0f
@@ -395,6 +441,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         backgroundPaused.set(true)
         runState.set("resumed", false)
         touchPressed = false
+        pace.release()
+        showFastForward()
         if (isFinishing) endGame()
         super.onPause()
     }
@@ -420,7 +468,26 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             bottomPresentation?.hide()
         } catch (_: RuntimeException) {
         }
+        // Android may end the app from here on without another word; what the game saved is on disk already
+        if (sessionStarted.get()) Thread({ NativeBridge.nativeSaveCaches() }, "CalamansiSaveCaches").start()
         super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Log.i(TAG, "MEMORY trim level $level")
+    }
+
+    private fun fastForwardKey(down: Boolean) {
+        if (down) pace.press() else pace.release()
+        showFastForward()
+    }
+
+    private fun showFastForward() {
+        val level = pace.fastForwardLevel
+        fastForwardView?.text = "» $level×"
+        fastForwardView?.visibility = if (level > 1) View.VISIBLE else View.GONE
+        bottomPresentation?.showFastForward(level)
     }
 
     /** Starts the game (again) on the game thread. False when it could not, which the player is told. */
@@ -443,7 +510,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         }
         Log.i(TAG, "SESSION_STARTED $startJson")
         lastStatsObj = startObj
-        hybridFramePace = startObj.optString("frame_pace", "hybrid") == "hybrid"
+        pace.loadProfile(startObj)
         allowBgPause = startObj.optBoolean("bg_pause", true)
         if (antiAliasing != 0) {
             NativeBridge.nativeSetAntiAliasing(antiAliasing)
@@ -526,23 +593,28 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         gameThread = Thread(null, {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
 
-            // Lock-step 59.8312 Hz (60 FPS) 3DS VBlank pacing gated by CALAMANSI_FRAME_PACE
-            // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).
-            var nextFrameNs = System.nanoTime()
+            var hints: PerformanceHints? = null
+            // The runtime paces the frames (crates/ctr-runtime/src/performance.rs)
             while (running.get()) {
                 val start = startRequest.getAndSet(0)
                 if (start != 0) {
                     setGameLive(false)
-                    setGameLive(launchGame(clearShaders = start == START_WITHOUT_SHADERS))
-                    nextFrameNs = System.nanoTime()
+                    val launched = launchGame(clearShaders = start == START_WITHOUT_SHADERS)
+                    hints?.close()
+                    hints = if (launched) {
+                        PerformanceHints.start(this, NativeBridge.nativeHintThreads(), PaceControls.frameNs(pace.speedLimit))
+                    } else {
+                        null
+                    }
+                    setGameLive(launched)
                 }
                 if (!gameLive || paused.get() || (allowBgPause && backgroundPaused.get())) {
                     // a paused game still takes new surfaces and settings, and shows its picture on them
                     if (gameLive) handleTurn(NativeBridge.nativeIdle())
                     try { Thread.sleep(16) } catch (_: InterruptedException) {}
-                    nextFrameNs = System.nanoTime()
                     continue
                 }
+                pace.applyChanges()?.let { hints?.setFrameTime(it) }
                 val effectiveButtons = buttonsMask.get() or latchedButtonsMask.get()
                 if (latchedFramesLeft.get() > 0 && latchedFramesLeft.decrementAndGet() == 0) {
                     latchedButtonsMask.set(0)
@@ -564,35 +636,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                     tiltY,
                 )
                 handleTurn(result)
-                nextFrameNs += FRAME_NS
-                var now = System.nanoTime()
-                val sleepNs = nextFrameNs - now
-                if (hybridFramePace) {
-                    if (sleepNs > 2_000_000L) {
-                        val coarseNs = sleepNs - 1_500_000L
-                        try {
-                            Thread.sleep(coarseNs / 1_000_000L, (coarseNs % 1_000_000L).toInt())
-                        } catch (_: InterruptedException) {}
-                        now = System.nanoTime()
-                    }
-                    while (now < nextFrameNs && running.get()) {
-                        Thread.yield()
-                        now = System.nanoTime()
-                    }
-                    // Never fast-forward burst above 60 FPS after a loading screen or background resume
-                    if (now - nextFrameNs > FRAME_NS) {
-                        nextFrameNs = now
-                    }
-                } else {
-                    if (sleepNs > 1_000_000L) {
-                        try {
-                            Thread.sleep(sleepNs / 1_000_000L, (sleepNs % 1_000_000L).toInt())
-                        } catch (_: InterruptedException) {}
-                    } else if (sleepNs < -FRAME_NS * 2) {
-                        nextFrameNs = now
-                    }
-                }
+                val workNs = NativeBridge.nativePaceFrame()
+                hints?.report(workNs)
             }
+            hints?.close()
         }, "CalamansiNativeLoop", 8L * 1024L * 1024L).apply { start() }
     }
 
@@ -745,6 +792,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         private var pauseBtn: TextView? = null
         private var swapBtn: TextView? = null
         private var dimBtn: TextView? = null
+        private var fastForwardBtn: TextView? = null
+        private var deviceBar: TextView? = null
 
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
@@ -885,7 +934,26 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             }
             strip.addView(dimBtn)
 
+            fastForwardBtn = stripPill("»", CalamansiTheme.LIME_BRIGHT) {
+                runOnUiThread {
+                    // held keys work through the button; a tap here starts and stops fast forward in both modes
+                    if (pace.fastForwardHold && pace.fastForwardLevel > 1) pace.release() else pace.press()
+                    showFastForward()
+                }
+            }
+            strip.addView(fastForwardBtn)
+
             root.addView(strip)
+            deviceBar = TextView(context).apply {
+                setTextColor(CalamansiTheme.TEXT_SECONDARY)
+                setBackgroundColor(0xFF080F0A.toInt())
+                textSize = 10f
+                typeface = Typeface.MONOSPACE
+                maxLines = 1
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+            }
+            root.addView(deviceBar, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setContentView(root)
         }
 
@@ -901,6 +969,16 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
         fun setDimmed(dim: Boolean) {
             brightnessFollower?.setDimmed(dim)
+        }
+
+        fun showFastForward(level: Int) {
+            fastForwardBtn?.text = if (level > 1) "» $level×" else "»"
+        }
+
+        /** The device bar's text, or null to leave the bar out. */
+        fun showDeviceBar(text: String?) {
+            deviceBar?.text = text
+            deviceBar?.visibility = if (text != null) View.VISIBLE else View.GONE
         }
 
         fun updateStripStats(stats: String, isPaused: Boolean, isSwapped: Boolean, isDimmed: Boolean) {
@@ -930,6 +1008,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             sidePanel?.toggle()
             return true
         }
+        if (keyCode == pace.fastForwardKey) {
+            if (event?.repeatCount == 0) fastForwardKey(down = true)
+            return true
+        }
         val bit = mapKeyToBit(keyCode)
         if (bit != null) {
             val flag = 1 shl bit
@@ -942,6 +1024,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == pace.fastForwardKey) {
+            fastForwardKey(down = false)
+            return true
+        }
         val bit = mapKeyToBit(keyCode)
         if (bit != null) {
             buttonsMask.set(buttonsMask.get() and (1 shl bit).inv())
@@ -1018,6 +1104,8 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         sensorManager?.unregisterListener(this)
         uiHandler.removeCallbacks(hudUpdater)
         uiHandler.removeCallbacks(retryBottom)
+        getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener)
+        deviceStatus.close()
         stoppedDialog?.dismiss()
         endGame()
         displayListener?.let { l ->
