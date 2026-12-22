@@ -67,6 +67,7 @@ impl Audio {
         let memory = GuestMemory::new(false).unwrap();
         let dsp = open(&memory, kind);
         let mut audio = Self { memory, dsp, structures: Vec::new(), frame_id: 4, allocated: 0 };
+        audio.dsp.unload_component(); // As programs do, with nothing loaded yet
         audio.dsp.load_component(firmware);
         audio.dsp.pipe_write(DspPipe::Audio, &[0; 4]); // Initialize
         audio.dsp.set_semaphore(0x4000); // There is data

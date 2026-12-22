@@ -83,7 +83,7 @@ fn decoder_should_produce_correct_samples() {
     assert!(different < 60, "{different} samples of 2048 differ");
 }
 
-/// A DSP with the firmware, which HLE does not run.
+/// An LLE core with the firmware.
 fn with_firmware(kind: AudioEmulation) -> Box<dyn DspPort> {
     let mut dsp = open(&GuestMemory::new(false).unwrap(), kind);
     dsp.load_component(&firmware());
@@ -99,7 +99,7 @@ fn answer(dsp: &mut dyn DspPort, pipe: DspPipe, message: &[u8]) -> Vec<u8> {
     wait_for_reply(dsp, pipe, 32)
 }
 
-/// `DSP LLE vs HLE`
+/// `DSP LLE vs HLE`. HLE answers at once, and without a firmware.
 #[test]
 #[ignore = "needs the firmware of a game"]
 fn lle_and_hle_answer_the_same() {
@@ -107,8 +107,10 @@ fn lle_and_hle_answer_the_same() {
     let init_aac = message(DECODE_AAC, INIT, 3, [1, 0xFFFF_FFFF, 1, 0, 1, 0x20]);
     for kind in [Lle, LleMultithreaded] {
         for (pipe, message) in [(DspPipe::Audio, &[0; 4][..]), (DspPipe::Binary, &init_aac)] {
-            let [lle, hle] = [kind, Hle].map(|kind| answer(&mut *with_firmware(kind), pipe, message));
-            assert_eq!(lle, hle);
+            let lle = answer(&mut *with_firmware(kind), pipe, message);
+            let mut hle = open(&GuestMemory::new(false).unwrap(), Hle);
+            hle.pipe_write(pipe, message);
+            assert_eq!(lle, hle.pipe_read(pipe, 32));
             if pipe == DspPipe::Binary {
                 assert_eq!(lle[4..8], [0; 4], "success");
             }
