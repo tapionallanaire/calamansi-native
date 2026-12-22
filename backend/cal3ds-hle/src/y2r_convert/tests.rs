@@ -4,7 +4,7 @@
 use super::*;
 use cal3ds_api::PAddr;
 use cal3ds_api::regions::FCRAM_PADDR;
-use cal3ds_mem::memory::{PageTable, WriteLog};
+use cal3ds_mem::memory::{GuestMemory, PageTable, WriteLog};
 use parking_lot::Mutex;
 use std::sync::Arc;
 

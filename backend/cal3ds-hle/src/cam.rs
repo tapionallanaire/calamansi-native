@@ -76,21 +76,20 @@ impl Module for Cam {
     const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: false, keeps_host_state: true };
 
     fn create(m: &mut Machine) -> Self {
-        todo!("svc-a-cam-y2r")
+        // A title that finds the service, and does not use it, runs. Nothing is there to be saved yet.
+        Self { _private: () }
     }
 }
 impl State for Cam {
-    fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("svc-a-cam-y2r")
-    }
+    fn save(&self, w: &mut StateWriter<'_>) {}
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("svc-a-cam-y2r")
+        Ok(())
     }
 }
 impl Cam {
     /// The settings name another camera.
     pub fn reload(&mut self, m: &mut Machine) {
-        todo!("svc-a-cam-y2r")
+        // No command that opens a camera is there yet.
     }
 }
 

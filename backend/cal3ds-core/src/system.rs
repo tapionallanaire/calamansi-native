@@ -730,6 +730,7 @@ impl Backend {
         video.clear_all(false);
         let mut start = StateReader::new(&self.video_at_start, StateMode::SaveState);
         video.load(&mut start).expect("the GPU reads what it wrote");
+        video.apply_settings(&settings, plan.program_id);
         mem.reset_for_state_load();
         clear_memory(&mem);
         // The recompiler is there once in the process, so the old cores go first.

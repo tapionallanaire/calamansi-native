@@ -66,6 +66,11 @@ pub enum MemoryMode {
     NewDev1 = 7,
 }
 impl MemoryMode {
+    /// `None` for a number that does not exist.
+    pub fn from_raw(raw: u8) -> Option<Self> {
+        let all = [Self::Prod, Self::Dev1, Self::Dev2, Self::Dev3, Self::Dev4, Self::NewProd, Self::NewDev1];
+        all.into_iter().find(|mode| *mode as u8 == raw)
+    }
     pub fn is_new_3ds(self) -> bool {
         matches!(self, Self::NewProd | Self::NewDev1)
     }

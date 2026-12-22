@@ -64,6 +64,14 @@ pub fn reboot(m: &mut Machine, media: MediaType, title_id: u64, memory_mode: Opt
     m.ext.insert(Chainload { path, memory_mode });
 }
 
+/// The console starts the running title again.
+pub(crate) fn reset(m: &mut Machine) {
+    if speculation::is_active() {
+        return speculation::note_abort();
+    }
+    m.ext.insert(Chainload { path: PathBuf::new(), memory_mode: None });
+}
+
 /// `None` without a card, or if the metadata of the title is damaged. An empty path means the top folder of the
 /// storage on Android, so nobody gets one.
 fn title_path(m: &mut Machine, media: MediaType, title_id: u64) -> Option<PathBuf> {

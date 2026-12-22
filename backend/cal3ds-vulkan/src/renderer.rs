@@ -644,6 +644,10 @@ impl Renderer for VulkanRenderer {
             self.load_texture_pack(false);
         }
     }
+    fn set_title(&mut self, title_id: u64) {
+        self.title_id = title_id;
+        self.load_texture_pack(self.settings.preload_textures);
+    }
     fn refresh_period(&self) -> Duration {
         self.windows[0].as_ref().map_or(Duration::ZERO, PresentWindow::refresh_period)
     }

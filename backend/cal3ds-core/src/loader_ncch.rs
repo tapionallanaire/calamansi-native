@@ -512,19 +512,10 @@ fn is_gba_virtual_console(code: &[u8]) -> bool {
 }
 
 fn old_3ds_mode(raw: u8) -> MemoryMode {
-    match raw {
-        0 => MemoryMode::Prod,
-        2 => MemoryMode::Dev1,
-        3 => MemoryMode::Dev2,
-        4 => MemoryMode::Dev3,
-        5 => MemoryMode::Dev4,
-        6 => MemoryMode::NewProd,
-        7 => MemoryMode::NewDev1,
-        _ => {
-            log::error!("The title asks for memory mode {raw}, which does not exist");
-            MemoryMode::Prod
-        }
-    }
+    MemoryMode::from_raw(raw).unwrap_or_else(|| {
+        log::error!("The title asks for memory mode {raw}, which does not exist");
+        MemoryMode::Prod
+    })
 }
 fn new_3ds_mode(raw: u8) -> New3dsMemoryMode {
     match raw {

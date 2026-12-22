@@ -20,15 +20,14 @@ impl Module for Dlp {
     ];
 
     fn create(m: &mut Machine) -> Self {
-        todo!("svc-b-dlp")
+        // A title that finds the service, and does not use it, runs. Nothing is there to be saved yet.
+        Self { _private: () }
     }
 }
 impl State for Dlp {
-    fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("svc-b-dlp")
-    }
+    fn save(&self, w: &mut StateWriter<'_>) {}
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("svc-b-dlp")
+        Ok(())
     }
 }
 

@@ -44,6 +44,8 @@ pub trait Renderer: Send {
     fn set_frame_sink(&mut self, sink: Option<Box<dyn FnMut(Screenshot) + Send>>) {}
 
     fn apply_settings(&mut self, settings: &Arc<Settings>);
+    /// The console starts another title: what belongs to one, such as texture packs, is loaded anew.
+    fn set_title(&mut self, title_id: u64) {}
     /// Zero if it is not known.
     fn refresh_period(&self) -> Duration {
         Duration::ZERO

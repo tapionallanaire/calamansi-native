@@ -18,6 +18,16 @@ pub enum MemoryStrategy {
     Mode3 = 1,
     None = 2,
 }
+impl MemoryStrategy {
+    /// Numbers that do not exist are none: only the two others do something.
+    pub fn from_raw(raw: u8) -> Self {
+        match raw {
+            0 => Self::Swap,
+            1 => Self::Mode3,
+            _ => Self::None,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct LoadParameters {
@@ -48,8 +58,29 @@ pub struct PluginContext {
     pub exe_load_args: [u32; 4],
 }
 
+impl Default for PluginContext {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_game_change: true,
+            loaded: false,
+            is_default_path: false,
+            path: String::new(),
+            process_id: u32::MAX,
+            memory_block: (0, 0),
+            user: None,
+            event: 0,
+            reply: 0,
+            memory_changed: 0,
+            exe_load_checksum: 0,
+            exe_load_function: None,
+            exe_load_args: [0; 4],
+        }
+    }
+}
+
 pub struct Plgldr {
-    _private: (),
+    context: PluginContext,
 }
 impl Module for Plgldr {
     const NAME: &'static str = "PLGLDR";
@@ -57,20 +88,73 @@ impl Module for Plgldr {
         &[Port { name: "plg:ldr", kind: PortKind::Named, max_sessions: 1, commands: PLGLDR }];
 
     fn create(m: &mut Machine) -> Self {
-        todo!("svc-d-plgldr")
+        // The hooks for processes and memory are still to come, so no plugin is loaded.
+        Self { context: PluginContext::default() }
     }
 }
 impl State for Plgldr {
     fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("svc-d-plgldr")
+        let context = &self.context;
+        [context.enabled, context.allow_game_change, context.loaded, context.is_default_path]
+            .into_iter()
+            .for_each(|flag| w.flag(flag));
+        w.slice(context.path.as_bytes());
+        w.pod(&[context.process_id, context.memory_block.0, context.memory_block.1, context.event, context.reply]);
+        w.pod(&[context.memory_changed, context.exe_load_checksum]);
+        w.pod(&context.exe_load_args);
+        w.flag(context.exe_load_function.is_some());
+        w.slice(context.exe_load_function.as_deref().unwrap_or_default());
+        w.flag(context.user.is_some());
+        if let Some(user) = &context.user {
+            w.flag(user.no_flash);
+            w.pod(&(user.strategy as u8));
+            w.pod(&user.low_title_id);
+            w.slice(user.path.as_bytes());
+            w.pod(&user.config);
+        }
     }
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("svc-d-plgldr")
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        let (enabled, allow_game_change, loaded, is_default_path) = (r.flag()?, r.flag()?, r.flag()?, r.flag()?);
+        let path = text(r.vec()?);
+        let [process_id, block, block_size, event, reply] = r.pod()?;
+        let [memory_changed, exe_load_checksum] = r.pod()?;
+        let exe_load_args = r.pod()?;
+        let has_function = r.flag()?;
+        let exe_load_function = Some(r.vec()?).filter(|_| has_function);
+        let user = if r.flag()? {
+            Some(LoadParameters {
+                no_flash: r.flag()?,
+                strategy: MemoryStrategy::from_raw(r.pod()?),
+                low_title_id: r.pod()?,
+                path: text(r.vec()?),
+                config: r.pod()?,
+            })
+        } else {
+            None
+        };
+        self.context = PluginContext {
+            enabled,
+            allow_game_change,
+            loaded,
+            is_default_path,
+            path,
+            process_id,
+            memory_block: (block, block_size),
+            user,
+            event,
+            reply,
+            memory_changed,
+            exe_load_checksum,
+            exe_load_function,
+            exe_load_args,
+        };
+        Ok(())
     }
 }
 impl Plgldr {
     pub fn context(&mut self) -> &mut PluginContext {
-        todo!("svc-d-plgldr")
+        &mut self.context
     }
     pub fn on_process_run(&mut self, m: &mut Machine, process: ObjId) {
         todo!("svc-d-plgldr")

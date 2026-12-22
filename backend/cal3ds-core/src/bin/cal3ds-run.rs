@@ -2,15 +2,16 @@
 //! Unit `core-root-system`: System object: boot, run loop, reset, shutdown and save states.
 //!
 //! Runs a title on the PC without a window, for tests: a number of frames, scripted input, and a picture or a hash of
-//! the screens at the end. `cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE]`.
+//! the screens at the end. `cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE]`. With `--every N` it also
+//! writes one every N frames, with the frame's number in the name.
 //!
-//! It starts with the interpreter, the software renderer, no sound and no speed limit; `--set KEY=VALUE` changes a
-//! setting. A line of the input file is `<frame> <buttons> [circle=X,Y] [touch=X,Y]`, such as `120 A+UP touch=160,120`
+//! It starts with the interpreter, the software renderer, a fixed clock, no sound and no speed limit, so that two runs
+//! give the same pictures; `--set KEY=VALUE` changes a setting. A line of the input file is `<frame> <buttons> [circle=X,Y] [touch=X,Y]`, such as `120 A+UP touch=160,120`
 //! or `130 -`, and counts until the next one. `--round-trip N` checks save states: it saves, runs N frames, loads, runs
 //! them again and compares.
 
 use cal3ds_api::host::{Host, HostCommand, HostEvent, InputState, button as buttons};
-use cal3ds_api::settings::{GraphicsApi, SinkType};
+use cal3ds_api::settings::{GraphicsApi, InitClock, SinkType};
 use cal3ds_api::{Settings, StateMode};
 use cal3ds_common::logging::{self, LogConfig};
 use cal3ds_common::settings::fields::{Field, Value};
@@ -26,8 +27,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-const USAGE: &str = "cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE] [--user DIR] [--set KEY=VALUE]... \
-                     [--round-trip N]";
+const USAGE: &str = "cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE] [--every N] [--user DIR] \
+                     [--set KEY=VALUE]... [--round-trip N]";
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -136,6 +137,15 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Fallible<()> 
     Ok(())
 }
 
+/// The hash of the screens, and the picture if it is wanted. `None` if the renderer gives none.
+fn take_picture(backend: &Backend, path: Option<&Path>) -> Fallible<Option<String>> {
+    let Some(shot) = backend.handle().gpu().screenshot() else { return Ok(None) };
+    if let Some(path) = path {
+        write_png(path, shot.width, shot.height, &shot.rgba)?;
+    }
+    Ok(Some(format!("{}x{} sha256 {}", shot.width, shot.height, hash(&shot.rgba))))
+}
+
 /// `false` if the title ended or failed before that.
 fn run_frames(backend: &mut Backend, host: &Script, frames: u64) -> bool {
     let handle = backend.handle();
@@ -165,19 +175,24 @@ fn state_of(backend: &mut Backend) -> String {
 fn run() -> Fallible<bool> {
     let mut args = std::env::args_os().skip(1);
     let (mut dump, mut picture, mut input) = (None, None, None);
-    let (mut frames, mut round_trip) = (60, 0);
+    let (mut frames, mut every, mut round_trip) = (60, u64::MAX, 0);
     let mut user_dir = PathBuf::from("cal3ds-user");
     let mut settings = Settings {
         use_cpu_jit: false,
         graphics_api: GraphicsApi::Software,
         output_type: SinkType::Null,
         frame_limit: 0.0,
+        // What the time and the load of this PC would change from run to run.
+        init_clock: InitClock::FixedTime,
+        deterministic_async_operations: true,
+        async_shader_compilation: false,
         ..Settings::default()
     };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(USAGE);
         match arg.to_str() {
             Some("--frames") => frames = value()?.to_string_lossy().parse()?,
+            Some("--every") => every = value()?.to_string_lossy().parse::<u64>()?.max(1),
             Some("--input") => input = Some(PathBuf::from(value()?)),
             Some("--screenshot") => picture = Some(PathBuf::from(value()?)),
             Some("--user") => user_dir = value()?.into(),
@@ -190,6 +205,7 @@ fn run() -> Fallible<bool> {
     }
     let dump = dump.ok_or(USAGE)?;
     logging::init(LogConfig { file: None, filter: settings.log_filter.clone(), regex: String::new(), instant: false });
+    logging::set_console_enabled(true);
     let steps = input.map(std::fs::read_to_string).transpose()?.map_or(Ok(Vec::new()), |text| parse_script(&text))?;
     let host = Arc::new(Script { steps, username: "Calamansi".into(), ..Script::default() });
     let request = OpenRequest {
@@ -206,7 +222,16 @@ fn run() -> Fallible<bool> {
         movie: None,
     };
     let mut backend = Backend::open(request, host.clone(), [None, None])?;
-    let mut good = run_frames(&mut backend, &host, frames);
+    let mut good = true;
+    while good && host.frame.load(Relaxed) < frames {
+        let frame = host.frame.load(Relaxed);
+        good = run_frames(&mut backend, &host, every.min(frames - frame));
+        if let Some(path) = picture.as_ref().filter(|_| every < frames) {
+            let frame = host.frame.load(Relaxed);
+            let shot = take_picture(&backend, Some(&path.with_extension(format!("{frame}.png"))))?;
+            println!("{frame}: {}", shot.unwrap_or_default());
+        }
+    }
 
     if good && round_trip > 0 {
         let mut state = Vec::new();
@@ -224,20 +249,15 @@ fn run() -> Fallible<bool> {
     }
 
     println!("frames: {}", host.frame.load(Relaxed));
-    match backend.handle().gpu().screenshot() {
-        Some(shot) => {
-            println!("screens: {}x{} sha256 {}", shot.width, shot.height, hash(&shot.rgba));
-            if let Some(path) = picture {
-                write_png(&path, shot.width, shot.height, &shot.rgba)?;
-            }
-        }
-        None => println!("screens: the renderer gives no picture"),
-    }
+    let shot = take_picture(&backend, picture.as_deref())?;
+    println!("screens: {}", shot.unwrap_or_else(|| "the renderer gives no picture".into()));
     Ok(good)
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let result = run();
+    logging::stop();
+    match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(2),
         Err(error) => {

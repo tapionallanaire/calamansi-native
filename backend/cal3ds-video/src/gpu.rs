@@ -940,6 +940,7 @@ impl GpuPort for Gpu {
                 core.title_id = title_id;
                 core.reset_heuristics(&self.front.pace, ResetReason::TitleSwitch);
                 core.pica.load_wide_patch(title_id);
+                core.renderer.set_title(title_id);
             }
             core.apply_settings(settings);
         });

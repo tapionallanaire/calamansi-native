@@ -458,7 +458,7 @@ fn aborts_speculation() -> bool {
     active
 }
 
-fn request_shutdown(m: &mut Machine) {
+pub(crate) fn request_shutdown(m: &mut Machine) {
     if !aborts_speculation() {
         m.ext.insert(ShutdownRequest);
     }
