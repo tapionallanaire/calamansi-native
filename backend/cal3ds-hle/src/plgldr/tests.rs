@@ -227,7 +227,7 @@ fn the_user_can_keep_programs_from_switching_it() {
     assert_eq!((set(&mut console, 2), is_on(&mut console)), (vec![0x0003_0040, 0], 0));
     assert_eq!((set(&mut console, 1), is_on(&mut console)), (vec![0x0003_0040, 0], 1));
     console.context(|context| context.allow_game_change = false);
-    assert_eq!((set(&mut console, 0), is_on(&mut console)), (vec![0x0003_0040, NOT_AUTHORIZED.0], 1));
+    assert_eq!((set(&mut console, 0), is_on(&mut console)), (vec![0x0003_0040, 0xD900_1BEA], 1));
     assert_eq!((set(&mut console, 1), is_on(&mut console)), (vec![0x0003_0040, 0], 1));
 }
 
@@ -235,7 +235,7 @@ fn the_user_can_keep_programs_from_switching_it() {
 fn the_other_commands_answer() {
     let mut console = Console::new("others");
     assert_eq!(console.call(&[header(8, 0, 0)])[..3], [0x0008_0080, 0, 0x0100_0200]);
-    assert_eq!(console.call(&[header(9, 0, 0)])[..2], [0x0009_0040, NOT_IMPLEMENTED.0]);
+    assert_eq!(console.call(&[header(9, 0, 0)])[..2], [0x0009_0040, 0xE0E0_1BF4]);
     let at = console.rig.memory().0;
     let text = mapped_buffer(0x10, 1);
     assert_eq!(console.call(&[header(7, 1, 4), 5, text, at, text, at])[..2], [0x0007_0040, 0]);
