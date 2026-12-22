@@ -627,6 +627,28 @@ fn the_events_of_apt_go_on_between_commands() {
     assert_eq!(program.ok(0xB, &[APPLICATION], &[])[2], 0);
 }
 
+/// Nothing runs events while a module is out, but for a test. If something ever does, HOME must still work after it.
+#[test]
+#[ignore = "applet_manager.rs drops an event that finds Apt taken out"]
+fn an_event_that_finds_apt_taken_out_comes_again() {
+    let mut program = Program::new();
+    program.ok(2, &[APPLICATION, 0], &[]);
+    program.ok(2, &[HOME, AS_HOME], &[]);
+    program.ok(3, &[AS_HOME], &[]);
+    let Program { rig, .. } = &mut program;
+    let apt = rig.m.with::<Apt, _>(|_, m| {
+        for _ in 0..1000 {
+            m.timing.begin_slice(0, 20_000);
+            m.timing.add_instructions(m.timing.downcount() as u64);
+            m.run_events(0);
+        }
+    });
+    assert!(apt.is_some());
+    rig.m.host = Arc::new(Pad);
+    rig.reply_after(20_000_000);
+    assert_eq!(program.ok(0xB, &[APPLICATION], &[])[2], 1);
+}
+
 #[test]
 fn a_state_has_all_that_apt_knows() {
     for mode in [StateMode::SaveState, StateMode::RunAhead] {
