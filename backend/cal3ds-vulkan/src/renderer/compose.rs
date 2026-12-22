@@ -60,6 +60,8 @@ pub(super) struct ScreenDraw {
     pub vertices: [Vertex; 4],
     pub pipeline: usize,
     pub info: DrawInfo,
+    /// The image is read through the linear filter.
+    pub filtered: bool,
     /// Lets through what is below it if it is under 1.
     pub opacity: f32,
 }
@@ -67,8 +69,6 @@ pub(super) struct ScreenDraw {
 pub(super) struct Plan {
     /// The parts of the frame that no screen covers. `None` clears all of it.
     pub clears: Option<Vec<vk::Rect2D>>,
-    /// The screens whose image is read through the linear filter.
-    pub filtered: [bool; 3],
     pub draws: Vec<ScreenDraw>,
     /// Four triangles.
     pub cursor: Option<[[f32; 2]; 12]>,
@@ -197,9 +197,14 @@ impl Scene<'_> {
         let Self { settings, layout, .. } = *self;
         // For each window: the second display may show another 3D mode.
         let base = if self.presets { pipeline::PLAIN } else { pipeline_for(layout.render_3d, self.custom) };
+        // Snapdragon Game Super Resolution starts from the filtered picture. A post-processing shader or a 3D mode takes
+        // the place of the upscalers.
+        let linear =
+            settings.filter_mode || (settings.screen_upscaling != ScreenUpscaling::Filter && base == pipeline::PLAIN);
         let mut drawing = Drawing {
             scene: self,
             base,
+            linear,
             scale: output_scale(self.extent, layout),
             modelview: orthographic(layout.width, layout.height, self.rotation),
             opacity: 1.0,
@@ -223,19 +228,7 @@ impl Scene<'_> {
             Some((place, false)) if layout.top.is_some() => drawing.top(&Some(*place)),
             _ => {}
         }
-        let draws = drawing.draws;
-
-        // Snapdragon Game Super Resolution starts from the filtered picture. A post-processing shader or a 3D mode takes
-        // the place of the upscalers.
-        let linear =
-            settings.filter_mode || (settings.screen_upscaling != ScreenUpscaling::Filter && base == pipeline::PLAIN);
-        // A screen that is averaged for being shown smaller is read through the filter whatever the setting: its samples
-        // lie between two pixels of the image to take both, see vulkan_present_area.frag.
-        let mut filtered = [linear; 3];
-        for draw in draws.iter().filter(|draw| draw.pipeline == pipeline::AREA) {
-            filtered[draw.info.screen_left as usize] = true;
-        }
-        Plan { clears: self.uncovered(), filtered, draws, cursor: self.cursor.map(|at| self.cross(at)) }
+        Plan { clears: self.uncovered(), draws: drawing.draws, cursor: self.cursor.map(|at| self.cross(at)) }
     }
 
     /// What of the frame the screens leave free. `None` if that is to be taken as not known.
@@ -307,6 +300,7 @@ struct Drawing<'a> {
     scene: &'a Scene<'a>,
     /// Draws a screen that nothing enlarges.
     base: usize,
+    linear: bool,
     scale: f32,
     modelview: [f32; 16],
     opacity: f32,
@@ -381,7 +375,11 @@ impl Drawing<'_> {
             true => (corners(place, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]), self.base),
             false => (screen_vertices(&image.texcoords, place, usual), self.choose(screen, [rows, columns])),
         };
-        self.draws.push(ScreenDraw { vertices, pipeline, info, opacity: self.opacity });
+        // A screen that is averaged for being shown smaller is read through the filter whatever the setting: its samples
+        // lie between two pixels of the image to take both, see vulkan_present_area.frag. The same screen may be shown in
+        // another size as well, where the setting holds.
+        let filtered = self.linear || pipeline == pipeline::AREA;
+        self.draws.push(ScreenDraw { vertices, pipeline, info, filtered, opacity: self.opacity });
     }
     /// One picture for both eyes.
     fn both(&mut self, left: usize, right: usize, place: [f32; 4]) {
@@ -392,7 +390,8 @@ impl Drawing<'_> {
         info.output_rows = rows * self.scale;
         info.output_columns = columns * self.scale;
         let vertices = screen_vertices(&self.scene.screens[left].texcoords, place, usual);
-        self.draws.push(ScreenDraw { vertices, pipeline: self.base, info, opacity: self.opacity });
+        let (pipeline, filtered) = (self.base, self.linear);
+        self.draws.push(ScreenDraw { vertices, pipeline, info, filtered, opacity: self.opacity });
     }
 
     /// The pipeline for a screen that is shown so many pixels of the layout along its 240 and along its length.
@@ -536,12 +535,13 @@ mod tests {
             let side = |side: u32| (side as f32 * scale) as u32;
             let extent = vk::Extent2D { width: side(400), height: side(480) };
             let plan = Scene { extent, ..scene(settings, &at_1x, &screens) }.plan();
-            (plan.draws.iter().map(|draw| draw.pipeline).collect::<Vec<_>>(), plan.filtered)
+            let filtered: Vec<_> = plan.draws.iter().map(|draw| draw.filtered).collect();
+            (plan.draws.iter().map(|draw| draw.pipeline).collect::<Vec<_>>(), filtered)
         };
         let base = Settings { filter_mode: false, screen_supersampling: true, ..Default::default() };
-        assert_eq!(of(&base, 1.0), (vec![pipeline::PLAIN; 2], [false; 3]));
-        assert_eq!(of(&base, 3.0), (vec![pipeline::PLAIN; 2], [false; 3]));
-        assert_eq!(of(&base, 0.5), (vec![pipeline::AREA; 2], [true, false, true]));
+        assert_eq!(of(&base, 1.0), (vec![pipeline::PLAIN; 2], vec![false; 2]));
+        assert_eq!(of(&base, 3.0), (vec![pipeline::PLAIN; 2], vec![false; 2]));
+        assert_eq!(of(&base, 0.5), (vec![pipeline::AREA; 2], vec![true; 2]));
         for (upscaling, number) in [
             (ScreenUpscaling::Sgsr1, pipeline::SGSR),
             (ScreenUpscaling::Sgsr1Edge, pipeline::SGSR_EDGE),
@@ -549,7 +549,7 @@ mod tests {
             (ScreenUpscaling::Cubic, pipeline::CUBIC),
         ] {
             let mut settings = Settings { screen_upscaling: upscaling, ..base.clone() };
-            assert_eq!(of(&settings, 3.0), (vec![number, pipeline::PLAIN], [true; 3]));
+            assert_eq!(of(&settings, 3.0), (vec![number, pipeline::PLAIN], vec![true; 2]));
             assert_eq!(of(&settings, 1.0).0, [pipeline::PLAIN; 2]);
             settings.screen_upscaling_bottom = true;
             assert_eq!(of(&settings, 3.0).0, [number; 2]);

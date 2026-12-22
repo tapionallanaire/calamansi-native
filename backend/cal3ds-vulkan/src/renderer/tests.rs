@@ -50,6 +50,9 @@ fn sharp() -> Settings {
 }
 impl Bench {
     fn new(settings: Settings) -> Option<Self> {
+        Self::with_window(settings, None)
+    }
+    fn with_window(settings: Settings, window: Option<NativeWindow>) -> Option<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let alone = ONE_BLIT_HELPER.lock();
         let device = kept_device()?;
@@ -64,10 +67,15 @@ impl Bench {
             liveness: Arc::default(),
             dirs: Arc::new(UserDirs::new(folder.0.clone())),
             title_id: 1,
-            window: None,
+            window,
             driver: None,
         };
-        let renderer = VulkanRenderer::with_device(device, parts).unwrap();
+        // Only one of its own can show anything in a window.
+        let renderer = match parts.window {
+            Some(_) => VulkanRenderer::new(parts),
+            None => VulkanRenderer::with_device(device, parts),
+        };
+        let renderer = renderer.unwrap();
         let mut screens = [FramebufferConfig::default(); 2];
         for (config, length) in screens.iter_mut().zip([400, 320]) {
             config.set_width(240);
@@ -287,6 +295,28 @@ fn smaller_screens_are_averaged() {
 }
 
 #[test]
+fn a_screen_in_two_sizes() {
+    let Some(mut bench) = Bench::new(Settings { screen_supersampling: true, ..sharp() }) else { return };
+    // Larger and unfiltered, and at half its size below: only that one is averaged.
+    let mut layout = bench.layout(400, 480);
+    (layout.width, layout.height) = (800, 600);
+    layout.top = Some(Rect { left: 0, top: 0, right: 800, bottom: 480 });
+    layout.bottom = None;
+    layout.additional = Some((Rect { left: 0, top: 480, right: 200, bottom: 600 }, false));
+    let shot = bench.shot_of(&layout);
+    check(&shot, 2, |x, y| match (x, y) {
+        (_, 0..480) => detailed(0, x / 2, y / 2),
+        (0..200, _) => {
+            let (x, y) = (2 * x, 2 * (y - 480));
+            let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| detailed(0, x + i, y + j));
+            std::array::from_fn(|k| (four.iter().map(|pixel| u32::from(pixel[k])).sum::<u32>() / 4) as u8)
+        }
+        _ => [0; 3],
+    });
+    bench.finish();
+}
+
+#[test]
 fn a_screen_that_lets_the_other_through() {
     let Some(mut bench) = Bench::new(sharp()) else { return };
     let mut layout = bench.layout(400, 480);
@@ -472,6 +502,9 @@ fn frames_screenshots_and_videos() {
         assert_eq!((frame.width, frame.height), (400, 480));
         check(&frame, 0, |x, y| both_screens(x, y, detailed));
     }
+    // A frame that is only shown again, as for a screenshot, is not one more of the video.
+    bench.renderer.redraw(Display::Primary);
+    assert!(frames.try_recv().is_err());
     bench.renderer.set_frame_sink(None);
     bench.renderer.present(&bench.memory, &pica.state, &bench.source);
     assert!(frames.try_recv().is_err());
@@ -525,19 +558,8 @@ fn windows_show_the_screens() {
         }
     };
     let settings = Settings { renderer_debug: true, use_skip_duplicate_frames: true, ..sharp() };
-    let Some(mut bench) = Bench::new(settings.clone()) else { return };
+    let Some(mut bench) = Bench::with_window(settings.clone(), Some(window())) else { return };
     let pica = PicaCore::new(bench.memory.clone());
-    let parts = VulkanParts {
-        memory: bench.memory.clone(),
-        settings: quiet(settings.clone()),
-        pacing: Arc::default(),
-        liveness: Arc::default(),
-        dirs: bench.renderer.dirs.clone(),
-        title_id: 1,
-        window: Some(window()),
-        driver: None,
-    };
-    bench.renderer = VulkanRenderer::new(parts).unwrap();
     let mut show = |renderer: &mut VulkanRenderer, vblanks: std::ops::Range<u64>| {
         for vblank in vblanks {
             bench.source.vblank = vblank;

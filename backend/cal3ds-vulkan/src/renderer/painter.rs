@@ -434,7 +434,7 @@ impl Painter {
     ) {
         // First, as this may submit: what is committed below is for the submission that has these draws.
         gfx.end_pass();
-        let Plan { clears, filtered, draws, cursor } = plan;
+        let Plan { clears, draws, cursor } = plan;
 
         let mut bytes: Vec<u8> = Vec::new();
         draws.iter().for_each(|draw| bytes.extend_from_slice(bytemuck::bytes_of(&draw.vertices)));
@@ -444,17 +444,24 @@ impl Painter {
         let (offset, _) = self.vertices.map(gfx, size, size_of::<Vertex>() as u64);
         self.vertices.data(offset, size).copy_from_slice(&bytes);
         self.vertices.commit(&gfx.scheduler, size);
-        let set = self.heap.commit();
-        for (index, screen) in screens.iter().enumerate() {
-            let sampler = if filtered[index] { self.linear } else { self.nearest };
-            gfx.updates.image(set, 0, index as u32, screen.view, sampler);
-        }
+        // Of the two ways to read the images, those that are used.
+        let sets = [self.nearest, self.linear].map(|sampler| {
+            let used = draws.iter().any(|draw| draw.filtered == (sampler == self.linear));
+            used.then(|| {
+                let set = self.heap.commit();
+                for (index, screen) in (0..).zip(screens) {
+                    gfx.updates.image(set, 0, index, screen.view, sampler);
+                }
+                set
+            })
+        });
 
         let draws: Vec<_> = draws
             .into_iter()
-            .map(|ScreenDraw { pipeline, info, opacity, .. }| {
+            .map(|ScreenDraw { pipeline, info, filtered, opacity, .. }| {
                 let pair = self.pipelines[pipeline].expect("only those that are there are chosen");
-                (if opacity < 1.0 { pair.blending } else { pair.opaque }, info, opacity)
+                let set = sets[usize::from(filtered)].expect("made for the draws that there are");
+                (if opacity < 1.0 { pair.blending } else { pair.opaque }, set, info, opacity)
             })
             .collect();
         let pass = if clears.is_some() { canvas.pass_uncleared } else { canvas.pass };
@@ -499,9 +506,9 @@ impl Painter {
                     };
                     raw.cmd_clear_attachments(commands, &[fill], &parts);
                 }
-                raw.cmd_bind_descriptor_sets(commands, graphics, layout, 0, &[set], &[]);
                 raw.cmd_bind_vertex_buffers(commands, 0, &[buffer], &[offset]);
-                for (index, (pipeline, info, opacity)) in draws.iter().enumerate() {
+                for (index, (pipeline, set, info, opacity)) in draws.iter().enumerate() {
+                    raw.cmd_bind_descriptor_sets(commands, graphics, layout, 0, &[*set], &[]);
                     raw.cmd_bind_pipeline(commands, graphics, *pipeline);
                     raw.cmd_set_blend_constants(commands, &[0.0, 0.0, 0.0, *opacity]);
                     raw.cmd_push_constants(commands, layout, BOTH_STAGES, 0, bytemuck::bytes_of(info));

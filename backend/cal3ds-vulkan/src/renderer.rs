@@ -312,7 +312,8 @@ impl VulkanRenderer {
         {
             (request.done)(shot);
         }
-        if let Some((layout, mut sink)) = self.sink.take() {
+        // A frame that is only shown again is none of the video.
+        if !again && let Some((layout, mut sink)) = self.sink.take() {
             // ponytail: waits for the GPU at each frame of a video. A ring of buffers would not have to.
             if let Some(frame) = self.capture(&layout) {
                 sink(frame);
@@ -417,6 +418,7 @@ impl VulkanRenderer {
                     screen_right: screen as i32,
                     ..Default::default()
                 },
+                filtered: false,
                 opacity: 1.0,
             };
             let plan = Plan { clears: Some(Vec::new()), draws: vec![draw], ..Default::default() };
@@ -546,12 +548,17 @@ impl Renderer for VulkanRenderer {
     }
     fn present(&mut self, _: &GuestMemory, _: &PicaState, source: &FrameSource) {
         self.source = Some(*source);
-        // A video has a frame for every VBlank.
-        if self.state.should_present() | self.sink.is_some() {
+        // A video has a frame for every VBlank, also where the windows go without.
+        let due = self.state.should_present();
+        if due || self.sink.is_some() {
             // The second window exists on Android also without a second screen. It sits on a hidden display then, where
             // drawing and presenting every frame would be wasted work.
             let displays = [Display::Primary, Display::Secondary];
-            let shown = if self.second_visible { &displays[..] } else { &displays[..1] };
+            let shown = match (due, self.second_visible) {
+                (false, _) => &[],
+                (true, false) => &displays[..1],
+                (true, true) => &displays[..],
+            };
             if !self.compose(source, shown, false) {
                 self.rasterizer.runtime.gfx.finish();
             }
