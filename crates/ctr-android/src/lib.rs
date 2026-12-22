@@ -460,13 +460,13 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeClearShad
     if holder.session.as_ref().is_some_and(|sess| sess.build_dir == dir) {
         session::close(&mut holder);
     }
-    match ctr_runtime::clear_shader_cache(&dir) {
+    match session::caught(|| Ok(ctr_runtime::clear_shader_cache(&dir)?)) {
         Ok(freed) => {
             log::info!("cleared {} KB of kept pipelines in {}", freed / 1024, dir.display());
             freed as jlong
         }
         Err(error) => {
-            log::error!("could not clear the kept pipelines in {}: {error}", dir.display());
+            log::error!("could not clear the kept pipelines in {}: {error:#}", dir.display());
             -1
         }
     }

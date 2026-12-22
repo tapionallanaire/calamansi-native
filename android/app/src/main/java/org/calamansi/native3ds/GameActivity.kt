@@ -65,6 +65,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
     private val startRequest = AtomicInteger(START)
     /** Whether a game is loaded and has not ended. Written by the game thread. */
     @Volatile private var gameLive = false
+    private var gameEnded = false
     private val runState = RunStateLog(TAG)
     private val topGeneration = SurfaceGeneration.next()
     private val buttonsMask = AtomicInteger(0)
@@ -394,6 +395,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         backgroundPaused.set(true)
         runState.set("resumed", false)
         touchPressed = false
+        if (isFinishing) endGame()
         super.onPause()
     }
 
@@ -997,21 +999,31 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             )
     }
 
+    /**
+     * Closes the game, once. Done as soon as this activity is paused for good: Android may destroy it only after the
+     * next game's activity has started, and would then close that game and let save sync at its open saves.
+     */
+    private fun endGame() {
+        if (gameEnded) return
+        gameEnded = true
+        running.set(false)
+        try { gameThread?.join(2000) } catch (_: InterruptedException) {}
+        try { bottomPresentation?.dismiss() } catch (_: RuntimeException) {}
+        bottomPresentation = null
+        NativeBridge.nativeStopSession()
+        CalamansiNativeSaveSync.gameEnded(applicationContext)
+    }
+
     override fun onDestroy() {
         sensorManager?.unregisterListener(this)
         uiHandler.removeCallbacks(hudUpdater)
         uiHandler.removeCallbacks(retryBottom)
         stoppedDialog?.dismiss()
-        running.set(false)
-        try { gameThread?.join(2000) } catch (_: InterruptedException) {}
-        try { bottomPresentation?.dismiss() } catch (_: RuntimeException) {}
-        bottomPresentation = null
+        endGame()
         displayListener?.let { l ->
             try { displayManager?.unregisterDisplayListener(l) } catch (_: RuntimeException) {}
         }
         displayListener = null
-        NativeBridge.nativeStopSession()
-        CalamansiNativeSaveSync.gameEnded(applicationContext)
         super.onDestroy()
     }
 }
