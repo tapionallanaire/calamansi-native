@@ -304,6 +304,7 @@ impl Backend {
         self.find_titles();
         services::after_state_load(&mut self.machine);
         self.apply_plugin_settings();
+        self.tell_notice();
         self.limiter.sync(self.machine.timing.global_time_us());
         Ok(())
     }

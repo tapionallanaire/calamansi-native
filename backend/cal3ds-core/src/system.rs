@@ -71,6 +71,7 @@ use crate::loader::LOADERS;
 use crate::rpc::RpcServer;
 use crate::run_ahead::RunAhead;
 use crate::session::{BackendHandle, OpenError, OpenRequest, RunOutcome};
+use schedule::tally::SliceTally;
 use schedule::{DebugNotes, Watch};
 
 /// How long a paused or stopped console waits for a command in one call of `run_frame`.
@@ -181,6 +182,7 @@ pub struct Backend {
     base_settings: Arc<Settings>,
     pub(crate) exceptions: ExceptionHandler,
     pub(crate) watch: Watch,
+    tally: SliceTally,
     recorded: Arc<Mutex<Recorded>>,
     /// Run-Ahead had a turn since it was last taken back. Until then nobody asks it anything.
     pub(crate) run_ahead_engaged: bool,
@@ -264,6 +266,7 @@ impl Backend {
             base_settings: settings,
             exceptions: ExceptionHandler::default(),
             watch: Watch::default(),
+            tally: SliceTally::default(),
             recorded: Arc::default(),
             run_ahead_engaged: false,
             pending_state: request.start_state.map(|slot| (StateOp::Load, slot, Instant::now())),
@@ -273,10 +276,6 @@ impl Backend {
         };
         backend.toggle_debugger();
         backend.start(&plan, Carried::default(), None)?;
-        // Last, and closed first: its requests use all of the rest.
-        if backend.base_settings.enable_rpc_server {
-            backend.rpc = RpcServer::listen().inspect_err(|error| log::error!("RPC server: {error}")).ok();
-        }
         Ok(backend)
     }
 
@@ -291,7 +290,9 @@ impl Backend {
     }
 
     /// Builds the console in the bare machine and starts the title in it (`System::Init` and the rest of `Load`). With
-    /// `state` nothing is started: the modules are made for a state that is about to be read.
+    /// `state` the modules are made for a state that is about to be read. The title is loaded for that as well: the state
+    /// replaces its process, but not what the loader leaves with `fs` (the title's own RomFS) and in [`Machine::ext`]
+    /// (`BootCode`).
     fn start(&mut self, plan: &Plan, carried: Carried, state: Option<LleModules>) -> Result<(), OpenError> {
         let m = &mut self.machine;
         let loading = state.is_some();
@@ -331,7 +332,9 @@ impl Backend {
             m.kernel.set_running_804mhz(&mut m.timing, plan.caps.clock_804mhz);
         }
 
-        // What is carried through a reset.
+        self.apply_plugin_settings();
+        let m = &mut self.machine;
+        // What is carried through a reset. The plugin loader as the title left it, which may have changed its settings.
         m.with::<Apt, _>(|apt, _| {
             let manager = apt.manager();
             if carried.deliver_arg.is_some() {
@@ -348,19 +351,16 @@ impl Backend {
         if let Some((recording, records)) = carried.records {
             (m.kernel.ipc.recording, m.kernel.ipc.records) = (recording, records);
         }
-        self.apply_plugin_settings();
         self.find_titles();
 
         let m = &mut self.machine;
-        if !loading {
-            let process = self.loader.load(m).map_err(|error| {
-                log::error!("Failed to load the title: {error:?}");
-                open_error(error)
-            })?;
-            self.title_process = m.kernel.get::<Process>(process.id()).map_or(0, |process| process.id);
-            m.kernel.set_process_on(0, process.clone());
-            self.translate_ahead(&process);
-        }
+        let process = self.loader.load(m).map_err(|error| {
+            log::error!("Failed to load the title: {error:?}");
+            open_error(error)
+        })?;
+        self.title_process = m.kernel.get::<Process>(process.id()).map_or(0, |process| process.id);
+        m.kernel.set_process_on(0, process.clone());
+        self.translate_ahead(&process);
         let m = &mut self.machine;
         m.title_id = self.loader.program_id().unwrap_or_else(|error| {
             log::error!("Failed to find the title id: {error:?}");
@@ -369,15 +369,28 @@ impl Backend {
         (self.setup.parts.cheats)(m);
         self.connect_cheats();
 
+        self.tell_notice();
         let m = &mut self.machine;
-        if let Some(notice) = m.ext.get_mut::<BundledMods>().and_then(BundledMods::take_notice) {
-            m.host.event(HostEvent::Message(notice));
-        }
         m.perf = PerfStats::new(m.title_id, m.pacing.clone());
         m.perf.record_to(m.settings.record_frame_times.then(|| m.dirs.get(UserPath::Log)));
         m.perf.begin_system_frame();
         self.limiter.sync(m.timing.global_time_us());
+
+        // Last: its requests use all of the rest.
+        if !self.base_settings.enable_rpc_server {
+            self.rpc = None;
+        } else if self.rpc.is_none() {
+            self.rpc = RpcServer::listen().inspect_err(|error| log::error!("RPC server: {error}")).ok();
+        }
         Ok(())
+    }
+
+    /// What the bundled mods have to say to the user.
+    pub(crate) fn tell_notice(&mut self) {
+        let m = &mut self.machine;
+        if let Some(notice) = m.ext.get_mut::<BundledMods>().and_then(BundledMods::take_notice) {
+            m.host.event(HostEvent::Message(notice));
+        }
     }
 
     pub(crate) fn connect_cheats(&mut self) {
@@ -545,6 +558,10 @@ impl Backend {
         self.machine.dsp.apply_settings(&settings);
         if !on {
             self.machine.perf.begin_system_frame();
+            // Nothing came to an end meanwhile, so what it waits for has all of its time.
+            if let Some((_, _, since)) = &mut self.pending_state {
+                *since = Instant::now();
+            }
         }
     }
     /// The end of the session. The next calls do nothing.
@@ -661,10 +678,7 @@ impl Backend {
         // The console takes back a speed that a program chose.
         self.machine.settings = self.base_settings.clone();
         let settings = self.base_settings.clone();
-        // A state is of the same title. A server serves a title only once, so its loader is not made again for that.
-        if state.is_none() {
-            self.loader = self.setup.open_loader(&self.setup.path)?;
-        }
+        self.loader = self.setup.open_loader(&self.setup.path)?;
         let plan = Plan::of(&mut *self.loader, &settings, mode, carried.plugin.as_ref())?;
         let (mem, pacing, video) = (self.machine.mem.clone(), self.machine.pacing.clone(), self.video.clone());
         let ticks = carried.movie.as_ref().and_then(|movie| movie.start_time()).map(|(_, ticks)| ticks);
@@ -676,6 +690,8 @@ impl Backend {
         video.load(&mut start).expect("the GPU reads what it wrote");
         mem.reset_for_state_load();
         clear_memory(&mem);
+        // The recompiler is there once in the process, so the old cores go first.
+        self.cores.clear();
         self.cores = self.setup.make_cores(&plan, &settings);
         self.monitor = Arc::new(ExclusiveMonitor::new(self.cores.len()));
         self.watch.forget_processes();
@@ -832,6 +848,8 @@ impl Setup {
         window: Option<NativeWindow>,
     ) -> Result<(Arc<GuestMemory>, Arc<Gpu>), OpenError> {
         let memory = GuestMemory::new(plan.mode.is_new_3ds())?;
+        // The driver of an Adreno takes no memory whose file is open.
+        memory.close_backing_descriptor();
         let liveness = Arc::<FrameLiveness>::default();
         let vulkan = || {
             let renderer = VulkanRenderer::new(VulkanParts {

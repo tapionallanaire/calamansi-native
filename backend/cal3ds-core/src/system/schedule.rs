@@ -2,10 +2,13 @@
 // Ported from azahar-rf src/core/core.cpp. Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `core-root-system`: one slice of the run loop (`System::RunLoop`): which core runs, and for how long.
 
+pub(crate) mod tally;
+
 use cal3ds_api::gpu::GpuWait;
 use cal3ds_api::host::HostEvent;
 use cal3ds_api::{CpuState, Halt, ObjId, SvcExit, VAddr};
 use cal3ds_common::hitch_tracker::note_guest_slice;
+use cal3ds_common::logging::PROFILING;
 use cal3ds_cpu::interface::exception::{ExceptionType, Raised, RunningThread};
 use cal3ds_cpu::interface::{CpuEnv, RunContext};
 use cal3ds_hle::gsp::HiddenFrames;
@@ -114,6 +117,7 @@ impl Backend {
     pub(crate) fn run_slice(&mut self, single_step: bool) -> bool {
         self.exceptions.begin_run();
         self.machine.pump_ports();
+        self.tally.report();
         let behind = self.lag() > SYNC_SLACK_TICKS;
         let vblank = if behind { self.catch_up(single_step) } else { self.run_round(single_step) };
         if let Some(failure) = self.machine.ext.take::<GuestFailure>() {
@@ -152,6 +156,7 @@ impl Backend {
         if let Some((core, delay)) = busiest
             && delay == furthest
         {
+            self.tally.note_catch_up(core, delay);
             self.run_core(core, delay, single_step);
             return vblank;
         }
@@ -167,6 +172,7 @@ impl Backend {
         for core in 0..self.cores.len() {
             let ticks = self.machine.timing.ticks_of(core);
             if ticks < target && self.machine.kernel.thread_on(core).is_none() {
+                self.tally.note_catch_up(core, target - ticks);
                 self.idle_core(core, target - ticks);
             }
         }
@@ -178,13 +184,21 @@ impl Backend {
         let mut vblank = false;
         let mut busy = [false; MAX_CORES];
         let mut slice = MAX_SLICE;
+        let mut shortest = None;
         for core in 0..self.cores.len() {
             vblank |= self.begin_turn(core);
             if vblank && self.uses_run_ahead() {
                 return true;
             }
             busy[core] = self.machine.kernel.thread_on(core).is_some();
-            slice = slice.min(self.machine.timing.max_slice(core));
+            let most = self.machine.timing.max_slice(core);
+            if most < slice {
+                (slice, shortest) = (most, Some(core));
+            }
+        }
+        if PROFILING {
+            let next = shortest.and_then(|core| self.machine.timing.next_event(core));
+            shortest = shortest.filter(|_| self.tally.note_round(slice, shortest, next));
         }
         // With commands still on their way through the thread that decodes them and no core with anything to run, the
         // next thing to happen is the interrupt that says they are done. Emulated time is not to run on to whatever
@@ -205,12 +219,20 @@ impl Backend {
                 continue;
             }
             match self.run_core(core, slice, single_step) {
-                Some(ran) => slice = ran,
+                Some(ran) => {
+                    if PROFILING && shortest == Some(core) {
+                        self.tally.note_short_run(slice, Some(ran));
+                    }
+                    slice = ran;
+                }
                 None => return vblank,
             }
         }
         for core in (0..self.cores.len()).filter(|core| !busy[*core]) {
             self.idle_core(core, slice);
+            if PROFILING && shortest == Some(core) {
+                self.tally.note_short_run(slice, None);
+            }
         }
         vblank
     }
@@ -248,16 +270,17 @@ impl Backend {
     }
 
     fn end_frame(&mut self) {
+        if self.machine.ext.get::<HiddenFrames>().is_some() {
+            return;
+        }
         if self.home_vblanks > 0 {
             self.home_vblanks -= 1;
             if self.home_vblanks == 0 {
                 self.hold_home(false);
             }
         }
-        if self.machine.ext.get::<HiddenFrames>().is_none() {
-            self.machine.end_frame(&mut self.limiter);
-            self.pass_on_recorded();
-        }
+        self.machine.end_frame(&mut self.limiter);
+        self.pass_on_recorded();
     }
 
     fn reschedule(&mut self, core: usize) {

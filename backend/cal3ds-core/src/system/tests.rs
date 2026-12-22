@@ -48,6 +48,9 @@ const ASKER: [u32; 29] = [
     0xD100_2800, 0xDE00_BD00,
 ];
 
+/// What a loader leaves in the machine for the services, beside the process.
+struct Registered;
+
 /// The file is the program.
 struct Program {
     path: PathBuf,
@@ -63,6 +66,7 @@ impl AppLoader for Program {
         Ok(TITLE)
     }
     fn load(&mut self, m: &mut Machine) -> LoadResult<KRef> {
+        m.ext.insert(Registered);
         let mut memory = fs::read(&self.path).map_err(|_| LoadError::Error)?;
         memory.resize(PAGE_SIZE as usize, 0);
         let segment = Segment { offset: 0, addr: ENTRY, size: PAGE_SIZE };
@@ -253,6 +257,30 @@ fn a_state_goes_into_a_fresh_console() {
 }
 
 #[test]
+fn a_state_of_another_memory_mode_makes_its_console() {
+    let mut console = Console::new("other-mode", &SLEEPER);
+    console.frames(6);
+    let (state, count) = (console.state(), console.count());
+    console.backend.machine.ext.insert(Chainload { memory_mode: Some(MemoryMode::Dev1), ..Chainload::default() });
+    console.frames(2);
+    assert_eq!(console.backend.machine.kernel.memory.mode, MemoryMode::Dev1);
+    let mut again = || {
+        console.backend.read_state(StateMode::SaveState, &state).unwrap();
+        assert_eq!(console.backend.machine.kernel.memory.mode, MemoryMode::Prod);
+        assert_eq!(console.count(), count);
+        // Or the title would be without its RomFS.
+        assert!(console.backend.machine.ext.get::<Registered>().is_some());
+        console.frames(4);
+        assert!(console.count() > count);
+        console.state()
+    };
+    // The first time in a new console, the second in the same.
+    let (first, second) = (again(), again());
+    assert!(first == second);
+    assert_eq!(console.heard(), [""; 0]);
+}
+
+#[test]
 fn slots() {
     let mut console = Console::new("slots", &SLEEPER);
     console.frames(3);
@@ -340,6 +368,13 @@ fn a_state_waits_for_work_in_flight() {
     console.backend.handle_pending_state();
     assert_eq!(console.heard(), ["message: A pending save state operation has not finished yet"]);
     assert!(!console.slot_file(1).exists());
+    // A pause does not count, since nothing ends in it.
+    console.backend.pending_state.as_mut().unwrap().2 -= STATE_PATIENCE;
+    console.backend.pause(true);
+    console.backend.handle_pending_state();
+    console.backend.pause(false);
+    console.backend.handle_pending_state();
+    assert!(console.backend.pending_state.is_some() && console.heard().is_empty());
     // It has waited too long.
     console.backend.pending_state.as_mut().unwrap().2 -= STATE_PATIENCE;
     console.backend.handle_pending_state();
