@@ -138,6 +138,20 @@ fn a_loop_gives_the_outer_one_its_counter_back() {
     assert!(!single.contains("loop_depth") && !single.contains("outer"), "{single}");
 }
 
+/// The C++ writes the main part as a loop around a switch here, too.
+#[test]
+fn only_the_piece_that_jumps_back_gets_a_switch() {
+    let program = [flow(JMPU, 0, 4, 0), flow(IFU, 1, 4, 0), ADD, flow(JMPU, 2, 2, 0), END];
+    let source = source_of_program(&case(&program)).unwrap();
+    compile(&source, "vert");
+    let body = |name: &str| {
+        let from = source.split_once(&format!("bool {name}() {{\n")).unwrap().1;
+        from.split_once("\n}\n").unwrap().0
+    };
+    assert!(body("sub_0_4096").contains("if (jmp_to <= 4u) {") && !body("sub_0_4096").contains("switch"), "{source}");
+    assert!(body("sub_2_4").contains("switch (jmp_to) {"), "{source}");
+}
+
 /// Else the check would decide about the next instruction.
 #[test]
 fn a_reciprocal_that_goes_nowhere_leaves_no_check_behind() {

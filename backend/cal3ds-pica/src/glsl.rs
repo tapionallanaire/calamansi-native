@@ -16,6 +16,8 @@
 //! - The control flow comes from the analysis of the SPIR-V generator, which mends mistakes that both generators of
 //!   the C++ have: a program could run on past the end of a called piece if one of its jumps leaves that piece, and a
 //!   piece lost its jumps if it was part of another one.
+//! - A piece counts as one that jumps back only for jumps of its own. The C++ also counts those of the blocks inside of
+//!   it, which are functions of their own, and then writes a loop around a switch where none is needed.
 //! - The check that keeps `rcp` and `rsq` from an infinite result is left out with the assignment it is for. In the C++
 //!   it stays if nothing is written, and then decides about the next instruction.
 //! - A procedural texture never asks for the level behind the last one, and one with a filter that does not exist is
