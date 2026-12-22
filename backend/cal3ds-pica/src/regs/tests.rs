@@ -367,3 +367,29 @@ fn a_queue_can_change_its_format_half_way() {
     assert!(!queue.push(5, false));
     assert_eq!((queue.index, queue.words[0]), (1, 5));
 }
+
+#[test]
+fn only_outputs_in_use_need_a_valid_semantic() {
+    let valid = |total: u32, last: u32| {
+        let mut regs = RasterizerRegs::default();
+        // The bits between the semantics do not count.
+        regs.vs_output_attributes_mut().fill(VsOutputAttributes([0xFFF7_E0FF]));
+        regs.vs_output_attributes_mut()[6].set_raw(last << 24);
+        regs.set_vs_output_total(total);
+        std::panic::catch_unwind(|| regs.validate_semantics()).is_ok()
+    };
+    assert!(valid(7, 23) && valid(7, 31));
+    assert!(!valid(7, 24) && !valid(7, 30));
+    assert!(valid(6, 24), "the seventh output is not in use");
+}
+
+#[test]
+fn memory_is_vram_outside_of_the_first_fcram() {
+    let fill = |address: u32| {
+        let mut fill = MemoryFillConfig::default();
+        fill.set_address_start(address / 8);
+        fill.is_vram()
+    };
+    assert_eq!([0x1FFF_FFF8, 0x2000_0000, 0x27FF_FFF8, 0x2800_0000].map(fill), [true, false, false, true]);
+    assert_eq!(ColorFill([0x0133_2211]).to_rgb(), [0x11, 0x22, 0x33]);
+}
