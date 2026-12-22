@@ -257,6 +257,10 @@ impl DspPort for DspLle {
             log::error!("the firmware of the DSP did not start");
             self.set_running(false);
         }
+        // The slice in which it started may still run. The game goes on with memory as the slice leaves it.
+        if let Some(worker) = &self.worker {
+            drop(worker.finish());
+        }
         self.play();
     }
     fn unload_component(&mut self) {

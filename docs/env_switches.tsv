@@ -1,5 +1,6 @@
 name	class	epoch	old_default	meaning
 APPDATA	path			Set by Windows: the backend's data goes into `Azahar` below it if no folder `user` lies beside the program (`cal3ds_common::files::UserDirs::platform_default`)
+CAL3DS_CPP_SHADERS	test			Folder `src/video_core/host_shaders` of the C++ emulator, for the test that compiles its shaders with naga (`cal3ds_vulkan::pipelines::glsl` tests)
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)
@@ -8,11 +9,12 @@ CALAMANSI_RES_SCALE	player			Internal Vulkan hardware rasterizer resolution mult
 CALAMANSI_SWAP_SCREENS	player			`1` swaps top and bottom 3DS screens; `0` default (top on primary display, bottom on secondary display)
 CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mods/<TITLE_ID>/textures/`; `0` disables texture pack loading
 CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver
-DSP_FIRMWARE	test			File with the DSP firmware of a game for the ignored test `the_real_firmware_answers_as_hle_does` (`cal3ds_audio::dsp_lle` tests)
+DSP_FIRMWARE	test			File with the DSP firmware of a game for the ignored tests that run it: `backend/cal3ds-audio/tests/dsp.rs`, and `the_real_firmware_answers_as_hle_does` of `cal3ds_audio::dsp_lle`
 GITHUB_REF_NAME	path			Set by GitHub Actions while the backend is built: the tag, which becomes the version the backend reports (`backend/cal3ds-common/build.rs`)
 GITHUB_REF_TYPE	path			Set by GitHub Actions while the backend is built: `tag` for a release (`backend/cal3ds-common/build.rs`)
 HOME	path			Set by the system: the backend's data folder on Android for tests that run without the app (`cal3ds_common::files::UserDirs::platform_default`)
 MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
+ORACLE_GAME	test			Number of one made-up game, for the ignored test `write_events` that writes what the C++ rules are asked (`cal3ds_video::eye_rules` tests)
 PROFILE	path			Set by Cargo for build scripts: a release build has its revision and the hashes of the shader and recompiler sources in it, others do not and keep no such caches on disk (`backend/cal3ds-common/build.rs`)
 RENDER_PASS_LOGS	test			Folder where the test that compares render passes with the C++ writes what each seed recorded, to find the first difference (`cal3ds_vulkan::render_pass` tests)
 TEAK_CASE	test			Opcode and number of one case that the ignored `dump` test of the Teak core prints, to compare with the C++ (`cal3ds_audio::teak` tests)

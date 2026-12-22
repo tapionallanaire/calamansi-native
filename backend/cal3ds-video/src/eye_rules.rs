@@ -39,13 +39,14 @@ pub fn repeated_eye(verify: Option<Box<dyn RuleVerify>>) -> Box<dyn WorkRule> {
 pub fn repeated_run(verify: Option<Box<dyn RuleVerify>>) -> Box<dyn WorkRule> {
     Box::new(repeated_run::RepeatedRun::new(verify))
 }
-/// Two passes that give the same picture in two buffers. Without someone to carry it out later, the copy between the two
+/// Two passes that give the same picture in two buffers. [`twin_pass_with_copy`] is the rule of the C++. Without someone to carry it out later, the copy between the two
 /// is never put off: [`twin_pass_with_copy`] saves that as well.
 pub fn twin_pass(verify: Option<Box<dyn RuleVerify>>) -> Box<dyn WorkRule> {
     Box::new(twin_pass::TwinPass::new(None, verify))
 }
 /// The same, which also puts off the copy between the passes. `copy` is called from inside of the rule. What it is given
-/// has to be done, in that order, before the piece of work the rule was just asked or told about.
+/// has to be done, in that order, before the piece of work the rule was just asked or told about. It is the copy of
+/// `GPU::CarryOutPixelCopy`, and must not ask or tell the rules anything.
 pub fn twin_pass_with_copy(copy: PixelCopier, verify: Option<Box<dyn RuleVerify>>) -> Box<dyn WorkRule> {
     Box::new(twin_pass::TwinPass::new(Some(copy), verify))
 }
