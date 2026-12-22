@@ -1420,6 +1420,7 @@ dependencies = [
  "recomp-abi",
  "sha2",
  "zakuro-cpu",
+ "zakuro-fs",
 ]
 
 [[package]]

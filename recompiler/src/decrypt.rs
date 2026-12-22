@@ -3,6 +3,9 @@
 //! (0x1B) crypto, seeded titles refused. a partition an older tool decrypted
 //! and left its crypto flag set only has the flag fixed, and needs no keys.
 
+mod cia;
+pub use cia::{cia, encrypted_cia};
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -219,6 +222,18 @@ fn decrypt_contents(src: &mut dyn ReadAt, from: u64, dst: &mut (impl Write + See
     Ok(())
 }
 
+/// whether a partition's contents read as they are, whatever its flags say:
+/// older tools decrypted the contents and left the flag set, some only the
+/// game's and not the manual's or the update's, which it can do without.
+fn reads_plain(src: &mut dyn ReadAt, from: u64, header: &[u8]) -> std::io::Result<bool> {
+    let (exefs, exefs_size) = (word(header, 0x1A0) * MU, word(header, 0x1A4) * MU);
+    let romfs = word(header, 0x1B0) * MU;
+    let mut start = [0u8; 8];
+    src.read_at(from + if exefs_size > 0 { exefs } else { romfs }, &mut start)?;
+    let name = &start[..start.iter().position(|&b| b == 0).unwrap_or(8)];
+    Ok(exefs_size > 0 && PLAIN.contains(&name) || exefs_size == 0 && &start[..4] == b"IVFC")
+}
+
 /// copies a partition, decrypted, from src at from to dst at to.
 pub fn ncch(src: &mut dyn ReadAt, from: u64, dst: &mut (impl Write + Seek), to: u64, size: u64, keys: Option<&Keys>, needed: bool) -> Result<(), String> {
     let io = |e: std::io::Error| format!("decrypting, {e}");
@@ -231,14 +246,7 @@ pub fn ncch(src: &mut dyn ReadAt, from: u64, dst: &mut (impl Write + Seek), to: 
     if header[0x18F] & 0x04 != 0 {
         return Ok(());
     }
-    let (exefs, exefs_size) = (word(&header, 0x1A0) * MU, word(&header, 0x1A4) * MU);
-    let romfs = word(&header, 0x1B0) * MU;
-    let mut start = [0u8; 8];
-    src.read_at(from + if exefs_size > 0 { exefs } else { romfs }, &mut start).map_err(io)?;
-    // older tools decrypted the contents and left the flag set, some only the
-    // game's and not the manual's or the update's, which it can do without
-    let name = &start[..start.iter().position(|&b| b == 0).unwrap_or(8)];
-    if !(exefs_size > 0 && PLAIN.contains(&name) || exefs_size == 0 && &start[..4] == b"IVFC") {
+    if !reads_plain(src, from, &header).map_err(io)? {
         match keys {
             None if !needed => return Ok(()),
             None => return Err("the game is encrypted: put your console's aes_keys.txt next to it or in the kit's folder, or give it with --keys".into()),

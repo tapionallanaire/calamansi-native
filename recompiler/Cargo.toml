@@ -24,3 +24,6 @@ zakuro-cpu = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+zakuro-fs = { workspace = true, features = ["testing"] }
