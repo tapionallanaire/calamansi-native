@@ -57,6 +57,9 @@ pub(crate) fn irq_matches(request: u32, compare: u32) -> bool {
 pub(super) enum ListWords<'a> {
     Copy(&'a [u8]),
     Live(GuestSlice<'a>),
+    /// A list as the guard has it, which may be a copy from hand-over, and the memory from there on for what a command
+    /// reads behind the end of the list.
+    Guarded(GuestSlice<'a>, GuestSlice<'a>),
 }
 impl<'a> ListWords<'a> {
     /// The list at `addr` and all that follows it there.
@@ -73,6 +76,7 @@ impl<'a> ListWords<'a> {
         match self {
             Self::Copy(bytes) => bytes.get(at..at + 4).map_or(0, |word| u32::from_le_bytes(word.try_into().unwrap())),
             Self::Live(slice) => slice.read(at).unwrap_or(0),
+            Self::Guarded(list, memory) => list.read(at).or_else(|| memory.read(at)).unwrap_or(0),
         }
     }
 }
@@ -420,8 +424,12 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
         if let Some(copy) = self.taken_list(addr, size) {
             return Some(ListWords::Copy(copy));
         }
-        if self.memory.phys_len_from(addr) >= size && self.memory.gpu_read(addr, size, GpuUse::CalledList).is_some() {
-            return Some(ListWords::in_memory(self.memory, addr));
+        let there = self.memory.phys_len_from(addr);
+        if there >= size
+            && let Some(list) = self.memory.gpu_read(addr, size, GpuUse::CalledList)
+            && let Some(memory) = self.memory.phys(addr, there)
+        {
+            return Some(ListWords::Guarded(list, memory));
         }
         self.processor.told_nowhere += 1;
         if self.processor.told_nowhere <= 8 {

@@ -103,10 +103,9 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
     fn draw_batch(&mut self, hints: &DrawHints) {
         let batch = &mut self.processor.batch;
         (batch.open, batch.draws) = (false, 0);
-        if !batch.triangles.is_empty() {
-            self.cx.rasterizer.draw_triangles(self.state, &batch.triangles, hints);
-            batch.triangles.clear();
-        }
+        // Also if there are none: a rasterizer that waits for the triangles of a draw it did not take has to know.
+        self.cx.rasterizer.draw_triangles(self.state, &batch.triangles, hints);
+        batch.triangles.clear();
     }
     /// The draws that wait go out with the scales they were given.
     fn set_wide(&mut self, scales: WideScales) {
@@ -202,6 +201,11 @@ impl<'r, 'a: 'r> Run<'r, 'a> {
         }
         if let Some(repeat) = &mut self.repeat {
             repeat.note_draw(self.memory, self.state, indexed, self.cx);
+        }
+        // Before anyone shades its vertices to learn about it. The host cannot run it either.
+        if self.state.regs.internal.vs.main_offset() as usize >= PROGRAM_WORDS {
+            log::error!(target: "HW.GPU", "A draw is left out: the vertex shader begins behind the end of its memory");
+            return;
         }
         let scales = self.wide_scales(indexed);
         self.set_wide(scales);

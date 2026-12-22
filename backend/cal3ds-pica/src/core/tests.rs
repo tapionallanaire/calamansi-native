@@ -12,6 +12,7 @@ use crate::regs::{
 };
 use crate::shader::FloatUniforms;
 use cal3ds_api::StateMode;
+use cal3ds_mem::{ArmRequest, GpuUse};
 use std::cell::Cell;
 
 /// What the stand-ins for `draw_facts` answer. A test runs on one thread.
@@ -119,6 +120,8 @@ struct Recorder {
     accelerated: Vec<(bool, DrawHints)>,
     /// Vertices, hints, and register 0x100 at the time.
     triangles: Vec<(Vec<OutputVertex>, DrawHints, u32)>,
+    /// Calls without a triangle.
+    without: usize,
 }
 impl Rasterizer for Recorder {
     fn draw_accelerated(&mut self, _: &mut PicaState, indexed: bool, hints: &DrawHints) -> bool {
@@ -126,6 +129,10 @@ impl Rasterizer for Recorder {
         self.accelerates
     }
     fn draw_triangles(&mut self, pica: &mut PicaState, triangles: &[OutputVertex], hints: &DrawHints) {
+        if triangles.is_empty() {
+            self.without += 1;
+            return;
+        }
         self.triangles.push((triangles.to_vec(), *hints, pica.regs.internal.words()[0x100]));
     }
     fn fill(&mut self, _: &MemoryFillConfig) -> bool {
@@ -421,7 +428,7 @@ fn tables_fill_from_their_index_on() {
     bench.run(&[&one(0x1C5, 0x3FE)[..], &many(0x1C9, 0xF, &[1, 2, 3], false)].concat());
     let luts = &bench.core.state.luts;
     assert_eq!((luts.lighting[3][254], luts.lighting[3][255], luts.lighting[3][0]), (1, 2, 3));
-    assert_eq!((luts.dirty, bench.word(0x1C5)), (1 << 3, 0x301));
+    assert_eq!((luts.dirty, luts.lighting_writes, bench.word(0x1C5)), (1 << 3, 2, 0x301));
     // The same again is no change. There is no table 25.
     bench.core.state.luts.dirty = 0;
     bench.run(&[&one(0x1C5, 0x3FE)[..], &many(0x1C9, 0xF, &[1, 2, 3], false)].concat());
@@ -525,6 +532,38 @@ fn lists_go_on_where_they_jump_to() {
     bench.put(LIST, &list);
     bench.process(list.len() as u32 * 4, None);
     assert_eq!((bench.word(0x23E), bench.word(0x23F), bench.word(0x103)), (0x11, 0x22, 0x33));
+}
+
+#[test]
+fn a_called_list_is_read_from_the_copy_of_the_guard() {
+    let mut bench = Bench::new();
+    let guard = &bench.memory.guard;
+    guard.track_references(true);
+    // The last command has a parameter behind the end of the list, where there is no copy.
+    let end = SECOND.offset(0x1000 - 8);
+    bench.put(end, &[1, header(0x101, 0xF, 1, true), 2]);
+    let arm = |serial: u64, done: u64| {
+        guard.arm(&ArmRequest {
+            serial,
+            for_list: true,
+            for_transfer: false,
+            queued_before: serial - 1,
+            done,
+            source: None,
+            written: &[],
+            narrow: false,
+        })
+    };
+    // Read by a list that is not done when the game writes there: copied for the next one.
+    guard.note_gpu_read(end, 8, GpuUse::CalledList);
+    arm(2, 0);
+    guard.want_volatile(end, 8);
+    let snapshot = arm(3, 2).snapshot;
+    assert!(snapshot.is_some());
+    guard.use_snapshot(snapshot);
+    bench.put(end, &[7, header(0x101, 0xF, 0, false)]);
+    bench.run(&jump(0, end, 2));
+    assert_eq!((bench.word(0x101), bench.word(0x102)), (1, 2));
 }
 
 #[test]
@@ -825,6 +864,8 @@ fn draws_without_their_data_are_left_out() {
     }
     bench.run(&draw(0, u32::MAX));
     assert!(bench.rasterizer.triangles.is_empty());
+    // The rasterizer hears of those that it might wait for. Nobody is asked about a shader that cannot run.
+    assert_eq!((bench.rasterizer.without, bench.judge.asked.len()), (5, 5));
     bench.run(&draw(0, 3));
     assert_eq!(bench.rasterizer.triangles.len(), 1);
 }

@@ -17,6 +17,8 @@ pub struct Luts {
     pub proctex_diff: Vec<u32>,
     /// Bit per table that changed: 0 to 23 lighting, then in the order above.
     pub dirty: u32,
+    /// Counts writes to the lighting tables. Unlike `dirty` nobody clears it, so a hash of them can go by it.
+    pub lighting_writes: u32,
 }
 const FOG: u32 = 24;
 const ALL_DIRTY: u32 = (1 << 30) - 1;
@@ -33,6 +35,7 @@ impl Luts {
             proctex_color: vec![0; 256],
             proctex_diff: vec![0; 256],
             dirty: ALL_DIRTY,
+            lighting_writes: 0,
         }
     }
     fn write(table: &mut [u32], bit: u32, dirty: &mut u32, first: u32, values: &[u32]) {
@@ -45,6 +48,7 @@ impl Luts {
     }
     /// `sampler` has five bits. There is nothing behind the last table: the C++ writes over what follows it.
     pub(super) fn write_lighting(&mut self, sampler: u32, first: u32, values: &[u32]) {
+        self.lighting_writes = self.lighting_writes.wrapping_add(1);
         match self.lighting.get_mut(sampler as usize) {
             Some(table) => Self::write(table, sampler, &mut self.dirty, first, values),
             None => log::error!(target: "HW.GPU", "There is no lighting table {sampler}"),
@@ -97,7 +101,7 @@ impl State for Luts {
         }
     }
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        *self = Self::new();
+        *self = Self { lighting_writes: self.lighting_writes.wrapping_add(1), ..Self::new() };
         for table in self.tables() {
             let bytes = r.bytes(size_of_val(table))?;
             bytemuck::cast_slice_mut(table).copy_from_slice(bytes);
