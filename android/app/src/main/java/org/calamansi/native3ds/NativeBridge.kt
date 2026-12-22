@@ -58,6 +58,10 @@ object NativeBridge {
     external fun nativeSetResScale(scale: Int)
     external fun nativeSetSwapScreens(swap: Boolean)
     external fun nativeSetAntiAliasing(mode: Int)
+    external fun nativeSetOneScreen(enabled: Boolean, popupPercent: Int, popupPlace: Int)
+    external fun nativeToggleTouchScreen()
+    external fun nativeOneScreenTouch(x: Float, y: Float, viewW: Int, viewH: Int, began: Boolean): Int
+    external fun nativeOneScreenCredit(): String
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
 }

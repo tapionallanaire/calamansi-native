@@ -98,10 +98,13 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
 
     private val prefs by lazy { getSharedPreferences("calamansi_native_prefs", Context.MODE_PRIVATE) }
     private var keyMap: Map<Int, Int> = emptyMap()
+    private lateinit var oneScreen: OneScreen
+    private var touchScreenButton: TextView? = null
 
     private val hudUpdater = object : Runnable {
         override fun run() {
             if (!running.get()) return
+            touchScreenButton?.visibility = if (oneScreen.enabled && bottomPresentation == null) View.VISIBLE else View.GONE
             if (sessionStarted.get()) {
                 val json = NativeBridge.nativeGetStatsJson()
                 try {
@@ -180,6 +183,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
         swapScreens = intent.getBooleanExtra("swap_screens", false)
         hudMode = prefs.getInt("hud_mode", 0).coerceIn(0, 2)
         keyMap = Controls.load(prefs)
+        oneScreen = OneScreen(prefs, titleId)
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -204,7 +208,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             })
             setOnTouchListener { v, ev ->
                 if (bottomPresentation == null && sidePanel?.isOpen() != true) {
-                    handleTouchEvent(v.width, v.height, ev)
+                    if (oneScreen.enabled) handleOneScreenTouch(v.width, v.height, ev) else handleTouchEvent(v.width, v.height, ev)
                 }
                 true
             }
@@ -235,6 +239,19 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             setOnClickListener { sidePanel?.toggle() }
         }
         root.addView(hudView)
+
+        touchScreenButton = oneScreen.button(this).apply { visibility = View.GONE }
+        root.addView(
+            touchScreenButton,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ).apply {
+                topMargin = CalamansiTheme.dp(this@GameActivity, 8)
+                rightMargin = CalamansiTheme.dp(this@GameActivity, 10)
+            },
+        )
 
         sidePanel = SidePanel(this, object : SidePanel.Host {
             override fun titleName(): String = titleName
@@ -282,6 +299,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 NativeBridge.nativeSetSwapScreens(swapScreens)
                 bottomPresentation?.updateStripButtons(paused.get(), swapScreens, bottomDimmed)
             }
+            override fun oneScreen(): OneScreen = oneScreen
             override fun currentHudMode(): Int = hudMode
             override fun setHudMode(mode: Int) {
                 hudMode = mode.coerceIn(0, 2)
@@ -399,6 +417,7 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             if (antiAliasing != 0) {
                 NativeBridge.nativeSetAntiAliasing(antiAliasing)
             }
+            oneScreen.apply()
 
             // Lock-step 59.8312 Hz (60 FPS) 3DS VBlank pacing gated by CALAMANSI_FRAME_PACE
             // (epoch 2: hybrid sleep+yield with catch-up clamp; baseline < 2 keeps legacy sleep).
@@ -530,6 +549,20 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
                 Log.w(TAG, "Secondary presentation attach failed: ${e.message}")
             }
         }
+    }
+
+    private fun handleOneScreenTouch(viewW: Int, viewH: Int, ev: MotionEvent) {
+        val at = when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> oneScreen.touch(viewW, viewH, ev)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> null
+            else -> return
+        }
+        if (at != null) {
+            touchX = at.first
+            touchY = at.second
+            touchLatchFrames = 3
+        }
+        touchPressed = at != null
     }
 
     private fun handleTouchEvent(viewW: Int, viewH: Int, ev: MotionEvent) {
@@ -753,6 +786,10 @@ class GameActivity : AppCompatActivity(), SensorEventListener {
             buttonsMask.set(buttonsMask.get() or flag)
             latchedButtonsMask.set(latchedButtonsMask.get() or flag)
             latchedFramesLeft.set(3)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_THUMBL && oneScreen.enabled && bottomPresentation == null) {
+            if (event?.repeatCount == 0) NativeBridge.nativeToggleTouchScreen()
             return true
         }
         return super.onKeyDown(keyCode, event)

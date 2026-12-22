@@ -44,6 +44,7 @@ class SidePanel(
         fun setAntiAliasing(mode: Int)
         fun isSwapScreens(): Boolean
         fun setSwapScreens(swap: Boolean)
+        fun oneScreen(): OneScreen
         fun currentHudMode(): Int // 0=Full, 1=Compact, 2=Hidden
         fun setHudMode(mode: Int)
         fun readStats(): JSONObject?
@@ -565,6 +566,7 @@ class SidePanel(
                 }
             )
         }
+        if (!host.isDualScreen()) buildOneScreenRows()
         bodyBox.addView(sectionHeader("HD Texture Pack"))
         bodyBox.addView(
             CalamansiTheme.settingRow(
@@ -574,6 +576,31 @@ class SidePanel(
                 host.texturePackStatus(),
             ),
         )
+    }
+
+    private fun buildOneScreenRows() {
+        val one = host.oneScreen()
+        fun row(title: String, note: String, badge: String?, onClick: () -> Unit) =
+            bodyBox.addView(CalamansiTheme.settingRow(act, title, note, badge) {
+                onClick()
+                rebuildKeepFocus()
+            })
+        bodyBox.addView(sectionHeader("One Screen"))
+        row(
+            "One-Screen Layout",
+            "Top screen fills the display; the touch screen opens over it. Pokemon X, Y, Omega Ruby, Alpha Sapphire, " +
+                "Sun, Ultra Sun and Ultra Moon open it by themselves for menus",
+            if (one.enabled) "ON" else "OFF",
+        ) { one.toggleEnabled() }
+        if (one.enabled) {
+            row("Show or Hide Touch Screen", "Also L3 (left stick click) when it has no 3DS button", null) {
+                NativeBridge.nativeToggleTouchScreen()
+            }
+            row("Touch Screen Size", "Share of the top screen's height", "${one.size}%") { one.nextSize() }
+            row("Touch Screen Place", "Where it opens over the top screen", OneScreen.PLACES[one.place].uppercase()) {
+                one.nextPlace()
+            }
+        }
     }
 
     private fun rebuildKeepFocus() {
@@ -671,6 +698,9 @@ class SidePanel(
                 )
             }
         }
+
+        bodyBox.addView(sectionHeader("Credits"))
+        bodyBox.addView(CalamansiTheme.settingRow(act, "One-screen layout for Pokemon", NativeBridge.nativeOneScreenCredit()))
 
         bodyBox.addView(sectionHeader("Exit"))
         val exitBtn = CalamansiTheme.pillButton(
