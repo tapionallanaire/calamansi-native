@@ -194,11 +194,9 @@ impl Transfer {
             return Err(io::Error::other("cancelled"));
         }
         shared.body.extend(data);
-        let is_awaited = shared.wanted != 0;
         drop(shared);
-        if is_awaited {
-            self.changed.notify_all();
-        }
+        // Always, for a `ReceiveData` of 0 bytes waits as well. It costs next to nothing if nobody does.
+        self.changed.notify_all();
         Ok(())
     }
 
@@ -210,12 +208,13 @@ impl Transfer {
         ready: impl Fn(&Shared) -> bool,
     ) -> bool {
         match timeout {
-            Some(timeout) => !self.changed.wait_while_for(shared, |shared| !ready(shared), timeout).timed_out(),
-            None => {
-                self.changed.wait_while(shared, |shared| !ready(shared));
-                true
+            Some(timeout) => {
+                self.changed.wait_while_for(shared, |shared| !ready(shared), timeout);
             }
+            None => self.changed.wait_while(shared, |shared| !ready(shared)),
         }
+        // Not whether the time is over: it may have become ready in the same moment.
+        ready(shared)
     }
     /// The response, or what there is of it if the request failed or was cancelled. `None` if the time is over.
     pub fn wait_for_response(&self, timeout: Option<Duration>) -> Option<Response> {
@@ -275,7 +274,7 @@ impl Job {
             Err(io::Error::new(ErrorKind::ConnectionReset, "the server has closed the connection"))
         }
     }
-    /// `false` if the server closes the connection without a word.
+    /// `false` if the server ends the connection in order, but without a word.
     fn exchange(&self, transfer: &Transfer, response: &mut Response) -> io::Result<bool> {
         let mut stream = self.connect()?;
         stream.write_all(&self.head())?;
@@ -397,7 +396,7 @@ impl Job {
             connection.complete_io(&mut socket)?;
         }
         set_timeout(&socket, TIMEOUT)?;
-        Ok(Box::new(Tls(StreamOwned::new(connection, socket))))
+        Ok(Box::new(Tls { stream: StreamOwned::new(connection, socket), has_answered: false }))
     }
 }
 
@@ -484,28 +483,35 @@ fn read_chunks(stream: &mut impl BufRead, transfer: &Transfer, response: &mut Re
     Ok(())
 }
 
-/// Some servers do not say goodbye. What came is good all the same.
-struct Tls(StreamOwned<ClientConnection, TcpStream>);
+/// Some servers do not say goodbye. What came is good all the same. If nothing came it is an error: only after a goodbye
+/// is a request sent again, for otherwise the server may have done already what it asks for.
+struct Tls {
+    stream: StreamOwned<ClientConnection, TcpStream>,
+    has_answered: bool,
+}
 impl Read for Tls {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        match self.0.read(out) {
-            Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(0),
-            result => result,
+        match self.stream.read(out) {
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof && self.has_answered => Ok(0),
+            result => {
+                self.has_answered |= result.as_ref().is_ok_and(|len| *len != 0);
+                result
+            }
         }
     }
 }
 impl Write for Tls {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.0.write(data)
+        self.stream.write(data)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
+        self.stream.flush()
     }
 }
 impl Drop for Tls {
     fn drop(&mut self) {
-        self.0.conn.send_close_notify();
-        let _ = self.0.flush();
+        self.stream.conn.send_close_notify();
+        let _ = self.stream.flush();
     }
 }
 

@@ -72,7 +72,9 @@ impl Net {
     fn finish(&mut self) -> Words {
         let start = Instant::now();
         loop {
-            let reply = self.rig.reply_after(40_000);
+            // A worker's reply comes 9 ms later. In small steps a test took so long that the request gave up waiting for
+            // its server.
+            let reply = self.rig.reply_after(2_000_000);
             if !self.sleeps() {
                 return reply;
             }
@@ -625,6 +627,21 @@ fn a_full_buffer_stops_the_server() {
     assert_eq!(server.join().unwrap(), total);
 }
 
+/// The body is not complete, and that something of it is there has to wake the program.
+#[test]
+fn a_wait_for_no_bytes_ends_with_the_first_one() {
+    let (address, server, go) = stuck();
+    let transfer = Arc::new(Transfer::default());
+    let waiting = transfer.clone();
+    let result = std::thread::spawn(move || waiting.receive(0, Some(Duration::from_secs(4))));
+    std::thread::sleep(Duration::from_millis(100));
+    let mut context = Context { url: address, method: 1, ..Context::default() };
+    transfer.start(context.job(rules::List::default(), None));
+    assert_eq!(result.join().unwrap(), Some((Vec::new(), false)));
+    go.send(()).unwrap();
+    server.join().unwrap();
+}
+
 /// A server that starts a body and waits.
 fn stuck() -> (String, JoinHandle<()>, std::sync::mpsc::Sender<()>) {
     let (go, wait): (_, Receiver<()>) = channel();
@@ -864,7 +881,9 @@ fn secure_server(
         };
         for _ in 0..hang_ups {
             let (mut stream, _) = accept();
-            stream.conn.send_close_notify();
+            if goodbye {
+                stream.conn.send_close_notify();
+            }
             stream.flush().unwrap();
         }
         let (mut stream, head) = accept();
@@ -916,17 +935,20 @@ fn https_with_and_without_a_certificate() {
 
 #[test]
 fn https_is_tried_twice() {
-    let request = |hang_ups, certificate| {
-        let (address, server) = secure_server(&rustls::version::TLS12, hang_ups, true);
+    let request_to = |(address, server): (String, JoinHandle<_>), certificate| {
         let mut context = Context { url: format!("https://{address}"), method: 1, ..Context::default() };
         let transfer = Arc::new(Transfer::default());
         transfer.start(context.job(rules::List::default(), certificate));
         (transfer.wait_for_response(None).unwrap().status, server)
     };
+    let request =
+        |hang_ups, certificate| request_to(secure_server(&rustls::version::TLS12, hang_ups, true), certificate);
     let (status, server) = request(1, None);
     assert_eq!(status, 200);
     server.join().unwrap();
     assert_eq!(request(2, None).0, -1);
+    // A connection that breaks is not a goodbye: the server may have done what it was asked for.
+    assert_eq!(request_to(secure_server(&rustls::version::TLS12, 1, false), None).0, -1);
     // A key that is not the one of the certificate: no connection. One that is no key: no certificate.
     let mut other = CERT.to_vec();
     let modulus = CERT.windows(16).position(|part| part == &KEY[20..36]).unwrap();

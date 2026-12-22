@@ -5,7 +5,8 @@
 //! `regex` crate has neither back references nor lookaround, and reads a replacement in another way (`$1a`, `\1`,
 //! `(?1yes:no)`), so this is a matcher of its own. It works on bytes and goes back over its choices, with a limit.
 //!
-//! Not here, and an error in a pattern: recursion, conditions, `\K`, `\R`, `\X`, `\G`, `\p` and the flag `x`.
+//! Not here, and an error in a pattern: recursion, conditions, `\K`, `\R`, `\X`, `\G`, `\p` and the flag `x`. In a
+//! replacement the long names of Perl, such as `$MATCH` and `${^PREMATCH}`, stay as they are written.
 
 use std::cell::Cell;
 use std::ops::Range;
