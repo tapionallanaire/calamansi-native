@@ -232,6 +232,9 @@ B054D9BC 00000000
 D2000000 00000000
 
 = 00040000000A0500 Fire Emblem: Awakening (USA)
+60 FPS | any | Calamansi | Keeps the delta-time frame divider at 1 (60 Hz) during 3D battles, heavy maps, and cutscenes at normal 1.0x speed. Leave it off with Combat 60 fps (original speed), which slows battles only while the divider is 2, so with both on they run twice as fast.
+004BDEFC 00000001
+
 No radial blur | any | Calamansi | Disables the shaders/tex3.shbin radial ghosting and blur pass that causes double-vision artifacts at high resolution. Not the glow, which No glow leaves out.
 001ECD54 E3A01002
 

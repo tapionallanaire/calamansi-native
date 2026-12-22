@@ -439,6 +439,8 @@ mod tests {
         // Baseline 4 title (Fire Emblem: Awakening) opts into epoch 3 & 4, stays gated off for epoch 5
         let fea = profile_for_title(0x00040000000A0500).expect("Fire Emblem Awakening profile");
         assert_eq!(fea.baseline, 4);
+        let enhance = resolve_switch("ZAKURO_ENHANCE", "", Some(&fea), &empty);
+        assert_eq!(enhance.value, "60 FPS,No radial blur", "the codes this game was measured with");
         let od_fea = resolve_switch("ZAKURO_OVERWRITE_DISCARD", "1", Some(&fea), &empty);
         assert_eq!(od_fea.value, "1");
         assert_eq!(od_fea.source, "default");

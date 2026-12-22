@@ -17,10 +17,10 @@ swap_screens	0
 texture_packs	1
 
 # ---- Engine & Runtime Overrides ----
-# Combat 60 fps (original speed) takes the place of the frame divider code this game was measured with. 16:9 and No glow are not run on a device yet
-env	ZAKURO_ENHANCE=Combat 60 fps (original speed),No radial blur,16:9,No glow
+# The settings this game was measured with. 16:9, No glow and the Combat 60 fps codes are choices until they have run on a device
+env	ZAKURO_ENHANCE=60 FPS,No radial blur
 
 # ---- Build & Discovery ----
 overrides	recall_fate.c feet.c bonus_box.c
 search_tokens	fire emblem awakening
-notes	AOT + Vulkan 1.3 dual-screen + 4x native GPU leading-surface post-process + combat at 60 fps at the original speed + No radial blur + auto-discovered HD texture packs (2,621 textures); verified locked 59.8-60.1 FPS (5-11ms frame, 1.000x audio, 0 steady xruns) across menus, Endgame: Grima map, and 3D battles on AYN Thor (Adreno 740 stock Vulkan), measured with the frame divider code that Combat 60 fps (original speed) replaces; No glow with ZAKURO_LEADING_SURFACE is not run on a device yet
+notes	AOT + Vulkan 1.3 dual-screen + 4x native GPU leading-surface post-process + 60 FPS + No radial blur + auto-discovered HD texture packs (2,621 textures); verified locked 59.8-60.1 FPS (5-11ms frame, 1.000x audio, 0 steady xruns) across menus, Endgame: Grima map, and 3D battles on AYN Thor (Adreno 740 stock Vulkan)
