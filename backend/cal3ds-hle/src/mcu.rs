@@ -6,7 +6,7 @@
 
 mod info_led;
 
-use cal3ds_api::host::HostEvent;
+use cal3ds_api::host::{Host, HostEvent};
 use cal3ds_api::settings::BatteryLevelSource;
 use cal3ds_api::{KResult, ResultCode, State, StateError, StateReader, StateWriter};
 use cal3ds_common::speculation;
@@ -14,7 +14,8 @@ use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
 use cal3ds_kernel::timing::{EventId, cycles_to_ns, ns_to_cycles};
-use info_led::InfoLed;
+pub use info_led::{Header, InfoLed, Pattern};
+use std::sync::Arc;
 
 /// The LED moves on once per frame. On the console it does so 512 times a second, for which the slices of the processor
 /// would have to be shorter; see [`InfoLed::advance`].
@@ -22,10 +23,18 @@ const LED_PERIOD_NS: i64 = 1_000_000_000 / 60;
 const LED_CORE: usize = 1;
 
 pub struct Mcu {
-    led: InfoLed,
+    /// `ptm:sysm` has the same commands for it as `mcu::RTC`.
+    pub led: InfoLed,
     led_event: EventId,
     /// The colour that the host shows. Not part of a state: the host does not go back with it.
     shown: [u8; 3],
+    host: Arc<dyn Host>,
+}
+/// The LED goes off with the console.
+impl Drop for Mcu {
+    fn drop(&mut self) {
+        self.show([0; 3]);
+    }
 }
 impl Module for Mcu {
     const NAME: &'static str = "MCU";
@@ -41,7 +50,7 @@ impl Module for Mcu {
             m.with::<Self, _>(|mcu, m| mcu.advance_led(m, late));
         });
         m.timing.schedule(0, led_event, 0, Some(LED_CORE));
-        Self { led: InfoLed::default(), led_event, shown: [0; 3] }
+        Self { led: InfoLed::default(), led_event, shown: [0; 3], host: m.host.clone() }
     }
 }
 impl State for Mcu {
@@ -63,11 +72,15 @@ impl Mcu {
         self.led.advance(LED_PERIOD_NS + cycles_to_ns(late) as i64, level <= 1);
         m.timing.schedule(ns_to_cycles(LED_PERIOD_NS), self.led_event, 0, Some(LED_CORE));
 
-        let color = self.led.color();
-        if color != self.shown && !speculation::is_active() {
+        if !speculation::is_active() {
+            self.show(self.led.color());
+        }
+    }
+    fn show(&mut self, color: [u8; 3]) {
+        if color != self.shown {
             self.shown = color;
             let [r, g, b] = color;
-            m.host.event(HostEvent::InfoLed([r, g, b, 0xFF]));
+            self.host.event(HostEvent::InfoLed([r, g, b, 0xFF]));
         }
     }
 }
@@ -144,16 +157,14 @@ impl Mcu {
 
 #[cfg(test)]
 mod tests {
-    use super::info_led::{Header, Pattern};
     use super::*;
     use crate::services::testing::Rig;
-    use cal3ds_api::host::{Host, InputState};
+    use cal3ds_api::host::InputState;
     use cal3ds_api::{KRef, Settings};
     use cal3ds_kernel::framework::install;
     use cal3ds_kernel::ipc::header;
     use cal3ds_kernel::timing::MAX_SLICE;
     use parking_lot::Mutex;
-    use std::sync::Arc;
 
     struct Phone {
         battery: Option<(u8, bool)>,
@@ -286,5 +297,18 @@ mod tests {
         speculation::set_active(false);
         run(&mut rig.m, ns_to_cycles(20_000_000), 0);
         assert_eq!(*phone.colors.lock(), [[0xFF, 0, 0, 0xFF]]);
+    }
+
+    #[test]
+    fn the_led_goes_off_with_the_console() {
+        let (mut rig, phone) = mcu(None);
+        rig.m.kernel.set_battery(false, false, 0);
+        run(&mut rig.m, ns_to_cycles(20_000_000), 0);
+        drop(rig);
+        assert_eq!(*phone.colors.lock(), [[0xFF, 0, 0, 0xFF], [0, 0, 0, 0xFF]]);
+        // One that is dark already says nothing.
+        let (rig, phone) = mcu(None);
+        drop(rig);
+        assert!(phone.colors.lock().is_empty());
     }
 }

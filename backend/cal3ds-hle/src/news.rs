@@ -3,7 +3,6 @@
 //! Unit `svc-c-system-stubs`: news, nim, ndm, mcu and mvd system services.
 //!
 //! `news:s` and `news:u`: notifications.
-
 //!
 //! The database is in system save data 0x00010035: `/news.db` has the headers, `/newsNNN.txt` and `/newsNNN.mpo` the
 //! message and the image of notification NNN.
