@@ -145,9 +145,9 @@ class SettingsStoreTest {
     @Test
     fun screensKeepOnlyWhatChanged() {
         store.set(SettingsTable["popup_size"], null, false, 100)
-        val one = store.screens(game).with(ScreenSettings.LAYOUT, "stacked").with(ScreenSettings.DEPTH, 0.75)
-        store.setScreens(game, false, one)
-        assertEquals(one.toJson(), store.screens(game).toJson())
+        store.set(SettingsTable["layout"], game, false, "stacked")
+        store.set(SettingsTable["slider_3d"], game, false, 75)
+        assertEquals(listOf("stacked", 0.75, 100), listOf(ScreenSettings.LAYOUT, ScreenSettings.DEPTH, ScreenSettings.POPUP_SIZE).map { store.screens(game)[it] })
         assertEquals(setOf("layout", "slider_3d"), org.json.JSONObject(kept["screens_$game"] as String).keySet())
         store.set(SettingsTable["popup_size"], null, false, 50)
         assertEquals("still follows the one for all games", 50, store.value("popup_size", game))

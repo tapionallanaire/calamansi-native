@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import org.calamansi.native3ds.home.GameStart
 import org.calamansi.native3ds.settings.Control
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.Scope
@@ -72,43 +73,27 @@ class LauncherBottomPresentation(
     data class Snapshot(
         val tid: String,
         val name: String,
-        val productCode: String,
-        val statusLabel: String,
-        val isBuilt: Boolean,
-        val outdated: String,
+        /** Play starts it: it is built, or it runs in emulation. */
+        val plays: Boolean,
+        val outdated: Boolean,
         val hasDump: Boolean,
-        val dumpFileName: String,
-        val libSizeMb: Double,
-        val generatedFiles: Int,
-        val vertexShaders: Int,
-        val buildSecs: Double,
-        val resScale: Int,
-        val swapScreens: Boolean,
+        /** There is a way to play it, now or after a build. */
+        val playable: Boolean,
         val icon: Bitmap?,
         val activeBuildName: String?,
         val activeBuildTid: String?,
         val activeBuildPct: Int,
         val activeBuildMsg: String,
         val activeBuildFailed: Boolean,
-        val readyCount: Int,
-        val onSdCount: Int,
-        val totalCount: Int,
-        val saveSyncText: String,
-        val saveSyncConnected: Boolean,
-        val driverLabel: String,
     )
 
     interface Host {
         fun onBottomPlay(tid: String)
+        fun onBottomEmulate(tid: String)
         fun onBottomBuild(tid: String)
         fun onBottomCancelBuild()
         fun onBottomDetails(tid: String)
-        fun onBottomTextures(tid: String)
-        fun onBottomScaleChanged(tid: String, scale: Int)
-        fun onBottomSwapToggled(tid: String)
-        fun onBottomSaveSync()
         fun onBottomScreensOff()
-        fun onBottomRescan()
     }
 
     /** A row of the settings table with the focus, and which of its values the page shows. */
@@ -236,7 +221,7 @@ class LauncherBottomPresentation(
         val page = BottomPage.of(row != null, settings, game?.tid, game?.activeBuildTid)
         val key: Any = when (page) {
             BottomPage.LOGO -> page
-            BottomPage.GAME, BottomPage.BUILD -> Triple(page, game!!.tid, game.isBuilt to game.hasDump)
+            BottomPage.GAME, BottomPage.BUILD -> Triple(page, game!!.tid, listOf(game.plays, game.hasDump, game.playable))
             BottomPage.EXPLAIN -> listOf(row!!.row.id, row.tid, row.docked)
         }
         if (key == drawn) return update()
@@ -302,21 +287,25 @@ class LauncherBottomPresentation(
         val state = Ui.add(info, Ui.status(context, "", R.color.pn_text), 8)
         val played = Ui.add(info, Ui.small(context, ""), 4)
         val other = Ui.add(info, Ui.small(context, ""), 4)
-        val name = when {
-            first.isBuilt -> "Play"
-            first.hasDump -> "Build for native play"
-            else -> "Choose the game file"
+        val details = Ui.button(context, "Details", Ui.Kind.TONAL) { host.onBottomDetails(first.tid) }
+        val main = when {
+            first.plays -> Ui.button(context, "Play", Ui.Kind.PRIMARY) { host.onBottomPlay(first.tid) }
+            !first.playable -> null
+            else -> Ui.button(context, if (first.hasDump) "Build for native play" else "Choose the game file", Ui.Kind.PRIMARY) { host.onBottomBuild(first.tid) }
         }
-        val main = Ui.button(context, name, Ui.Kind.PRIMARY) { if (first.isBuilt) host.onBottomPlay(first.tid) else host.onBottomBuild(first.tid) }
-        Ui.add(card, Ui.pair(context, main, Ui.button(context, "Details", Ui.Kind.TONAL) { host.onBottomDetails(first.tid) }), 16)
+        Ui.add(card, if (main == null) details else Ui.pair(context, main, details), 16)
+        if (main != null && !first.plays && first.hasDump && GameStart.emulationWorks) {
+            Ui.add(card, Ui.button(context, "Play now with emulation", Ui.Kind.TONAL) { host.onBottomEmulate(first.tid) }, 8)
+        }
         update = {
             latest?.let { now ->
                 Ui.status(state, when {
-                    now.isBuilt -> "Ready to play"
-                    now.outdated.isNotBlank() -> "Needs to be built again"
+                    now.plays -> "Ready to play"
+                    !now.playable -> "Not supported yet"
+                    now.outdated -> "Needs to be built again"
                     now.hasDump -> "Not built yet"
                     else -> "The game file is missing"
-                }, if (now.isBuilt) R.color.pn_accent else R.color.pn_text_2)
+                }, if (now.plays) R.color.pn_accent else R.color.pn_text_2)
                 val ms = Seams.inGame.playTime(context, now.tid)
                 line(played, ms?.let { "Played for ${playTime(it)}" })
                 line(other, now.activeBuildName?.let { if (now.activeBuildFailed) "Building $it failed" else "Building $it, ${now.activeBuildPct} %" })

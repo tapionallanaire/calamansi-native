@@ -6,6 +6,7 @@
 package org.calamansi.native3ds.sync
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -23,14 +24,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.util.Log
-import android.view.View
-import android.widget.FrameLayout
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.progressindicator.LinearProgressIndicator
-import com.google.android.material.snackbar.Snackbar
 import org.calamansi.native3ds.saves.SaveVault
+import org.calamansi.native3ds.ui.Sheet
+import org.calamansi.native3ds.ui.Toasts
+import org.calamansi.native3ds.ui.Ui
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -109,16 +106,6 @@ class SaveSync(
     val hub: String? get() = prefs.getString("hub", null)
     val hubName: String get() = prefs.getString("hub_name", null)?.takeIf { it.isNotEmpty() } ?: "your PC"
     val deviceName: String get() = "$appName (${Build.MODEL})"
-
-    /** Concise status string for launcher header pill, bottom companion screen, and SidePanel. */
-    fun statusBadgeText(): String {
-        if (!available) return "Sync: N/A"
-        val h = hub ?: return "Save Sync: Off"
-        val choices = synchronized(pending) { pending.size }
-        if (choices > 0) return "Sync: $choices Conflict${if (choices == 1) "" else "s"}"
-        val shortName = prefs.getString("hub_name", null)?.takeIf { it.isNotBlank() }?.take(14) ?: h.take(7)
-        return "Sync: $shortName"
-    }
 
     fun pendingConflictCount(): Int = synchronized(pending) { pending.size }
 
@@ -393,7 +380,7 @@ class SaveSync(
                 if (activity.isFinishing || activity.isDestroyed) return@post
                 if (skipped.get()) return@post launch()
                 if (conflicts == null) {
-                    Toast.makeText(activity, "Couldn't reach $hubName. Playing with this device's saves.", Toast.LENGTH_LONG).show()
+                    Toasts.makeText(activity, "Couldn't reach $hubName. Playing with this device's saves.", 1).show()
                 }
                 askConflicts(activity, conflicts.orEmpty(), launch)
             }
@@ -476,7 +463,7 @@ class SaveSync(
         }
         val game = c.console.name(c.unit) ?: "${c.console.label} ${c.unit}"
         val left = if (conflicts.size > 1) " (${conflicts.size} to choose)" else ""
-        MaterialAlertDialogBuilder(activity)
+        Sheet(activity)
             .setTitle("Which save do you want to keep?$left")
             .setMessage(
                 "$game changed on this device and on $hubName since they last matched.\n\n" +
@@ -505,9 +492,9 @@ class SaveSync(
     /** The settings entry: connect to the hub, or show sync state and its next action. */
     fun showSettings(activity: Activity, onChanged: (() -> Unit)? = null) {
         if (!available) {
-            MaterialAlertDialogBuilder(activity)
-                .setTitle("Save sync")
-                .setMessage("Save sync isn't included in this build (no Syncthing binary for this CPU).")
+            Sheet(activity)
+                .setTitle("Save Sync")
+                .setMessage("Save Sync is not part of this version of the app.")
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
             return
@@ -516,11 +503,11 @@ class SaveSync(
     }
 
     private fun askConnect(activity: Activity, onChanged: (() -> Unit)?) {
-        MaterialAlertDialogBuilder(activity)
+        Sheet(activity)
             .setTitle("Connect to Syncthing?")
             .setMessage(
-                "Your 3DS saves sync with Syncthing on your PC over Wi-Fi (shared \"Calamansi saves\" folder, " +
-                    "100% compatible with Calamansi), before and after every game. $appName finds the PC; you approve this device there once.",
+                "Your saves are kept the same on this device and on your PC, which runs Syncthing, over your Wi-Fi: before and after " +
+                    "every game. $appName finds the PC, and you approve this device there once.",
             )
             .setPositiveButton("Connect") { _, _ ->
                 if (Build.VERSION.SDK_INT >= 37) {
@@ -564,8 +551,8 @@ class SaveSync(
                 if (!dialog.isShowing) return@post
                 dialog.dismiss()
                 if (me == null) {
-                    MaterialAlertDialogBuilder(activity)
-                        .setTitle("Save sync couldn't start")
+                    Sheet(activity)
+                        .setTitle("Save Sync couldn't start")
                         .setMessage("Syncthing didn't start on this device. Try again, or restart $appName.")
                         .setPositiveButton("Try again") { _, _ -> scan(activity, onChanged) }
                         .setNegativeButton(android.R.string.cancel, null)
@@ -578,7 +565,7 @@ class SaveSync(
     }
 
     private fun pick(activity: Activity, me: String, found: List<Pair<String, String>>, onChanged: (() -> Unit)?) {
-        val b = MaterialAlertDialogBuilder(activity)
+        val b = Sheet(activity)
         when {
             found.isEmpty() -> b.setTitle("No PC found")
                 .setMessage(
@@ -626,7 +613,7 @@ class SaveSync(
                 val online = hubOnline()
                 if (online) refreshHubName()
                 if (online && folderAccepted()) {
-                    main.post { dialog.setTitle("Connected to $hubName"); dialog.setMessage("Comparing 3DS saves…") }
+                    main.post { Sheet.title(dialog, "Connected to $hubName"); Sheet.message(dialog, "Comparing 3DS saves…") }
                     val conflicts = runCatching { sync(consoles, 20_000) }.getOrNull()
                     main.post {
                         dialog.dismiss()
@@ -637,7 +624,7 @@ class SaveSync(
                     return@execute
                 }
                 main.post {
-                    dialog.setMessage(
+                    Sheet.message(dialog, 
                         if (!online) ask else "Approved. If your PC also asks about the \"Calamansi saves\" folder, click Add.",
                     )
                 }
@@ -647,12 +634,12 @@ class SaveSync(
     }
 
     private fun showStatus(activity: Activity, onChanged: (() -> Unit)?) {
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setTitle("Save sync")
+        val dialog = Sheet(activity)
+            .setTitle("Save Sync")
             .setMessage("Checking $hubName…")
             .setPositiveButton("Sync now", null)
             .setNeutralButton("Disconnect") { _, _ ->
-                MaterialAlertDialogBuilder(activity)
+                Sheet(activity)
                     .setTitle("Stop syncing with $hubName?")
                     .setMessage("Saves stay on this device and on the PC. You can connect again later.")
                     .setPositiveButton("Disconnect") { _, _ ->
@@ -660,7 +647,7 @@ class SaveSync(
                             disconnect()
                             main.post {
                                 onChanged?.invoke()
-                                note(activity, "Save sync is off.")
+                                note(activity, "Save Sync is off.")
                             }
                         }
                     }
@@ -695,12 +682,12 @@ class SaveSync(
                     if (r.conflicts > 0) append(", ${r.conflicts} to choose")
                     append('\n')
                 }
-                append("\nFolder: $FOLDER/3ds (shared with Calamansi)")
+                append("\nFolder: $FOLDER/3ds")
                 append("\nThis device: $deviceName")
             }
             main.post {
                 if (!dialog.isShowing) return@post
-                dialog.setMessage(text.trimEnd())
+                Sheet.message(dialog, text.trimEnd())
                 primary.text = if (choices > 0) "Choose saves ($choices)" else "Sync now"
                 onChanged?.invoke()
             }
@@ -711,13 +698,13 @@ class SaveSync(
                 askConflicts(activity, synchronized(pending) { pending.values.toList() }) { refresh() }
                 return@setOnClickListener
             }
-            dialog.setMessage("Syncing…")
+            Sheet.message(dialog, "Syncing…")
             worker.execute {
                 val result = runCatching { sync(consoles, 15_000) }
                 val conflicts = result.getOrNull()
                 main.post {
                     if (!dialog.isShowing) return@post
-                    if (result.isFailure) note(activity, "Save sync failed: ${result.exceptionOrNull()?.localizedMessage}")
+                    if (result.isFailure) note(activity, "Save Sync failed: ${result.exceptionOrNull()?.localizedMessage}")
                     else if (conflicts == null) note(activity, "Couldn't reach $hubName.")
                     else if (conflicts.isEmpty()) note(activity, "3DS saves are in sync.")
                     askConflicts(activity, conflicts.orEmpty()) { refresh() }
@@ -726,17 +713,10 @@ class SaveSync(
         }
     }
 
-    private fun progress(activity: Activity, title: String, message: String): MaterialAlertDialogBuilder {
-        val pad = (24 * activity.resources.displayMetrics.density).toInt()
-        val bar = LinearProgressIndicator(activity).apply { isIndeterminate = true }
-        val box = FrameLayout(activity).apply { setPadding(pad, pad / 3, pad, 0); addView(bar) }
-        return MaterialAlertDialogBuilder(activity).setTitle(title).setMessage(message).setView(box).setCancelable(false)
-    }
+    private fun progress(activity: Activity, title: String, message: String): Sheet =
+        Sheet(activity).setTitle(title).setMessage(message).setView(Ui.progress(activity).apply { isIndeterminate = true }).setCancelable(false)
 
-    private fun note(activity: Activity, text: String) {
-        val root = activity.findViewById<View>(android.R.id.content) ?: return
-        Snackbar.make(root, text, Snackbar.LENGTH_LONG).show()
-    }
+    private fun note(activity: Activity, text: String) = Toasts.makeText(activity, text, 1).show()
 
     // ---- SQLite: one row per save, the hash both sides agreed on at the last sync plus cached hashes ----
 

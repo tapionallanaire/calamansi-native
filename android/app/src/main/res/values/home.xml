@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- MainActivity's own theme is a Material one, whose inflater makes a filled Material button of each dialog button, with words in the background's colour -->
-    <style name="Calamansi.PlainWidgets" parent="">
-        <item name="viewInflaterClass">androidx.appcompat.app.AppCompatViewInflater</item>
-    </style>
-</resources>

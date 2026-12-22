@@ -63,12 +63,6 @@ class SettingsPagesTest {
         assertFalse("another word is no test version", AppUpdater.newer("v0.2.0-beta1", "0.2.0-pokemon-native"))
     }
 
-    @Test fun onlyAKeysFileIsTakenAsOne() {
-        assertTrue(AppFiles.hasKeys("# mine\nslot0x2CKeyX=" + "0".repeat(32) + "\r\n"))
-        assertFalse(AppFiles.hasKeys("slot0x2CKeyX=1234"))
-        assertFalse(AppFiles.hasKeys("<html>"))
-    }
-
     @Test fun aLongLicenceIsCutWithoutLosingAnything() {
         val text = (1..100).joinToString("\n\n") { "Part $it\nof the text" }
         val parts = AboutPage.parts(text)

@@ -1,7 +1,6 @@
 package org.calamansi.native3ds
 
 import android.app.Activity
-import android.widget.LinearLayout
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.game.RowSheet
 import org.calamansi.native3ds.game.confirm
@@ -62,17 +61,6 @@ object AwakeningExtras {
             JSONArray()
         }
         return (0 until list.length()).associate { list.getJSONObject(it).let { extra -> extra.getString("id") to extra.getBoolean("on") } }
-    }
-
-    /** The row on today's game sheet; null for a game without any. */
-    fun row(activity: Activity, tid: String, dumpPath: String, buildDir: File, saveRoot: File): LinearLayout? {
-        if (states(saveRoot, tid).isEmpty()) return null
-        fun badge() = says(saveRoot, tid) ?: "OFF"
-        lateinit var row: LinearLayout
-        row = CalamansiTheme.settingRow(activity, "Extras", "Recall Fate, feet for characters and Bonus Box content", badge()) {
-            show(activity, tid, dumpPath, buildDir, saveRoot) { CalamansiTheme.setBadge(row, badge()) }
-        }
-        return row
     }
 
     fun show(activity: Activity, tid: String, dumpPath: String, buildDir: File, saveRoot: File, changed: () -> Unit) {

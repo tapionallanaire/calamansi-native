@@ -1,14 +1,10 @@
 package org.calamansi.native3ds.content
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
 import android.util.Log
-import android.widget.LinearLayout
-import android.widget.TextView
-import org.calamansi.native3ds.CalamansiTheme
 import org.calamansi.native3ds.GameSession
 import org.calamansi.native3ds.game.Field
 import org.calamansi.native3ds.game.RowSheet
@@ -18,49 +14,22 @@ import org.calamansi.native3ds.game.confirm
 import org.calamansi.native3ds.game.tell
 import org.calamansi.native3ds.game.toast
 import org.calamansi.native3ds.game.working
+import org.calamansi.native3ds.home.Keys
 import org.calamansi.native3ds.textures.PackMerge
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Ui
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.Executors
 
 /** A game's update, DLC, mods and ROM hacks: what it has, adding to it, switching it off and taking it out. */
 object ContentSheet {
     /** [key] as [GameKey] makes it. */
     class Game(val key: String, val name: String, val productCode: String, val dumpPath: String, val buildDir: File)
 
-    enum class Part(val title: String) { ALL("Update, DLC and mods"), CONTENT("Updates and DLC"), MODS("Mods") }
+    enum class Part(val title: String) { CONTENT("Updates and DLC"), MODS("Mods") }
 
     private const val TAG = "CalamansiNative"
-    private val io = Executors.newSingleThreadExecutor()
-
-    /** The row that opens the sheet. What the game has is read off the main thread: an update's code is hashed for it. */
-    fun row(activity: Activity, key: String, buildDir: File, open: () -> Unit): LinearLayout {
-        val row = CalamansiTheme.settingRow(activity, "Update, DLC and mods", "Checking…", "OPEN", open)
-        val sub = (row.getChildAt(0) as LinearLayout).getChildAt(1) as TextView
-        io.execute {
-            val text = runCatching { summary(activity, key, buildDir) }.getOrElse {
-                Log.w(TAG, "content of $key", it)
-                "Its list can't be read"
-            }
-            activity.runOnUiThread { sub.text = text }
-        }
-        return row
-    }
-
-    private fun summary(context: Context, key: String, buildDir: File): String {
-        val status = ContentBridge.status(context, key, buildDir)
-        status.error?.let { return it }
-        val mods = ModManager.list(GameKey.modsDir(context, key))
-        val has = listOfNotNull(
-            status.update?.let { "Update ${it.version}" },
-            status.dlc.size.takeIf { it > 0 }?.let { "$it DLC" },
-            mods.size.takeIf { it > 0 }?.let { "${mods.count(ModManager.Mod::enabled)} of $it mods on" },
-        )
-        return (if (has.isEmpty()) "None yet" else has.joinToString(", ")) + if (status.rebuild) ", build it again" else ""
-    }
 
     /** Runs [start] when the game can start with what it has, else says why not or offers the build it needs. */
     fun beforeLaunch(activity: Activity, key: String, name: String, buildDir: File, rebuild: () -> Unit, start: () -> Unit) {
@@ -95,7 +64,7 @@ object ContentSheet {
         pathOf: (Uri) -> String?,
         pick: ((Uri) -> Unit) -> Unit,
         onChanged: () -> Unit,
-        part: Part = Part.ALL,
+        part: Part,
     ) {
         val key = game.key
         val mods = GameKey.modsDir(activity, key)
@@ -152,11 +121,9 @@ object ContentSheet {
         fun RowSheet.fill() {
             val status = held.status
             (status.error ?: "Build the game again to use what changed in its code.".takeIf { status.rebuild })?.let(::warn)
-            if (part != Part.MODS) content(status)
-            if (part != Part.CONTENT) {
-                modRows()
-                hacks()
-            }
+            if (part == Part.CONTENT) return content(status)
+            modRows()
+            hacks()
         }
 
         fun RowSheet.content(status: ContentBridge.Status) {
@@ -193,36 +160,16 @@ object ContentSheet {
             }
             row("add", "Add DLC", "A .cia with DLC. A game can have several.") { free(::add) }
             section("Encrypted files")
-            val keys = ContentBridge.keysFile(activity)
             row(
                 "key",
                 "Console keys",
-                if (keys.isFile) "Added" else "Not added",
+                if (Keys.has(activity)) "Added" else "Not added",
                 "Encrypted .cia files are opened here with the aes_keys.txt of your own console. Decrypted ones need no keys.",
-            ) {
-                free { pick { uri -> change("Reading the keys", { keys.writeText(readKeys(uri)) }) } }
-            }
-        }
-
-        fun readKeys(uri: Uri): String {
-            val text = activity.contentResolver.openInputStream(uri)?.use { input ->
-                val head = ByteArray(256 * 1024)
-                var size = 0
-                while (size < head.size) {
-                    val n = input.read(head, size, head.size - size)
-                    if (n < 0) break
-                    size += n
-                }
-                String(head, 0, size, Charsets.UTF_8)
-            }.orEmpty()
-            if (!Regex("(?im)^\\s*(slot0x[0-9a-f]{2}keyx|generator|common\\d)\\s*=\\s*[0-9a-f]{32}\\s*$").containsMatchIn(text)) {
-                throw IOException("That file is not an aes_keys.txt.")
-            }
-            return text
+            ) { free { Keys.ask(activity) { sheet.draw() } } }
         }
 
         fun RowSheet.modRows() {
-            section(if (part == Part.ALL) "Mods" else "Your mods")
+            section("Your mods")
             for (mod in held.mods) {
                 val size = Formatter.formatShortFileSize(activity, mod.bytes)
                 switch("mods", mod.name, "${mod.files} files, $size${if (mod.changesCode) ", changes the game's code" else ""}", mod.enabled) { on ->
@@ -309,7 +256,7 @@ object ContentSheet {
                 onChanged()
                 close()
                 val hack = Game(newKey, name, game.productCode, game.dumpPath, File(activity.filesDir, "builds/$newKey"))
-                show(activity, hack, { false }, pathOf, pick, onChanged)
+                show(activity, hack, { false }, pathOf, pick, onChanged, part)
             }
             for (hack in RomHacks.knownFor(key)) {
                 if ("${hack.baseId}-${hack.key}" in setUp) continue

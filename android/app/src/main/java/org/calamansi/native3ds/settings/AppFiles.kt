@@ -1,26 +1,22 @@
 package org.calamansi.native3ds.settings
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import org.calamansi.native3ds.BuildConfig
 import org.calamansi.native3ds.OptionsBridge
 import org.calamansi.native3ds.PlayerOptions
 import org.calamansi.native3ds.SettingsTransfer
 import org.calamansi.native3ds.appPrefs
-import org.calamansi.native3ds.content.ContentBridge
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.content.RomHacks
+import org.calamansi.native3ds.home.Picks
 import org.calamansi.native3ds.nativeAnswer
-import org.calamansi.native3ds.objects
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
 import org.calamansi.native3ds.ui.RowAction
 import org.calamansi.native3ds.ui.RunningGame
@@ -28,31 +24,16 @@ import org.calamansi.native3ds.ui.Seams
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Toasts
 import org.calamansi.native3ds.ui.Ui
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 import kotlin.concurrent.thread
 
 private val ANY = arrayOf("*/*")
 
-/** Has the player pick files or a name for one, with Android's own picker. */
-internal fun <I, O> pick(act: Activity, contract: ActivityResultContract<I, O>, input: I, then: (O) -> Unit) {
-    val registry = (act as? ComponentActivity)?.activityResultRegistry ?: return
-    var launcher: ActivityResultLauncher<I>? = null
-    // a key of its own each time: what was picked for a screen that Android ended meanwhile must not answer another question
-    launcher = registry.register("settings-${UUID.randomUUID()}", contract) {
-        launcher?.unregister()
-        then(it)
-    }
-    try {
-        launcher.launch(input)
-    } catch (_: ActivityNotFoundException) {
-        launcher.unregister()
-        say(act, "This device has no file picker.")
-    }
-}
+internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map(::getJSONObject)
 
 internal fun say(act: Activity, text: String) = Toasts.makeText(act, text, Toast.LENGTH_LONG).show()
 
@@ -76,10 +57,6 @@ internal fun notInGame(act: Activity) = act !is RunningGame
 internal object AppFiles {
     val actions: Map<String, RowAction> = mapOf(
         "save_folder" to RowAction { act, _, _ -> saveFolder(act) },
-        "console_keys" to RowAction(
-            { act, _ -> if (ContentBridge.keysFile(act).isFile) "Added" else "None yet. Games that are not encrypted don't need them." },
-            { act, _ -> act is ComponentActivity },
-        ) { act, _, changed -> keys(act, changed) },
         "mii_files" to RowAction({ act, _ -> miiFiles(act) }, { act, _ -> act is ComponentActivity && notInGame(act) }) { act, _, changed -> addMiiFiles(act, changed) },
         "mii" to RowAction({ act, _ -> mine(act) }, { act, _ -> notInGame(act) }) { act, _, changed -> mii(act, changed) },
         "settings_file" to RowAction(fits = { act, _ -> act is ComponentActivity && notInGame(act) }) { act, _, changed -> settingsFile(act, changed) },
@@ -102,39 +79,6 @@ internal object AppFiles {
                 }
             }
             .setNegativeButton("Close", null).show()
-    }
-
-    // ---- console keys ----
-
-    private const val KEYS_MOST_BYTES = 256 * 1024
-    private val KEY = Regex("(?im)^\\s*(slot0x[0-9a-f]{2}keyx|generator|common\\d)\\s*=\\s*[0-9a-f]{32}\\s*$")
-
-    /** Whether a file has at least one key a game's file can need. */
-    fun hasKeys(text: String) = KEY.containsMatchIn(text)
-
-    private fun keys(act: Activity, changed: () -> Unit) {
-        val file = ContentBridge.keysFile(act)
-        val sheet = Sheet(act).setTitle("Console keys")
-            .setMessage("Encrypted games, updates and DLC are read with the aes_keys.txt of your own console. The app has no keys of its own." + if (file.isFile) "\n\nA keys file is added." else "")
-            .setPositiveButton(if (file.isFile) "Replace" else "Add a file") { _, _ ->
-                pick(act, ActivityResultContracts.OpenDocument(), ANY) { uri ->
-                    if (uri != null) background(act, {
-                        val text = read(act, uri, KEYS_MOST_BYTES)
-                        if (!hasKeys(text)) throw IOException("That file is not an aes_keys.txt.")
-                        // whole or not at all: the keys that were there stay when the storage is full
-                        val new = File(file.path + ".new")
-                        try {
-                            new.writeText(text)
-                            if (!new.renameTo(file)) throw IOException("The keys could not be kept.")
-                        } finally {
-                            new.delete()
-                        }
-                    }) { say(act, "Console keys added."); changed() }
-                }
-            }
-            .setNegativeButton("Close", null)
-        if (file.isFile) sheet.setNeutralButton("Remove") { _, _ -> file.delete(); changed() }
-        sheet.show()
     }
 
     // ---- Miis and the font ----
@@ -162,7 +106,7 @@ internal object AppFiles {
         Sheet(act).setTitle("Mii and font files")
             .setItems(arrayOf<CharSequence>("From files (.cfsd, .ffsd, CFL_Res.dat or a font)", "Look in my games")) { _, which ->
                 if (which == 1) return@setItems fromGames(act, changed)
-                pick(act, ActivityResultContracts.OpenMultipleDocuments(), ANY) { uris ->
+                Picks.pick(act, ActivityResultContracts.OpenMultipleDocuments(), ANY) { uris ->
                     if (uris.isNotEmpty()) background(act, {
                         uris.joinToString("\n") { uri ->
                             try { add(act, uri) } catch (e: IOException) { "${uri.lastPathSegment?.substringAfterLast('/')}: ${e.message}" }
@@ -242,7 +186,7 @@ internal object AppFiles {
         Sheet(act).setTitle("Export and import settings")
             .setMessage("The file has the settings for all games and of each game. Drivers, Miis, game files and Save Sync belong to one device and are not in it.")
             .setPositiveButton("Export") { _, _ ->
-                pick(act, ActivityResultContracts.CreateDocument("application/json"), "calamansi-native-settings.json") { uri ->
+                Picks.pick(act, ActivityResultContracts.CreateDocument("application/json"), "calamansi-native-settings.json") { uri ->
                     if (uri != null) background(act, {
                         val out = act.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("The file can't be written.")
                         out.use { it.write(SettingsTransfer.export(appPrefs(act)).toByteArray()) }
@@ -250,7 +194,7 @@ internal object AppFiles {
                 }
             }
             .setNeutralButton("Import") { _, _ ->
-                pick(act, ActivityResultContracts.OpenDocument(), ANY) { uri ->
+                Picks.pick(act, ActivityResultContracts.OpenDocument(), ANY) { uri ->
                     // nothing changes unless the whole file is valid
                     if (uri != null) background(act, { SettingsTransfer.import(appPrefs(act), read(act, uri, SettingsTransfer.MAX_BYTES)) }) {
                         say(act, if (it == 1) "1 setting imported." else "$it settings imported.")

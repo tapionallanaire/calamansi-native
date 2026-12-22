@@ -52,7 +52,7 @@ object SettingsTransfer {
         "controls_map" to controlsMap,
         "controls_layout" to controlsLayout,
         InputSettings.KEY to lenient,
-        ControlsTab.KEY_PAUSE_BUTTON to flag,
+        "pause_button" to flag,
         TouchLayout.KEY_MODE to ints(TouchLayout.MODE_AUTO..TouchLayout.MODE_OFF),
         "touch_opacity" to ints(TouchLayout.OPACITIES.min()..TouchLayout.OPACITIES.max()),
         "touch_haptics" to flag,

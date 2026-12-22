@@ -1,8 +1,10 @@
 // From Peanuts Native (GPL-3.0-or-later), app/src/main/java/dev/peanuts/ui/Sheet.java at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt
 package org.calamansi.native3ds.ui;
 
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.DialogInterface;
 import android.content.res.TypedArray;
 import android.database.Cursor;
@@ -22,6 +24,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import org.calamansi.native3ds.R;
+import org.calamansi.native3ds.ingame.MenuKeys;
 
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -122,7 +125,8 @@ public class Sheet extends AlertDialog.Builder {
         if (content != null) fixContrast(content, attr(d.getContext(), android.R.attr.colorBackground), attr(d.getContext(), android.R.attr.textColorPrimary), attr(d.getContext(), android.R.attr.textColorSecondary));
         buttonRow(d);
         Feel.dialog(d);   // a choice picked in the list clicks
-        DialogInterface.OnKeyListener own = keys;
+        // over a game the buttons confirm and go back as they do in it
+        DialogInterface.OnKeyListener own = keys != null ? keys : game(c) != null ? MenuKeys.INSTANCE.forDialog(game(c), null) : null;
         d.setOnKeyListener((di, k, e) -> {
             if (own != null && own.onKey(di, k, e)) return true;
             if (k != KeyEvent.KEYCODE_BUTTON_B) return false;
@@ -183,7 +187,8 @@ public class Sheet extends AlertDialog.Builder {
         sv.addView(body, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         java.util.ArrayList<View> controls = new java.util.ArrayList<>();
         body.addFocusables(controls, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
-        sv.setFocusable(controls.isEmpty());   // words alone: the pad scrolls them; else the focus starts on a control, not on the whole column
+        sv.setFocusable(false);   // the focus starts on a control or a button, not on the whole column; words alone that don't fit are the pad's to scroll
+        if (controls.isEmpty()) sv.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> v.setFocusable(v.canScrollVertically(1) || v.canScrollVertically(-1)));
         return sv;
     }
 
@@ -204,6 +209,7 @@ public class Sheet extends AlertDialog.Builder {
             if (b == null) continue;
             b.setMinHeight(dp(c, 48));
             b.setMinimumHeight(dp(c, 48));
+            b.setTextColor(attr(c, android.R.attr.colorAccent));   // Android's own colour for them is the light theme's
             b.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, android.graphics.Color.TRANSPARENT, dp(c, 12), 0, 0));   // round, as every other button: Android's own lights a square
             b.setPadding(dp(c, 8), 0, dp(c, 8), 0);
             if (b.getVisibility() == View.VISIBLE) any = b;
@@ -355,6 +361,12 @@ public class Sheet extends AlertDialog.Builder {
     }
 
     // ---- Helpers
+
+    /** The running game this is over, or null */
+    private static Activity game(Context c) {
+        for (; c instanceof ContextWrapper; c = ((ContextWrapper) c).getBaseContext()) if (c instanceof RunningGame) return (Activity) c;
+        return null;
+    }
 
     static int dp(Context c, float v) { return PUi.dp(c, v); }
 

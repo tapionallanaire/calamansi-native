@@ -69,5 +69,6 @@ class GameFoldersTest {
     fun knowsAKeysFile() {
         assertTrue(Keys.areKeys("# mine\nslot0x2CKeyX=" + "0".repeat(32)))
         assertTrue(!Keys.areKeys("slot0x2CKeyX=12"))
+        assertTrue(!Keys.areKeys("<html>"))
     }
 }

@@ -62,14 +62,6 @@ class GameAreasTest {
     }
 
     @Test
-    fun aPickedFileOnTheStorageHasAPath() {
-        assertEquals("/storage/emulated/0/Roms/Game: One.3ds", Picks.path("primary:Roms/Game: One.3ds"))
-        assertEquals("/storage/EB7E-7C48/Game.cia", Picks.path("EB7E-7C48:Game.cia"))
-        assertEquals("/storage/emulated/0/Download/a.zip", Picks.path("raw:/storage/emulated/0/Download/a.zip"))
-        assertNull(Picks.path("msf"))
-    }
-
-    @Test
     fun thePublisherIsTheEnglishOne() {
         val smdh = ByteArray(0x36C0)
         fun put(language: Int, name: String) = name.toByteArray(Charsets.UTF_16LE).copyInto(smdh, 0x8 + 0x200 * language + 0x180)

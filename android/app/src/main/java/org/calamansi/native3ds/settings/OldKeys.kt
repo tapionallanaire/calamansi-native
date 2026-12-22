@@ -69,13 +69,13 @@ object OldKeys {
         val all = parse(stored["screens"] as? String) ?: JSONObject()
         (stored["popup_size"] as? Int)?.let { size ->
             put("popup_size", null)
-            val nearest = ScreenSettings.POPUP_SIZE.values.map { it.first as Int }.minBy { abs(it - size) }
+            val nearest = ScreenSettings.POPUP_SIZE.values.map { it as Int }.minBy { abs(it - size) }
             if (!all.has(ScreenSettings.POPUP_SIZE.key)) all.put(ScreenSettings.POPUP_SIZE.key, nearest)
         }
         (stored["popup_place"] as? Int)?.let { place ->
             put("popup_place", null)
             // in the order the choices have always had
-            val name = ScreenSettings.POPUP_PLACE.values.getOrNull(place)?.first
+            val name = ScreenSettings.POPUP_PLACE.values.getOrNull(place)
             if (name != null && !all.has(ScreenSettings.POPUP_PLACE.key)) all.put(ScreenSettings.POPUP_PLACE.key, name)
         }
         if (all.length() > 0) put("screens", all.toString())

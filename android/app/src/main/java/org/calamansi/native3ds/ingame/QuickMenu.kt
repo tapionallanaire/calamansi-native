@@ -28,6 +28,7 @@ import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.SettingsStore
 import org.calamansi.native3ds.settings.SettingsTable
 import org.calamansi.native3ds.settings.Way
+import org.calamansi.native3ds.settings.objects
 import org.calamansi.native3ds.ui.Haptics
 import org.calamansi.native3ds.ui.Icons
 import org.calamansi.native3ds.ui.Motion
@@ -36,7 +37,6 @@ import org.calamansi.native3ds.ui.Seams
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Toasts
 import org.calamansi.native3ds.ui.Ui
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
@@ -347,7 +347,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
                 if (rates.isNotEmpty()) {
                     val now = rates.indexOfFirst { it.on } + 1
                     setting(card, "frame", "Frame rate") {
-                        Sheet(act).setTitle("Frame rate").setOnKeyListener(MenuKeys.forDialog(act))
+                        Sheet(act).setTitle("Frame rate")
                             .setSingleChoiceItems((listOf("The game's own") + rates.map { it.label }).toTypedArray(), now) { dialog, which ->
                                 dialog.dismiss()
                                 attempt { choose(if (which == 0) Enhancement.chooseOwnRate(all) else Enhancement.choose(all, rates[which - 1].name, true)) }
@@ -397,7 +397,6 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
         Unit
     }
 
-    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
 
     /** Sends the focus where [next] says; null is Android's own search. */
     private class Column(context: Context, private val next: (from: View, direction: Int) -> View?) : FrameLayout(context) {

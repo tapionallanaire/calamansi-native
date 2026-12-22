@@ -13,7 +13,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Toast
-import org.calamansi.native3ds.ingame.MenuKeys
 import org.calamansi.native3ds.ui.Icons
 import org.calamansi.native3ds.ui.PadFocus
 import org.calamansi.native3ds.ui.Sheet
@@ -255,7 +254,7 @@ class StateMenu(
      */
     private fun show(question: Sheet, focus: View? = null): AlertDialog {
         hold()
-        val dialog = question.setOnKeyListener(MenuKeys.forDialog(act)).create()
+        val dialog = question.create()
         dialog.setOnDismissListener { release() }
         dialog.show()
         dialog.window?.let(PadFocus::watch)

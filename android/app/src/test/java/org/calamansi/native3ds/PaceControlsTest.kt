@@ -35,9 +35,6 @@ class PaceControlsTest {
         assertEquals(16_713_680L, PaceControls.frameNs(100))
         assertEquals(8_356_840L, PaceControls.frameNs(200))
         assertEquals(4_178_420L, PaceControls.frameNs(0))
-        assertEquals(30, PaceControls.next(PaceControls.FRAME_CAPS, 60))
-        assertEquals(60, PaceControls.next(PaceControls.FRAME_CAPS, 20))
-        assertEquals(60, PaceControls.next(PaceControls.FRAME_CAPS, 45)) // a profile's own value
     }
 
     @Test

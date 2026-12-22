@@ -48,9 +48,6 @@ class PaceControls(private val prefs: SharedPreferences, private val titleId: St
 
         /** The time one frame has at [speed] percent; without a limit, aim for four times the normal speed. */
         fun frameNs(speed: Int): Long = CONSOLE_FRAME_NS * 100 / (if (speed == 0) 400 else speed)
-
-        /** The value after [current] in [values], or the first one when it is none of them. */
-        fun next(values: IntArray, current: Int): Int = values[(values.indexOf(current) + 1) % values.size]
     }
 
     @Volatile private var profile: Map<String, Int> = emptyMap()

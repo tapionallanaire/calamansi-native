@@ -49,9 +49,6 @@ object PlayerOptions {
 
     private fun countries(first: Int, codes: String) = codes.chunked(2).mapIndexed { i, code -> first + i to code }
 
-    fun countryName(id: Int): String =
-        (AMERICAS + EUROPE_AND_AUSTRALIA).firstOrNull { it.first == id }?.let { displayCountry(it.second) } ?: "Automatic"
-
     fun displayCountry(code: String): String = Locale("", code).getDisplayCountry(Locale.ENGLISH)
 
     fun enhancementsKey(tid: String) = "enhancements_$tid"
@@ -72,11 +69,15 @@ object PlayerOptions {
     /** What the others in a wireless room know this install by. */
     const val WIRELESS_ID = "wireless_console_id"
 
+    private fun newNumber(): Long = generateSequence(java.security.SecureRandom()::nextLong).first { it != 0L }
+
+    /** This install's own number, which games in a room tell the players' consoles apart by. Made when it is first asked for. */
+    fun wirelessId(prefs: SharedPreferences): Long =
+        prefs.getLong(WIRELESS_ID, 0L).takeIf { it != 0L } ?: newNumber().also { prefs.edit().putLong(WIRELESS_ID, it).apply() }
+
     /** Gives this console a new number, for its games and for wireless play alike. */
     fun renumber(prefs: SharedPreferences) {
-        val random = java.security.SecureRandom()
-        var made = 0L
-        while (made == 0L) made = random.nextLong()
+        val made = newNumber()
         prefs.edit().putLong(CONSOLE_ID, made).putLong(WIRELESS_ID, made).commit()
     }
 

@@ -4,7 +4,6 @@ import android.app.Activity
 import androidx.activity.ComponentActivity
 import org.calamansi.native3ds.AwakeningExtras
 import org.calamansi.native3ds.BuildJob
-import org.calamansi.native3ds.BuildQueue
 import org.calamansi.native3ds.FrontendFiles
 import org.calamansi.native3ds.GameFiles
 import org.calamansi.native3ds.GameSession
@@ -16,12 +15,14 @@ import org.calamansi.native3ds.WirelessDialog
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.ContentSheet
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.home.GameStart
+import org.calamansi.native3ds.home.Library
+import org.calamansi.native3ds.home.Picks
 import org.calamansi.native3ds.movies.HdMovies
 import org.calamansi.native3ds.movies.HdMoviesSheet
 import org.calamansi.native3ds.saves.SaveSheet
 import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.textures.TexturePackSheet
-import org.calamansi.native3ds.ui.Launcher
 import org.calamansi.native3ds.ui.RowAction
 import org.calamansi.native3ds.ui.RunningGame
 import org.calamansi.native3ds.ui.Seams
@@ -49,7 +50,7 @@ internal object GameActions {
 
     private fun content(part: ContentSheet.Part, says: (GameHolds) -> String?) = forGame({ _, tid -> holds(tid)?.let(says) }) { act, tid, changed ->
         ContentSheet.show(
-            act, GameFacts.content(act, GameFacts.of(act, tid)), { building(tid) }, Picks::pathOf,
+            act, GameFacts.content(act, GameFacts.of(act, tid)), { building(tid) }, { Picks.path(act, it)?.path },
             { picked -> Picks.file(act) { picked(it) } },
             { Seams.home.rescan(act); changed() },
             part,
@@ -68,7 +69,7 @@ internal object GameActions {
             val done = { Seams.home.rescan(act); changed() }
             TexturePackSheet.show(act, tid, name, onImportLocalRequested = { merge ->
                 Picks.file(act, "application/zip", "application/x-7z-compressed", "application/octet-stream", "*/*") { uri ->
-                    TexturePackSheet.installUriWithProgress(act, uri, Picks.pathOf(uri), tid, merge, onChanged = done)
+                    TexturePackSheet.installUriWithProgress(act, uri, Picks.path(act, uri)?.path, tid, merge, onChanged = done)
                 }
             }, onChanged = done)
         },
@@ -102,12 +103,20 @@ internal object GameActions {
         "home_screen" to forGame(fits = { act, tid -> GameFacts.built(act, tid) || Seams.emulation.routeFor(tid).way == Way.EMULATION }) { act, tid, _ ->
             toast(act, FrontendFiles.pin(act, tid, GameFacts.name(act, tid)))
         },
-        "rooms" to RowAction(fits = { act, _ -> act is Launcher || act is RunningGame }) { act, _, _ ->
-            // Download Play starts a program, which only the start screen can
-            if (act is Launcher) act.showWireless() else WirelessDialog(act, emptyList(), onStart = null).show()
-        },
-        "download_play" to RowAction(fits = { act, _ -> act is Launcher }) { act, _, _ -> (act as? Launcher)?.showWireless() },
+        "rooms" to RowAction { act, _, _ -> localPlay(act) },
+        // starts a program, so not while a game runs
+        "download_play" to RowAction(fits = { act, _ -> act !is RunningGame }) { act, _, _ -> localPlay(act) },
     )
+
+    private fun localPlay(act: Activity) {
+        if (act is RunningGame) return WirelessDialog(act, emptyList(), onStart = null).show()
+        val folders = Library.games.filter { it.hasDump }.mapNotNull { File(it.dumpPath).parentFile }.distinct()
+        WirelessDialog(
+            act, folders,
+            onStart = { tid, name, dir -> GameStart.play(act, tid, name, dir) },
+            onPrepare = { tid, name, path -> GameStart.build(act, tid, name, path) },
+        ).show()
+    }
 
     private fun mods(held: GameHolds) = if (held.mods == 0) null else "${held.modsOn} of ${held.mods} on"
 
@@ -134,8 +143,7 @@ internal object GameActions {
 
     fun stopBuild(act: Activity) {
         confirm(act, "Stop the build?", "What is done so far is lost, and so are the other games' turns until you start them again.", "Stop") {
-            BuildQueue.get(act).stop()
-            NativeBridge.nativeCancelBuild()
+            GameStart.stop(act)
         }
     }
 

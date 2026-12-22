@@ -321,12 +321,6 @@ object GpuDriverDownloader {
     }
 
     /** The name of the driver package a library came from, or the library's own. */
-    fun labelOf(library: String): String {
-        val file = File(library)
-        val root = file.parentFile?.parentFile
-        return if (root?.parentFile?.name == ".unpacked") root.name else file.name
-    }
-
     /** Import a user-picked `.zip` `Uri` (off UI thread). */
     fun importFromUri(activity: Activity, uri: Uri, onInstalled: (InstalledDriver) -> Unit) {
         val last = uri.lastPathSegment?.replace(Regex(".*[/:]"), "") ?: "custom_driver.zip"

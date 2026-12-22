@@ -29,7 +29,7 @@ object SettingsPart : SettingsPages {
         "switches" to RowAction({ act, _ -> SwitchesPage.game(act)?.let { gameName(act, it) } ?: "No game was played yet" }) { act, _, _ -> SwitchesPage.open(act) },
     )
 
-    private fun sync(act: Activity): String {
+    internal fun sync(act: Activity): String {
         val sync = CalamansiNativeSaveSync.get(act)
         val waiting = sync.pendingConflictCount()
         return when {

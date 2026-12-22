@@ -38,6 +38,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.emulation.SharedSave
 import org.calamansi.native3ds.ingame.ButtonRecording
 import org.calamansi.native3ds.ingame.GameHost
 import org.calamansi.native3ds.ingame.Hud
@@ -562,7 +563,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
             try {
                 val (guard, note) = SaveTransfer.openForGame(applicationContext, titleId)
                 saveGuard = guard
-                if (note != null) runOnUiThread { Toasts.makeText(this, note, 1).show() }
+                for (say in listOfNotNull(note, SharedSave.beforeStart(applicationContext, titleId, way))) runOnUiThread { Toasts.makeText(this, say, 1).show() }
             } catch (e: Exception) {
                 Log.e(TAG, "Cannot open saves", e)
                 runOnUiThread { showStopped("The saves could not be opened. ${e.message}", false) }
@@ -807,12 +808,11 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
     // ---- what the menus ask for (ui/Seams.kt) ----
 
     override fun titleId(): String = titleId
-    override fun openPanel() = menus.openGameMenu()
     override fun togglePause() = setPaused(!paused.get())
     override fun restartGame() = ask("Restart the game?", "Restart") { restart() }
     override fun stopGame() = ask("Stop the game?", "Stop") { finish() }
     override fun leaveGame() = finish()
-    override val way get() = Way.NATIVE
+    override val way by lazy { if (intent.getStringExtra("way") == Way.EMULATION.name) Way.EMULATION else Way.NATIVE }
     override fun stats(): JSONObject? = lastStatsObj.takeIf { gameLive }
     override fun paused() = paused.get()
     override fun sessionTime() = played
@@ -838,7 +838,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
 
     /** Both begin at the game's start, so both ask for one. */
     override fun openRecording() {
-        val sheet = Sheet(this).setTitle("Record buttons").setNegativeButton("Cancel", null).setOnKeyListener(MenuKeys.forDialog(this))
+        val sheet = Sheet(this).setTitle("Record buttons").setNegativeButton("Cancel", null)
         when (recordingState()) {
             "Recording" -> sheet.setMessage("Everything you press is recorded since the game started.").setPositiveButton("Stop recording") { _, _ ->
                 Toasts.makeText(this, if (recording.finish()) "Recording saved" else "The recording could not be saved", 0).show()
@@ -1409,7 +1409,6 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
                 .setMessage("Unsaved progress is lost.")
                 .setPositiveButton(yes) { _, _ -> agreed = true; run() }
                 .setNegativeButton("Keep playing", null)
-                .setOnKeyListener(MenuKeys.forDialog(this))
                 .setOnDismissListener {
                     if (agreed) return@setOnDismissListener // a game that was left stays paused: no frame after the player said so
                     setPaused(wasPaused)

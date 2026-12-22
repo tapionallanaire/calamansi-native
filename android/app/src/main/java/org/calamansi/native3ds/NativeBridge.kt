@@ -16,7 +16,6 @@ object NativeBridge {
     external fun nativeGetSupportedTitlesJson(): String
     external fun nativeGetEnvSwitchesJson(): String
     external fun nativeJudgeDeviceJson(): String
-    external fun nativeInspectDumpJson(dumpPath: String): String
     /** The build's manifest, {"outdated": why} for one that has to be built again, "" for none. */
     external fun nativeGetBuildManifestJson(buildDir: String): String
     external fun nativeCancelBuild()
@@ -111,7 +110,6 @@ object NativeBridge {
 
     /** Puts away a touch screen the game brought over the top one by itself; false when none is there. */
     external fun nativeDismissTouchScreen(): Boolean
-    external fun nativeOneScreenCredit(): String
     external fun nativeGetStatsJson(): String
     external fun nativeStopSession()
 

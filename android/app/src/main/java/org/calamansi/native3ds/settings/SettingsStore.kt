@@ -270,15 +270,6 @@ class SettingsStore(
     fun screens(tid: String, docked: Boolean = false): ScreenSettings = ScreenSettings.from(
         SettingsTable.rows.filter { it.place is Place.Screens }.associate { (it.place as Place.Screens).field to it.write(value(it, tid, docked)) },
     )
-
-    /** Keeps what [changed] has other than the game has now. */
-    fun setScreens(tid: String, docked: Boolean, changed: ScreenSettings) {
-        for (option in ScreenSettings.ALL) {
-            val row = SettingsTable.rows.first { (it.place as? Place.Screens)?.field == option.key }
-            val value = row.read(changed[option]) ?: continue
-            if (value != value(row, tid, docked)) set(row, tid, docked, value)
-        }
-    }
 }
 
 /** The tested defaults of the games' profiles, by the switch each sets; `override:<file>` for each of a game's own code changes. */

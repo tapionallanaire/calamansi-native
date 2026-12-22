@@ -14,7 +14,6 @@ import org.json.JSONObject
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
-import java.security.SecureRandom
 
 /**
  * Local wireless: a room on this device's network that other players join by its address, and Download
@@ -79,7 +78,7 @@ class WirelessDialog(
     /** Tells the room who plays here, and looks through the folders for Download Play programs. */
     private fun setPlayer() {
         val nickname = nickname()
-        val id = consoleId()
+        val id = PlayerOptions.wirelessId(prefs)
         val files = act.filesDir.path
         val places = folders.joinToString("\n") { it.path }
         WirelessRoom.worker.execute {
@@ -90,17 +89,6 @@ class WirelessDialog(
                 shown = ""
             }
         }
-    }
-
-    /** This install's own number, which games in a room tell the players' consoles apart by. */
-    private fun consoleId(): Long {
-        val known = prefs.getLong("wireless_console_id", 0L)
-        if (known != 0L) return known
-        val random = SecureRandom()
-        var made = 0L
-        while (made == 0L) made = random.nextLong()
-        prefs.edit().putLong("wireless_console_id", made).apply()
-        return made
     }
 
     private fun refresh() {

@@ -1,11 +1,10 @@
 package org.calamansi.native3ds.settings
 
 import android.app.Activity
-import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
 import org.calamansi.native3ds.GpuDriverDownloader
 import org.calamansi.native3ds.ShaderPrecompile
 import org.calamansi.native3ds.appPrefs
+import org.calamansi.native3ds.home.Picks
 import org.calamansi.native3ds.ui.Seams
 import org.calamansi.native3ds.ui.Ui
 import java.io.File
@@ -41,10 +40,8 @@ object DriverPage {
             column.card("Get another", listOfNotNull(
                 line(act, "download", "Download", "From the people who make them, on GitHub.") { GpuDriverDownloader.showDownloadDialog(act) { use(it.zipFile.absolutePath) } },
                 line(act, "folder", "From a file", "A driver .zip you already have.") {
-                    pick(act, ActivityResultContracts.OpenDocument(), arrayOf("*/*")) { uri ->
-                        if (uri != null) GpuDriverDownloader.importFromUri(act, uri) { use(it.zipFile.absolutePath) }
-                    }
-                }.takeIf { act is ComponentActivity },
+                    Picks.file(act) { uri -> GpuDriverDownloader.importFromUri(act, uri) { use(it.zipFile.absolutePath) } }
+                }.takeIf { Picks.fits(act) },
             ))
             Ui.add(column, Ui.small(act, "A game uses the driver from its next start. Its shaders are made again first, which can take a while."), 12)
         }.show()

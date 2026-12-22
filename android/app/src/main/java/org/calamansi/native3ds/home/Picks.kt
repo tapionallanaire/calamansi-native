@@ -19,19 +19,23 @@ import org.calamansi.native3ds.ui.Toasts
 import java.io.File
 import java.util.UUID
 
-/** The system's file and folder pickers, and the access to files that reading games by their path needs. */
+/** The system's file and folder pickers, from any screen and at any time, and the access to files that reading games by their path needs. */
 object Picks {
-    fun file(act: Activity, done: (Uri) -> Unit) = pick(act, ActivityResultContracts.OpenDocument(), arrayOf("*/*"), done)
+    fun fits(act: Activity) = act is ComponentActivity
 
-    fun folder(act: Activity, done: (Uri) -> Unit) = pick(act, ActivityResultContracts.OpenDocumentTree(), null, done)
+    /** [types] only sort what is offered: file managers label game files in many ways. */
+    fun file(act: Activity, vararg types: String = arrayOf("*/*"), done: (Uri) -> Unit) =
+        pick(act, ActivityResultContracts.OpenDocument(), arrayOf(*types)) { if (it != null) done(it) }
 
-    private fun <I> pick(act: Activity, contract: ActivityResultContract<I, Uri?>, input: I, done: (Uri) -> Unit) {
+    fun folder(act: Activity, done: (Uri) -> Unit) = pick(act, ActivityResultContracts.OpenDocumentTree(), null) { if (it != null) done(it) }
+
+    fun <I, O> pick(act: Activity, contract: ActivityResultContract<I, O>, input: I, done: (O) -> Unit) {
         if (act !is ComponentActivity) return
         var launcher: ActivityResultLauncher<I>? = null
         // a name of its own: under a fixed one, what was picked just before Android ended the app would be handed to the next question
-        launcher = act.activityResultRegistry.register("home_pick_${UUID.randomUUID()}", contract) { uri ->
+        launcher = act.activityResultRegistry.register("pick_${UUID.randomUUID()}", contract) {
             launcher?.unregister()
-            if (uri != null) done(uri)
+            done(it)
         }
         try {
             launcher.launch(input)

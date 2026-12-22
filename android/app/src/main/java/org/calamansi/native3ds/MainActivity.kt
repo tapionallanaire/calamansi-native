@@ -12,9 +12,9 @@ import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import org.calamansi.native3ds.content.GameKey
@@ -23,7 +23,8 @@ import org.calamansi.native3ds.home.Home
 import org.calamansi.native3ds.home.HomePage
 import org.calamansi.native3ds.home.Library
 import org.calamansi.native3ds.home.Tab
-import org.calamansi.native3ds.settings.SettingsTable
+import org.calamansi.native3ds.saves.SaveSheet
+import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.setup.SetupPage
 import org.calamansi.native3ds.setup.SetupSteps
 import org.calamansi.native3ds.setup.Step
@@ -47,7 +48,7 @@ import java.util.concurrent.Executors
  * The app's window: Setup at the first start, then Home. It also shows the chosen game on the bottom screen, and starts
  * games and builds for other apps, for its own home screen icons and for adb.
  */
-class MainActivity : OldLauncher() {
+class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "CalamansiNative"
         const val TAB = "home_tab"
@@ -56,6 +57,7 @@ class MainActivity : OldLauncher() {
         var greeted = false
     }
 
+    private val prefs get() = appPrefs(this)
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var backdrop: BackdropView
     private lateinit var frame: FrameLayout
@@ -105,8 +107,8 @@ class MainActivity : OldLauncher() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        theme.applyStyle(R.style.Calamansi_PlainWidgets, true)
         super.onCreate(savedInstanceState)
+        SaveSheet.of(this) // made with the activity it also gets the answer of a picker that Android closed the app behind
         // a phone may be held upright; a handheld's own buttons say which way is up
         requestedOrientation = if (hasOwnButtons()) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         look = lookNow()
@@ -122,11 +124,9 @@ class MainActivity : OldLauncher() {
         root.addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(root)
-        // AppCompat's own views round it keep clear of the bars, which left the edges in another colour after a change of theme
-        generateSequence(root.parent) { it.parent }.filterIsInstance<View>().forEach { it.fitsSystemWindows = false }
         PadFocus.watch(window)
 
-        home = HomePage(this, frame, { launcherBottom != null }, ::openSettings, { x, y -> backdrop.popAt(x, y) }, ::pushBottomSnapshot)
+        home = HomePage(this, frame, { launcherBottom != null }, { Seams.settings.open(this) }, { x, y -> backdrop.popAt(x, y) }, ::pushBottomSnapshot)
         savedInstanceState?.getString(TAB)?.let { home.tab = Tab.valueOf(it) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -317,13 +317,13 @@ class MainActivity : OldLauncher() {
      * For adb and other tools:
      *   --es action build --es title_id 000400000011C400 [--es dump_path /storage/.../game.3ds]
      *   --es action play  --es title_id 000400000011C400 [--ei res_scale 2] [--ez swap_screens true] [--ez no_prompt true]
-     *   --es action exit, save_sync, setup, textures or import_textures (--es archive_path)
+     *   --es action exit, save_sync, setup, or with a title_id textures or import_textures (--es archive_path)
      * no_prompt: closes another running game without asking.
      */
     private fun handleAutomationIntent(intent: Intent) {
         val action = intent.getStringExtra("action")?.lowercase() ?: return
         when (action) {
-            "save_sync" -> return showSaveSync()
+            "save_sync" -> return act("save_sync")
             "setup" -> return showSetup()
             "exit" -> {
                 if (GameSession.open(this) != null) startActivity(Intent(this, GameActivity::class.java).putExtra("exit", true))
@@ -331,7 +331,7 @@ class MainActivity : OldLauncher() {
             }
         }
         val tid = intent.getStringExtra("title_id")?.let(GameKey::normalize) ?: return
-        if (!GameKey.isKey(tid) || !Library.isSupported(tid)) {
+        if (!GameKey.isKey(tid) || !Library.isSupported(tid) && !GameStart.emulationWorks) {
             Log.e(TAG, "AUTOMATION action=$action status=ERROR msg=title_id is not a supported game's")
             return
         }
@@ -342,19 +342,23 @@ class MainActivity : OldLauncher() {
         }
         val name = intent.getStringExtra("title_name") ?: Library.find(tid)?.name ?: Library.supported.firstOrNull { it.tid == GameKey.programId(tid) }?.name ?: tid
         when (action) {
-            "textures" -> openTexturePackSheet(tid, name)
+            "textures" -> act("texture_packs", tid)
             "import_textures" -> (intent.getStringExtra("archive_path") ?: intent.getStringExtra("zip_path"))?.let(::File)?.takeIf { it.isFile }?.let {
-                TexturePackSheet.installLocalFileWithProgress(this, tid, it) { refresh() }
+                TexturePackSheet.installLocalFileWithProgress(this, tid, it) { Library.refresh(this) }
             }
             "build" -> buildFor(tid, name, dump ?: Library.find(tid)?.takeIf { it.hasDump }?.dumpPath)
             // only what is asked for: the rest is what the player set, which the game reads itself
             "play" -> GameStart.play(
                 this, tid, name, Library.buildDir(this, tid), noPrompt = intent.getBooleanExtra("no_prompt", false),
+                way = if (GameStart.emulationWorks) Seams.emulation.routeFor(tid).way else Way.NATIVE, dump = dump ?: Library.find(tid)?.dumpPath.orEmpty(),
                 scale = intent.getIntExtra("res_scale", 0).takeIf { intent.hasExtra("res_scale") }?.coerceIn(1, 4),
                 swap = intent.getBooleanExtra("swap_screens", false).takeIf { intent.hasExtra("swap_screens") },
             )
         }
     }
+
+    /** What the row [id] of the settings does. */
+    private fun act(id: String, tid: String? = null) { Seams.action(id)?.run?.invoke(this, tid) {} }
 
     private fun buildFor(tid: String, name: String, dump: String?) {
         if (dump == null && !Library.scanned) return Library.refresh(this) { buildFor(tid, name, Library.find(tid)?.takeIf { it.hasDump }?.dumpPath) }
@@ -380,7 +384,6 @@ class MainActivity : OldLauncher() {
             sheet.setMessage("It used the GPU driver ${File(prefs.getString("custom_driver_path", "").orEmpty()).name}. The device's own driver may work.$report")
                 .setPositiveButton("Use the device's driver") { _, _ ->
                     prefs.edit().putString("custom_driver_path", "").apply()
-                    refresh()
                 }
         } else {
             sheet.setMessage("Another GPU driver may help, or building the game again.$report")
@@ -398,8 +401,6 @@ class MainActivity : OldLauncher() {
             .setNegativeButton("Close", null)
             .show()
     }
-
-    override fun syncChanged() = pushBottomSnapshot()
 
     // ---- the bottom screen ----
 
@@ -448,7 +449,8 @@ class MainActivity : OldLauncher() {
     }
 
     private val bottomHost = object : LauncherBottomPresentation.Host {
-        override fun onBottomPlay(tid: String) { Library.find(tid)?.takeIf { it.isBuilt }?.let { GameStart.play(this@MainActivity, it) } }
+        override fun onBottomPlay(tid: String) = Seams.home.play(this@MainActivity, tid)
+        override fun onBottomEmulate(tid: String) { Library.find(tid)?.let { GameStart.play(this@MainActivity, it, way = Way.EMULATION) } }
         override fun onBottomBuild(tid: String) { Library.find(tid)?.let { GameStart.build(this@MainActivity, it) } }
 
         override fun onBottomCancelBuild() {
@@ -459,57 +461,27 @@ class MainActivity : OldLauncher() {
         }
 
         override fun onBottomDetails(tid: String) = Seams.game.open(this@MainActivity, tid)
-        override fun onBottomTextures(tid: String) = showTextures(tid)
-
-        override fun onBottomScaleChanged(tid: String, scale: Int) {
-            settings.set(SettingsTable["scale"], tid, false, scale.coerceIn(1, 4))
-            pushBottomSnapshot()
-        }
-
-        override fun onBottomSwapToggled(tid: String) {
-            settings.set(SettingsTable["swap"], tid, false, !settings.on("swap", tid))
-            pushBottomSnapshot()
-        }
-
-        override fun onBottomSaveSync() = showSaveSync()
         override fun onBottomScreensOff() = BottomDisplayHelper.ScreensOffOverlay.show(this@MainActivity)
-        override fun onBottomRescan() = Home.rescan(this@MainActivity)
     }
 
     private fun pushBottomSnapshot() {
         val bottom = launcherBottom ?: return
         val game = home.game ?: return
-        val sync = CalamansiNativeSaveSync.get(this)
         val build = BuildJob.current
-        val driver = File(prefs.getString("custom_driver_path", "").orEmpty())
         bottom.update(
             LauncherBottomPresentation.Snapshot(
                 tid = game.tid,
                 name = game.name,
-                productCode = game.productCode,
-                statusLabel = if (game.hackOf.isNotEmpty()) "ROM hack of ${game.hackOf}" else if (game.profile) "Supported" else "Not supported yet",
-                isBuilt = game.isBuilt,
-                outdated = game.outdated,
+                plays = game.isBuilt || GameStart.emulated(game),
+                outdated = game.outdated.isNotEmpty(),
                 hasDump = game.hasDump,
-                dumpFileName = if (game.hasDump) File(game.dumpPath).name else "",
-                libSizeMb = game.libBytes / 1048576.0,
-                generatedFiles = game.generatedFiles,
-                vertexShaders = game.vertexShaders,
-                buildSecs = game.buildSecs,
-                resScale = settings.nativeScale(game.tid),
-                swapScreens = settings.on("swap", game.tid),
+                playable = GameStart.playable(game),
                 icon = SmdhIconExtractor.getCached(this, game.tid),
                 activeBuildName = build?.name,
                 activeBuildTid = build?.tid,
                 activeBuildPct = build?.pct ?: 0,
                 activeBuildMsg = build?.let { if (it.failed) "Could not be built" else it.status(SystemClock.elapsedRealtime()).substringAfterLast('\n') }.orEmpty(),
                 activeBuildFailed = build?.failed ?: false,
-                readyCount = Library.games.count { it.isBuilt },
-                onSdCount = Library.games.count { it.hasDump },
-                totalCount = Library.games.size,
-                saveSyncText = sync.statusBadgeText(),
-                saveSyncConnected = sync.hub != null,
-                driverLabel = if (driver.isFile) driver.name.take(18) else "The device's own",
             ),
         )
     }

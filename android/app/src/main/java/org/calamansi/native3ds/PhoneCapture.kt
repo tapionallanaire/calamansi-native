@@ -14,7 +14,6 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
-import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,28 +38,6 @@ class PhoneCapture(private val act: ComponentActivity) {
         private fun prefs(ctx: Context) = appPrefs(ctx)
         private fun microphone(ctx: Context) = prefs(ctx).getBoolean("microphone", true)
         private fun camera(ctx: Context) = prefs(ctx).getInt("camera", BACK).coerceIn(BACK, NONE)
-
-        /** The side panel's rows. */
-        fun rows(ctx: Context, rebuild: () -> Unit): List<View> = listOf(
-            CalamansiTheme.settingRow(
-                ctx,
-                "Microphone",
-                "Games hear this device's microphone. Android asks the first time one listens",
-                if (microphone(ctx)) "AUTO" else "OFF",
-            ) {
-                prefs(ctx).edit().putBoolean("microphone", !microphone(ctx)).apply()
-                rebuild()
-            },
-            CalamansiTheme.settingRow(
-                ctx,
-                "Camera",
-                "What games see through the console's cameras. Android asks the first time one looks",
-                arrayOf("BACK", "FRONT", "OFF")[camera(ctx)],
-            ) {
-                prefs(ctx).edit().putInt("camera", (camera(ctx) + 1) % 3).apply()
-                rebuild()
-            },
-        )
 
         /** Degrees clockwise a camera's picture has to be turned to be upright on a screen turned by [screen]. */
         fun turn(sensor: Int, screen: Int, front: Boolean): Int =

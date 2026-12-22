@@ -138,41 +138,23 @@ object GameStart {
 
     // ---- a game's file ----
 
-    /** Which of the copies found is used, or another file. */
-    fun askDump(act: Activity, tid: String, changed: () -> Unit) {
-        val game = Library.find(tid)
-        val copies = (listOfNotNull(game?.dumpPath?.takeIf { it.isNotEmpty() }) + game?.dumps.orEmpty()).distinctBy { GameFolders.real(File(it)) }
-        if (copies.isEmpty()) return chooseFile(act, tid, changed)
-        // the folder too where two have the same name
-        val names = copies.map { File(it) }.map { f -> if (copies.count { File(it).name == f.name } > 1) "${f.name}\n${f.parent}" else f.name }
-        Sheet(act).setTitle("Dump to use")
-            .setSingleChoiceItems(names.toTypedArray<CharSequence>(), 0) { d, i ->
-                d.dismiss()
-                if (i > 0) use(act, tid, copies[i], changed)
-            }
-            .setPositiveButton("Choose another file") { _, _ -> chooseFile(act, tid, changed) }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     fun chooseFile(act: Activity, tid: String, changed: () -> Unit) = Picks.file(act) { uri ->
         val file = Picks.path(act, uri)
-        when {
-            file == null || !file.canRead() -> Toasts.makeText(act, "That file can't be used from where it is. Choose one on this device or its card.", 1).show()
-            !GameFolders.isGameFile(file.name) -> Toasts.makeText(act, "That is not a 3DS game. Choose a .3ds, .cci, .cxi or .cia file.", 1).show()
-            // an update or DLC is no game, and neither is a .cia that can't be read
-            GameFolders.found(file) == null -> Toasts.makeText(act, "That file holds no game. Updates and DLC are added on the game's page.", 1).show()
-            else -> {
-                val says = GameFolders.found(file)?.titleId
-                val other = Library.supported.firstOrNull { it.tid == says && it.tid != GameKey.programId(tid) }
-                if (other != null) Toasts.makeText(act, "That file is ${other.name}.", 1).show() else use(act, tid, file.path, changed)
-            }
-        }
+        val wrong = if (file == null) "That file can't be used from where it is. Choose one on this device or its card." else use(act, tid, file, changed)
+        if (wrong != null) Toasts.makeText(act, wrong, 1).show()
     }
 
-    private fun use(act: Activity, tid: String, path: String, changed: () -> Unit) {
-        appPrefs(act).edit().putString("dump_$tid", path).apply()
+    /** Has the game play from [file]; what is wrong with that one, or null. */
+    fun use(act: Activity, tid: String, file: File, changed: () -> Unit): String? {
+        if (!file.canRead()) return "There is no file at ${file.path} that the app may read."
+        if (!GameFolders.isGameFile(file.name)) return "That is not a 3DS game. Choose a .3ds, .cci, .cxi or .cia file."
+        // an update or DLC is no game, and neither is a .cia that can't be read
+        val found = GameFolders.found(file) ?: return "That file holds no game. Updates and DLC are added on the game's page."
+        val other = Library.supported.firstOrNull { it.tid == found.titleId && it.tid != GameKey.programId(tid) }
+        if (other != null) return "That file is ${other.name}."
+        appPrefs(act).edit().putString("dump_$tid", file.path).apply()
         Library.refresh(act) { if (!act.isDestroyed) changed() }
+        return null
     }
 
     // ---- play ----
@@ -205,7 +187,6 @@ object GameStart {
                 putExtra("custom_driver", GpuDriverDownloader.libraryFor(act, appPrefs(act).getString("custom_driver_path", "").orEmpty()))
                 if (scale != null) putExtra("res_scale", scale)
                 if (swap != null) putExtra("swap_screens", swap)
-                putExtra("save_sync_status", CalamansiNativeSaveSync.get(act).statusBadgeText())
                 putExtra("keep_launcher", BuildJob.current?.failed == false || HdMovies.importing != null || room.isNotEmpty())
                 if (room.isNotEmpty()) putExtra(WirelessRoom.EXTRA, room)
                 putExtra("no_prompt", noPrompt)

@@ -4,6 +4,7 @@ import android.app.Activity
 import org.calamansi.native3ds.DebugReceiver
 import org.calamansi.native3ds.NativeBridge
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.textures.TexturePackManager
 import org.calamansi.native3ds.ui.RunningGame
 import org.calamansi.native3ds.ui.Ui
 import org.calamansi.native3ds.ui.UiPrefs
@@ -59,6 +60,8 @@ internal object SwitchesPage {
                 fact(act, "game", gameName(act, key), "Title ID ${GameKey.programId(key)}"),
                 fact(act, "folder_saves", "Save folder", File(GameKey.dataDir(act, key), "user/savedata/${GameKey.programId(key)}").path),
                 fact(act, "driver", "Graphics driver", driver),
+                fact(act, "picture", "Texture pack", TexturePackManager.inspect(act, key)?.let { it.packName + if (it.enabled) "" else " (off)" } ?: "None"),
+                fact(act, "sync", "Save Sync", SettingsPart.sync(act)),
             ))
             val (changes, switches) = tested.toSortedMap().entries.partition { it.key.startsWith("override:") }
             column.card("Tested defaults", switches.filter { it.key !in byHand }.map { (name, value) -> fact(act, "check", "$name = $value", known[name]) })

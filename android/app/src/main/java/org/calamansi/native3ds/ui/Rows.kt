@@ -12,6 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import org.calamansi.native3ds.PlayerOptions
+import org.calamansi.native3ds.emulation.Emulation
 import org.calamansi.native3ds.screens.LayoutPicture
 import org.calamansi.native3ds.settings.Applies
 import org.calamansi.native3ds.settings.Control
@@ -61,6 +62,7 @@ class Rows(
     fun has(row: Row): Boolean = usable(row) && store.wanted(row, tid, docked)
 
     private fun usable(row: Row): Boolean = store.usable(row, tid, way) &&
+        (row.id != "game_route" || tid != null && Emulation.canPlayNatively(tid)) && // else there is only one way
         (row.control !is Control.Opens || Seams.action(row.id)?.fits?.invoke(act, tid) == true)
 
     /** Adds a card with the rows under [title], or nothing when none of them is of use. */

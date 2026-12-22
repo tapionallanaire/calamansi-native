@@ -79,7 +79,6 @@ object InGame : InGameMenus {
 
     override fun openGameMenu(game: Activity) { (game as? GameHost)?.menus?.openGameMenu() }
     override fun openQuickMenu(game: Activity, tab: String?) { (game as? GameHost)?.menus?.openQuickMenu(tab) }
-    override val openButtonMap: (Activity, String?) -> Unit = { act, tid -> ButtonMap(act, tid.orEmpty()).buttons() }
     override fun playTime(context: Context, tid: String): Long? = PlayTime.of(PlayTime.dir(context), tid)
 
     private fun inGame(run: GameHost.() -> Unit) = RowAction(fits = { act, _ -> act is GameHost }) { act, _, _ -> (act as? GameHost)?.run() }

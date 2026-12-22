@@ -3,15 +3,17 @@ package org.calamansi.native3ds.game
 import android.app.Activity
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
-import org.calamansi.native3ds.DumpHeader
 import org.calamansi.native3ds.Enhancement
 import org.calamansi.native3ds.OptionsBridge
 import org.calamansi.native3ds.PlayerOptions
 import org.calamansi.native3ds.StateFiles
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.home.GameFolders
+import org.calamansi.native3ds.home.GameStart
+import org.calamansi.native3ds.home.Library
+import org.calamansi.native3ds.home.Picks
 import org.calamansi.native3ds.nativeAnswer
-import org.calamansi.native3ds.ui.Seams
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Ui
 import org.json.JSONObject
@@ -145,55 +147,27 @@ internal object CheatSheet {
     }
 }
 
-/** Which file is the game. */
+/** Which file is the game: a copy in the game folders, or another. */
 internal object DumpSheet {
-    private val KINDS = setOf("3ds", "cci", "cxi", "cia", "app")
-
     fun show(act: Activity, tid: String, changed: () -> Unit) {
-        val prefs = appPrefs(act)
-        working(act, "Looking for copies", stops = false, { copies(prefs.all, GameKey.programId(tid)) }) { copies ->
-            fun use(path: String): String? {
+        RowSheet(act, "Dump to use") {
+            fun use(path: String): String? = GameStart.use(act, tid, File(path)) { draw(); changed() }
+            val now = GameFacts.dump(act, tid)
+            val all = (listOf(now).filter { it.isNotEmpty() } + Library.find(tid)?.dumps.orEmpty()).distinctBy { GameFolders.real(File(it)) }
+            if (all.isEmpty()) note("The game's file was not found. Choose it on your storage: .3ds, .cci, .cxi or .cia.")
+            for (path in all) {
                 val file = File(path)
-                if (!file.isFile) return "There is no file at $path."
-                val holds = DumpHeader.titleId(file)
-                val other = holds?.takeIf { it != GameKey.programId(tid) }?.let(GameFacts::known)
-                if (other != null) return "That file is $other."
-                prefs.edit().putString("dump_$tid", path).apply()
-                Seams.home.rescan(act)
-                changed()
-                return null
+                row("cartridge", file.name, file.parent, tag = "Used".takeIf { path == now }) { use(path)?.let { toast(act, it) } }
             }
-            RowSheet(act, "Dump to use") {
-                val now = GameFacts.dump(act, tid)
-                fun choose(path: String) = use(path)?.let { toast(act, it) } ?: draw()
-                val all = (listOf(now).filter { it.isNotEmpty() } + copies).distinct()
-                if (all.isEmpty()) note("The game's file was not found. Choose it on your storage: .3ds, .cci, .cxi or .cia.")
-                for (path in all) {
-                    val file = File(path)
-                    row("cartridge", file.name, file.parent, tag = "Used".takeIf { path == now }) { choose(path) }
-                }
-                section("Another file")
-                if (Picks.fits(act)) {
-                    row("folder", "Choose a file", ".3ds, .cci, .cxi or .cia") {
-                        Picks.file(act) { uri ->
-                            val path = Picks.pathOf(uri)
-                            if (path == null) toast(act, "Only files on this device or its memory card can be used.") else choose(path)
-                        }
-                    }
-                }
-                row("terminal", "Type where it is", "For a file the picker can't reach") {
-                    ask(act, "Type where it is", null, "Use", listOf(Field("Path", now, "/storage/…/Game.3ds", most = 4096))) { (path) -> use(path).also { if (it == null) draw() } }
-                }
-            }.show()
-        }
+            section("Another file")
+            if (Picks.fits(act)) {
+                row("folder", "Choose a file", ".3ds, .cci, .cxi or .cia") { GameStart.chooseFile(act, tid) { draw(); changed() } }
+            }
+            row("terminal", "Type where it is", "For a file the picker can't reach") {
+                ask(act, "Type where it is", null, "Use", listOf(Field("Path", now, "/storage/…/Game.3ds", most = 4096))) { (path) -> use(path) }
+            }
+        }.show()
     }
-
-    /** Files with this game in the folders the player's games are in. */
-    fun copies(prefs: Map<String, *>, programId: String): List<String> =
-        prefs.filterKeys { it.startsWith("dump_") }.values.mapNotNull { (it as? String)?.let(::File)?.parentFile }.distinct()
-            .flatMap { it.listFiles().orEmpty().toList() }
-            .filter { it.isFile && it.extension.lowercase() in KINDS && DumpHeader.titleId(it) == programId }
-            .map { it.path }.sorted()
 }
 
 /** The exact moments saved in a game. They are loaded from the game's own menu. */

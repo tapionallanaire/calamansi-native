@@ -32,6 +32,10 @@ import org.calamansi.native3ds.SmdhIconExtractor
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.content.RomHacks
+import org.calamansi.native3ds.emulation.Emulation
+import org.calamansi.native3ds.emulation.Reason
+import org.calamansi.native3ds.home.GameStart
+import org.calamansi.native3ds.home.Library
 import org.calamansi.native3ds.settings.Control
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.SettingsStore
@@ -277,6 +281,25 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         }
     }
 
+    /** What else can be done with the game as it is: the other way to play it, or the way back to native play. */
+    private fun secondButton(): View? {
+        if (!GameStart.emulationWorks) return null
+        val reason = Emulation.look(tid).reason
+        val ready = facts.dump.isNotEmpty() && building == Building.NO
+        return when {
+            reason == Reason.CRASHED -> Ui.button(act, "Try native again", Ui.Kind.TONAL) { Emulation.tryNativeAgain(act, tid); reload() }
+            route.way == Way.EMULATION && ready && (reason == Reason.OUTDATED || reason == Reason.NOT_BUILT) ->
+                Ui.button(act, if (reason == Reason.OUTDATED) "Build again" else "Build for native play", Ui.Kind.TONAL) {
+                    Seams.home.build(act, tid)
+                    building = buildState()
+                    goTo(SettingsTable.AREA_BUILD)
+                }
+            route.way == Way.NATIVE && ready && main() != GameAreas.Main.PLAY ->
+                Ui.button(act, "Play now with emulation", Ui.Kind.TONAL) { Library.find(tid)?.let { GameStart.play(act, it, way = Way.EMULATION) } }
+            else -> null
+        }
+    }
+
     // ---- drawing ----
 
     private fun draw(enter: Boolean = false, focus: String? = null) {
@@ -400,6 +423,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         Ui.add(this, way(), 10)
         addView(View(act), LinearLayout.LayoutParams(1, 0, 1f))
         Ui.add(this, primaryButton(), 12)
+        secondButton()?.let { Ui.add(this, it, 8) }
     }
 
     /** The game on top of an upright page. */
@@ -419,6 +443,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         Ui.add(column, top, 12)
         Ui.add(column, way(), 12)
         Ui.add(column, primaryButton(), 14)
+        secondButton()?.let { Ui.add(column, it, 8) }
         Ui.add(column, View(act), 10, LinearLayout.LayoutParams(1, 1))
     }
 
@@ -551,6 +576,8 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
         // how the game runs may follow from it, and with that which rows there are
         val way = Seams.emulation.routeFor(tid)
         if (way.way != route.way || way.why != route.why || row.control is Control.Opens) reload()
+        // a finger moves no focus, which is what has the bottom screen explain a row
+        if (root.isInTouchMode) Seams.settings.explain(act, row, tid, docked) { rows?.refresh() }
     }
 
     private fun askReset() = confirm(

@@ -15,6 +15,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import org.calamansi.native3ds.settings.SettingsStore
+import org.calamansi.native3ds.settings.objects
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Toasts
 import org.json.JSONArray

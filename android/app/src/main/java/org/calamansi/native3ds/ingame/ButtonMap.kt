@@ -56,7 +56,6 @@ class ButtonMap(private val act: Activity, private val tid: String, private val 
             }
             .setNeutralButton("Choose the shortcut") { _, _ -> listen(AppAction.COMBO.label, AppAction.COMBO.target, done) }
             .setPositiveButton("Done", null)
-            .setOnKeyListener(MenuKeys.forDialog(act))
             .show()
     }
 
