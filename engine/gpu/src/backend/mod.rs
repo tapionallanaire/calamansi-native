@@ -33,6 +33,31 @@ pub struct RendererOptions {
     pub frame_generation: bool,
 }
 impl RendererOptions {
+    /// What a renderer with no options installed takes from the environment, so
+    /// that a shader precompile makes the pipelines of a run set up by it.
+    pub fn from_environment() -> Self {
+        let set = |name: &str| std::env::var_os(name).is_some();
+        let on = |name: &str| std::env::var_os(name).is_none_or(|value| value != "0");
+        Self {
+            gpu_shaders: gpu_shaders_asked(),
+            translate_shaders: !set("ZAKURO_INTERPRET_SHADERS"),
+            cpu_shader_jit: on("ZAKURO_SHADER_JIT"),
+            wait_for_shaders: set("ZAKURO_WAIT_FOR_SHADERS"),
+            generic_shaders: set("ZAKURO_GENERIC_SHADERS"),
+            depth_blits: on("ZAKURO_DEPTH_BLITS"),
+            float_depth: set("ZAKURO_FLOAT_DEPTH"),
+            static_blend: set("ZAKURO_STATIC_BLEND"),
+            pooled_uploads: true,
+            upload_size_budget: true,
+            threaded_picture_copy: true,
+            fast_texture_decode: true,
+            async_pack_lookup: true,
+            warm_vertex_programs: true,
+            warm_pipelines: true,
+            shade_ahead: on("ZAKURO_SHADE_AHEAD"),
+            frame_generation: false,
+        }
+    }
     fn encode(self) -> u32 {
         let placement = match self.gpu_shaders { None => 0, Some(false) => 1, Some(true) => 2 };
         (1 << 31) | placement | ((self.translate_shaders as u32) << 2)
@@ -69,6 +94,15 @@ pub fn set_renderer_options(options: RendererOptions) {
 }
 pub(crate) fn renderer_options() -> Option<RendererOptions> {
     RendererOptions::decode(RENDERER_OPTIONS.load(std::sync::atomic::Ordering::Acquire))
+}
+
+/// Where the environment has vertices shaded: ZAKURO_CPU_SHADERS on the CPU,
+/// ZAKURO_GPU_SHADERS on the GPU unless it is 0, neither what suits the device.
+pub(crate) fn gpu_shaders_asked() -> Option<bool> {
+    if std::env::var_os("ZAKURO_CPU_SHADERS").is_some() {
+        return Some(false);
+    }
+    std::env::var_os("ZAKURO_GPU_SHADERS").filter(|value| value != "0").map(|_| true)
 }
 
 #[cfg(feature = "opengl")]

@@ -209,6 +209,12 @@ pub fn current(title: u64, game: RendererOptions, driver: &str) -> bool {
     pipeline_cache(title).is_some_and(|cache| current_at(&cache, identity(game, driver)))
 }
 
+/// device, on the library a run would load: the driver CALAMANSI_VK_DRIVER
+/// names, or the system's.
+pub fn own_device() -> Result<SharedDevice, String> {
+    device(crate::instance::entry().map_err(|error| format!("no Vulkan library: {error}"))?)
+}
+
 /// a device on the Vulkan library given, made as the game's presenter makes
 /// its own, which the game draws with: the surface extensions on the
 /// instance and the swapchain on the device, where the library has them.

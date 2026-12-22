@@ -40,13 +40,17 @@ pub(crate) fn entry() -> Result<ash::Entry, ash::LoadingError> {
     // CALAMANSI_VK_DRIVER=path is the driver the player picked, the system's draws when it doesn't load
     let custom = std::env::var("CALAMANSI_VK_DRIVER").unwrap_or_default();
     let custom = custom.trim();
+    crate::CUSTOM_DRIVER_FAILED.store(false, std::sync::atomic::Ordering::Relaxed);
     if std::path::Path::new(custom).is_file() {
         match library(custom.as_ref()) {
             Ok(entry) => {
                 log::info!("loaded custom Vulkan driver: {custom}");
                 return Ok(entry);
             }
-            Err(error) => log::warn!("failed to load custom Vulkan driver {custom}, {error}, falling back to system libvulkan"),
+            Err(error) => {
+                crate::CUSTOM_DRIVER_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+                log::warn!("failed to load custom Vulkan driver {custom}, {error}, falling back to system libvulkan")
+            }
         }
     }
     // ZAKURO_VULKAN_LIBRARY=path loads that library in the loader's place, a driver such as
