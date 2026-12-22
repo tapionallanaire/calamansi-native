@@ -373,4 +373,49 @@ fn an_extended_header_of_a_mod() {
     let set = code_set(&m, &process);
     assert_eq!((set.segments[2].size, set.memory.len()), (0x3000, 0x6000));
     assert_eq!(m.ext.get::<BootCode>().unwrap().own_data_size, 0x2000);
+
+    // And the other way round: the mod was turned off in between.
+    let mut m = machine(&folder, sixty());
+    let mut loader = NcchLoader::open(&path, &dirs, "big").unwrap();
+    let process = loader.load(&mut m).unwrap();
+    assert_eq!((loader.memory_mode(), code_set(&m, &process).memory.len()), (Ok(Some(MemoryMode::Dev1)), 0x5000));
+}
+
+/// Puts a RomFS behind the title: a header of 0x1000 bytes, and then `content`.
+fn with_romfs(mut title: Vec<u8>, content: &[u8]) -> Vec<u8> {
+    let start = title.len();
+    title.resize(start + 0x1000, 0);
+    title.extend(content);
+    title.resize(title.len().next_multiple_of(0x200), 0);
+    let size = title.len() - start;
+    put_words(&mut title, 0x1B0, &[start as u32 / 0x200, size as u32 / 0x200]);
+    title
+}
+
+#[test]
+fn what_an_update_does_not_have_is_the_titles() {
+    let folder = Folder::new("ncch-parts");
+    let dirs = folder.dirs();
+    let first = |romfs: LoadResult<Arc<dyn RomFs>>| {
+        let mut data = [0; 4];
+        assert_eq!(romfs.unwrap().read(0, &mut data), 4);
+        data
+    };
+    let path = folder.put("game.cxi", &with_romfs(game(&exheader(GAME)), b"base"));
+    let update = ncch(UPDATE_ID, &exheader(UPDATE_ID), &[(".code", &code()), ("logo", b"logo")]);
+    let mut m = machine(&folder, sixty());
+
+    install(&dirs, &with_romfs(update.clone(), b"new!"));
+    let mut loader = NcchLoader::open(&path, &dirs, "").unwrap();
+    assert_eq!(loader.preferred_regions(), [2, 5]);
+    loader.load(&mut m).unwrap();
+    assert_eq!((first(loader.romfs()), first(loader.update_romfs())), (*b"base", *b"new!"));
+    assert_eq!((loader.logo().unwrap(), loader.icon(false).err()), (b"logo".to_vec(), Some(LoadError::NotUsed)));
+    // It has no icon, and the title still says where it belongs.
+    assert_eq!(loader.preferred_regions(), [2, 5]);
+
+    install(&dirs, &update);
+    let mut loader = NcchLoader::open(&path, &dirs, "").unwrap();
+    loader.load(&mut m).unwrap();
+    assert_eq!(first(loader.update_romfs()), *b"base");
 }

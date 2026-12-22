@@ -89,11 +89,20 @@ pub fn code_to_boot(path: &Path, dirs: &UserDirs, settings: &Settings, bundled_m
 struct Content {
     ncch: Ncch,
     mods: ModSources,
+    /// The extended header without mods, and whether a file beside the title has it.
+    own_exheader: (Option<ExHeader>, bool),
 }
 impl Content {
-    fn new(mut ncch: Ncch, dirs: &UserDirs, external_mods: &str) -> Self {
-        let mods = ncch.find_mods(dirs, external_mods);
-        Self { ncch, mods }
+    fn new(ncch: Ncch, dirs: &UserDirs, external_mods: &str) -> Self {
+        let own_exheader = (ncch.exheader.clone(), ncch.exheader_overridden);
+        let mut content = Self { ncch, mods: ModSources::default(), own_exheader };
+        content.find_mods(dirs, external_mods);
+        content
+    }
+    /// Also takes back what mods that are off now had replaced.
+    fn find_mods(&mut self, dirs: &UserDirs, external_mods: &str) {
+        (self.ncch.exheader, self.ncch.exheader_overridden) = self.own_exheader.clone();
+        self.mods = self.ncch.find_mods(dirs, external_mods);
     }
     fn section(&self, name: &str) -> LoadResult<Vec<u8>> {
         self.ncch.exefs_section_with(name, Some(&self.mods))
@@ -362,7 +371,7 @@ impl AppLoader for NcchLoader {
         if self.external_mods != m.settings.external_mods {
             self.external_mods.clone_from(&m.settings.external_mods);
             for content in self.base.iter_mut().chain(&mut self.update) {
-                content.mods = content.ncch.find_mods(&self.dirs, &self.external_mods);
+                content.find_mods(&self.dirs, &self.external_mods);
             }
         }
         let program_id = self.title_id()?;
@@ -389,7 +398,8 @@ impl AppLoader for NcchLoader {
         // The order is that of the regions' numbers. The magic of the icon does not matter.
         const REGION_LOCKOUT: usize = 0x2018;
         const REGIONS: u32 = 7;
-        if let Ok(icon) = self.icon(true)
+        // After the start `icon` knows only the update's.
+        if let Ok(icon) = self.icon(true).or_else(|_| self.base()?.section("icon"))
             && icon.len() >= Smdh::SIZE
         {
             let lockout = u32::from_le_bytes(*icon[REGION_LOCKOUT..].first_chunk().unwrap());

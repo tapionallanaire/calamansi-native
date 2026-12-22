@@ -121,8 +121,8 @@ pub fn open_with(
     let kind = file_type(path)?;
     log::debug!("Loading file {} as {}...", path.display(), type_name(kind, false, false));
     match kind {
-        FileType::Threedsx => loader_3dsx::open(path, dirs),
-        FileType::Elf => loader_elf::open(path),
+        FileType::Threedsx => loader_3dsx::open_with(path, memory_mode),
+        FileType::Elf => loader_elf::open_with(path, memory_mode),
         FileType::Cxi | FileType::Cci => {
             Ok(Box::new(NcchLoader::open(path, dirs, external_mods)?.with_memory_mode(memory_mode)))
         }
@@ -164,7 +164,9 @@ pub fn file_info(path: &Path) -> LoadResult<FileInfo> {
         }
         FileType::Cxi | FileType::Cci => {
             // One that is named so, but is something else, cannot be used for anything.
-            let Ok(title) = Partition::open(open()?, 0) else { return Ok(info) };
+            // Nor can an encrypted one: it does not get smaller, and does not run from a bundle.
+            let title = Partition::open(open()?, 0).ok().filter(|title| !title.header.is_encrypted());
+            let Some(title) = title else { return Ok(info) };
             let layers = title.file.layers();
             info.bundled = layers.contains(&FileLayer::Tar);
             info.compressed = layers.contains(&FileLayer::Z3ds);

@@ -27,13 +27,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub fn open(path: &Path, _dirs: &UserDirs) -> LoadResult<Box<dyn AppLoader>> {
+    open_with(path, None)
+}
+/// `memory_mode` is that of [`crate::loader::open_with`].
+pub(crate) fn open_with(path: &Path, memory_mode: Option<MemoryMode>) -> LoadResult<Box<dyn AppLoader>> {
     let failed = |error| {
         log::error!("could not open {}: {error}", path.display());
         LoadError::Error
     };
     let file = files::open_random(path).map_err(failed)?;
     let file = open_z3ds(file.clone()).map_err(failed)?.unwrap_or(file);
-    Ok(Box::new(Threedsx { path: path.to_owned(), file, is_loaded: false }))
+    Ok(Box::new(Threedsx { path: path.to_owned(), file, memory_mode, is_loaded: false }))
 }
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -79,6 +83,7 @@ struct Threedsx {
     path: PathBuf,
     /// Unpacked.
     file: Arc<dyn RandomRead>,
+    memory_mode: Option<MemoryMode>,
     is_loaded: bool,
 }
 impl AppLoader for Threedsx {
@@ -107,7 +112,7 @@ impl AppLoader for Threedsx {
         Ok(Some(2))
     }
     fn memory_mode(&mut self) -> LoadResult<Option<MemoryMode>> {
-        Ok(Some(MemoryMode::Dev1))
+        Ok(self.memory_mode.or(Some(MemoryMode::Dev1)))
     }
     /// The SMDH. [`LoadError::NotUsed`] if there is none.
     fn icon(&mut self, _prefer_update: bool) -> LoadResult<Vec<u8>> {

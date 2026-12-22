@@ -23,11 +23,16 @@ const PROGRAM_HEADER_SIZE: usize = 32;
 const PERMISSIONS: u32 = 0b111;
 
 pub fn open(path: &Path) -> LoadResult<Box<dyn AppLoader>> {
-    Ok(Box::new(Elf { path: path.to_owned(), is_loaded: false }))
+    open_with(path, None)
+}
+/// `memory_mode` is that of [`crate::loader::open_with`].
+pub(crate) fn open_with(path: &Path, memory_mode: Option<MemoryMode>) -> LoadResult<Box<dyn AppLoader>> {
+    Ok(Box::new(Elf { path: path.to_owned(), memory_mode, is_loaded: false }))
 }
 
 struct Elf {
     path: PathBuf,
+    memory_mode: Option<MemoryMode>,
     is_loaded: bool,
 }
 impl AppLoader for Elf {
@@ -51,7 +56,7 @@ impl AppLoader for Elf {
         Ok(Some(2))
     }
     fn memory_mode(&mut self) -> LoadResult<Option<MemoryMode>> {
-        Ok(Some(MemoryMode::Dev1))
+        Ok(self.memory_mode.or(Some(MemoryMode::Dev1)))
     }
 }
 

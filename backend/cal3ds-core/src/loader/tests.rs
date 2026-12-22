@@ -93,6 +93,13 @@ fn a_memory_mode_from_outside() {
     let mode = |mode| open_with(&path, &folder.dirs(), "", mode).unwrap().memory_mode();
     assert_eq!(mode(None), Ok(Some(MemoryMode::Dev1)));
     assert_eq!(mode(Some(MemoryMode::Dev2)), Ok(Some(MemoryMode::Dev2)));
+    for path in [folder.put("a.3dsx", b"3DSX"), folder.put("a.elf", b"\x7FELF")] {
+        let mode = |mode| open_with(&path, &folder.dirs(), "", mode).unwrap().memory_mode();
+        assert_eq!(
+            (mode(None), mode(Some(MemoryMode::Dev2))),
+            (Ok(Some(MemoryMode::Dev1)), Ok(Some(MemoryMode::Dev2)))
+        );
+    }
 }
 
 #[test]
@@ -124,10 +131,11 @@ fn information() {
     assert_eq!((extensions(&cci), flags(&cci)), (["zcci", "bcci", "cci"], [true, true, true, false]));
     assert_eq!(title_info(&cci).title_id, GAME);
 
-    // The header is all that is needed of an encrypted title.
+    // As in the C++, the tools do not take an encrypted title.
     let mut encrypted = game.clone();
     encrypted[0x18F] = 0;
-    assert_eq!(title_info(&info("b.cxi", &encrypted).unwrap()).title_id, GAME);
+    let encrypted = info("b.cxi", &encrypted).unwrap();
+    assert_eq!((flags(&encrypted), encrypted.metadata.len()), ([false; 4], 0));
     let broken = info("c.cxi", b"text").unwrap();
     assert_eq!((flags(&broken), broken.metadata.len()), ([false; 4], 0));
 
