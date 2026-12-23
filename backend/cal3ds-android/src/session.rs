@@ -6,10 +6,10 @@
 //! gives this the same calls as a native title.
 //!
 //! [`BackendSession`] is a title that is open. [`Frontend`] is there for as long as the app: it runs one title after
-//! another on a thread of the app, and answers the rest of the app meanwhile. [`calls`] has what the app asks for in JSON,
-//! and `bridge` the functions that Java calls. Nothing here calls into Java: the app asks for what it has to show.
+//! another on a thread of the app, and answers the rest of the app meanwhile. [`calls`] has what the app asks for in JSON.
+//! Nothing here calls into Java: `crates/ctr-android` has the functions that Java calls, and asks for what there is to
+//! show.
 
-mod bridge;
 pub mod calls;
 mod frontend;
 mod rooms;

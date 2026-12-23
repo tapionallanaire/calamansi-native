@@ -140,6 +140,10 @@ impl AndroidHost {
         self.motion.set_rotation(rotation);
         self.motion.set(Some(accelerometer), Some(gyroscope));
     }
+    /// For an app that has turned them to the axes of the console: what pulls it down in g, and degrees per second.
+    pub fn motion_of_console(&self, acceleration: [f32; 3], rate: [f32; 3]) {
+        self.motion.set_of_console(acceleration, rate);
+    }
     /// `Display.getRotation`: how far the screen is turned, in quarters. The sensors and the cameras need it.
     pub fn set_rotation(&self, rotation: u8) {
         self.motion.set_rotation(rotation);

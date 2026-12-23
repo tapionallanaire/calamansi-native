@@ -210,7 +210,7 @@ impl Scene<'_> {
             opacity: 1.0,
             draws: Vec::new(),
         };
-        if settings.swap_screen {
+        if layout.bottom_first {
             drawing.bottom(&layout.bottom);
             if layout.top_opacity < 1.0 {
                 drawing.opacity = layout.top_opacity;
@@ -240,7 +240,7 @@ impl Scene<'_> {
         let (width, height) = (self.extent.width as f32, self.extent.height as f32);
         let mut parts = vec![[0, 0, self.extent.width as i32, self.extent.height as i32]];
         // The one below may be seen through the one above.
-        let swapped = self.settings.swap_screen;
+        let swapped = layout.bottom_first;
         let top = layout.top.filter(|_| !swapped || layout.top_opacity >= 1.0);
         let bottom = layout.bottom.filter(|_| swapped || layout.bottom_opacity >= 1.0);
         for screen in [top, bottom].into_iter().flatten() {

@@ -92,6 +92,7 @@ impl Host for Listener {
         self.0.lock().push(match event {
             HostEvent::InfoLed(color) => return self.1.lock().push(color),
             HostEvent::Message(text) => format!("message: {text}"),
+            HostEvent::StateDone { error: Some(text) } => format!("state: {text}"),
             HostEvent::GuestError { text, .. } => format!("error: {text}"),
             HostEvent::Exited => "exited".into(),
             HostEvent::ShaderCacheCrash { title_id } => format!("shaders: {title_id:X}"),
@@ -512,7 +513,7 @@ fn slots() {
     assert_eq!(console.heard(), [""; 0]);
     console.send(HostCommand::LoadState(3));
     console.frames(1);
-    assert_eq!(console.heard(), ["message: Load of slot 3 failed: there is no state in this slot"]);
+    assert_eq!(console.heard(), ["state: Load of slot 3 failed: there is no state in this slot"]);
 }
 
 #[test]
@@ -580,7 +581,7 @@ fn a_state_waits_for_work_in_flight() {
     console.backend.handle_command(HostCommand::SaveState(1));
     console.backend.handle_command(HostCommand::SaveState(2));
     console.backend.handle_pending_state();
-    assert_eq!(console.heard(), ["message: A pending save state operation has not finished yet"]);
+    assert_eq!(console.heard(), ["state: A pending save state operation has not finished yet"]);
     assert!(!console.slot_file(1).exists());
     // A pause does not count, since nothing ends in it.
     console.backend.pending_state.as_mut().unwrap().2 -= STATE_PATIENCE;
@@ -592,7 +593,7 @@ fn a_state_waits_for_work_in_flight() {
     // It has waited too long.
     console.backend.pending_state.as_mut().unwrap().2 -= STATE_PATIENCE;
     console.backend.handle_pending_state();
-    let expected = "message: Cannot perform save state operation due to pending async operations";
+    let expected = "state: Cannot perform save state operation due to pending async operations";
     assert_eq!(console.heard(), [expected]);
     assert!(console.backend.pending_state.is_none());
 

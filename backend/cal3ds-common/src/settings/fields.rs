@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(before.len(), after.len());
         let same: Vec<&str> = before.iter().zip(&after).filter(|(a, b)| a == b).map(|(a, _)| a.trim()).collect();
         let blocks = ["layouts_to_cycle: [", "cameras: [", "video_encoder: VideoEncoderSettings {"];
-        assert_eq!(same, [blocks[0], "audio_muted: false,", blocks[1], "lle_modules: {},", blocks[2]]);
+        assert_eq!(same, [blocks[0], "audio_muted: false,", "app_layout: [", blocks[1], "lle_modules: {},", blocks[2]]);
     }
 
     #[test]

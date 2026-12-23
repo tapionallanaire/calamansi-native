@@ -86,7 +86,8 @@ pub fn set_next_launch(json: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn take_next_launch() -> PlayerOptions {
+/// The choices of the launch that comes now, which are gone then.
+pub fn take_next_launch() -> PlayerOptions {
     NEXT_LAUNCH.lock().take().unwrap_or_default()
 }
 

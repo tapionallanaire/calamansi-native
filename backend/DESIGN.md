@@ -15,7 +15,7 @@ the first design. `port_map.tsv` says which C++ file goes where, and what is lef
 - `svc-a-am-install` (`am.cpp`, `trust_chain.cpp`, `trust_chain.h`): the certificates of the console that the C++ has built in. They
   wait for the owner (section 9).
 
-No handheld has run the backend yet, and the app does not choose it yet (section 7).
+No handheld has run the backend yet. The app starts it (section 7).
 
 ## 1. Crates
 
@@ -37,13 +37,13 @@ Dependencies go downwards only: a crate uses crates above it in this table, neve
 | `cal3ds-audio` | api, common, mem | DSP in HLE and LLE, CSND, output |
 | `cal3ds-hle` | api, common, mem, kernel, fs, net, audio | system services. Reaches the GPU only through `GpuPort` |
 | `cal3ds-core` | all above | `Backend`: boot, run loop, loaders, states, Run-Ahead, cheats, debugger. Program `cal3ds-run` |
-| `cal3ds-android` | core and what it needs | the session for the app (JSON over JNI), devices as a `Host`, driver choice |
+| `cal3ds-android` | core and what it needs | the session for the app, devices as a `Host`, driver choice |
 
 `engine/` (Zakuro) stays the host of native play. The backend does not extend it: that engine has one process and one
 core, and its timing is tuned per title.
 
-`crates/ctr-android` will link `cal3ds-android` and choose between a native library and the backend. That routing is not
-part of this folder and is not written yet; section 7 has its rules.
+`crates/ctr-android` links `cal3ds-android`. Its `emulated.rs` gives the app's native calls to the backend when the app
+starts a game with it; section 7 has the rules.
 
 ## 2. How a unit works
 
@@ -419,12 +419,15 @@ Threads:
 
 **The app's side**
 
-- `BackendBridge.java` beside `session/bridge.rs` is the whole border: it goes into the app as it is. Requests, answers and events are JSON.
+- `crates/ctr-android/src/emulated.rs` is the border. It calls `Frontend` directly, and `Frontend::call` takes the rest as JSON.
+- `Frontend::set_app_settings` and `set_app_layout` are what the app says: they count more than the files, and the app's
+  rectangles more than every layout setting. `config.ini` keeps the defaults of what the app has no setting for.
 - `shaderPresets` lists the presets of the user's folder. `downloadShaderPresets` fetches a pack: only when the user asks for it, on
   a thread that may block, with progress and a way to stop.
-- The app asks for `RECORD_AUDIO` before a game opens the microphone.
-- The session sets `files::set_storage_provider(JavaStorage)` at start. The Java class with the functions of the C++
-  `NativeLibrary` is not written yet, and `content://` paths do not work without it. The root of `UserDirs` is a host path.
+- `cal3ds_audio::output::microphone_listens` says that a game samples the microphone. The app asks for `RECORD_AUDIO` then; the
+  stream is opened again each second until it is allowed.
+- The app gives paths of the system only. For `content://` paths somebody has to write the Java class with the functions of
+  the C++ `NativeLibrary` and set `files::set_storage_provider(JavaStorage)`. The root of `UserDirs` is a host path.
 - `AndroidHost::input` keeps a press until a read of the pad has seen it, and `layout::TouchState` a tap. It puts the
   values of the sensors over those of `HostInput`, for which the engine `motion_emu` is the pointer.
 - `Host::camera_captures` says when a camera is on, and `Host::camera` names the format that the game wants
@@ -806,12 +809,28 @@ For the agent that changes `crates/`. First match wins:
 5. A valid library: native.
 6. No library: offer to prepare it, or play now with the backend.
 
-The route is fixed before boot and shown to the user. What has to change there: `NativeTitleSession::launch` must return
-an error when the library is missing instead of interpreting; `game.tsv` needs a `route` row; the game list must show
-every readable game; `GameActivity.kt` must not pace a backend session; a `BackendHandle` must be kept outside the
-session lock; input needs accelerometer and gyroscope; and both routes need one save folder.
-`crates/ctr-android/src/lib.rs` installs a logger of its own when it is loaded, and a process has only one:
-`cal3ds_common::logging::init` has to come first or replace it.
+`android/.../emulation/Route.kt` decides this. The route is fixed before boot and shown to the user: `GameActivity` gets it as
+`way` and the game's file as `dump_path`.
+
+In the process of a game, `crates/ctr-android/src/emulated.rs` holds the one game that the backend plays. The calls of
+`NativeBridge` that a running game uses ask `emulated::playing()` first: with a game there they go to it, without one to the
+native session. What only the backend needs is in `emulation/EmulatedGame.kt`, whose native side is
+`crates/ctr-android/src/emulation.rs`.
+
+- **Pace:** the backend's own thread. The app's game thread hands over input, waits 4 ms, and learns that the game ended.
+- **Settings:** `EmulationSettings.kt` sends all of them at the start and after each change.
+- **Screens:** `ctr_runtime::screens` places them for both ways. The 3D pictures for a headset or side by side are laid out by the
+  backend, around what the app says is shown.
+- **Folder:** `emulated::user_folder` says where the backend's user folder is, from the game's save folder.
+- **Moments:** the app keeps them in `emulation/states` with its own names and pictures. The backend writes or reads its own
+  slot file for a moment, and `HostEvent::StateDone` says when that is over.
+- **Cheats:** the file of native play counts. It is copied at each start and after each change.
+- **Log:** a process has one logger, which is `ctr-android`'s. It hands lines on to `cal3ds_common::logging::handed_on`
+  from the first start of a backend game on.
+- **Not handed over yet:** `NOT_HANDED_OVER` in `emulation.rs` has the list. The app does not offer these.
+
+`NativeTitleSession::launch` returns an error when the library is missing. Only the developer switch `CALAMANSI_INTERPRET`
+interprets a game without one.
 
 ## 8. Licence
 

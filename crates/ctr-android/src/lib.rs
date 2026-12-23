@@ -9,6 +9,7 @@
 mod log_level;
 mod awakening;
 mod content;
+mod emulated;
 mod emulation;
 mod input;
 mod performance;
@@ -81,6 +82,10 @@ mod android_log {
             .max(self.floor);
             let msg = format!("[{}] {}", record.target(), record.args());
             crate::flight::record(&msg);
+            // its log has a file too, and writes to logcat itself
+            if crate::emulated::LOGS.load(std::sync::atomic::Ordering::Relaxed) {
+                return cal3ds_common::logging::handed_on().log(record);
+            }
             if let Ok(cmsg) = CString::new(msg.replace('\0', " ")) {
                 unsafe {
                     (self.write)(prio, c"CalamansiNative".as_ptr(), cmsg.as_ptr());
@@ -425,35 +430,27 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStepFrame
     tilt_x: jfloat,
     tilt_y: jfloat,
 ) -> jint {
-    session::turn(&mut state().lock(), |sess, _| {
-        sess.step_frame(CtrInputState {
-            buttons_mask: buttons_mask as u32,
-            stick_x,
-            stick_y,
-            cstick_x,
-            cstick_y,
-            touch_pressed: touch_pressed != 0,
-            touch_x: touch_x.clamp(0, 319) as u16,
-            touch_y: touch_y.clamp(0, 239) as u16,
-            tilt_x,
-            tilt_y,
-            motion: input::motion(sess.device_motion()),
-        })
+    session::step(CtrInputState {
+        buttons_mask: buttons_mask as u32,
+        stick_x,
+        stick_y,
+        cstick_x,
+        cstick_y,
+        touch_pressed: touch_pressed != 0,
+        touch_x: touch_x.clamp(0, 319) as u16,
+        touch_y: touch_y.clamp(0, 239) as u16,
+        tilt_x,
+        tilt_y,
+        motion: None,
     })
 }
 
-/// The game thread's turn while the game is paused: what changed since is applied and shown.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeIdle(
     _env: JNIEnv,
     _cls: JClass,
 ) -> jint {
-    session::turn(&mut state().lock(), |sess, changed| {
-        if changed {
-            sess.redraw();
-        }
-        zakuro_core::FrameOutcome::Completed
-    })
+    session::idle()
 }
 
 /// Why the game ended by itself, once `nativeStepFrame` or `nativeIdle` said it did.
@@ -532,7 +529,13 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetSwapSc
     _cls: JClass,
     swap: jboolean,
 ) {
-    session::post(move |sess| sess.set_swap_screens(swap != 0));
+    match emulated::playing() {
+        Some(game) => {
+            screens::set_swap(swap != 0);
+            game.place_screens();
+        }
+        None => session::post(move |sess| sess.set_swap_screens(swap != 0)),
+    }
 }
 
 #[unsafe(no_mangle)]

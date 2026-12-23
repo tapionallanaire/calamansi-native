@@ -32,12 +32,12 @@ pub struct Window {
 unsafe impl Send for Window {}
 
 impl Window {
-    /// The window of a `Surface`. `None` if that is not valid any more.
+    /// An `ANativeWindow` of the app, with a reference of its own.
     ///
     /// # Safety
-    /// `env` is that of the calling thread, and `surface` a `Surface` of Java.
+    /// The caller has a reference to `window` during this call.
     #[cfg(target_os = "android")]
-    pub unsafe fn from_surface(env: *mut jni::sys::JNIEnv, surface: jni::sys::jobject) -> Option<Self> {
+    pub unsafe fn from_native(window: NonNull<c_void>, size: (u32, u32)) -> Self {
         unsafe fn acquire(handle: NonNull<c_void>) {
             // SAFETY: a window that somebody has a reference to.
             unsafe { ndk_sys::ANativeWindow_acquire(handle.as_ptr().cast()) }
@@ -47,15 +47,8 @@ impl Window {
             unsafe { ndk_sys::ANativeWindow_release(handle.as_ptr().cast()) }
         }
         // SAFETY: the caller's promise. The reference is given back in `drop`.
-        unsafe {
-            let window = NonNull::new(ndk_sys::ANativeWindow_fromSurface(env.cast(), surface.cast()))?;
-            let side = |length: i32| length.max(0) as u32;
-            let size = (
-                side(ndk_sys::ANativeWindow_getWidth(window.as_ptr())),
-                side(ndk_sys::ANativeWindow_getHeight(window.as_ptr())),
-            );
-            Some(Self { handle: window.cast(), acquire, release, size })
-        }
+        unsafe { acquire(window) };
+        Self { handle: window, acquire, release, size }
     }
 
     /// Another reference to it, for the renderer.

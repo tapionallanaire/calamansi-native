@@ -38,6 +38,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.emulation.EmulatedGame
+import org.calamansi.native3ds.emulation.EmulationAsks
 import org.calamansi.native3ds.emulation.SharedSave
 import org.calamansi.native3ds.ingame.ButtonRecording
 import org.calamansi.native3ds.ingame.GameHost
@@ -72,7 +74,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** A game that runs natively: its two screens, its input, and the menus and numbers over it (ingame). */
+/** A game that runs, natively or in emulation: its two screens, its input, and the menus and numbers over it (ingame). */
 class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
 
     companion object {
@@ -152,7 +154,8 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
     private var stoppedRebuild = false
     private var bottomDimmed = false
     private var topView: SurfaceView? = null
-    private val capture by lazy { PhoneCapture(this) }
+    private val capture by lazy { PhoneCapture(this, way) }
+    private var asks: EmulationAsks? = null // in emulation only
     private var sensorManager: SensorManager? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var hudTickCount = 0
@@ -337,7 +340,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         root.addView(topSurface)
         topView = topSurface
         topCursor = CursorView(this).also { root.addView(it) }
-        stateMenu = StateMenu(this, topSurface, StateFiles(File(saveRoot), titleId), object : StateMenu.Host {
+        stateMenu = StateMenu(this, topSurface, moments(), object : StateMenu.Host {
             override fun holdGame(held: Boolean) {
                 if (!held) releaseGameInputs() // presses and touches made while it was held are not the game's
                 stateHeld.set(held)
@@ -380,6 +383,12 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         }
         running.set(true)
         uiHandler.postDelayed(hudUpdater, HUD_MS)
+        if (way == Way.EMULATION) asks = EmulationAsks(this) { if (!gameLive) hud.starting(stoppedMessage == null, it) }.also { it.follow() }
+    }
+
+    private fun moments() = when (way) {
+        Way.NATIVE -> StateFiles(File(saveRoot), titleId)
+        Way.EMULATION -> StateFiles(EmulatedGame.momentsRoot(saveRoot), GameKey.programId(titleId))
     }
 
     override fun onStart() {
@@ -570,8 +579,10 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
                 return false
             }
         }
-        ShaderWarmup.apply(prefs, titleId)
-        PokemonOptions.apply(prefs, titleId) // after it, which replaces every switch an earlier game's player set
+        if (way == Way.NATIVE) {
+            ShaderWarmup.apply(prefs, titleId)
+            PokemonOptions.apply(prefs, titleId) // after it, which replaces every switch an earlier game's player set
+        }
         try {
             nativeAnswer(OptionsBridge.nativeSetLaunchOptions(PlayerOptions.launchJson(prefs, titleId)))
         } catch (e: java.io.IOException) {
@@ -584,13 +595,19 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
             val problem = NativeBridge.nativeWirelessTakeOver(it)
             if (problem.isNotEmpty()) runOnUiThread { Toasts.makeText(this, "You are not in the room: $problem", 1).show() }
         }
-        val startJson = NativeBridge.nativeStartSession(
-            buildDir,
-            saveRoot,
-            customDriver,
-            resScale,
-            swapScreens,
-        )
+        val startJson = when (way) {
+            Way.NATIVE -> NativeBridge.nativeStartSession(
+                buildDir,
+                saveRoot,
+                customDriver,
+                resScale,
+                swapScreens,
+            )
+            Way.EMULATION -> EmulatedGame.start(
+                this, titleId, titleName, intent.getStringExtra("dump_path").orEmpty(), saveRoot, customDriver, docked,
+                scale = resScale.takeIf { intent.hasExtra("res_scale") }, swap = swapScreens,
+            )
+        }
         val startObj = try { JSONObject(startJson) } catch (_: Exception) { null }
         val err = if (startObj == null) "The game could not start." else startObj.optString("error", "")
         if (startObj == null || err.isNotBlank()) {
@@ -604,16 +621,18 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         lastStatsObj = startObj
         pace.loadProfile(startObj)
         allowBgPause = startObj.optBoolean("bg_pause", true)
-        if (antiAliasing != 0) {
-            NativeBridge.nativeSetAntiAliasing(antiAliasing)
+        if (way == Way.NATIVE) { // emulation got them with its start
+            if (antiAliasing != 0) {
+                NativeBridge.nativeSetAntiAliasing(antiAliasing)
+            }
+            NativeBridge.nativeSetHalfResBottom(halfResBottom)
+            SoundSettings.apply(prefs)
         }
-        NativeBridge.nativeSetHalfResBottom(halfResBottom)
-        SoundSettings.apply(prefs)
         val driverWarning = startObj.optString("driver_warning", "")
         if (driverWarning.isNotBlank()) {
             runOnUiThread { Toasts.makeText(this, "$driverWarning. Using the device's own driver.", 1).show() }
         }
-        ShaderWarmup.hold(this, { running.get() && startRequest.get() == null }) { gameInput.step().buttons != 0 || touchPressed }
+        if (way == Way.NATIVE) ShaderWarmup.hold(this, { running.get() && startRequest.get() == null }) { gameInput.step().buttons != 0 || touchPressed }
         return true
     }
 
@@ -789,7 +808,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
     override fun settingChanged(row: Row?) {
         if (stale) return
         readSettings()
-        LiveSettings.send(this, titleId, docked, row)
+        LiveSettings.send(this, titleId, docked, way, row)
         if (row == null || row.group == "Speed") {
             pace.reload()
             showFastForward()
@@ -1342,6 +1361,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         if (stale) return super.onDestroy()
         followMotionSensors(false)
         keyboard.dismiss()
+        asks?.stop()
         uiHandler.removeCallbacksAndMessages(null)
         device.close()
         Seams.displays.detach()

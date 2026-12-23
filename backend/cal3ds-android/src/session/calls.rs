@@ -345,6 +345,8 @@ struct SystemSave {
     country: Option<u8>,
     setup_needed: Option<bool>,
     play_coins: Option<u16>,
+    /// The number of the console, which native play has too.
+    console_id: Option<u64>,
     new_console_id: bool,
     new_mac: bool,
 }
@@ -828,6 +830,7 @@ impl Frontend {
         change.sound_output.into_iter().for_each(|mode| config.set_sound_output(mode));
         change.country.into_iter().for_each(|country| config.set_country(country));
         change.setup_needed.into_iter().for_each(|needed| config.set_setup_needed(needed));
+        change.console_id.into_iter().for_each(|id| config.set_console_id(0, id));
         if change.new_console_id {
             let (random, id) = config.generate_console_id();
             config.set_console_id(random, id);
@@ -889,6 +892,7 @@ fn event_data(event: HostEvent) -> Value {
         HostEvent::Refresh(rate) => json!({ "event": "refresh", "rate": rate }),
         HostEvent::ShaderCacheCrash { title_id } => json!({ "event": "shaderCacheCrash", "title": title_id }),
         HostEvent::Message(text) => json!({ "event": "message", "text": text }),
+        HostEvent::StateDone { error } => json!({ "event": "stateDone", "error": error }),
         HostEvent::ShaderProgress { stage, done, total } => {
             json!({ "event": "shaders", "stage": stage, "done": done, "total": total })
         }

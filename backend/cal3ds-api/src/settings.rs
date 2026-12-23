@@ -244,6 +244,22 @@ pub struct CameraSettings {
     pub flip: i32,
 }
 
+/// One screen on a display.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AppPlace {
+    /// Left, top, right and bottom, from 0 to 1 of the window.
+    pub rect: [f32; 4],
+    pub bottom_screen: bool,
+}
+/// Where the app puts the screens of one display, instead of the layout settings here.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppLayout {
+    /// In the order they are drawn. A third one is a second copy of a screen that is among the first two.
+    pub places: Vec<AppPlace>,
+    /// Of the second place.
+    pub opacity: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub use_artic_base_controller: bool,
@@ -399,6 +415,8 @@ pub struct Settings {
     pub log_filter: String,
     pub log_regex_filter: String,
     pub audio_muted: bool,
+    /// By `Display`. No setting of the files: the app gives it for as long as the title runs.
+    pub app_layout: [Option<AppLayout>; 2],
     pub cameras: [CameraSettings; 3],
     pub record_frame_times: bool,
     /// Module name of the service table to "run the console's own module".
@@ -570,6 +588,7 @@ impl Default for Settings {
             log_filter: "*:Info".into(),
             log_regex_filter: String::new(),
             audio_muted: false,
+            app_layout: [None, None],
             cameras: Default::default(),
             record_frame_times: false,
             lle_modules: HashMap::new(),

@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
 import android.view.KeyEvent
+import androidx.activity.ComponentActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -13,6 +14,7 @@ import org.calamansi.native3ds.DeviceStatus
 import org.calamansi.native3ds.KeyPresses
 import org.calamansi.native3ds.TouchEditor
 import org.calamansi.native3ds.appPrefs
+import org.calamansi.native3ds.emulation.EmulatedGame
 import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.ui.InGameMenus
 import org.calamansi.native3ds.ui.RowAction
@@ -77,6 +79,7 @@ object InGame : InGameMenus {
         "touch_layout" to RowAction { act, _, _ -> if (act is RunningGame) act.editTouchButtons() else editTouchButtons(act) },
         "quick_state" to inGame { openMoments() },
         "moments" to inGame { openMoments() },
+        "amiibo" to RowAction(fits = { act, _ -> act is GameHost && act is ComponentActivity }) { act, _, _ -> EmulatedGame.pickAmiibo(act as ComponentActivity) },
         "record" to RowAction({ act, _ -> (act as? GameHost)?.recordingState() }, { act, _ -> act is GameHost }) { act, _, _ -> (act as? GameHost)?.openRecording() },
     )
 

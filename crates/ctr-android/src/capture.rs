@@ -1,6 +1,7 @@
 //! JNI for the microphone and the cameras: what the game uses, what the player allows, and the
 //! camera's pictures, which Kotlin takes from Camera2.
 
+use crate::emulated;
 use ctr_runtime::capture::{self, YuvPicture};
 use jni::objects::{JByteBuffer, JClass};
 use jni::sys::jint;
@@ -12,7 +13,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeCapturesW
     _env: JNIEnv,
     _cls: JClass,
 ) -> jint {
-    capture::wanted() as jint
+    emulated::playing().map_or_else(capture::wanted, |game| game.captures_wanted()) as jint
 }
 
 #[unsafe(no_mangle)]
@@ -21,7 +22,10 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeAllowCapt
     _cls: JClass,
     captures: jint,
 ) {
-    capture::allow(captures as u32);
+    match emulated::playing() {
+        Some(game) => game.allow_captures(captures as u32),
+        None => capture::allow(captures as u32),
+    }
 }
 
 /// A camera picture in YUV_420_888, whose planes are the direct buffers of an android.media.Image.

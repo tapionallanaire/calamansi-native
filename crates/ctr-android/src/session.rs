@@ -3,9 +3,12 @@
 //! The game thread holds `state()` for a whole frame. So the UI thread leaves its wishes in `SHARED`, which the game
 //! thread takes at the start of each `turn` (a frame, or a look around while paused), and reads there what the game
 //! thread last published. Only taking a surface away waits for the frame: Android frees it once that call returns.
+//!
+//! A game that is played with emulation (`emulated`) has none of this but the surfaces that wait and the message of its
+//! end: the calls for the game go to it from here.
 
-use crate::{android_window, state, SessionHolder};
-use ctr_runtime::{KeyboardPrompt, NativeTitleSession, RuntimeStats};
+use crate::{android_window, emulated, input, state, SessionHolder};
+use ctr_runtime::{CtrInputState, KeyboardPrompt, NativeTitleSession, RuntimeStats};
 use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -80,11 +83,17 @@ static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
 
 /// Has the game thread do this before its next frame, or as soon as it looks while paused.
 pub(crate) fn post(command: impl FnOnce(&mut NativeTitleSession) + Send + 'static) {
-    SHARED.lock().commands.push(Box::new(command));
+    // there is nobody who would take it
+    if emulated::playing().is_none() {
+        SHARED.lock().commands.push(Box::new(command));
+    }
 }
 
 /// Waits for the frame that runs, since the player is told whether the game takes the text. False when it does not.
 pub(crate) fn answer_keyboard(text: &str, button: usize) -> bool {
+    if let Some(game) = emulated::playing() {
+        return game.answer_keyboard(text, button);
+    }
     let mut holder = state().lock();
     let Some(session) = holder.session.as_mut() else { return true };
     let taken = caught(|| Ok(session.answer_keyboard(text, button))).unwrap_or(true);
@@ -96,10 +105,16 @@ pub(crate) fn answer_keyboard(text: &str, button: usize) -> bool {
 }
 
 pub(crate) fn stats_json() -> String {
+    if let Some(game) = emulated::playing() {
+        return game.stats_json();
+    }
     SHARED.lock().stats.as_ref().and_then(|stats| serde_json::to_string(stats).ok()).unwrap_or_else(|| "{}".to_owned())
 }
 
 pub(crate) fn keyboard_json() -> String {
+    if let Some(game) = emulated::playing() {
+        return game.keyboard_json();
+    }
     SHARED.lock().keyboard.as_ref().and_then(|prompt| serde_json::to_string(prompt).ok()).unwrap_or_default()
 }
 
@@ -108,13 +123,31 @@ pub(crate) fn take_ended() -> String {
     SHARED.lock().ended.take().unwrap_or_default()
 }
 
+pub(crate) fn set_ended(message: Option<String>) {
+    SHARED.lock().ended = message;
+}
+pub(crate) fn has_ended() -> bool {
+    SHARED.lock().ended.is_some()
+}
+
 pub(crate) fn attach_surface(slot: usize, generation: i32, window: Window) {
     SHARED.lock().surfaces.attach(slot, generation, window);
+    if let Some(game) = emulated::playing() {
+        game.take_windows();
+    }
+}
+
+/// The surfaces given since the last time somebody took them.
+pub(crate) fn waiting_windows() -> [Option<(i32, Window)>; 2] {
+    std::mem::take(&mut SHARED.lock().surfaces.waiting)
 }
 
 /// Takes a surface away. Nothing draws to it once this returns.
 pub(crate) fn detach_surface(slot: usize, generation: i32) {
     SHARED.lock().surfaces.detach(slot, generation);
+    if let Some(game) = emulated::playing() {
+        return game.detach_window(slot, generation);
+    }
     let mut holder = state().lock();
     if holder.windows[slot].as_ref().is_some_and(|(attached, _)| *attached == generation) {
         let detached = caught(|| match holder.session.as_mut() {
@@ -137,7 +170,7 @@ pub(crate) fn detach_surface(slot: usize, generation: i32) {
 
 /// Moves the surfaces given since to `holder` and its session. Says whether there were any.
 fn take_surfaces(holder: &mut SessionHolder) -> bool {
-    let waiting = std::mem::take(&mut SHARED.lock().surfaces.waiting);
+    let waiting = waiting_windows();
     let mut any = false;
     for (slot, attached) in waiting.into_iter().enumerate() {
         let Some((generation, window)) = attached else { continue };
@@ -153,6 +186,30 @@ fn take_surfaces(holder: &mut SessionHolder) -> bool {
         holder.windows[slot] = Some((generation, window));
     }
     any
+}
+
+/// A frame of the game, with what the player does.
+pub(crate) fn step(input: CtrInputState) -> i32 {
+    if let Some(game) = emulated::playing() {
+        return game.step(&input, input::motion(true));
+    }
+    turn(&mut state().lock(), |session, _| {
+        let motion = input::motion(session.device_motion());
+        session.step_frame(CtrInputState { motion, ..input })
+    })
+}
+
+/// The game thread's turn while the game is paused: what changed since is applied and shown.
+pub(crate) fn idle() -> i32 {
+    if let Some(game) = emulated::playing() {
+        return game.idle();
+    }
+    turn(&mut state().lock(), |session, changed| {
+        if changed {
+            session.redraw();
+        }
+        FrameOutcome::Completed
+    })
 }
 
 /// One turn of the game thread: takes what the UI thread asked for, then does `run`, which is told whether that
@@ -258,6 +315,7 @@ pub(crate) fn close(holder: &mut SessionHolder) {
 
 /// The activity goes: closes the game and lets go of its surfaces.
 pub(crate) fn stop() {
+    emulated::stop();
     let mut holder = state().lock();
     close(&mut holder);
     holder.windows = [None, None];

@@ -78,8 +78,8 @@ class Hud(context: Context) : LinearLayout(context) {
     }
 
     /** While there are no numbers yet: the display is black until the game draws. */
-    fun starting(on: Boolean) {
-        text.text = "Starting the game…"
+    fun starting(on: Boolean, words: String = "Starting the game…") {
+        text.text = words
         text.typeface = Ui.face(600)
         text.visibility = if (on) View.VISIBLE else View.GONE
     }
@@ -114,6 +114,7 @@ class Hud(context: Context) : LinearLayout(context) {
         }
 
         private fun more(stats: JSONObject): String {
+            if (stats.optString("way") == "emulation") return stats.optInt("res_scale", 1).let { if (it == 0) "Resolution of the screen" else "${it}x" }
             val sound = stats.optJSONObject("audio")
             return String.format(
                 Locale.ROOT, "%dx  native %.1f %%  sound %.0f ms, %d gaps",

@@ -1,7 +1,7 @@
 //! JNI for pacing, performance hints, the player's speed settings and the frame-time graph
 //! (`PaceControls.kt`, `PerformanceHints.kt`, `PerfGraphView.kt`).
 
-use super::state;
+use super::{emulated, state};
 use ctr_runtime::performance::{picture_times, work_threads, PaceSettings};
 use jni::objects::JClass;
 use jni::sys::{jboolean, jint, jintArray, jlong};
@@ -16,6 +16,12 @@ fn int_array(env: &JNIEnv, values: &[i32]) -> jintArray {
 /// Waits until the next frame is due, and gives the last one's emulation time in nanoseconds.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativePaceFrame(_env: JNIEnv, _cls: JClass) -> jlong {
+    if emulated::playing().is_some() {
+        // It paces itself.
+        // ponytail: a tick this short adds little to the way of a button; a signal for each frame would add less.
+        std::thread::sleep(std::time::Duration::from_millis(4));
+        return 0;
+    }
     // the session's lock is free again before the wait
     let paced = state().lock().session.as_ref().map(|s| (s.perf.due(), s.perf.work()));
     let Some((due, work)) = paced else {
@@ -43,6 +49,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetPace(
     frame_cap: jint,
     interpolate: jboolean,
 ) {
+    if let Some(game) = emulated::playing() {
+        return game.set_speed(speed.max(0) as u32);
+    }
     if let Some(session) = state().lock().session.as_mut() {
         session.perf.set(PaceSettings {
             speed: speed.max(0) as u32,

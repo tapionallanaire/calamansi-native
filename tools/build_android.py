@@ -37,7 +37,7 @@ def main():
 
     # 1. Cross-compile pure-Rust `libcalamansi_native.so`
     run(
-        ["cargo", "build", "-j", "6", "--target", "aarch64-linux-android", "--release", "-p", "ctr-android"],
+        ["cargo", "build", "-j", env.get("CARGO_BUILD_JOBS", "6"), "--target", "aarch64-linux-android", "--release", "-p", "ctr-android"],
         cwd=ROOT,
         env=env,
     )

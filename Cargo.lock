@@ -303,7 +303,6 @@ dependencies = [
  "cal3ds-pica",
  "cal3ds-video",
  "cal3ds-vulkan",
- "jni",
  "libc",
  "libloading",
  "log",
@@ -1009,6 +1008,11 @@ name = "ctr-android"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "cal3ds-android",
+ "cal3ds-api",
+ "cal3ds-audio",
+ "cal3ds-common",
+ "cal3ds-core",
  "ctr-runtime",
  "hd-movies",
  "jni",

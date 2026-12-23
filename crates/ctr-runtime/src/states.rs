@@ -45,21 +45,28 @@ impl StateFiles {
     /// without asking, so what it held is kept as the previous quick state.
     pub fn save(&self, slot: u8, bytes: &[u8]) -> Result<(), String> {
         let temporary = self.of(slot, "tmp");
-        let fresh = self.fresh(slot, STATE);
         let written = (|| {
             fs::create_dir_all(&self.dir)?;
             let mut file = File::create(&temporary)?;
             file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temporary, &fresh)?;
-            self.put_in_place(slot)
+            file.sync_all()
         })();
-        if written.is_err() {
+        if let Err(error) = written {
             let _ = fs::remove_file(&temporary);
+            return Err(format!("Could not save state: {error}"));
+        }
+        self.take(slot, &temporary)
+    }
+
+    /// As [`Self::save`], for a state that is in the file `from` already, which is gone then. It must be on the same volume.
+    pub fn take(&self, slot: u8, from: &Path) -> Result<(), String> {
+        let fresh = self.fresh(slot, STATE);
+        let moved = fs::create_dir_all(&self.dir).and_then(|()| fs::rename(from, &fresh)).and_then(|()| self.put_in_place(slot));
+        if moved.is_err() {
+            let _ = fs::remove_file(from);
             let _ = fs::remove_file(&fresh);
         }
-        written.map_err(|e| format!("Could not save state: {e}"))
+        moved.map_err(|e| format!("Could not save state: {e}"))
     }
 
     /// The whole state written as `new.state` takes its slot. Also finishes one the app died in.
@@ -84,8 +91,12 @@ impl StateFiles {
 
     /// The bytes of a slot, or of the quick state the last quick save wrote over.
     pub fn load(&self, slot: u8, previous: bool) -> Result<Vec<u8>, String> {
-        let path = if previous { self.previous(STATE) } else { self.of(slot, STATE) };
-        read_capped(&path, MAX_BYTES)
+        read_capped(&self.path(slot, previous), MAX_BYTES)
+    }
+
+    /// Where a slot is, or the quick state the last quick save wrote over.
+    pub fn path(&self, slot: u8, previous: bool) -> PathBuf {
+        if previous { self.previous(STATE) } else { self.of(slot, STATE) }
     }
 
     /// Trade the quick state for the one it replaced, pictures with them.

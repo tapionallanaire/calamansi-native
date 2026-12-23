@@ -13,8 +13,8 @@ pub use touch::{TouchReader, TouchState};
 use cal3ds_api::Settings;
 use cal3ds_api::host::Display;
 use cal3ds_api::settings::{
-    AspectRatio, GraphicsApi, LayoutOption, PortraitLayoutOption, SecondaryDisplayLayout, SmallScreenPosition,
-    StereoRenderOption, StereoWhichDisplay,
+    AppLayout, AspectRatio, GraphicsApi, LayoutOption, PortraitLayoutOption, SecondaryDisplayLayout,
+    SmallScreenPosition, StereoRenderOption, StereoWhichDisplay,
 };
 use cal3ds_common::math::{Rect, ResolutionScale};
 
@@ -43,6 +43,8 @@ pub struct FramebufferLayout {
     pub is_rotated: bool,
     pub top_opacity: f32,
     pub bottom_opacity: f32,
+    /// The bottom screen is drawn before the top one, which may lie over it.
+    pub bottom_first: bool,
     pub cardboard: Cardboard,
     pub render_3d: StereoRenderOption,
     /// Of the top screen, also where that one is hidden.
@@ -85,7 +87,11 @@ impl FramebufferLayout {
     pub fn from_settings(display: Display, width: u32, height: u32, portrait: bool, settings: &Settings) -> Self {
         let mode = stereo_mode(display, settings);
         let full_stereo = mode == StereoRenderOption::SideBySideFull;
-        let (min_width, min_height) = Self::minimum_size(settings, portrait);
+        let app_layout = settings.app_layout[display as usize].as_ref();
+        let (min_width, min_height) = match app_layout {
+            Some(_) => (2, 1), // `width` may be halved below.
+            None => Self::minimum_size(settings, portrait),
+        };
         let height = height.max(min_height);
         let mut width = width.max(min_width);
         if full_stereo {
@@ -93,6 +99,7 @@ impl FramebufferLayout {
         }
 
         let mut placed = match display {
+            _ if let Some(layout) = app_layout => as_the_app_says(settings, layout, width, height),
             Display::Secondary => secondary(settings, width, height),
             Display::Primary if portrait => {
                 let (swapped, upright) = (settings.swap_screen, settings.upright_screen);
@@ -113,7 +120,11 @@ impl FramebufferLayout {
         }
         // Also on a display that shows no 3D.
         if settings.render_3d == StereoRenderOption::CardboardVr {
-            placed.move_for_cardboard(settings);
+            let beside = match app_layout {
+                Some(_) => placed.show_top && placed.show_bottom,
+                None => settings.layout_option == LayoutOption::SideScreen,
+            };
+            placed.move_for_cardboard(settings, beside);
         }
         placed.finish(settings, mode)
     }
@@ -286,6 +297,8 @@ struct Placed {
     upright: bool,
     top_opacity: f32,
     bottom_opacity: f32,
+    /// `None` is as `swap_screen` says.
+    bottom_first: Option<bool>,
     cardboard: Cardboard,
 }
 
@@ -302,6 +315,7 @@ impl Placed {
             upright: false,
             top_opacity: 1.0,
             bottom_opacity: 1.0,
+            bottom_first: None,
             cardboard: Cardboard::default(),
         }
     }
@@ -334,7 +348,8 @@ impl Placed {
     }
 
     /// Half the size and less, for one eye, and a second place for the other eye.
-    fn move_for_cardboard(&mut self, settings: &Settings) {
+    /// `beside`: a window that is wider than tall has both screens, next to each other.
+    fn move_for_cardboard(&mut self, settings: &Settings, beside: bool) {
         let size = |rect: &Rect<u32>| {
             let part = |length: u32| (length / 2).wrapping_mul(settings.cardboard_screen_size) / 100;
             (part(rect.width()), part(rect.height()))
@@ -354,7 +369,7 @@ impl Placed {
                     bottom_at.1 = top.1;
                 }
             }
-        } else if settings.layout_option == LayoutOption::SideScreen {
+        } else if beside {
             all.0 = top.0.wrapping_add(bottom.0);
             if swapped {
                 top_at.0 = bottom.0;
@@ -395,6 +410,7 @@ impl Placed {
             is_rotated: !self.upright,
             top_opacity: self.top_opacity,
             bottom_opacity: self.bottom_opacity,
+            bottom_first: self.bottom_first.unwrap_or(settings.swap_screen),
             cardboard: self.cardboard,
             render_3d,
             scale,
@@ -420,6 +436,35 @@ fn fit_size(width: u32, height: u32, inner: (u32, u32), integer: bool) -> (u32, 
         scale = scale.floor();
     }
     ((inner.0 as f32 * scale) as u32, (inner.1 as f32 * scale) as u32)
+}
+
+/// The places that the app gives. A screen that it does not show keeps the place of a single one, for the resolution.
+fn as_the_app_says(settings: &Settings, layout: &AppLayout, width: u32, height: u32) -> Placed {
+    let mut placed = single(settings, width, height, false, false, false);
+    placed.show_top = false;
+    let side = |share: f32, length: u32| (share.clamp(0.0, 1.0) * length as f32).round() as u32;
+    for (index, place) in layout.places.iter().enumerate() {
+        let [left, top, right, bottom] = place.rect;
+        let rect = Rect {
+            left: side(left, width),
+            top: side(top, height),
+            right: side(right, width),
+            bottom: side(bottom, height),
+        };
+        let opacity = if index == 0 { 1.0 } else { layout.opacity };
+        match place.bottom_screen {
+            true if !placed.show_bottom => {
+                (placed.bottom, placed.show_bottom, placed.bottom_opacity) = (rect, true, opacity);
+                placed.bottom_first.get_or_insert(true);
+            }
+            false if !placed.show_top => {
+                (placed.top, placed.show_top, placed.top_opacity) = (rect, true, opacity);
+                placed.bottom_first.get_or_insert(false);
+            }
+            bottom_screen => placed.additional = Some((rect, bottom_screen)),
+        }
+    }
+    placed
 }
 
 /// The layout option of the main window.
