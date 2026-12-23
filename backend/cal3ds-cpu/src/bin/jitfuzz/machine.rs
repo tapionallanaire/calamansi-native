@@ -18,6 +18,7 @@ use cal3ds_mem::{AccessKind, AddressSpace, GuestMemory, PageMark, PageTable, Wri
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// How translated code reaches the guest's memory. The interpreters always look into the page table.
@@ -328,12 +329,14 @@ pub fn same_elsewhere(a: &Memory, b: &Memory) -> bool {
 const FIRST_FREE: u32 = FCRAM_PADDR + 0x400_0000;
 
 /// What the translators ask about the program.
+#[derive(Clone, Copy)]
 struct FuzzGuest<'a> {
     inner: &'a dyn Guest,
     space: &'a AddressSpace,
     options: &'a JitOptions,
     /// Where nothing writes.
     code: &'a [std::ops::Range<u32>],
+    folded: &'a AtomicU64,
 }
 impl Guest for FuzzGuest<'_> {
     fn read_code(&self, addr: VAddr) -> Option<u32> {
@@ -342,7 +345,11 @@ impl Guest for FuzzGuest<'_> {
     }
     fn read_only_word(&self, addr: VAddr) -> Option<u32> {
         let fold = self.options.fold && self.code.iter().any(|range| range.contains(&addr.0));
-        if fold { self.space.try_read(addr) } else { None }
+        if !fold {
+            return None;
+        }
+        self.folded.fetch_add(1, Relaxed);
+        self.space.try_read(addr)
     }
     fn is_known(&self, location: Location) -> bool {
         self.inner.is_known(location)
@@ -453,20 +460,21 @@ pub struct Recompiler {
     mode: Mode,
     ahead: Ahead,
     rng: Rng,
+    /// How often a word was said to be a constant, to show that some were made.
+    folded: AtomicU64,
 }
 
 /// (Apart from [`Recompiler`], whose runtime is running.)
 fn translate(
-    options: &JitOptions,
+    asked: FuzzGuest<'_>,
     mode: Mode,
     ahead: &mut Ahead,
     rng: &mut Rng,
     cx: &TranslateContext<'_>,
     location: Location,
-    code: &[std::ops::Range<u32>],
 ) -> Translated {
+    let (guest, options) = (asked, asked.options);
     let config = options.config(cx.config);
-    let guest = FuzzGuest { inner: cx.guest, space: cx.space, options, code };
     let fastmem = cx.fastmem && mode.has_view();
     let direct = fastmem && !options.ir;
     if direct && !(options.mixed && rng.chance(50)) {
@@ -538,6 +546,8 @@ pub struct Outcome {
     pub wrote_code: bool,
     /// Why the other side may come to something else: the interpreter does this as the C++ does, and not as the processor.
     pub excuse: Option<&'static str>,
+    /// What the same program came to just before, if it was run twice.
+    pub first: Option<Box<Outcome>>,
 }
 
 /// Which program it is, and what of it is made up differently each time.
@@ -571,6 +581,7 @@ impl Machine {
                     mode,
                     ahead: Ahead::default(),
                     rng: Rng(0),
+                    folded: AtomicU64::new(0),
                 }))
             }
         };
@@ -627,20 +638,22 @@ impl Machine {
             core.code_loaded(&self.memory.space, VAddr(area.start), area.end - area.start, read_only);
         }
     }
-    /// Whether a [`JitCore`] has run data as code, which the recompilers here do not. If so it is told that it changed.
-    pub fn has_run_data(&mut self) -> bool {
-        let Engine::Core(core) = &mut self.engine else { return false };
+    /// A [`JitCore`] is told that there are other data now, before what it made of those of the last program is taken.
+    fn forget_data(&mut self) {
+        if let Engine::Core(core) = &mut self.engine {
+            core.invalidate_code(VAddr(DATA.start), DATA.end - DATA.start);
+        }
+    }
+    /// Whether a [`JitCore`] has run data as code since its code was cleared, which the recompilers here do not.
+    pub fn has_run_data(&self) -> bool {
+        let Engine::Core(core) = &self.engine else { return false };
         let mut pieces = Vec::new();
         core.dump_block_locations(0, &mut pieces).expect("a list in memory");
         let locations =
             std::str::from_utf8(&pieces).expect("numbers").lines().filter_map(|line| line.split(' ').nth(3));
-        let has = locations
+        locations
             .map(|location| Location(u64::from_str_radix(location, 16).expect("a location")))
-            .any(|location| DATA.contains(&location.pc().0));
-        if has {
-            core.invalidate_code(VAddr(DATA.start), DATA.end - DATA.start);
-        }
-        has
+            .any(|location| DATA.contains(&location.pc().0))
     }
 
     pub fn clear_code(&mut self) {
@@ -698,6 +711,7 @@ impl Machine {
 
     /// Runs a made up program from its start.
     pub fn run_program(&mut self, program: &Program, run: &Run<'_>) -> Outcome {
+        self.forget_data();
         let image = program.image();
         let mut rng = run.rng.clone();
         let again = self.twice && rng.chance(50);
@@ -706,6 +720,7 @@ impl Machine {
         if let Some(first) = first {
             outcome.wrote_code |= first.wrote_code;
             outcome.excuse = first.excuse.or(outcome.excuse);
+            outcome.first = Some(Box::new(first));
         }
         outcome
     }
@@ -720,6 +735,7 @@ impl Machine {
 
     /// Runs what is in memory. Code that was translated before is still good.
     pub fn run_corpus(&mut self, corpus: &Corpus, run: &Run<'_>) -> Outcome {
+        self.forget_data();
         let mut outcome = self.run(run);
         for (page, words) in corpus.pages() {
             let words: &[u8] = bytemuck::cast_slice(&words);
@@ -756,6 +772,7 @@ impl Machine {
             data: self.memory.read(DATA_BASE, run.data.len()),
             wrote_code: false,
             excuse,
+            first: None,
         }
     }
 
@@ -790,9 +807,11 @@ impl Machine {
             Engine::Fast(core) => core.run(state, &mut cx),
             Engine::Core(core) => core.run(state, &mut cx),
             Engine::Jit(jit) => {
-                let Recompiler { runtime, options, mode, ahead, rng } = &mut **jit;
-                runtime
-                    .run(state, &mut cx, &mut |cx, location| translate(options, *mode, ahead, rng, cx, location, code))
+                let Recompiler { runtime, options, mode, ahead, rng, folded } = &mut **jit;
+                runtime.run(state, &mut cx, &mut |cx, location| {
+                    let guest = FuzzGuest { inner: cx.guest, space: cx.space, options, code, folded };
+                    translate(guest, *mode, ahead, rng, cx, location)
+                })
             }
         }
     }
@@ -818,7 +837,7 @@ impl Machine {
     /// Everything the entry leads to, translated and put in place before any of it runs. How many pieces those are; what
     /// the direct translator has no code for is made when it is come to.
     pub fn place_all(&mut self, entry: Location) -> usize {
-        let Self { memory: Memory { space, .. }, engine: Engine::Jit(jit), .. } = self else { return 0 };
+        let Self { memory: Memory { space, .. }, engine: Engine::Jit(jit), code, .. } = self else { return 0 };
         jit.runtime.use_space(space);
         let config = jit.options.config(&direct_config(space));
         let (mut next, mut placed) = (vec![entry], 0);
@@ -826,7 +845,8 @@ impl Machine {
             if jit.runtime.contains(location) {
                 continue;
             }
-            let guest = Unplaced { space, runtime: &jit.runtime };
+            let inner = &Unplaced { space, runtime: &jit.runtime };
+            let guest = FuzzGuest { inner, space, options: &jit.options, code, folded: &jit.folded };
             let Some(region) = jit_direct::translate(&config, &guest, location) else { continue };
             next.extend(region.links.iter().map(|link| link.target));
             jit.runtime.insert(location, Translated::Direct(region));
@@ -842,6 +862,10 @@ impl Machine {
         let Ahead { taken, stale, missed, .. } = jit.ahead;
         if jit.options.ahead {
             text += &format!("  translated ahead: {taken} taken, {stale} stale, {missed} not there\n");
+        }
+        let folded = jit.folded.load(Relaxed);
+        if folded != 0 {
+            text += &format!("  {folded} loads were made constants\n");
         }
         text
     }

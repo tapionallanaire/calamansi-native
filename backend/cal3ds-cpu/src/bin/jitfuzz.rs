@@ -94,6 +94,9 @@ fn plan(mode: &str, count: u64, seed: u32, reference: &str, test: &str, rest: &[
     if !plan.mode.has_view() && (plan.reference.is_core() || plan.test.is_core()) {
         return Err("core reaches memory in its own way: fm or ff".into());
     }
+    if plan.reference == plan.test && matches!(plan.test, EngineKind::Core { folder: Some(_) }) {
+        return Err("each core needs a folder of its own".into());
+    }
     plan.options.newer = plan.reference.is_jit() && plan.test.is_jit();
     let mut time = None;
     for (i, option) in rest.iter().enumerate() {

@@ -229,6 +229,7 @@ pub fn kernel(kind: &EngineKind, plan: &Kernel<'_>) -> Result<Vec<u32>, String> 
     m.memory.space.map(VAddr(DATA_BASE), WORK_SIZE, physical);
     m.memory.map(CODE_BASE, (plan.code.len() as u32).max(1));
     m.memory.write(CODE_BASE, plan.code);
+    m.code.push(CODE_BASE..CODE_BASE + plan.code.len() as u32);
     // (Nobody knows whether the program writes among its code.)
     m.announce(CODE_BASE..CODE_BASE + (plan.code.len() as u32).next_multiple_of(PAGE_SIZE), false);
     if matches!(kind, EngineKind::Jit(options) if options.ahead) {
@@ -262,6 +263,7 @@ pub fn kernel(kind: &EngineKind, plan: &Kernel<'_>) -> Result<Vec<u32>, String> 
         println!("{}", if end == DONE { String::new() } else { format!(" (STOPPED AT {end:08x})") });
         sums.push(m.state.ctx.r[0]);
     }
+    print!("{}", m.figures());
     Ok(sums)
 }
 

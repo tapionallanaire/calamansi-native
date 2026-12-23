@@ -110,6 +110,26 @@ fn shrinking_keeps_what_matters() {
 }
 
 #[test]
+fn what_differs_only_the_first_time_is_found() {
+    let mut pair = Pair::new(Mode::PageTable, &EngineKind::Reference, &EngineKind::Fast, 0).unwrap().for_programs();
+    const OTHER: u32 = 0x20_0000;
+    let mut start = make_start(&mut Rng(1), &PLAIN);
+    start.ctx.r[2] = OTHER;
+    // ldr r0, [r2]; mov r1, #0; str r1, [r2]
+    let program = Program::arm(&[0xE592_0000, 0xE3A0_1000, 0xE582_1000]);
+    for machine in [&mut pair.reference, &mut pair.test] {
+        machine.twice = true;
+        machine.memory.map(OTHER, PAGE_SIZE);
+    }
+    let is_twice = |&rng: &u64| Rng(rng).chance(50);
+    let case = Case { program, start, rng: (0..).find(is_twice).unwrap() };
+    pair.test.memory.write(OTHER, &[1]);
+    let first = pair.compare(&case, &made_up_data(), 3000, false);
+    assert!(matches!(first, Verdict::Different { one_sided: false, .. }), "{first:?}");
+    assert!(matches!(pair.compare(&case, &made_up_data(), 3000, false), Verdict::Same));
+}
+
+#[test]
 fn the_halves_of_a_call_go_together() {
     let program = Program { thumb: true, code: vec![0x3001, 0xF000, 0xF801, 0x46C0] };
     let left = |at| without(&program, at).map(|program| program.code);
@@ -189,6 +209,8 @@ fn what_a_command_says() {
     assert!(["core:", "core:folder=", "core:ir"].iter().all(|text| of(text).is_err()));
     assert!(plan("ff", 1, 1, "ref", "core", &[]).is_ok() && plan("pt", 1, 1, "ref", "core", &[]).is_err());
     assert!(plan("ff", 1, 1, "fast", "core", &[]).is_err());
+    assert!(plan("ff", 1, 1, "core", "core", &[]).is_ok());
+    assert!(plan("ff", 1, 1, "core:folder=a", "core:folder=a", &[]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["thumbs"]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["5000"]).is_err());
 }
@@ -317,6 +339,40 @@ mod on_arm {
         is_same("fm 500 54 ref core thumb");
         let totals = fuzz_quietly("fm 1000 6 jit:ir core spoil");
         assert!((3..=20).contains(&(totals.different + totals.one_sided)), "{totals:?}");
+    }
+    #[test]
+    fn data_that_an_earlier_program_ran_excuse_nothing() {
+        let core = EngineKind::Core { folder: None };
+        let mut pair = Pair::new(Mode::View, &EngineKind::Reference, &core, 0).unwrap().for_programs();
+        let (data, mut start) = (made_up_data(), make_start(&mut Rng(1), &PLAIN));
+        start.ctx.r[2] = DATA_BASE;
+        for rng in 0..20 {
+            // bx r2
+            let run = Run { start: &start, data: &data, time: 3000, rng: Rng(rng) };
+            pair.test.run_program(&Program::arm(&[0xE12F_FF12]), &run);
+            assert!(pair.test.has_run_data());
+            let case = Case { program: Program::arm(&[0xE1A0_0000]), start, rng };
+            let verdict = pair.compare(&case, &data, 3000, true);
+            assert!(matches!(verdict, Verdict::Different { .. }), "{verdict:?}");
+        }
+    }
+    #[test]
+    fn constants_are_made() {
+        // ldr r0, [pc]; bx lr; and the word
+        let code = [0xE59F_0000u32, 0xE12F_FF1E, 0x1234_5678];
+        for (kind, is_folded) in [("jit", false), ("jit:fold", true), ("jit:ir,passes,fold", true)] {
+            let mut machine = Machine::new(&kind.parse().unwrap(), Mode::View).unwrap().for_programs();
+            machine.load(&Program::arm(&code).image());
+            machine.state.ctx.cpsr = USER;
+            (machine.state.ctx.r[14], machine.state.ctx.r[15], machine.env.ticks_left) = (0x100, CODE_BASE, 3000);
+            assert_eq!((machine.go().0, machine.state.ctx.r[0]), (Some(0x100), code[2]), "{kind}");
+            assert_eq!(machine.figures().contains("made constants"), is_folded, "{kind}");
+        }
+        for kind in ["jit:fold", "jit:ahead,fold"] {
+            let code = bytemuck::cast_slice(&code);
+            let plan = tools::Kernel { code, which: 0, turns: 1, slice: 0, times: 1, events: &[] };
+            assert_eq!(tools::kernel(&kind.parse().unwrap(), &plan), Ok(vec![0x1234_5678]), "{kind}");
+        }
     }
     #[test]
     fn a_game_while_a_thread_translates_ahead() {

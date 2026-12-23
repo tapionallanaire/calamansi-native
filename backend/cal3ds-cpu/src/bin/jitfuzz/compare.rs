@@ -97,23 +97,37 @@ impl Pair {
             let b = run_on(&mut self.test, &Run { start: &other, data, time, rng: Rng(rng) });
             // Both came back: who watches has nothing to say about what one program takes when it is made small.
             RUNNING.turns.fetch_add(2, Relaxed);
-            let one_sided = a.stopped_at.is_some() != b.stopped_at.is_some();
+            // (A difference of the first time counts too, also where the second time comes to the same.)
+            let mut turns = vec![(&a, &b)];
+            turns.extend(a.first.as_deref().zip(b.first.as_deref()));
+            let one_sided = turns.iter().any(|(a, b)| a.stopped_at.is_some() != b.stopped_at.is_some());
             // Time is not the same to all engines: one that was nearly there gets there with more of it.
             if one_sided && again {
                 time *= 4;
                 continue;
             }
-            if a.stopped_at.is_none() && b.stopped_at.is_none() {
+            turns.retain(|(a, b)| a.stopped_at.is_some() || b.stopped_at.is_some());
+            if turns.is_empty() {
                 return Verdict::Running;
             }
-            let text = difference(&a, &b);
+            let text: String = turns.iter().map(|(a, b)| difference(a, b)).collect();
             if text.is_empty() {
                 return Verdict::Same;
             }
             let wrote = (a.wrote_code || b.wrote_code).then_some("the program wrote into its own code");
-            let [one, two] = [&mut self.reference, &mut self.test].map(Machine::has_run_data);
-            let ran_data = (one || two).then_some("data that is run as code, and may change itself");
-            return match a.excuse.or(b.excuse).or(wrote).or(ran_data) {
+            // A core has the code of earlier programs too, in part long after that was invalidated: once more without it.
+            let ran_data = |machine: &mut Machine, start| {
+                machine.has_run_data() && {
+                    machine.clear_code();
+                    run_on(machine, &Run { start, data, time, rng: Rng(rng) });
+                    machine.has_run_data()
+                }
+            };
+            let excuse = a.excuse.or(b.excuse).or(wrote).or_else(|| {
+                let ran = ran_data(&mut self.reference, start) || ran_data(&mut self.test, &other);
+                ran.then_some("data that is run as code, and may change itself")
+            });
+            return match excuse {
                 Some(excuse) => Verdict::Excused(excuse),
                 None => Verdict::Different { one_sided, text },
             };
@@ -454,6 +468,8 @@ pub fn fuzz(plan: &Plan) -> Option<Totals> {
         if let Verdict::Different { .. } = verdict
             && !same_elsewhere(&pair.reference.memory, &pair.test.memory)
         {
+            // (First, as what it kept goes into the files that the new one begins with.)
+            drop(pair);
             pair = new_pair()?;
             verdict = compare(&mut pair);
         }
