@@ -135,7 +135,7 @@ class SettingsStoreTest {
     @Test
     fun nativePlayGetsAResolutionItHas() {
         store.set(SettingsTable["scale"], game, false, 10)
-        assertEquals(4, store.nativeScale(game))
+        assertEquals(8, store.nativeScale(game))
         store.set(SettingsTable["scale"], game, false, 0)
         assertEquals(4, store.nativeScale(game))
         store.set(SettingsTable["scale"], game, false, 1)

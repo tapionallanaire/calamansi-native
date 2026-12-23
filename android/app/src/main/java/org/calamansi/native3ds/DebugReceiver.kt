@@ -45,7 +45,7 @@ class DebugReceiver : BroadcastReceiver() {
             for (key in changes.keys()) {
                 val value = if (changes.isNull(key)) null else changes.get(key).toString()
                 when (key) {
-                    "res_scale" -> if (value == null) edit.remove("scale_$tid") else edit.putInt("scale_$tid", number(key, value, 1..4))
+                    "res_scale" -> if (value == null) edit.remove("scale_$tid") else edit.putInt("scale_$tid", number(key, value, 1..8))
                     "anti_aliasing" -> if (value == null) edit.remove("aa_$tid").remove("upscaler_$tid") else store.setPictureMode(tid, false, number(key, value, MODES))
                     "swap_screens" -> if (value == null) edit.remove("swap_$tid") else edit.putBoolean("swap_$tid", value.toBooleanStrict())
                     else -> {

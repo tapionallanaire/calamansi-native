@@ -124,9 +124,9 @@ pub(crate) fn bottom_shaped(width: f32, height: f32) -> bool {
 }
 
 /// the scale the bottom screen is drawn at with the half_res_bottom setting on, half the whole
-/// scale, where that is whole and smaller: at 2x and 4x. at 1x and 3x the setting does nothing.
+/// scale, where that is whole and smaller: at 2x, 4x, 6x and 8x. at the odd ones the setting does nothing.
 pub fn bottom_scale(scale: u32, half_res_bottom: bool) -> Option<u32> {
-    (half_res_bottom && matches!(scale, 2 | 4)).then_some(scale / 2)
+    (half_res_bottom && scale.is_multiple_of(2)).then_some(scale / 2)
 }
 
 /// whether a display transfer's output is shaped like the bottom screen's buffer.
@@ -235,10 +235,11 @@ mod tests {
     }
 
     #[test]
-    fn the_bottom_screen_halves_at_2x_and_4x_alone() {
-        assert_eq!(bottom_scale(2, true), Some(1));
-        assert_eq!(bottom_scale(4, true), Some(2));
-        for scale in [1, 3, 5, 8] {
+    fn the_bottom_screen_halves_at_the_even_scales_alone() {
+        for scale in [2, 4, 6, 8] {
+            assert_eq!(bottom_scale(scale, true), Some(scale / 2));
+        }
+        for scale in [1, 3, 5, 7] {
             assert_eq!(bottom_scale(scale, true), None, "{scale}x stays whole");
         }
         for scale in 1..=8 {

@@ -204,7 +204,7 @@ impl NativeTitleSession {
         if !unbuilt {
             manifest.check_sources(laid.update.as_deref(), data_dir).map_err(|e| NeedsBuild(format!("{e:#}")))?;
         }
-        let scale = res_scale.clamp(1, 4);
+        let scale = res_scale.clamp(1, 8);
 
         // Resolve per-game profile switches & baseline epoch gates (never blindly apply new defaults to untested titles)
         let active_profile =
@@ -463,7 +463,7 @@ impl NativeTitleSession {
 
     /// Draw at another internal resolution from now on, with the game running on.
     pub fn set_resolution_scale(&mut self, scale: u32) {
-        let clamped = scale.clamp(1, 4);
+        let clamped = scale.clamp(1, 8);
         if clamped != self.system.gpu.scale() {
             self.restart_renderer(clamped);
             options::follow_resolution(&mut self.system);

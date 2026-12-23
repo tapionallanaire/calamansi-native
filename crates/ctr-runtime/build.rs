@@ -195,7 +195,7 @@ fn parse_game_tsv(
                 default_res_scale = val
                     .parse::<u32>()
                     .unwrap_or_else(|_| panic!("{}:{}: invalid res_scale {:?}", path.display(), lineno, val))
-                    .clamp(1, 4);
+                    .clamp(1, 8);
             }
             "anti_aliasing" => {
                 default_anti_aliasing = val

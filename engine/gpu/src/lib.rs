@@ -1150,7 +1150,7 @@ impl Gpu {
             .map_or(0, |hw| hw.prewarm_vertex_shaders(dir))
     }
 
-    /// change the hardware renderer's internal resolution scale (1x..=4x) before it draws anything, and say which it draws at.
+    /// change the hardware renderer's internal resolution scale (1x..=8x) before it draws anything, and say which it draws at.
     /// restart_hardware_renderer changes it w/ the title running.
     #[cfg(feature = "vulkan")]
     pub fn set_resolution_scale(&mut self, scale: u32) -> u32 {

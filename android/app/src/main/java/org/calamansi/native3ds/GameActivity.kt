@@ -291,7 +291,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         customDriver = intent.getStringExtra("custom_driver") ?: ""
         readSettings()
         // a start that was asked to go another way than the settings say (MainActivity.handleAutomationIntent)
-        resScale = intent.getIntExtra("res_scale", resScale).coerceIn(1, 4)
+        resScale = intent.getIntExtra("res_scale", resScale).coerceIn(1, 8)
         swapScreens = intent.getBooleanExtra("swap_screens", swapScreens)
         GameSession.begin(this, titleId, titleName, customDriver.isNotBlank())
         FlightLog.start(

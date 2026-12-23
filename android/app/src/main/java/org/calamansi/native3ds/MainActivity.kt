@@ -353,7 +353,7 @@ class MainActivity : ComponentActivity() {
             "play" -> GameStart.play(
                 this, tid, name, Library.buildDir(this, tid), noPrompt = intent.getBooleanExtra("no_prompt", false),
                 way = if (GameStart.emulationWorks) Seams.emulation.routeFor(tid).way else Way.NATIVE, dump = dump ?: Library.find(tid)?.dumpPath.orEmpty(),
-                scale = intent.getIntExtra("res_scale", 0).takeIf { intent.hasExtra("res_scale") }?.coerceIn(1, 4),
+                scale = intent.getIntExtra("res_scale", 0).takeIf { intent.hasExtra("res_scale") }?.coerceIn(1, 8),
                 swap = intent.getBooleanExtra("swap_screens", false).takeIf { intent.hasExtra("swap_screens") },
             )
         }

@@ -248,8 +248,8 @@ class SettingsStore(
         else -> Seams.displays.docked()
     }
 
-    /** `nativeSetResScale`: native play goes to 4x, and has no Match the screen. */
-    fun nativeScale(tid: String, docked: Boolean = false): Int = number("scale", tid, docked).let { if (it in 1..4) it else 4 }
+    /** `nativeSetResScale`: native play goes to 8x, and has no Match the screen. */
+    fun nativeScale(tid: String, docked: Boolean = false): Int = number("scale", tid, docked).let { if (it < 1) 4 else it.coerceAtMost(8) }
 
     /**
      * `nativeSetAntiAliasing`: 0 to 2 for FXAA, 3 for the Sharp upscaler and 4 for Pixels. With both, the FXAA and ten times

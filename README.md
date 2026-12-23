@@ -2,7 +2,7 @@
 
 Nintendo 3DS games statically recompiled ahead-of-time and running natively on Android arm64 dual-screen handhelds (AYN Thor).
 
-Pick your own `.cci` / `.3ds` / `.cia` game dump, tap **Build**, and **Play** directly at 2x (up to 4x) native Vulkan 1.3 with dual-screen swapchain presentation, zero shader stutter, and AAudio WSOLA synchronized audio.
+Pick your own `.cci` / `.3ds` / `.cia` game dump, tap **Build**, and **Play** directly at 2x (up to 8x) native Vulkan 1.3 with dual-screen swapchain presentation, zero shader stutter, and AAudio WSOLA synchronized audio.
 
 ## Architecture
 

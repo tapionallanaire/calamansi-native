@@ -366,7 +366,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeStartSess
             &PathBuf::from(&dir_s),
             &PathBuf::from(&save_s),
             drv_pb.as_deref(),
-            res_scale.clamp(1, 4) as u32,
+            res_scale.max(1) as u32,
             swap_screens != 0,
             window,
             width,
@@ -514,7 +514,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetResSca
     _cls: JClass,
     scale: jint,
 ) {
-    session::post(move |sess| sess.set_resolution_scale(scale.clamp(1, 4) as u32));
+    session::post(move |sess| sess.set_resolution_scale(scale.max(1) as u32));
 }
 
 #[unsafe(no_mangle)]

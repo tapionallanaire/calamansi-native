@@ -223,10 +223,10 @@ object SettingsTable {
                 choice(0 to "Automatic", 1 to "Handheld", 2 to "Docked"), 0, Place.Pref("dock_mode"), native = Use.Needs(6),
             )
             row(
-                "scale", "Resolution", "How sharp the 3D picture is. Higher needs a faster device.", "resolution", BOTH,
+                "scale", "Resolution", "How sharp the 3D picture is. 6x and 8x also smooth jagged edges, and need a fast device.", "resolution", BOTH,
                 Control.Choice(
-                    options(EMULATION_ONLY, 0 to "Match the screen") + options(1 to "1x", 2 to "2x", 3 to "3x", 4 to "4x") +
-                        options(EMULATION_ONLY, 5 to "5x", 6 to "6x", 8 to "8x", 10 to "10x"),
+                    options(EMULATION_ONLY, 0 to "Match the screen") + options(1 to "1x", 2 to "2x", 3 to "3x", 4 to "4x", 5 to "5x", 6 to "6x", 8 to "8x") +
+                        options(EMULATION_ONLY, 10 to "10x"),
                 ),
                 2, Place.Pref("scale"), docked = true, emulation = setOf("resolution_factor"), switch = "CALAMANSI_RES_SCALE",
             )

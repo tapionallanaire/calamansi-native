@@ -112,7 +112,7 @@ vec4 shown(sampler2D image, vec4 area, vec4 bounds) {
     int scaling = crop.mode % 3;
     int edges = crop.mode / 3;
     vec2 covered = fwidth(at) * size;
-    bool grown = max(covered.x, covered.y) <= (scaling == 0 ? 1.5 : 1.001);
+    bool grown = max(covered.x, covered.y) <= (scaling == 0 ? 1.25 : 1.001);
     if (grown) {
         vec2 texel = at * size;
         if (scaling == 1) {
@@ -124,7 +124,8 @@ vec4 shown(sampler2D image, vec4 area, vec4 bounds) {
             at = (floor(centred) + 0.5 + blend) / size;
         }
     }
-    if (edges != 0) {
+    // averaging smooths the edges itself, and one sample a pixel would skip texels
+    if (edges != 0 && grown) {
         return fxaa(image, at, 1.0 / max(size, vec2(1.0)), bounds, edges == 2);
     }
     if (grown) {

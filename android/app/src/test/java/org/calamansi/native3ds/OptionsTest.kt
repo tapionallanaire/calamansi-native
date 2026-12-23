@@ -59,7 +59,7 @@ class OptionsTest {
     fun oneBadEntryRefusesTheFile() {
         val tid = "00040000000A0500"
         val bad = listOf(
-            mapOf("scale_$tid" to 5), mapOf("scale_$tid" to "4"), mapOf("scale_../x" to 2), mapOf("aa_$tid" to 1.5),
+            mapOf("scale_$tid" to 7), mapOf("scale_$tid" to "4"), mapOf("scale_../x" to 2), mapOf("aa_$tid" to 1.5),
             mapOf("custom_driver_path" to "/x"), mapOf("api_key" to "x"), mapOf("controls_map" to "96:16"), mapOf("controls_map" to ""),
             mapOf("console_name" to "far too long a name"), mapOf("console_country" to 60), mapOf("console_language" to 12),
             mapOf("console_birth_month" to 2, "console_birth_day" to 30), mapOf("console_birth_day" to 3), mapOf("enhancements_$tid" to "a\n\nb"),
