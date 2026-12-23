@@ -116,7 +116,7 @@ impl PlayerOptions {
         config.texture_packs = self.texture_packs.unwrap_or(config.texture_packs);
         config.console_id = self.console_id.map_or(config.console_id, |id| id as u64);
         let console = console_dir(data_dir, laid);
-        config.miis = ImportedMiis::load(&crate::console_files::mii_folder(&console), &self.mii);
+        config.miis = self.imported_miis(&console);
         if laid.hack.is_some() {
             config.mii_resource = Some(crate::console_files::system_file(&console, crate::console_files::MII_RESOURCE)).filter(|path| path.is_file());
             config.shared_font = Some(crate::console_files::system_file(&console, crate::console_files::SHARED_FONT)).filter(|path| path.is_file());
@@ -126,6 +126,11 @@ impl PlayerOptions {
         if !on.is_empty() {
             config.enhancements.insert(title_id, on);
         }
+    }
+
+    /// The Miis imported into the console's folder, and the one of them the player plays as.
+    pub fn imported_miis(&self, console: &Path) -> ImportedMiis {
+        ImportedMiis::load(&crate::console_files::mii_folder(console), &self.mii)
     }
 
     /// What can only be set once the game is loaded, as loading takes the region from the game and the renderer that

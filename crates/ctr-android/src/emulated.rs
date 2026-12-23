@@ -15,8 +15,10 @@ use cal3ds_api::settings::{StereoRenderOption, StereoWhichDisplay};
 use cal3ds_common::files::UserDirs;
 use cal3ds_common::settings::{Field, Value as Setting};
 use ctr_runtime::options::{self, PlayerOptions};
+use cal3ds_hle::ptm;
 use ctr_runtime::states::StateFiles;
-use ctr_runtime::{CtrInputState, MotionSample};
+use ctr_runtime::{wireless, CtrInputState, MotionSample};
+use zakuro_core::services::mii_selector;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -310,6 +312,28 @@ impl Game {
     }
 
     /// In percent, 0 for no limit.
+        if let Err(error) = self.put_miis(owner) {
+            log::error!("the Miis were not taken over: {error}");
+        }
+    }
+
+    /// The imported Miis are in the console's list of Miis, as in native play.
+    fn put_miis(&self, owner: &PlayerOptions) -> Result<()> {
+        /// The shared data with the play coins.
+        const SHARED: u64 = 0x0004_8000_F000_000B;
+        let folder = cal3ds_fs::ext_save::path(&self.dirs, cal3ds_fs::archive::MediaType::Nand, SHARED);
+        if !folder.exists() {
+            ptm::set_play_coins(&self.dirs, ptm::play_coins(&self.dirs)); // makes it
+        }
+        let file = folder.join("user").join(mii_selector::DATABASE_FILE);
+        let there = match std::fs::read(&file) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            there => there?,
+        };
+        if let Some(database) = mii_selector::database_with_miis(&there, &owner.username, &owner.imported_miis(&self.save_root)) {
+            cal3ds_common::files::write_atomic(&file, &database)?;
+        }
+        Ok(())
     pub(crate) fn set_speed(&self, percent: u32) {
         self.frontend.set_turbo(Some(percent.into()));
     }

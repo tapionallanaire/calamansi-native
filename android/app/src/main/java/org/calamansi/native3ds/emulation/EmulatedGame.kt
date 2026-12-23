@@ -156,7 +156,7 @@ internal class EmulationAsks(private val act: ComponentActivity, private val hos
         dialog = null
     }
 
-    private fun show(ask: JSONObject) {
+    internal fun show(ask: JSONObject) {
         fun answer(answer: Int) = EmulatedGame.nativeAnswer(ask.getString("ask"), answer)
         val sheet = Sheet(act)
         when (ask.getString("ask")) {

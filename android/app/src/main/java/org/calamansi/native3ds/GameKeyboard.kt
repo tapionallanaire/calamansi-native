@@ -27,7 +27,7 @@ class GameKeyboard(private val act: Activity) {
         dialog = null
     }
 
-    private fun show(prompt: JSONObject) {
+    internal fun show(prompt: JSONObject) {
         val hint = prompt.optString("hint", "")
         val maxLength = prompt.optInt("max_length", 0)
         val labels = prompt.optJSONArray("buttons")?.let { a -> List(a.length()) { a.optString(it) } }
