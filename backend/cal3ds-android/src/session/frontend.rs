@@ -4,9 +4,10 @@
 
 use cal3ds_api::Settings;
 use cal3ds_api::host::{Display, HostCommand, HostEvent};
+use cal3ds_api::settings::AppLayout;
 use cal3ds_common::files::{UserDirs, UserPath};
 use cal3ds_common::logging::{self, LogConfig, PROFILING, diagnostics};
-use cal3ds_common::settings::{Field, PlayTime, Value, build};
+use cal3ds_common::settings::{Field, PlayTime, Value, build, for_title};
 use cal3ds_common::settings_files::{SettingsFiles, reset_native_execution_once};
 use cal3ds_common::{hitch_tracker, host};
 use cal3ds_core::host_input::GcAdapter;
@@ -38,7 +39,7 @@ pub struct Places {
     /// The app's own files, that the user does not see.
     pub files: PathBuf,
     pub native_libraries: PathBuf,
-    /// Name of the app.
+    /// Name of the app. Empty if the app listens to the sensors itself (`AndroidHost::motion_of_console`).
     pub package: String,
     pub api_level: i32,
 }
@@ -118,6 +119,22 @@ struct Running {
     stats: Option<PerfResults>,
 }
 
+/// What the app says about settings, on top of the files.
+#[derive(Clone, Default)]
+struct OfTheApp {
+    values: Vec<(String, Value)>,
+    muted: bool,
+    layout: [Option<AppLayout>; 2],
+}
+impl OfTheApp {
+    fn over(&self, settings: &Settings) -> Settings {
+        let mut settings = for_title(settings, self.values.iter().map(|(key, value)| (key.as_str(), value.clone())));
+        settings.audio_muted |= self.muted;
+        settings.app_layout = self.layout.clone();
+        settings
+    }
+}
+
 pub(super) struct Live {
     /// Of the title that runs, or ran last: what it had to say at the end is still there.
     host: Arc<AndroidHost>,
@@ -133,6 +150,7 @@ pub(super) struct Live {
     battery: Option<(u8, bool)>,
     /// A finger came down on the touch screen, and has not been lifted.
     touching: bool,
+    of_the_app: OfTheApp,
 }
 impl Live {
     fn given(&self, settings: &Arc<Settings>) -> Arc<Settings> {
@@ -217,6 +235,7 @@ impl Frontend {
             rotation: 0,
             battery: None,
             touching: false,
+            of_the_app: OfTheApp::default(),
         }));
         let (config, running) = (dirs.path(UserPath::Config), live.clone());
         let hooks = DebugHooks::new(move || {
@@ -292,7 +311,8 @@ impl Frontend {
     /// The settings of a title from the files, after telling them to all who are not the backend.
     fn read_settings(&self, title_id: u64, host: &AndroidHost) -> Arc<Settings> {
         let files = self.files(title_id);
-        let settings = files.as_ref().map(SettingsFiles::settings).unwrap_or_default();
+        let of_the_app = self.live.lock().of_the_app.clone();
+        let settings = of_the_app.over(&files.as_ref().map(SettingsFiles::settings).unwrap_or_default());
         let is_on = |name| files.as_ref().and_then(|files| files.app_value(name)) == Some(Value::Bool(true));
         let lines = files.as_ref().map(SettingsFiles::input_lines).unwrap_or_default();
         host.configure(&settings, &lines, Some(self.gc_adapter.clone()));
@@ -302,7 +322,7 @@ impl Frontend {
         Arc::new(settings)
     }
     /// Of the running title, or those of the app.
-    pub(super) fn settings(&self) -> Arc<Settings> {
+    pub fn settings(&self) -> Arc<Settings> {
         let running = self.live.lock().running.as_ref().map(|running| running.settings.clone());
         running.unwrap_or_else(|| Arc::new(self.files(0).map(|files| files.settings()).unwrap_or_default()))
     }
@@ -412,7 +432,7 @@ impl Frontend {
             // What the app did meanwhile.
             let paused = running.paused;
             if !paused {
-                host.enable_sensors(&self.places.package);
+                self.listen_to_sensors(&host);
             }
             live.send(HostCommand::Pause(paused));
             let given = live.given(&live.running.as_ref().expect("as above").settings);
@@ -472,7 +492,7 @@ impl Frontend {
                         return RunResult::ShutdownRequested;
                     }
                     if !running.paused {
-                        host.enable_sensors(&self.places.package);
+                        self.listen_to_sensors(host);
                     }
                 }
             }
@@ -490,6 +510,12 @@ impl Frontend {
             && let Some(running) = &mut self.live.lock().running
         {
             running.settings = settings;
+        }
+    }
+
+    fn listen_to_sensors(&self, host: &AndroidHost) {
+        if !self.places.package.is_empty() {
+            host.enable_sensors(&self.places.package);
         }
     }
 
@@ -540,7 +566,7 @@ impl Frontend {
         if live.send(HostCommand::Pause(on)) {
             match on {
                 true => live.host.disable_sensors(),
-                false => live.host.enable_sensors(&self.places.package),
+                false => self.listen_to_sensors(&live.host),
             }
         }
     }
@@ -574,6 +600,20 @@ impl Frontend {
         self.live.lock().game_card = card;
     }
 
+    /// Settings by their keys, which count more than those of the files, for the title that runs and the next ones. They
+    /// replace all that came this way before.
+    pub fn set_app_settings(&self, values: Vec<(String, Value)>, muted: bool) {
+        {
+            let of_the_app = &mut self.live.lock().of_the_app;
+            (of_the_app.values, of_the_app.muted) = (values, muted);
+        }
+        self.reload_settings();
+    }
+    /// Where the screens go on each display, as [`Settings::app_layout`].
+    pub fn set_app_layout(&self, layout: [Option<AppLayout>; 2]) {
+        self.live.lock().of_the_app.layout = layout.clone();
+        self.change_settings(|settings| settings.app_layout = layout);
+    }
     /// The files were changed.
     pub fn reload_settings(&self) {
         let title = |live: &Live| (live.running.as_ref().map(|running| running.title_id), live.host.clone());

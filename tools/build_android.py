@@ -1,4 +1,4 @@
-"""Build pure-Rust `libcalamansi_native.so` (arm64-v8a) and assemble `calamansi-native` APK.
+"""Build pure-Rust `libcalamansi_native.so` (arm64-v8a) and assemble the Pomelo Native APK.
 
   --test    an APK that installs beside the app, as org.calamansi.native3ds.test
 """
@@ -37,7 +37,7 @@ def main():
 
     # 1. Cross-compile pure-Rust `libcalamansi_native.so`
     run(
-        ["cargo", "build", "-j", "6", "--target", "aarch64-linux-android", "--release", "-p", "ctr-android"],
+        ["cargo", "build", "-j", env.get("CARGO_BUILD_JOBS", "6"), "--target", "aarch64-linux-android", "--release", "-p", "ctr-android"],
         cwd=ROOT,
         env=env,
     )

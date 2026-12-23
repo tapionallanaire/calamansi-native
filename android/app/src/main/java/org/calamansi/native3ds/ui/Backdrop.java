@@ -21,7 +21,7 @@ import android.view.View;
 import java.util.Random;
 
 /**
- * The themes' backgrounds, drawn by BackdropView ({@link #draw}, {@link #moves}, {@link #frameNs}, {@link #tap}). Calamansi's is our own (CalamansiGrove).
+ * The themes' backgrounds, drawn by BackdropView ({@link #draw}, {@link #moves}, {@link #frameNs}, {@link #tap}). Pomelo's is our own (CalamansiGrove).
  * One field over both screens: the view finds its place in BackgroundFlow's field (on one screen the view is the field). Everything is in dp of
  * that field. Still themes draw once per layout; Aurora and Horizon's stars move with the view's own frames, and stand still under reduced motion.
  * Game art (GameArt) and Custom (CustomTheme) draw pictures and ask the views to draw again when the picture changes.
@@ -92,7 +92,7 @@ public final class Backdrop {
 
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
 
-    /** Every view showing a theme's background draws again (Game art's picture or one of Custom's settings changed); from any thread */
+    /** Every view showing a theme's background draws again (Pomelo's pictures arrived, Game art's picture or one of Custom's settings changed); from any thread */
     static void redraw() {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { MAIN.post(Backdrop::redraw); return; }
         for (View v : SHOWN) v.invalidate();
@@ -133,13 +133,13 @@ public final class Backdrop {
         return (T) o;
     }
 
-    /** BackdropView's least time between two of its frames (ns): Lens and Calamansi drift a few dp a second, so 30 frames a second show it as smoothly as 60 */
+    /** BackdropView's least time between two of its frames (ns): Lens and Pomelo drift a few dp a second, so 30 frames a second show it as smoothly as 60 */
     public static long frameNs(View v, long built) { 
         String k = Themes.current(v.getContext());
         return Themes.GLASS.equals(k) || Themes.CALAMANSI.equals(k) ? 32_000_000L : built;
     }
 
-    /** BackdropView.running(): whether the background animates. Calamansi's and the moving themes' stop under reduced motion */
+    /** BackdropView.running(): whether the background animates. Pomelo's and the moving themes' stop under reduced motion */
     public static boolean moves(View v) {
         Context c = v.getContext();
         String k = Themes.current(c);
@@ -148,7 +148,7 @@ public final class Backdrop {
         return !reduced(c);
     }
 
-    /** BackdropView.popAt: a tap at (x, y) in the view's pixels. Only Calamansi's fruit answers (CalamansiGrove.pop); true when one was there */
+    /** BackdropView.popAt: a tap at (x, y) in the view's pixels. Only Pomelo's fruit answers (CalamansiGrove.pop); true when one was there */
     public static boolean tap(View v, float x, float y) {
         double[] at = DRAWN.get(v);
         if (at == null || !Themes.CALAMANSI.equals(Themes.current(v.getContext()))) return false;

@@ -152,6 +152,10 @@ pub enum HostEvent {
     },
     /// Text for the overlay.
     Message(String),
+    /// A `SaveState` or `LoadState` is over. `None` if it went well.
+    StateDone {
+        error: Option<String>,
+    },
     /// Stage and progress of the shader load.
     ShaderProgress {
         stage: u8,

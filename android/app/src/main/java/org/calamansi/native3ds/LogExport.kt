@@ -19,12 +19,12 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Text reports for bug reports, saved to Download/CalamansiNative: the app, device and settings, the game's flight log
+ * Text reports for bug reports, saved to Download/PomeloNative: the app, device and settings, the game's flight log
  * and this app's own logcat lines. Paths on the player's storage, their PC's name and addresses are taken out. Nothing
  * is sent anywhere.
  */
 object LogExport {
-    private const val FOLDER = "CalamansiNative"
+    private const val FOLDER = "PomeloNative"
     private const val LOGCAT_LINES = "3000"
     private const val LOGCAT_BYTES = 1 shl 20
 
@@ -92,18 +92,18 @@ object LogExport {
         }, "save log").start()
     }
 
-    /** Saves [body] as Download/CalamansiNative/calamansi-native_<kind>_<time>.txt. Blocking; says where it went. */
+    /** Saves [body] as Download/PomeloNative/pomelo-native_<kind>_<time>.txt. Blocking; says where it went. */
     @Throws(IOException::class)
     fun save(context: Context, kind: String, reason: String, body: String): String {
         val now = Date()
-        val text = "Calamansi Native report: $reason\n" +
+        val text = "Pomelo Native report: $reason\n" +
             "Saved ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.ROOT).format(now)}. Flight log times are UTC.\n" +
             "Paths on your storage are removed; game titles and settings remain. Nothing was sent anywhere.\n\n$body"
         return publish(context, "${fileName(kind, now)}.txt", "text/plain", redact(text, ownNames(context)).toByteArray())
     }
 
     fun fileName(kind: String, at: Date): String =
-        "calamansi-native_${kind}_${SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.ROOT).format(at)}"
+        "pomelo-native_${kind}_${SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.ROOT).format(at)}"
 
     /** Names the player or their devices go by that the log can hold. */
     private fun ownNames(context: Context): List<String> {
@@ -130,7 +130,7 @@ object LogExport {
         "(no logcat: ${e.message})\n"
     }
 
-    /** Puts a file in Download/CalamansiNative. Until it is published a file there is invisible, so that is checked. */
+    /** Puts a file in Download/PomeloNative. Until it is published a file there is invisible, so that is checked. */
     @Throws(IOException::class)
     fun publish(context: Context, name: String, mime: String, bytes: ByteArray): String {
         val resolver = context.contentResolver

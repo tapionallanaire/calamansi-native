@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Calamansi Native's Peanuts-style switch registry and per-game profiles.
+"""Validate Pomelo Native's Peanuts-style switch registry and per-game profiles.
 
 Usage:
   python tools/check_profiles.py                  # Run full validation
@@ -222,7 +222,7 @@ def check_code_env_vars(switches: dict[str, dict], errors: list[str]) -> None:
 
 def print_gates_matrix(switches: dict[str, dict], games: list[dict], max_epoch: int) -> None:
     gates = sorted([s for s in switches.values() if s["epoch"] > 0], key=lambda s: s["epoch"])
-    print(f"Calamansi Native Gate Adoption Matrix (current max epoch = {max_epoch}, {len(games)} profiles)\n")
+    print(f"Pomelo Native Gate Adoption Matrix (current max epoch = {max_epoch}, {len(games)} profiles)\n")
     print(f"{'Epoch':<6} {'Switch':<26} {'OldDefault':<12} {'Adopted':<10} {'Gated(bl<e)':<13} {'Held':<6} {'Status'}")
     print("-" * 88)
     for g in gates:

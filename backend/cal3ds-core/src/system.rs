@@ -602,6 +602,12 @@ impl Backend {
     fn reply(&mut self, reply: HostReply) {
         self.machine.with::<Apt, _>(|apt, _| apt.manager().host_reply(reply));
     }
+    fn state_done(&self, error: Option<String>) {
+        if let Some(error) = &error {
+            log::error!("{error}");
+        }
+        self.machine.host.event(HostEvent::StateDone { error });
+    }
     fn tell(&self, text: String) {
         log::warn!("{text}");
         self.machine.host.event(HostEvent::Message(text));
@@ -646,7 +652,7 @@ impl Backend {
 
     pub(crate) fn ask_for_state(&mut self, what: StateOp, slot: u32) {
         if self.pending_state.is_some() {
-            self.tell("A pending save state operation has not finished yet".into());
+            self.state_done(Some("A pending save state operation has not finished yet".into()));
         } else {
             self.pending_state = Some((what, slot, Instant::now()));
         }
@@ -657,7 +663,7 @@ impl Backend {
         if !self.is_settled() {
             if !self.paused && since.elapsed() > STATE_PATIENCE {
                 self.pending_state = None;
-                self.tell("Cannot perform save state operation due to pending async operations".into());
+                self.state_done(Some("Cannot perform save state operation due to pending async operations".into()));
             }
             return;
         }
@@ -669,8 +675,11 @@ impl Backend {
             StateOp::Load => self.load_slot(slot).map_err(|error| error.to_string()),
         };
         match result {
-            Ok(()) => log::info!("{what:?} of slot {slot} completed"),
-            Err(error) => self.tell(format!("{what:?} of slot {slot} failed: {error}")),
+            Ok(()) => {
+                log::info!("{what:?} of slot {slot} completed");
+                self.state_done(None);
+            }
+            Err(error) => self.state_done(Some(format!("{what:?} of slot {slot} failed: {error}"))),
         }
         self.limiter.wait_once();
         self.machine.perf.begin_system_frame();

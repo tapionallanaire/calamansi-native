@@ -1,8 +1,8 @@
-# Calamansi Native — Agent & Contributor Notes
+# Pomelo Native — Agent & Contributor Notes
 
 ## Switch Registry & Per-Game Profile Baselines
 
-Calamansi Native uses a Peanuts-style per-game profile and epoch-gated switch system so shared engine/runtime optimizations are never blindly applied to untested 3DS titles, and every runtime switch is visible in one canonical table:
+Pomelo Native uses a Peanuts-style per-game profile and epoch-gated switch system so shared engine/runtime optimizations are never blindly applied to untested 3DS titles, and every runtime switch is visible in one canonical table:
 
 1. **Switch registry (`docs/env_switches.tsv`)**:
    - Every `CALAMANSI_*` and `ZAKURO_*` variable read anywhere in `crates/`, `engine/` or `backend/` MUST be listed in `docs/env_switches.tsv` (5 tab-separated columns: `name`, `class`, `epoch`, `old_default`, `meaning`, sorted alphabetically, LF line endings).

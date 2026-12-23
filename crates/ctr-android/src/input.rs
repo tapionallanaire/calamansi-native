@@ -26,6 +26,11 @@ pub fn motion(profile_allows: bool) -> Option<MotionSample> {
     MOTION.lock().sample()
 }
 
+/// How far the display is turned, in quarters
+pub fn rotation() -> u8 {
+    MOTION.lock().settings.rotation as u8 & 3
+}
+
 /// Which software keyboard is open: 0 for none, else a number of its own for each one
 struct KeyboardWatch {
     open: AtomicI32,
@@ -51,12 +56,17 @@ pub fn see_keyboard(open: bool) {
     KEYBOARD.see(open);
 }
 
+/// 0 for none
+pub fn keyboard_serial() -> i32 {
+    KEYBOARD.open.load(Ordering::Relaxed)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeKeyboardSerial(
     _env: JNIEnv,
     _cls: JClass,
 ) -> jint {
-    KEYBOARD.open.load(Ordering::Relaxed)
+    keyboard_serial()
 }
 
 #[unsafe(no_mangle)]
@@ -94,6 +104,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeMotionSet
         sensitivity: if sensitivity.is_finite() { sensitivity.clamp(0.0, 5.0) } else { 1.0 },
         invert: [invert_x != 0, invert_y != 0, invert_z != 0],
     };
+    if let Some(game) = crate::emulated::playing() {
+        game.display_turned();
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -120,7 +133,10 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeBottomPla
     env: JNIEnv,
     _cls: JClass,
 ) -> jfloatArray {
-    let place = crate::state().lock().session.as_ref().and_then(|s| s.bottom_place());
+    let place = match crate::emulated::playing() {
+        Some(game) => game.bottom_place(),
+        None => crate::state().lock().session.as_ref().and_then(|s| s.bottom_place()),
+    };
     let Some((slot, [x, y, width, height])) = place else {
         return std::ptr::null_mut();
     };

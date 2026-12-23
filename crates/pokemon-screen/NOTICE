@@ -23,5 +23,5 @@ includes these files is conveyed under the GNU GPL version 3.
 src/one_screen.rs and src/lib.rs come from 3comp's MIT-licensed code:
 Copyright (c) 2026 fearkov, Copyright (c) 2026 Sekyleky.
 
-Changed for Calamansi Native in December 2026: 3comp's development-only picture writers and
+Changed for Pomelo Native in December 2026: 3comp's development-only picture writers and
 its tests that need a game were left out.

@@ -1,7 +1,7 @@
 //! JNI for save states. The app calls both on the game thread, between frames; the files are read
 //! and written with the session unlocked, so its stats keep being served meanwhile.
 
-use crate::{android_log, ret_jstr, session, state};
+use crate::{android_log, emulated, ret_jstr, session, state};
 use ctr_runtime::states::{LoadError, SLOTS};
 use jni::objects::JClass;
 use jni::sys::{jboolean, jint, jstring};
@@ -13,8 +13,11 @@ fn slot(slot: jint) -> Result<u8, String> {
     u8::try_from(slot).ok().filter(|slot| *slot < SLOTS).ok_or_else(|| format!("There is no slot {slot}"))
 }
 
-fn save(number: jint) -> Result<(), String> {
+pub(crate) fn save(number: jint) -> Result<(), String> {
     let slot = slot(number)?;
+    if let Some(game) = emulated::playing() {
+        return game.save_state(slot);
+    }
     let (files, bytes) = {
         let mut holder = state().lock();
         let session = holder.session.as_mut().ok_or(NO_GAME)?;
@@ -23,8 +26,11 @@ fn save(number: jint) -> Result<(), String> {
     files.save(slot, &bytes)
 }
 
-fn load(number: jint, previous: bool, anyway: bool) -> Result<(), LoadError> {
+pub(crate) fn load(number: jint, previous: bool, anyway: bool) -> Result<(), LoadError> {
     let slot = slot(number).map_err(LoadError::Refused)?;
+    if let Some(game) = emulated::playing() {
+        return game.load_state(slot, previous).map_err(LoadError::Refused);
+    }
     let refused = |why: &str| LoadError::Refused(why.to_owned());
     let files = state().lock().session.as_ref().map(|s| s.state_files()).ok_or_else(|| refused(NO_GAME))?;
     let bytes = files.load(slot, previous).map_err(LoadError::Refused)?;

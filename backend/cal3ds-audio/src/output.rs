@@ -18,7 +18,7 @@ mod stretch;
 #[cfg(test)]
 mod tests;
 
-pub use microphone::{MicFormat, Microphone};
+pub use microphone::{MicFormat, Microphone, listens as microphone_listens};
 
 use cal3ds_api::Settings;
 use cal3ds_api::dsp::{Record, SAMPLE_RATE, SAMPLES_PER_FRAME, StereoFrame};

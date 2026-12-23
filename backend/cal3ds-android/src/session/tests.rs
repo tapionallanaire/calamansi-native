@@ -174,8 +174,8 @@ fn the_last_of_several_starts_counts() {
         drop(old);
         // It gave its place to the second, and its state did not.
         assert_eq!(first.join().unwrap(), RunResult::Success.into());
-        let message = app.wait_for_event("message");
-        assert!(message["text"].as_str().unwrap().contains("slot 8"), "{message}");
+        let message = app.wait_for_event("stateDone");
+        assert!(message["error"].as_str().unwrap().contains("slot 8"), "{message}");
         app.simple("stop");
         second.join().unwrap();
 
@@ -452,7 +452,7 @@ fn cheats_of_a_title() {
 
 #[test]
 fn shaders_of_one_title_go() {
-    let app = App::new("shaders");
+    let app = App::new("shader-files");
     let folder = app.dirs().path(UserPath::Shader).join("vulkan");
     let other = TITLE + 0x100;
     for title in [TITLE, other] {

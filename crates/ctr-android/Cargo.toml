@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 anyhow.workspace = true
 cal3ds-android.workspace = true
+cal3ds-api.workspace = true
+cal3ds-audio.workspace = true
 cal3ds-common.workspace = true
 cal3ds-core.workspace = true
 cal3ds-fs.workspace = true

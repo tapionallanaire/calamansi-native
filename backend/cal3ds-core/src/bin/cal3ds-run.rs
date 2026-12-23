@@ -65,7 +65,7 @@ impl Host for Script {
     fn event(&self, event: HostEvent) {
         self.replies.lock().extend(default_reply(&event, &self.username));
         match event {
-            HostEvent::Message(text) => eprintln!("message: {text}"),
+            HostEvent::Message(text) | HostEvent::StateDone { error: Some(text) } => eprintln!("message: {text}"),
             HostEvent::GuestError { code, text } => eprintln!("error of the title {code:08X?}: {text}"),
             HostEvent::ShaderCacheCrash { .. } => eprintln!("the shader cache crashed the last run"),
             _ => {}
@@ -261,7 +261,7 @@ fn run() -> Fallible<bool> {
     logging::init(LogConfig { file: None, filter: settings.log_filter.clone(), regex: String::new(), instant: false });
     logging::set_console_enabled(true);
     let steps = input.map(std::fs::read_to_string).transpose()?.map_or(Ok(Vec::new()), |text| parse_script(&text))?;
-    let host = Arc::new(Script { steps, username: "Calamansi".into(), ..Script::default() });
+    let host = Arc::new(Script { steps, username: "Pomelo".into(), ..Script::default() });
     let request = OpenRequest {
         dump,
         game_card: None,

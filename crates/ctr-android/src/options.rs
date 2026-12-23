@@ -70,6 +70,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_OptionsBridge_nativeCheats(m
             if let Some(session) = state().lock().session.as_mut().filter(|session| session.is_game(title_id, Path::new(&data_dir))) {
                 session.reload_cheats();
             }
+            crate::emulated::cheats_changed(Path::new(&data_dir), title_id);
         }
         Ok(answer)
     })

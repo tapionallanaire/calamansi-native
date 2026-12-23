@@ -63,6 +63,11 @@ impl Motion {
             state.rate = transform(value, rotation).map(f32::to_degrees);
         }
     }
+    /// On the axes of the console already, in g and degrees per second.
+    pub fn set_of_console(&self, acceleration: [f32; 3], rate: [f32; 3]) {
+        let mut state = self.0.lock();
+        (state.acceleration, state.rate) = (acceleration, rate);
+    }
     pub fn get(&self) -> ([f32; 3], [f32; 3]) {
         let state = self.0.lock();
         (state.acceleration, state.rate)

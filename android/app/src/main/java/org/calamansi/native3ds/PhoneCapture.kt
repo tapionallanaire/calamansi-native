@@ -17,13 +17,15 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import org.calamansi.native3ds.settings.Way
 import kotlin.math.abs
 
 /**
  * The phone's microphone and camera for games that use the console's. Neither is asked for before a game
- * starts to listen or look, and neither stays open after it stops.
+ * starts to listen or look, and neither stays open after it stops. In emulation the native side opens both, and only waits
+ * for the player to allow them.
  */
-class PhoneCapture(private val act: ComponentActivity) {
+class PhoneCapture(private val act: ComponentActivity, private val way: Way) {
 
     companion object {
         private const val TAG = "CalamansiNative"
@@ -58,10 +60,13 @@ class PhoneCapture(private val act: ComponentActivity) {
     /** Follows what the game uses. Called each second while it runs in front. */
     fun poll() {
         val wanted = NativeBridge.nativeCapturesWanted()
-        val chosen = (if (microphone(act)) MICROPHONE else 0) or (if (camera(act) != NONE) CAMERA else 0)
+        // in emulation the game waits for a camera only where one of the device's is chosen
+        val looks = way == Way.EMULATION || camera(act) != NONE
+        val chosen = (if (microphone(act)) MICROPHONE else 0) or (if (looks) CAMERA else 0)
         val permitted = (if (granted(Manifest.permission.RECORD_AUDIO)) MICROPHONE else 0) or
             (if (granted(Manifest.permission.CAMERA)) CAMERA else 0)
-        NativeBridge.nativeAllowCaptures(chosen and permitted)
+        val answered = CAMERA and (permitted or asked) != 0 && launcher == null
+        if (way == Way.NATIVE || wanted and CAMERA != 0 && answered) NativeBridge.nativeAllowCaptures(chosen and permitted)
 
         val ask = wanted and chosen and permitted.inv() and asked.inv()
         if (ask != 0 && launcher == null) {
@@ -79,6 +84,7 @@ class PhoneCapture(private val act: ComponentActivity) {
             }
         }
 
+        if (way == Way.EMULATION) return
         val look = if (wanted and chosen and permitted and CAMERA != 0) camera(act) else NONE
         if (look != facing) {
             closeCamera()
@@ -88,6 +94,7 @@ class PhoneCapture(private val act: ComponentActivity) {
 
     /** Lets go of both, while the game is not in front. */
     fun stop() {
+        if (way == Way.EMULATION) return // paused, it does without them
         NativeBridge.nativeAllowCaptures(0)
         closeCamera()
     }

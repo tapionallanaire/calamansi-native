@@ -145,7 +145,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
         drawing = true
         drawnFor = drawnFor()
         tabs = SettingsTable.TABS.filter {
-            it == SettingsTable.TAB_SESSION || it == SettingsTable.TAB_CHEATS && host.way == Way.NATIVE || shown(it).isNotEmpty()
+            it == SettingsTable.TAB_SESSION || it == SettingsTable.TAB_CHEATS && store.usable(SettingsTable["cheats"], tid, host.way) || shown(it).isNotEmpty()
         }
         if (tab !in tabs) tab = SettingsTable.TAB_SESSION
         items.removeAllViews()
@@ -212,7 +212,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
         rows = made
         when {
             tab == SettingsTable.TAB_SESSION -> session()
-            tab == SettingsTable.TAB_CHEATS && host.way == Way.NATIVE -> cheats(made)
+            tab == SettingsTable.TAB_CHEATS -> cheats(made)
             else -> for ((group, list) in shown(tab).groupBy { it.group }) {
                 val card = card(group)
                 for (row in list) add(card, made, row)
@@ -268,7 +268,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
     private fun usesGyroscope(): Boolean = when (store.number("motion", tid)) {
         InputSettings.MOTION_GYROSCOPE -> true
         InputSettings.MOTION_OFF -> false
-        else -> host.stats()?.optJSONArray("active_switches")?.objects().orEmpty()
+        else -> host.way == Way.EMULATION || host.stats()?.optJSONArray("active_switches")?.objects().orEmpty()
             .any { it.optString("key") == "CALAMANSI_DEVICE_MOTION" && it.optString("value") != "0" }
     }
 
@@ -340,7 +340,7 @@ class QuickMenu(act: Activity, private val host: GameHost, private val menus: Me
         // a game that is starting holds the native side until it is up, and this would wait for it
         if (host.stats() == null) return say("The game is still starting. Open this again once it runs.")
         try {
-            val all = Enhancement.list(OptionsBridge.nativeLiveEnhancements(null))
+            val all = if (host.way == Way.NATIVE) Enhancement.list(OptionsBridge.nativeLiveEnhancements(null)) else emptyList()
             val later = listOf("native60", "start_skip").map(SettingsTable::get).filter { store.usable(it, tid, host.way) }
             if (all.isNotEmpty() || later.isNotEmpty()) {
                 val card = card("Enhancements")

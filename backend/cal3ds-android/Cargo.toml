@@ -17,7 +17,6 @@ cal3ds-mem.workspace = true
 cal3ds-net.workspace = true
 cal3ds-video.workspace = true
 cal3ds-vulkan.workspace = true
-jni = "0.21"
 # `libandroid` performance hints and `libcamera2ndk`, which old devices do not have.
 libloading.workspace = true
 log.workspace = true

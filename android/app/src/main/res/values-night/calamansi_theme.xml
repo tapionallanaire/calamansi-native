@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- From Peanuts Native (GPL-3.0-or-later), app/src/main/res/values-night/peanuts_theme.xml at 1cce6793b, with changes. See THIRD_PARTY_LICENSES.txt -->
 <resources>
-    <!-- The theme of every screen built from the ported parts. It carries the Calamansi theme's colours, so the pn_* colour lists resolve where no
+    <!-- The theme of every screen built from the ported parts. It carries the Pomelo theme's colours, so the pn_* colour lists resolve where no
          theme was put on yet (the window Android draws before the app runs) -->
     <style name="Theme.Calamansi" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorPrimary">@color/pn_primary</item>

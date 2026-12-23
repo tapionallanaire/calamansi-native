@@ -30,7 +30,7 @@ public final class Themes {
     /** The application, from ThemeStart: Game art hears of a focused cover, and CalamansiTheme's colours are read, where no context is at hand */
     public static volatile Context app;
 
-    /** The chosen theme's key (one of {@link #ALL}; an unknown one reads as Calamansi) */
+    /** The chosen theme's key (one of {@link #ALL}; an unknown one reads as Pomelo, whose key is the old name's) */
     public static String current(Context c) {
         String k = key;
         if (k == null) {
@@ -70,7 +70,7 @@ public final class Themes {
             case GLASS: return "Lens";
             case GAMEART: return "Game art";
             case CUSTOM: return "Custom";
-            default: return "Calamansi";
+            default: return "Pomelo";
         }
     }
 
@@ -88,7 +88,7 @@ public final class Themes {
             case GLASS: return "Clear glass panels that bend the light flowing behind them.";
             case GAMEART: return "The game you are on fills both screens, softly blurred.";
             case CUSTOM: return "Your own picture or colour, with your accent.";
-            default: return "Fruit, leaves and blossoms drifting over both screens. Follows Android’s dark mode.";
+            default: return "Pomelos, leaves and blossoms drifting over both screens. Follows Android’s dark mode.";
         }
     }
 
@@ -102,7 +102,7 @@ public final class Themes {
     /** Whether a theme has a background glass can bend (Theme page › Glass): every one but Black */
     public static boolean bends(String k) { return !BLACK.equals(k); }
 
-    /** Whether the theme's ground is light: Paper, Liquid frost, Custom on its Light ground, and Calamansi while Android's dark mode is off */
+    /** Whether the theme's ground is light: Paper, Liquid frost, Custom on its Light ground, and Pomelo while Android's dark mode is off */
     public static boolean light(Context c, String k) { return PAPER.equals(k) || FROST.equals(k) || CUSTOM.equals(k) && CustomTheme.light(c)
             || CALAMANSI.equals(k) && !night(c); }
 
@@ -110,12 +110,13 @@ public final class Themes {
         return (c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
     }
 
-    /** The theme's CalamansiColors style name (its name on screen, but for the two whose name has a space and the one named for its look) */
+    /** The theme's CalamansiColors style name (its name on screen, but for the two whose name has a space and the ones named for their look or their key) */
     static String style(String k) {
         switch (known(k)) {
             case GAMEART: return "GameArt";
             case FROST: return "Frost";
             case GLASS: return "Glass";
+            case CALAMANSI: return "Calamansi";
             default: return name(k);
         }
     }

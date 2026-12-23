@@ -5,6 +5,15 @@ use cal3ds_api::Settings;
 use cal3ds_api::host::Host;
 use cal3ds_api::settings::InputType;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+static LISTENS: AtomicBool = AtomicBool::new(false);
+
+/// Whether a game samples the microphone of the device now, for an app that has to ask the user for it. Until it is
+/// allowed the game hears silence, and from then on the microphone, a second later at most.
+pub fn listens() -> bool {
+    LISTENS.load(Relaxed)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MicFormat {
@@ -58,6 +67,7 @@ impl Microphone {
                 return;
             }
             device.start(format.rate);
+            LISTENS.store(true, Relaxed);
         }
         self.format = format;
         self.sampling = true;
@@ -66,6 +76,7 @@ impl Microphone {
     pub fn stop(&mut self) {
         if let Input::Device(device) = &mut self.input {
             device.stop();
+            LISTENS.store(false, Relaxed);
         }
         self.sampling = false;
     }
@@ -95,6 +106,12 @@ impl Microphone {
             Input::Static => NOISE_16.to_vec(),
             Input::Device(device) => encode(&device.read(self.format.rate), self.format),
         }
+    }
+}
+
+impl Drop for Microphone {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

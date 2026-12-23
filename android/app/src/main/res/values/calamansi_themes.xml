@@ -3,7 +3,7 @@
 <resources>
     <!-- Themes (org.calamansi.native3ds.ui.Themes): each of the 15 pn_* colours is a colour list that reads one of these attributes (res/color,
          res/color-night), and Themes puts one CalamansiColors style on every activity's theme and on the application's before their views are made.
-         Every screen that reads pn_* takes the theme that way. The Calamansi theme has two sets (values, values-night/calamansi_colors.xml): it
+         Every screen that reads pn_* takes the theme that way. The Pomelo theme (key calamansi) has two sets (values, values-night/calamansi_colors.xml): it
          follows Android's dark mode -->
     <attr name="pnBg" format="color" />
     <attr name="pnCard" format="color" />
