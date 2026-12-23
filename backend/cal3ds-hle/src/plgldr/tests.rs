@@ -28,7 +28,7 @@ impl Console {
     fn new(name: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("cal3ds-plgldr-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(folder.join("sdmc")).unwrap();
+        std::fs::create_dir_all(folder.join("user/sdmc")).unwrap();
         let mut console = Self::on(&folder);
         console.context(|context| context.enabled = true);
         console
@@ -54,7 +54,7 @@ impl Console {
         words[22..30].copy_from_slice(&[0x94, 0, 0, 4, 0, 0, 0, 0x94]);
         words[32..34].copy_from_slice(&[u32::from(title != 0), 0x9C]);
         words.extend([BX_LR, 0xE320_F000, title]);
-        let path = self.folder.join("sdmc").join(path);
+        let path = self.folder.join("user/sdmc").join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytemuck::cast_slice(&words)).unwrap();
     }
@@ -207,7 +207,7 @@ fn a_plugin_of_format_3_gets_its_own_data() {
     for (i, (header, offset, size, loads)) in cases.into_iter().enumerate() {
         let mut console = Console::new(&format!("format-3-{i}"));
         console.add(LUMA, 7, 0);
-        let path = console.folder.join("sdmc").join(LUMA);
+        let path = console.folder.join("user/sdmc").join(LUMA);
         let mut words: Vec<u32> = bytemuck::pod_collect_to_vec(&std::fs::read(&path).unwrap());
         words[1] = 0x3330_3030;
         words[3] = header;

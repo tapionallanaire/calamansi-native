@@ -46,7 +46,7 @@ impl Program {
         program
     }
     fn file(&self, path: &str) -> PathBuf {
-        self.folder.join(format!("nand/data/{}/sysdata/00010026/00000000{path}", "0".repeat(32)))
+        self.folder.join(format!("user/nand/system-save/0000000000010026{path}"))
     }
     fn stored(&self, path: &str) -> Vec<u8> {
         std::fs::read(self.file(path)).unwrap()

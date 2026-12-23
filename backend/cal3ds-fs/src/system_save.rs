@@ -6,7 +6,7 @@
 
 use crate::archive::{Archive, ArchiveFactory, ArchiveId, ArchivePath, Delays, FormatInfo};
 use crate::artic::{self, Caches};
-use crate::save::{SYSTEM_ID, artic_done, words};
+use crate::save::{artic_done, words};
 use crate::{disk, errors};
 use cal3ds_api::{KResult, ResultCode};
 use cal3ds_common::files::{self, UserDirs, UserPath};
@@ -32,8 +32,7 @@ pub fn path(dirs: &UserDirs, archive: &ArchivePath) -> PathBuf {
     let mut id = archive.as_binary();
     id.resize(id.len().max(8), 0);
     let [high, low] = words(&id).unwrap_or_default();
-    // The low word is the outer folder.
-    dirs.path(UserPath::Nand).join(format!("data/{SYSTEM_ID}/sysdata/{low:08X}/{high:08X}"))
+    dirs.path(UserPath::Nand).join(format!("system-save/{high:08X}{low:08X}"))
 }
 
 /// What `CreateSystemSaveData` of `fs:USER` asks for. Only a real console looks at more than the id.
@@ -143,7 +142,7 @@ mod tests {
         let factory = factory(&dirs.1);
         let id = binary_path(0x1A, 0x0001_00FB);
         assert_eq!(id, ArchivePath::Binary(vec![0x1A, 0, 0, 0, 0xFB, 0, 1, 0]));
-        let folder = dirs.0.join("nand/data/00000000000000000000000000000000/sysdata/000100FB/0000001A");
+        let folder = dirs.0.join("user/nand/system-save/0000001A000100FB");
         assert_eq!(path(&dirs.1, &id), folder);
 
         let info = FormatInfo::default();
@@ -163,7 +162,7 @@ mod tests {
         assert_eq!(factory.format(&short, &info, 0, (0, 0)), Err(errors::INVALID_PATH));
 
         // A file where the folder should be.
-        std::fs::write(folder.with_file_name("00000005"), []).unwrap();
+        std::fs::write(folder.with_file_name("00000005000100FB"), []).unwrap();
         let new = NewSystemSave { high: 5, low: 0x0001_00FB, ..Default::default() };
         assert_eq!(create(&dirs.1, None, &new), Err(ResultCode::UNKNOWN));
     }

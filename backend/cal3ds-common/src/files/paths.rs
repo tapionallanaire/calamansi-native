@@ -15,10 +15,17 @@ pub const KEYS_FILE: &str = "keys.txt";
 /// The shared system font, in [`UserPath::SysData`].
 pub const SHARED_FONT_FILE: &str = "shared_font.bin";
 
-/// Folders below the user folder.
+/// The user folder of this name is the app's, and in the data folder of native play (`engine/core`). Native play has the saves,
+/// SD card and NAND of the game in `user` beside it, and emulated play has the same ones. See "User folder" in DESIGN.md.
+const BESIDE_NATIVE: &str = "emulation";
+
+/// Folders of the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UserPath {
     User,
+    /// `savedata` and `extdata` are in it: `cal3ds_fs::{save, ext_save}`. So are NAND and SD card. It is laid out as in
+    /// native play, and whatever moves here must move there.
+    Saves,
     Config,
     Cache,
     Shader,
@@ -115,13 +122,18 @@ impl UserDirs {
         if let Some(folder) = self.moved.get(&which) {
             return folder.clone();
         }
+        let saves = || match self.root.file_name() {
+            Some(name) if name == BESIDE_NATIVE => self.root.with_file_name("user"),
+            _ => self.root.join("user"),
+        };
         self.root.join(match which {
             UserPath::User => return self.root.clone(),
+            UserPath::Saves => return saves(),
+            UserPath::Nand => return saves().join("nand"),
+            UserPath::Sdmc => return saves().join("sdmc"),
             UserPath::Config => "config",
             UserPath::Cache => "cache",
             UserPath::Shader => "shaders",
-            UserPath::Nand => "nand",
-            UserPath::Sdmc => "sdmc",
             UserPath::SysData => "sysdata",
             UserPath::LoadDir => "load",
             UserPath::DumpDir => "dump",

@@ -171,12 +171,13 @@ fn user_folders() {
         (UserPath::Config, "config"),
         (UserPath::Cache, "cache"),
         (UserPath::Shader, "shaders"),
-        (UserPath::Nand, "nand"),
-        (UserPath::Sdmc, "sdmc"),
+        (UserPath::Saves, "user"),
+        (UserPath::Nand, "user/nand"),
+        (UserPath::Sdmc, "user/sdmc"),
         (UserPath::SysData, "sysdata"),
-        (UserPath::LoadDir, "load"),
         (UserPath::DumpDir, "dump"),
         (UserPath::Cheats, "cheats"),
+        (UserPath::LoadDir, "load"),
         (UserPath::States, "states"),
         (UserPath::Log, "log"),
         (UserPath::Icons, "icons"),
@@ -188,10 +189,26 @@ fn user_folders() {
     assert_eq!(dirs.get(UserPath::User), folder.0);
 
     assert!(dirs.set(UserPath::Sdmc, folder.join("nowhere")).is_err());
-    assert_eq!(dirs.path(UserPath::Sdmc), folder.join("sdmc"));
+    assert_eq!(dirs.path(UserPath::Sdmc), folder.join("user/sdmc"));
     assert!(dirs.set(UserPath::Sdmc, PathBuf::new()).is_err());
     dirs.set(UserPath::Sdmc, folder.join("dump")).unwrap();
     assert_eq!(dirs.get(UserPath::Sdmc), folder.join("dump"));
+}
+
+#[test]
+fn the_folder_of_the_app_has_the_saves_of_native_play() {
+    for data in ["/files/data", "/files/hacks/000400000011C400-X"].map(PathBuf::from) {
+        let dirs = UserDirs::new(data.join("emulation"));
+        for (which, path) in [
+            (UserPath::Saves, "user"),
+            (UserPath::Nand, "user/nand"),
+            (UserPath::Sdmc, "user/sdmc"),
+            (UserPath::LoadDir, "emulation/load"),
+            (UserPath::States, "emulation/states"),
+        ] {
+            assert_eq!(dirs.path(which), data.join(path));
+        }
+    }
 }
 
 #[test]
@@ -209,12 +226,12 @@ fn a_path_of_a_state_moves_with_the_folders() {
 
     let nand = here.path(UserPath::Nand).join("data").join("x");
     let saved = here.portable_path(nand.to_str().unwrap(), "/roms/game.cci");
-    assert_eq!(saved, "%CITRA_USER_DIR%nand/data/x");
-    assert_eq!(there.local_path(&saved, "fd://7"), "/storage/b/nand/data/x");
+    assert_eq!(saved, "%CITRA_USER_DIR%user/nand/data/x");
+    assert_eq!(there.local_path(&saved, "fd://7"), "/storage/b/user/nand/data/x");
 
     let saved = here.portable_path(other.join("save").to_str().unwrap(), "/roms/game.cci");
     assert_eq!(saved, "%CITRA_USER_SDMC%save");
-    assert_eq!(there.local_path(&saved, "").replace('\\', "/"), "/storage/b/sdmc/save");
+    assert_eq!(there.local_path(&saved, "").replace('\\', "/"), "/storage/b/user/sdmc/save");
 
     assert_eq!(here.portable_path("/roms/game.cci", "/roms/game.cci"), "%CITRA_ROM_FILE%");
     assert_eq!(there.local_path("%CITRA_ROM_FILE%", "fd://7"), "fd://7");

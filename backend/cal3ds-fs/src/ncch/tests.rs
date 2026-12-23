@@ -420,7 +420,7 @@ fn code_patches() {
     folder.put("title.cxi.exefsdir/code.bps", &bps());
     assert_eq!(names(""), ["exefsdir"]);
     assert_eq!(patch("").unwrap().0, [7; 16]);
-    folder.put(&format!("sdmc/luma/titles/{TITLE:016X}/code.ips"), &ips(8, 9));
+    folder.put(&format!("user/sdmc/luma/titles/{TITLE:016X}/code.ips"), &ips(8, 9));
     assert_eq!(names(""), ["luma"]);
     put("code.bps", &bps());
     assert_eq!(names(""), ["load/mods"]);
@@ -469,12 +469,12 @@ fn code_patches() {
 fn where_patches_of_luma_are() {
     let folder = Folder::new("luma");
     for (title, path) in [
-        (0x0004_0130_0000_1000, "sdmc/luma/sysmodules/0004013000001000.ips"),
+        (0x0004_0130_0000_1000, "user/sdmc/luma/sysmodules/0004013000001000.ips"),
         // By its bits: this is no system module, but the C++ takes it for one.
-        (0x0004_01B0_0000_1000, "sdmc/luma/sysmodules/000401B000001000.ips"),
-        (0x0004_0010_0000_1000, "sdmc/luma/titles/0004001000001000/code.ips"),
+        (0x0004_01B0_0000_1000, "user/sdmc/luma/sysmodules/000401B000001000.ips"),
+        (0x0004_0010_0000_1000, "user/sdmc/luma/titles/0004001000001000/code.ips"),
         // Not under the number of the title, unlike the mods.
-        (0x0004_000E_0000_1000, "sdmc/luma/titles/0004000E00001000/code.ips"),
+        (0x0004_000E_0000_1000, "user/sdmc/luma/titles/0004000E00001000/code.ips"),
     ] {
         assert_eq!(ModSources::for_title(&folder.dirs(), title, "").loose_code, None);
         let path = folder.put(path, b"");

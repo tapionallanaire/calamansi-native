@@ -336,6 +336,11 @@ fn host_archive_for(system: &System, archive_id: u32, path: &[u8]) -> Option<Hos
     }
 }
 
+/// extra data on the NAND (media type 0) is the shared one
+fn extdata_on(path: &[u8]) -> u32 {
+    if path[0] == 0 { ARCHIVE_SHARED_EXTDATA } else { ARCHIVE_EXTDATA }
+}
+
 /// opens a writable archive, failing like a console does when it was never created
 /// each kind has its own code, and titles tell "create it" apart from "it's broken" by exactly which one comes back
 fn open_host_archive(system: &System, archive_id: u32, path: &[u8]) -> Result<HostArchive, ResultCode> {
@@ -731,7 +736,7 @@ fn user_command(system: &mut System, buffer: &CommandBuffer, header: Header) -> 
             };
             let icon_descriptor = buffer.get(&mut system.memory, 10);
             let icon_ptr = buffer.get(&mut system.memory, 11);
-            let result = match host_archive_for(system, ARCHIVE_EXTDATA, &path) {
+            let result = match host_archive_for(system, extdata_on(&path), &path) {
                 // creating extra data that's already there leaves its contents alone
                 Some(archive) if archive.exists() => Ok(()),
                 Some(archive) => archive.format(info),
@@ -750,7 +755,7 @@ fn user_command(system: &mut System, buffer: &CommandBuffer, header: Header) -> 
             let path: Vec<u8> = (1..4)
                 .flat_map(|i| buffer.get(&mut system.memory, i).to_le_bytes())
                 .collect();
-            let result = host_archive_for(system, ARCHIVE_EXTDATA, &path)
+            let result = host_archive_for(system, extdata_on(&path), &path)
                 .ok_or(errors::FS_INVALID_PATH)
                 .and_then(|archive| archive.delete());
             reply_result(system, buffer, command, result);

@@ -484,8 +484,8 @@ Threads:
 - A `shader_preset` that does not load is logged, and the picture is shown without it.
 - `cal3ds_core::system::regions(memory, mode)` are those of the model that runs. `GuestMemory::regions` is always all of a New 3DS.
 - To have two runs the same: `init_clock` and `init_ticks_type` fixed, `deterministic_async_operations`, no
-  `enable_realtime_audio`, no `async_shader_compilation`, and the same user folder, because a new one gets a console id at
-  random. `disable_right_eye_render` learns while the game runs: the pictures stay the same, the image of the right eye in
+  `enable_realtime_audio`, no `async_shader_compilation`, and copies of one user folder, because a new one has no save and gets
+  a MAC address at random. `disable_right_eye_render` learns while the game runs: the pictures stay the same, the image of the right eye in
   memory does not. `cal3ds-run` sets all of this but the folder: start both runs with copies of one.
 - To compare Run-Ahead with a run without it: `cal3ds-run --set run_ahead_frames=1 --record FILE --every 1`, then the same with
   `--input FILE` and no Run-Ahead. A frame that is played ahead sees the buttons at another moment, so the second run needs what
@@ -650,8 +650,8 @@ Each point is what the C++ callers needed.
     samplers, texel buffers, input attachments, atomic operations on images, interlocks, functions that are defined after
     their use) is rewritten before or mended after, see `pipelines/glsl.rs`. It has no geometry shaders: those are always
     made by the SPIR-V generator.
-19. The shader cache on disk and the save states have new formats with versions. Those of the C++ emulator do not load;
-    in-game saves do.
+19. The shader cache on disk and the save states have new formats with versions. Those of the C++ emulator do not load.
+    In-game saves have the same files, but are in the folders of native play, see "User folder" in section 7.
 20. RetroArch presets need `librashader`, loaded at runtime if it is there.
 21. The Teak core takes its peripherals as an argument (`TeakBus`) and asks for interrupts, instead of callbacks.
 22. AAC is decoded by `symphonia`, and stretching is our own. faad2 and SoundTouch are references only. Sound goes to AAudio,
@@ -809,9 +809,39 @@ For the agent that changes `crates/`. First match wins:
 The route is fixed before boot and shown to the user. What has to change there: `NativeTitleSession::launch` must return
 an error when the library is missing instead of interpreting; `game.tsv` needs a `route` row; the game list must show
 every readable game; `GameActivity.kt` must not pace a backend session; a `BackendHandle` must be kept outside the
-session lock; input needs accelerometer and gyroscope; and both routes need one save folder.
+session lock; and input needs accelerometer and gyroscope.
 `crates/ctr-android/src/lib.rs` installs a logger of its own when it is loaded, and a process has only one:
 `cal3ds_common::logging::init` has to come first or replace it.
+
+### User folder
+
+A game has one save, whichever way it is played. Nothing is copied or converted for that, and a save that was there before opens
+as it is: the backend has the folders of native play for it. The app gives the backend `<data>/emulation` as its user folder.
+`<data>` is the data folder of native play, the one of all games or that of a ROM hack, and native play has its saves in
+`<data>/user`. `UserDirs` knows the name `emulation` and takes saves, SD card and NAND from the `user` **beside** it. In a user
+folder with any other name (`cal3ds-run --user`, tests) `user` is **inside**. So the name must not change on one side alone.
+
+| Folder or file | What | Native play |
+|---|---|---|
+| `<data>/user/savedata/<title id>/`, `<title id>.format` | Save data and its sizes | the same |
+| `<data>/user/extdata/<id>/`, `<id>.format` | Extra save data and its sizes | the same |
+| `<data>/user/extdata/<id>.boss/`, `<id>.icon` | SpotPass files and icon of extra save data | does not have them |
+| `<data>/user/extdata/shared/<id>/`, `<id>.format` | Shared extra save data: play coins, Miis | the same |
+| `<data>/user/nand/system-save/<id>/` | Save data of the system | the same, but no `config`, StreetPass or news in it |
+| `<data>/user/sdmc/`, `<data>/user/nand/` | The rest of SD card and NAND, with the installed titles | the same, but installs nothing |
+| `<data>/emulation/states/<title id>.<slot>.cst` | Save states | `<data>/states/<title id>/<slot>.state`; neither reads the other's |
+| `<data>/emulation/load/`, `cheats/` | Mods, texture packs, cheats: links and copies that the app makes at each start | `<data>/mods/`, `<data>/cheats/` |
+| `<data>/emulation/`, the rest | The backend's own: `config`, `sysdata`, `shaders`, `log`... | `<data>/sysdata` |
+
+- Ids are 16 hex digits. Games give the high word of a shared id as they like: the folder is the first that is there of the id as
+  given, with 0 and with 0x48000, or else the one as given. Both sides do so, and both have to.
+- An installed title has its save in the same place as a card, by its title id. Removing or updating the title leaves the save.
+- The console is the same one too, as games tie saves to it. `GetTransferableId` answers `cfg::CONSOLE_HASH` and a new
+  configuration has `cfg::DEFAULT_CONSOLE_ID`. The player's name, birthday, language, country, sound and console number are settings
+  of the app, which gives them with `changeSystemSave` before each start.
+- A game that asks its save to be committed gets it on the storage (`fsync`), as natively.
+- `cal3ds-hle/tests/native_saves.rs` opens in each what the other wrote. A change of a path or of the record of the sizes on one
+  side fails there.
 
 ## 8. Licence
 
