@@ -9,3 +9,4 @@
 *.apk
 *.log
 /dist/
+__pycache__/

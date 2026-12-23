@@ -40,7 +40,7 @@ VALID_GAME_KEYS = {
     "notes",
 }
 REQUIRED_GAME_KEYS = {"title_id", "product_code", "name", "region", "status", "baseline"}
-IGNORED_ENV_VARS = {"CARGO_CFG_TARGET_ENV", "CARGO_CFG_TARGET_FAMILY", "CARGO_MANIFEST_DIR", "WINDIR", "OUT_DIR", "RUST_LOG"}
+IGNORED_ENV_VARS = {"CARGO_CFG_TARGET_ARCH", "CARGO_CFG_TARGET_ENV", "CARGO_CFG_TARGET_FAMILY", "CARGO_MANIFEST_DIR", "WINDIR", "OUT_DIR", "RUST_LOG"}
 
 
 def check_lf(path: Path, errors: list[str]) -> str:

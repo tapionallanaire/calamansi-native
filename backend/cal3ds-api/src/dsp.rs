@@ -32,6 +32,9 @@ pub struct DspEvent {
     pub pipe: DspPipe,
 }
 
+/// Takes the sound of a video that is recorded. Called on the emulation thread.
+pub type Record = Box<dyn FnMut(&[[i16; 2]]) + Send>;
+
 /// Every call raises interrupts, not only `tick`: a pipe write answers with one before it returns in
 /// the C++. So events are queued, and `Machine::pump_ports` takes them after each DSP call and at the
 /// end of a slice.
@@ -52,6 +55,10 @@ pub trait DspPort: State + Send {
     fn output_csnd_frame(&mut self, frame: &StereoFrame);
     /// `muted` while a Run-Ahead replay runs; `depth` 0 turns Run-Ahead audio off.
     fn set_run_ahead(&mut self, muted: bool, depth: u32);
+    /// Off while a movie is recorded or played back: frames mixed ahead depend on how the host happens to run.
+    fn allow_mix_ahead(&mut self, allowed: bool);
+    /// Hands over each sample the game makes, for the video dumper. `None` ends it.
+    fn set_recording(&mut self, record: Option<Record>);
     /// Sink, stretching and volume may have changed.
     fn apply_settings(&mut self, settings: &Settings);
 }

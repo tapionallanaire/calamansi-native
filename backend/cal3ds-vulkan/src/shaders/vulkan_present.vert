@@ -1,0 +1,27 @@
+// Copyright 2022 Citra Emulator Project
+// Licensed under GPLv2 or any later version
+// Refer to the misc/licenses/gplv2.txt file included.
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Ported from azahar-rf src/video_core/host_shaders/vulkan_present.vert.
+
+#version 450 core
+#extension GL_ARB_separate_shader_objects : enable
+
+layout (location = 0) in vec2 vert_position;
+layout (location = 1) in vec2 vert_tex_coord;
+layout (location = 0) out vec2 frag_tex_coord;
+
+layout (push_constant, std140) uniform DrawInfo {
+    mat4 modelview_matrix;
+    vec4 screen_area;
+    vec4 image_size;
+    int screen_id_l;
+    int screen_id_r;
+    float output_rows;
+};
+
+void main() {
+    vec4 position = vec4(vert_position, 0.0, 1.0) * modelview_matrix;
+    gl_Position = vec4(position.x, position.y, 0.0, 1.0);
+    frag_tex_coord = vert_tex_coord;
+}

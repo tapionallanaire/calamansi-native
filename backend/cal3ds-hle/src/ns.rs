@@ -1,33 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/hle/service/apt/apt.cpp. Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `svc-a-apt-ipc`: APT:A/S/U and NS:C/S commands, shared font, BCFNT.
 //!
 //! `ns:s` and `ns:c`: title launches asked for by the system. The launch is in `title_launch`.
 
-use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use crate::apt::{self, Apt};
+use crate::{applet_manager, title_launch};
+use cal3ds_api::{
+    ErrorLevel, ErrorModule, ErrorSummary, KResult, ResultCode, State, StateError, StateReader, StateWriter,
+};
 use cal3ds_kernel::Machine;
-use cal3ds_kernel::framework::{Command, Module, Port, PortKind};
+use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::Request;
 
-pub struct Ns {
-    _private: (),
-}
+/// What it knows is `Apt`'s.
+pub struct Ns;
 impl Module for Ns {
     const NAME: &'static str = "NS";
     const PORTS: &'static [Port<Self>] = &[
         Port { name: "ns:s", kind: PortKind::Service, max_sessions: 3, commands: NS_S },
         Port { name: "ns:c", kind: PortKind::Service, max_sessions: 1, commands: NS_C },
     ];
+    /// The state of the host is in `Apt`, which keeps it.
+    const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: true, keeps_host_state: false };
 
-    fn create(m: &mut Machine) -> Self {
-        todo!("svc-a-apt-ipc")
+    fn create(_: &mut Machine) -> Self {
+        Self
     }
 }
 impl State for Ns {
-    fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("svc-a-apt-ipc")
-    }
-    fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("svc-a-apt-ipc")
+    fn save(&self, _: &mut StateWriter<'_>) {}
+    fn load(&mut self, _: &mut StateReader<'_>) -> Result<(), StateError> {
+        Ok(())
     }
 }
 
@@ -57,18 +61,40 @@ static NS_C: &[Command<Ns>] = &[
 // Handlers of the tables above.
 impl Ns {
     fn set_wireless_reboot_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-apt-ipc")
+        let mut args = r.args();
+        args.skip(1);
+        let info = args.static_buffer()?;
+        m.with::<Apt, _>(|apt, _| apt.set_wireless_reboot_info(info));
+        r.reply_ok();
+        Ok(())
     }
-    fn card_update_initialize(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-apt-ipc")
+    fn card_update_initialize(&mut self, _m: &mut Machine, _r: &mut Request) -> KResult {
+        // No card has an update.
+        const NOT_NEEDED: ResultCode =
+            ResultCode::new(11, ErrorModule::CUP, ErrorSummary::NothingHappened, ErrorLevel::Status);
+        Err(NOT_NEEDED)
     }
     fn shutdown_async(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-apt-ipc")
+        applet_manager::request_shutdown(m);
+        r.reply_ok();
+        Ok(())
     }
     fn reboot_system(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-apt-ipc")
+        let mut args = r.args();
+        let (launches_title, title_id, media) = (args.flag()?, args.raw::<u64>()?, args.raw::<u8>()?);
+        args.skip(1);
+        let mode = args.raw::<u8>()?;
+        if launches_title {
+            apt::reboot(m, media, title_id, mode);
+        } else {
+            title_launch::reset(m);
+        }
+        r.reply_ok();
+        Ok(())
     }
     fn reboot_system_clean(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-apt-ipc")
+        title_launch::reset(m);
+        r.reply_ok();
+        Ok(())
     }
 }

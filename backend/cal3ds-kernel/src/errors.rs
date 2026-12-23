@@ -60,6 +60,8 @@ pub const OUT_OF_RANGE: ResultCode = ResultCode::new(D::OutOfRange as u32, M::OS
 /// 0xD8E007FD
 pub const OUT_OF_RANGE_KERNEL: ResultCode =
     ResultCode::new(D::OutOfRange as u32, M::Kernel, S::InvalidArgument, L::Permanent);
+/// A command that is longer than the buffer, or a handle descriptor that goes past the end of its command.
+pub const COMMAND_TOO_LARGE: ResultCode = ResultCode::new(54, M::OS, S::InvalidState, L::Status);
 pub const TIMEOUT: ResultCode = ResultCode::new(D::Timeout as u32, M::OS, S::StatusChanged, L::Info);
 /// 0xD8401823
 pub const NO_PENDING_SESSIONS: ResultCode = ResultCode::new(35, M::OS, S::WouldBlock, L::Permanent);

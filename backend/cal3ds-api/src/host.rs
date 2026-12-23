@@ -3,6 +3,7 @@
 
 use crate::Settings;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
@@ -109,7 +110,8 @@ pub struct KeyboardRequest {
     pub password: bool,
     pub hint: String,
     pub initial: String,
-    /// One to three buttons, left to right. The last one confirms.
+    /// One to three buttons, left to right. The last one confirms. For an empty label the host has a word of its own
+    /// (Cancel, I Forgot, OK).
     pub buttons: Vec<String>,
     pub max_digits: u16,
     pub prevent_digit: bool,
@@ -126,18 +128,28 @@ pub enum HostEvent {
     MiiSelector {
         title: String,
         cancel: bool,
+        /// The first is the standard Mii, which the host may translate.
         names: Vec<String>,
+        /// Of `names`, as the number in `HostCommand::Mii` is.
         initial: usize,
     },
-    /// `err:f` or a failed launch.
+    /// The game goes on without an answer to the last of the two above: takes the dialog away, and sends none.
+    CloseDialog,
+    /// `err:f`, a failed launch, or a fault of the processor. The last has a report and no code.
     GuestError {
-        code: u32,
+        code: Option<u32>,
         text: String,
     },
-    /// Notification LED: pattern of RGBA and its timing, as `ptm:sysm` got it.
+    /// Colour of the notification LED (red, green, blue, 255), whenever it changes; black is off. The patterns of the game
+    /// are played by `mcu`. Each value is a duty cycle, so the brightness is not that of a colour on a screen.
     InfoLed([u8; 4]),
     /// The frame pacer wants another display refresh rate.
     Refresh(f32),
+    /// The app was closed by the shaders of this title the last time it loaded them, which the driver may do again. As
+    /// after an error, the next call of `run_frame` goes on, and loads them.
+    ShaderCacheCrash {
+        title_id: u64,
+    },
     /// Text for the overlay.
     Message(String),
     /// Stage and progress of the shader load.
@@ -159,23 +171,46 @@ pub enum HostCommand {
     Settings(Arc<Settings>),
     SaveState(u32),
     LoadState(u32),
-    /// The content of an amiibo dump, or `None` to take it away.
-    Amiibo(Option<Vec<u8>>),
+    /// The dump of an amiibo, of the host or `content://`, or `None` to take it away. What a game writes on the amiibo
+    /// goes into the file.
+    Amiibo(Option<PathBuf>),
     /// Cheats were edited; read the list again.
     ReloadCheats,
     Pause(bool),
+    /// Errors of the program do not stop it any more, until the session ends.
+    IgnoreErrors(bool),
+    /// Records picture and sound to a file, or ends that.
+    Record(Option<PathBuf>),
     Home,
     Reset,
     Stop,
 }
 
+/// Of the pictures of `cam`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum OutputFormat {
+    /// Y, U, Y, V for two pixels, in the order of memory. ITU-R BT.601 in the full range of a byte.
+    Yuv422,
+    Rgb565,
+}
+
 /// Implemented by the app. Called from backend threads, so it must not call back into the backend and
 /// must return quickly.
 pub trait Host: Send + Sync {
+    /// A press shorter than the time between two calls must still be in one of them.
     fn input(&self) -> InputState;
     fn event(&self, event: HostEvent);
-    /// One RGB565 frame of a camera of the console, or `None` for the still picture of the settings.
-    fn camera(&self, _which: u8, _width: u32, _height: u32) -> Option<Vec<u16>> {
+    /// A game opened a camera of the console (0 outer right, 1 inner, 2 outer left), or is through with it. Until then
+    /// the host may keep the device open, or the picture that the user chose. Count the calls: one camera is opened before
+    /// the one it replaces is closed.
+    fn camera_in_use(&self, _which: u8, _in_use: bool) {}
+    /// A game starts or stops to take pictures with a camera that is in use. In between the device may go off. One that is
+    /// no longer in use takes none.
+    fn camera_captures(&self, _which: u8, _on: bool) {}
+    /// One frame of a camera, of the device or a still picture as the settings say. `None` is a black frame. On a
+    /// worker, so it may wait, for the user to choose a picture for one.
+    fn camera(&self, _which: u8, _width: u32, _height: u32, _format: OutputFormat) -> Option<Vec<u16>> {
         None
     }
     /// Signed 16-bit mono; returns the samples written.
@@ -183,7 +218,7 @@ pub trait Host: Send + Sync {
         0
     }
     fn rumble(&self, _strength: f32) {}
-    /// Percent and charging.
+    /// Percent and charging. `None` counts as full and charging.
     fn battery(&self) -> Option<(u8, bool)> {
         None
     }

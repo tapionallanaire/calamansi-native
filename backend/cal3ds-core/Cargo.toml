@@ -20,7 +20,7 @@ cal3ds-pica.workspace = true
 cal3ds-video.workspace = true
 cal3ds-vulkan.workspace = true
 crc32fast = "1"
-# FFmpeg, if the user has it.
+# The encoders of Android (`libmediandk.so`).
 libloading.workspace = true
 log.workspace = true
 parking_lot.workspace = true

@@ -4,7 +4,7 @@
 //! [`Gfx`] has what nearly every part needs. The texture runtime owns it, because the surface cache
 //! calls the runtime in the middle of its own work; the rasterizer reaches it as `runtime.gfx`.
 //! Nothing keeps a reference to a part that owns it, as the C++ does: pass `&mut Gfx`.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
+#![cfg_attr(not(target_os = "android"), allow(unused_variables, dead_code))] // What only the handheld uses.
 
 pub mod blit_helper;
 pub mod buffers;
@@ -38,6 +38,7 @@ pub struct Gfx {
     /// Draws held back so that their depth comes first. They must be recorded before a pass ends, and
     /// passes end in many places, so they are here and not in the rasterizer.
     pub depth_first: depth_first::DepthFirst,
+    pub bound: pipelines::BoundPipeline,
     pub passes: render_pass::RenderPasses,
     pub updates: descriptors::DescriptorUpdates,
     pub scheduler: scheduler::Scheduler,

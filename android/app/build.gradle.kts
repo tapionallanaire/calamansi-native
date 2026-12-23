@@ -109,6 +109,8 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // A 32-bit program among the 64-bit libraries, which the strip of these does not know.
+            keepDebugSymbols += "**/libnce_runner.so"
         }
     }
 

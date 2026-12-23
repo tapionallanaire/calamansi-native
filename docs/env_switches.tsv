@@ -1,4 +1,9 @@
 name	class	epoch	old_default	meaning
+APPDATA	path			Set by Windows: the backend's data goes into `Azahar` below it if no folder `user` lies beside the program (`cal3ds_common::files::UserDirs::platform_default`)
+CAL3DS_CPP_SHADERS	test			Folder `src/video_core/host_shaders` of the C++ emulator, for the test that compiles its shaders with naga (`cal3ds_vulkan::pipelines::glsl` tests)
+CAL3DS_GDB	test			Which of its programs the ignored test `serve_gdb` offers to a real GDB, a number (`cal3ds_core::gdbstub` tests)
+CAL3DS_NCE_NO_CALLS	test			Set: the ignored test `a_real_runner` ends before the supervisor calls, for a kernel without seccomp (`cal3ds_cpu::nce_host` tests)
+CAL3DS_NCE_RUNNER	test			The program of native execution that the ignored test `a_real_runner` starts (`cal3ds_cpu::nce_host` tests)
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear, `4` Pixels, or both in one: ten times the upscaler (`1` sharp, `2` pixels) plus the FXAA level, as `11`; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
 CALAMANSI_AUDIO_LOW_LATENCY	player			`1` asks Android for its low-latency output and keeps 70 to 100 ms of sound queued instead of 140, falling back to the normal output when refused; `0` default, set from SidePanel Sound
 CALAMANSI_AUDIO_MUTE	player			`1` silences the game; set from SidePanel Sound
@@ -31,14 +36,22 @@ CALAMANSI_TEXTURE_PACKS	player			`1` loads HD texture packs from `<data_dir>/mod
 CALAMANSI_TU_SYSMEM	switch			`1` sets `TU_DEBUG=sysmem` before a custom Turnip driver loads, unless `TU_DEBUG` is set already; default `0`, it can cost performance. Turnip reads it once per process, so a change needs the app restarted
 CALAMANSI_VK_DRIVER	path			Path to an optional custom Vulkan ICD `.so` (such as Mesa Turnip) loaded by `zakuro_gpu::instance` instead of the system Vulkan driver, on Android through libadrenotools; the system's draws when it does not load
 CALAMANSI_WARM_HOLD	switch			`1` holds a game's start, 30 s at most, until the pipelines and vertex programs of its earlier runs are made (`ctr_runtime::warmup`); default `0` makes them behind the running game
+DSP_FIRMWARE	test			File with the DSP firmware of a game for the ignored tests that run it: `backend/cal3ds-audio/tests/dsp.rs`, and `the_real_firmware_answers_as_hle_does` of `cal3ds_audio::dsp_lle`
 GEN7_NATIVE60	switch	6	0	Native 60 fps of Pokemon Sun, Moon, Ultra Sun and Ultra Moon (their `native60.c` under `titles/`), a mask read once when the game starts: `0` off, `0x3` on, `0x7` a self-test whose halfway picture is the tick itself. The app's "60 FPS" row sets it per game
 GEN7_NATIVE60_LOG	diagnostic			How many of the first ticks the Gen 7 native 60 logs (logcat tag `gen7native60`)
 GEN7_START_SKIP	player			`1` lets Start skip a cutscene in Pokemon Sun, Moon, Ultra Sun and Ultra Moon by seeking to 60 ticks before its end (their `start_skip.c`); default `0`
+GITHUB_REF_NAME	path			Set by GitHub Actions while the backend is built: the tag, which becomes the version the backend reports (`backend/cal3ds-common/build.rs`)
+GITHUB_REF_TYPE	path			Set by GitHub Actions while the backend is built: `tag` for a release (`backend/cal3ds-common/build.rs`)
+HOME	path			Set by the system: the backend's data folder on Android for tests that run without the app (`cal3ds_common::files::UserDirs::platform_default`)
 MII_RESOURCE_REFERENCE	test			A console's own Mii resource file for a test to read and write back (`zakuro_core::services::mii_resource` tests)
+ORACLE_GAME	test			Number of one made-up game, for the ignored test `write_events` that writes what the C++ rules are asked (`cal3ds_video::eye_rules` tests)
 ORAS_NATIVE60	switch	6	0	Native 60 fps of Pokemon Omega Ruby, Alpha Sapphire, X, Y and X/Y Legacy (their `native60.c` under `titles/`), a mask of the `N60_` bits read once when the game starts: `0` off, `0x3D87` on. The app's "60 FPS" row sets it per game
 ORAS_NATIVE60_LOG	diagnostic			How many of the first ticks the Gen 6 native 60 logs (logcat tag `native60`)
 ORAS_NATIVE60_PART	diagnostic			Where between two ticks the Gen 6 native 60 puts its extra picture, above `0` to `1` (default `0.5`; `1` is the tick itself, to compare with 30 fps)
+PROFILE	path			Set by Cargo for build scripts: a release build has its revision and the hashes of the shader and recompiler sources in it, others do not and keep no such caches on disk (`backend/cal3ds-common/build.rs`)
 RAYON_NUM_THREADS	switch	6	0	Threads of the worker pool that decodes textures and shades vertices, `0` for one per core; `3` leaves the other cores to the game's own threads. The pool is made once per process, so the first game started decides; games with `baseline < 6` stay on `0`
+RENDER_PASS_LOGS	test			Folder where the test that compares render passes with the C++ writes what each seed recorded, to find the first difference (`cal3ds_vulkan::render_pass` tests)
+TEAK_CASE	test			Opcode and number of one case that the ignored `dump` test of the Teak core prints, to compare with the C++ (`cal3ds_audio::teak` tests)
 TU_DEBUG	switch			Mesa Turnip's own debug options, read by the driver itself; `CALAMANSI_TU_SYSMEM` sets it to `sysmem`
 ZAKURO_3D	switch			Headless runner (`engine/core/examples/boot.rs`) stereoscopic 3D slider position (`0.0` to `1.0`, default `0.0`)
 ZAKURO_CAMERA	path			Headless runner camera image source path

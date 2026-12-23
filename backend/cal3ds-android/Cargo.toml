@@ -9,9 +9,11 @@ bytemuck.workspace = true
 cal3ds-api.workspace = true
 cal3ds-common.workspace = true
 cal3ds-core.workspace = true
+cal3ds-cpu.workspace = true
 cal3ds-fs.workspace = true
 cal3ds-hle.workspace = true
 cal3ds-kernel.workspace = true
+cal3ds-mem.workspace = true
 cal3ds-net.workspace = true
 cal3ds-video.workspace = true
 cal3ds-vulkan.workspace = true
@@ -22,8 +24,15 @@ log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# With the settings of `cal3ds_net::http_config`.
+ureq = { version = "3", default-features = false }
+# Packages of GPU drivers.
+zip.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"
 ndk = { version = "0.9", default-features = false, features = ["api-level-29"] }
 ndk-sys = "0.6"
+
+[dev-dependencies]
+cal3ds-pica.workspace = true

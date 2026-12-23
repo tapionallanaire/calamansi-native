@@ -2,7 +2,6 @@
 //! HLE kernel: time, objects, processes, IPC, SVCs, and the frame that services plug into.
 //!
 //! `errors`, `kernel` and `machine` are contracts of wave 0; the other modules belong to units.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
 
 pub mod errors;
 pub mod framework;

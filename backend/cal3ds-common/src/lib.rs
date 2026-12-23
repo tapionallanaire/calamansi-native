@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Helpers that no 3DS subsystem owns.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
+#![cfg_attr(not(target_arch = "aarch64"), allow(unused_variables, dead_code))] // What only the handheld uses.
 
 pub use bytemuck; // For `bit_fields!`.
 
@@ -13,3 +13,4 @@ pub mod logging;
 pub mod math;
 pub mod settings;
 pub mod settings_files;
+pub mod speculation;

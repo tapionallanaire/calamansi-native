@@ -2,7 +2,7 @@
 //! PICA200: registers, command lists, shaders, shader generators and the software renderer.
 //!
 //! `float`, `facts` and `rasterizer` are contracts of wave 0; the other modules belong to units.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
+#![cfg_attr(not(target_arch = "aarch64"), allow(unused_variables, dead_code))] // What only the handheld uses.
 
 pub mod accelerated;
 pub mod core;

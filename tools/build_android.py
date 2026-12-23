@@ -50,6 +50,10 @@ def main():
     shutil.copy2(so_src, jni_dst / "libcalamansi_native.so")
     print(f"Copied {so_src} ({so_src.stat().st_size / (1024 * 1024):.2f} MiB) -> {jni_dst}")
 
+    # The 3DS backend starts this program for native execution.
+    runner = ROOT / "backend" / "cal3ds-nce-runner" / "build_runner.py"
+    run([sys.executable, str(runner), str(jni_dst / "libnce_runner.so")], cwd=ROOT, env=env)
+
     # FFmpeg for the HD movie import, as its own replaceable libraries (LGPL-2.1-or-later), with its licence
     ffmpeg = build_ffmpeg.build(target_dir.parent / "calamansi-ffmpeg")
     for name in build_ffmpeg.LIBRARIES:

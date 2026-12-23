@@ -79,15 +79,16 @@ pub trait Rasterizer: Send {
         false
     }
     fn reset_heuristics(&mut self) {}
-    fn wants_depth_resets(&self, stencil_too: bool) -> bool {
+    fn wants_depth_resets(&self, _stencil_too: bool) -> bool {
         false
     }
-    /// Memory whose surfaces were only partly drawn, because a rule left the rest out.
+    /// The render target whose parts are still to be fetched from elsewhere (`MemoryWithPartsLeftBehind`), as start and
+    /// end. A draw that samples it has the renderer fetch them.
     fn partly_left_out(&self) -> Option<(PAddr, PAddr)> {
         None
     }
     /// Whether it has something newer than memory in the range.
-    fn holds_newer(&self, addr: PAddr, len: u32) -> bool {
+    fn holds_newer(&self, _addr: PAddr, _len: u32) -> bool {
         false
     }
     fn take_left_out_draw(&mut self) -> Option<LeftOutDraw> {
@@ -101,15 +102,15 @@ pub trait Rasterizer: Send {
         None
     }
 
-    fn load_disk_resources(&mut self, stop: &AtomicBool, progress: LoadProgress<'_>) {}
-    fn switch_disk_resources(&mut self, title_id: u64) {}
-    fn disk_resources_load_crashed(&self, title_id: u64) -> bool {
+    fn load_disk_resources(&mut self, _stop: &AtomicBool, _progress: LoadProgress<'_>) {}
+    fn switch_disk_resources(&mut self, _title_id: u64) {}
+    fn disk_resources_load_crashed(&self, _title_id: u64) -> bool {
         false
     }
-    fn set_free_camera(&mut self, matrix: &[f32; 16], skip_2d: bool) {}
-    fn set_accurate_mul(&mut self, on: bool) {}
+    fn set_free_camera(&mut self, _matrix: &[f32; 16], _skip_2d: bool) {}
+    fn set_accurate_mul(&mut self, _on: bool) {}
     /// Takes over changed settings.
-    fn apply_settings(&mut self, settings: &cal3ds_api::Settings) {}
+    fn apply_settings(&mut self, _settings: &std::sync::Arc<cal3ds_api::Settings>) {}
 }
 
 /// Pictures of command lists that were seen before, by slot.
@@ -117,11 +118,11 @@ pub trait ListResults {
     fn capture(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool;
     fn restore(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool;
     fn release(&mut self, slot: u32);
-    fn fits(&self, pica: &PicaState, slot: u32, area: &Rect<i32>, depth: bool) -> bool {
+    fn fits(&mut self, _pica: &PicaState, _slot: u32, _area: &Rect<i32>, _depth: bool) -> bool {
         true
     }
     /// Pixels that differ from the kept picture. `None` if it cannot compare.
-    fn verify(&mut self, pica: &PicaState, slot: u32, area: &Rect<i32>) -> Option<u32> {
+    fn verify(&mut self, _pica: &PicaState, _slot: u32, _area: &Rect<i32>) -> Option<u32> {
         None
     }
 }

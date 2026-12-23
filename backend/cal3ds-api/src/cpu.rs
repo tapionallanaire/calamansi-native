@@ -54,6 +54,7 @@ pub enum Halt {
 pub enum SvcExit {
     /// Carry on with the same thread.
     Continue,
-    /// Leave `run` with [`Halt::Reschedule`].
+    /// Leave `run` with [`Halt::Reschedule`]. Needed for another thread, and also when the call changed code
+    /// (`Kernel::code_changes`) or the page table: a core looks at neither before it is run again.
     Stop,
 }

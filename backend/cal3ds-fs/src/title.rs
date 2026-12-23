@@ -3,200 +3,95 @@
 //!
 //! CIA, ticket, title metadata, certificates and OTP. Sizes and offsets come from files the user picked:
 //! check them before use.
+//!
+//! Except for the CIA header and the OTP everything is big endian. Tickets, title metadata and certificates start with a
+//! signature: its type, the signature, and zeros up to a multiple of 0x40, where the signed part begins.
 
-use crate::ecc;
-use crate::smdh::Smdh;
 use crate::{LoadError, LoadResult};
-use cal3ds_common::files::RandomRead;
-use std::sync::Arc;
+use aes::Aes128;
+use aes::cipher::block_padding::NoPadding;
+use aes::cipher::{BlockDecryptMut, KeyIvInit};
+
+mod certificate;
+mod cia;
+mod otp;
+#[cfg(test)]
+mod tests;
+mod ticket;
+mod tmd;
+
+pub use certificate::{Certificate, public_key_type};
+pub use cia::{Cia, CiaLayout};
+pub use otp::Otp;
+pub use ticket::Ticket;
+pub use tmd::{Content, TitleMetadata, content_index};
+
+/// `FileSys::SignatureType`.
+pub mod signature_type {
+    pub const RSA_4096_SHA1: u32 = 0x10000;
+    pub const RSA_2048_SHA1: u32 = 0x10001;
+    pub const ELLIPTIC_SHA1: u32 = 0x10002;
+    pub const RSA_4096_SHA256: u32 = 0x10003;
+    pub const RSA_2048_SHA256: u32 = 0x10004;
+    pub const ECDSA_SHA256: u32 = 0x10005;
+}
 
 /// Bytes of the signature after the type word; `None` for an unknown type.
 pub fn signature_size(kind: u32) -> Option<usize> {
+    use signature_type::*;
     match kind {
-        0x10000 | 0x10003 => Some(0x200),
-        0x10001 | 0x10004 => Some(0x100),
-        0x10002 | 0x10005 => Some(0x3C),
+        RSA_4096_SHA1 | RSA_4096_SHA256 => Some(0x200),
+        RSA_2048_SHA1 | RSA_2048_SHA256 => Some(0x100),
+        ELLIPTIC_SHA1 | ECDSA_SHA256 => Some(0x3C),
         _ => None,
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Content {
-    pub id: u32,
-    pub index: u16,
-    /// Bits 0 encrypted, 14 optional, 15 shared.
-    pub kind: u16,
-    pub size: u64,
-    pub hash: [u8; 0x20],
+const SECTION_ALIGNMENT: usize = 0x40;
+
+/// Type, signature, and the rest of `data` from the signed part on.
+///
+/// As in the C++, the signed part behind an ECDSA signature is expected at 0x40, although certificates and tickets are
+/// written with it at 0x80. No title of the shop has such a signature.
+fn split_signature(data: &[u8]) -> LoadResult<(u32, Vec<u8>, &[u8])> {
+    let kind = u32::from_be_bytes(*data.first_chunk().ok_or(LoadError::Error)?);
+    let Some(size) = signature_size(kind) else {
+        log::error!("Bad signature {kind:#x}");
+        return Err(LoadError::Error);
+    };
+    let signature = data.get(4..4 + size).ok_or(LoadError::Error)?;
+    let signed = data.get((4 + size).next_multiple_of(SECTION_ALIGNMENT)..).ok_or(LoadError::Error)?;
+    Ok((kind, signature.to_vec(), signed))
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TitleMetadata {
-    pub signature_type: u32,
-    pub signature: Vec<u8>,
-    pub issuer: String,
-    pub format_version: u8,
-    pub system_version: u64,
-    pub title_id: u64,
-    pub title_type: u32,
-    pub save_size: u32,
-    pub title_version: u16,
-    pub boot_content: u16,
-    pub contents: Vec<Content>,
-    signed: Vec<u8>,
+
+/// The caller has checked that `data` is long enough.
+fn field<const N: usize>(data: &[u8], at: usize) -> [u8; N] {
+    *data[at..].first_chunk().expect("the length was checked")
 }
-impl TitleMetadata {
-    pub fn parse(data: &[u8]) -> LoadResult<Self> {
-        todo!("fs-title-formats")
-    }
-    pub fn to_bytes(&self) -> Vec<u8> {
-        todo!("fs-title-formats")
-    }
-    pub fn content_iv(&self, index: usize) -> [u8; 16] {
-        todo!("fs-title-formats")
-    }
-    pub fn signed_data(&self) -> &[u8] {
-        &self.signed
-    }
-    pub fn hashes_match(&self) -> bool {
-        todo!("fs-title-formats")
+fn put(data: &mut [u8], at: usize, value: &[u8]) {
+    data[at..at + value.len()].copy_from_slice(value);
+}
+/// A text field ends at its first zero.
+fn text(field: &[u8]) -> String {
+    let end = field.iter().position(|byte| *byte == 0).unwrap_or(field.len());
+    String::from_utf8_lossy(&field[..end]).into_owned()
+}
+/// Leaves a field alone that has this text already, because what follows the zero is signed too.
+fn put_text(field: &mut [u8], value: &str) {
+    if text(field) != value {
+        let len = value.len().min(field.len());
+        field.fill(0);
+        put(field, 0, &value.as_bytes()[..len]);
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Ticket {
-    pub signature_type: u32,
-    pub signature: Vec<u8>,
-    pub issuer: String,
-    pub format_version: u8,
-    pub title_key: [u8; 16],
-    pub ticket_id: u64,
-    pub console_id: u32,
-    pub title_id: u64,
-    pub title_version: u16,
-    pub common_key_index: u8,
-    raw: Vec<u8>,
+/// AES-CBC in place. The length is a multiple of 16.
+fn decrypt_cbc(key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) {
+    cbc::Decryptor::<Aes128>::new(key.into(), iv.into())
+        .decrypt_padded_mut::<NoPadding>(data)
+        .expect("a whole number of blocks");
 }
-impl Ticket {
-    pub fn parse(data: &[u8]) -> LoadResult<Self> {
-        todo!("fs-title-formats")
-    }
-    pub fn to_bytes(&self) -> Vec<u8> {
-        self.raw.clone()
-    }
-    /// `None` without the common key.
-    pub fn decrypted_title_key(&self) -> Option<[u8; 16]> {
-        todo!("fs-title-formats")
-    }
-    pub fn is_personal(&self) -> bool {
-        todo!("fs-title-formats")
-    }
-    pub fn has_rights(&self, content: u16) -> bool {
-        todo!("fs-title-formats")
-    }
-    pub fn signed_data(&self) -> Vec<u8> {
-        todo!("fs-title-formats")
-    }
-}
-
-/// CIA file. Contents stay in the file.
-pub struct Cia {
-    pub ticket: Ticket,
-    pub tmd: TitleMetadata,
-    pub dependencies: Vec<u64>,
-    pub core_version: u32,
-    pub smdh: Option<Smdh>,
-    pub layout: CiaLayout,
-    file: Option<Arc<dyn RandomRead>>,
-}
-/// Offsets and sizes of the sections, known once the 0x2020 bytes of the header are.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CiaLayout {
-    pub certificates: (u64, u32),
-    pub ticket: (u64, u32),
-    pub tmd: (u64, u32),
-    pub contents: (u64, u64),
-    pub metadata: (u64, u32),
-    present: Vec<u8>,
-}
-impl CiaLayout {
-    pub const HEADER_SIZE: usize = 0x2020;
-    pub fn parse(header: &[u8]) -> LoadResult<Self> {
-        todo!("fs-title-formats")
-    }
-    pub fn is_present(&self, index: u16) -> bool {
-        self.present.get(index as usize >> 3).is_some_and(|byte| byte & (0x80 >> (index & 7)) != 0)
-    }
-}
-impl Cia {
-    pub fn open(file: Arc<dyn RandomRead>) -> LoadResult<Self> {
-        todo!("fs-title-formats")
-    }
-    /// Offset in the file and size.
-    pub fn content(&self, index: usize) -> Option<(u64, u64)> {
-        todo!("fs-title-formats")
-    }
-    pub fn content_file(&self, index: usize) -> LoadResult<Arc<dyn RandomRead>> {
-        todo!("fs-title-formats")
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Certificate {
-    pub signature_type: u32,
-    pub signature: Vec<u8>,
-    pub issuer: [u8; 0x40],
-    pub key_type: u32,
-    pub name: [u8; 0x40],
-    pub expiration: u32,
-    pub public_key: Vec<u8>,
-    private_key: Option<ecc::PrivateKey>,
-}
-impl Certificate {
-    /// With the bytes it took.
-    pub fn parse(data: &[u8]) -> LoadResult<(Self, usize)> {
-        todo!("fs-title-formats")
-    }
-    pub fn to_bytes(&self) -> Vec<u8> {
-        todo!("fs-title-formats")
-    }
-    pub fn verify_issued_by(&self, issuer: &Certificate) -> bool {
-        todo!("fs-title-formats")
-    }
-    pub fn verify(&self, data: &[u8], signature: &ecc::Signature) -> bool {
-        todo!("fs-title-formats")
-    }
-    pub fn sign(&self, data: &[u8]) -> Option<ecc::Signature> {
-        todo!("fs-title-formats")
-    }
-    pub fn agree(&self, other: &ecc::PublicKey) -> Option<Vec<u8>> {
-        todo!("fs-title-formats")
-    }
-    /// A child certificate with a new key, signed by `parent`.
-    pub fn issue_ecc(parent: &Certificate, issuer: [u8; 0x40], name: [u8; 0x40], expiration: u32) -> Option<Self> {
-        todo!("fs-title-formats")
-    }
-    pub fn from_private_key(
-        issuer: [u8; 0x40],
-        name: [u8; 0x40],
-        expiration: u32,
-        key: ecc::PrivateKey,
-        signature: ecc::Signature,
-    ) -> Self {
-        todo!("fs-title-formats")
-    }
-}
-
-/// `otp.bin` of the user's console.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Otp {
-    pub device_id: u32,
-    pub is_dev: bool,
-    pub certificate_expiration: u32,
-    pub certificate_private_key: [u8; 0x20],
-    pub certificate_signature: [u8; 0x3C],
-}
-impl Otp {
-    pub fn parse(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Result<Self, LoadError> {
-        todo!("fs-title-formats")
-    }
+/// Titles and tickets take their big-endian id as the start of the IV.
+fn iv_of(id: u64) -> [u8; 16] {
+    (u128::from(id) << 64).to_be_bytes()
 }

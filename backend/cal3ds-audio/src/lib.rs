@@ -2,7 +2,7 @@
 //! Sound: the DSP in two versions (HLE, and LLE on a Teak interpreter), CSND, and the output stream.
 //!
 //! `teak_bus` is a contract of wave 0; the other modules belong to units.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
+#![cfg_attr(not(target_os = "android"), allow(unused_variables, dead_code))] // What only the handheld uses.
 
 pub mod aac;
 pub mod codec;
@@ -26,8 +26,10 @@ use std::sync::Arc;
 /// The DSP the settings ask for.
 pub fn open(memory: Arc<GuestMemory>, settings: &Settings, pacing: Arc<Pacing>) -> Box<dyn DspPort> {
     let output = output::Output::new(settings, pacing);
-    match settings.audio_emulation {
+    let mut dsp: Box<dyn DspPort> = match settings.audio_emulation {
         AudioEmulation::Hle => Box::new(dsp_hle::DspHle::new(memory, output)),
         kind => Box::new(dsp_lle::DspLle::new(memory, output, kind == AudioEmulation::LleMultithreaded)),
-    }
+    };
+    dsp.apply_settings(settings);
+    dsp
 }

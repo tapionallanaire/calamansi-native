@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/file_sys (archive_backend, file_backend, directory_backend, delay_generator).
+// Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `fs-archive-base`: Archive, file and directory traits, guest paths, error codes, delay model, host-disk files, save-data archive semantics.
 //!
 //! What `fs:USER` can open: archives by id, files and directories in them, and how long the console
 //! would take for it.
+//!
+//! # States and Run-Ahead
+//!
+//! Boost rebuilt archives, files and directories from their class names. Here their owner does it: for each open file it
+//! saves the archive, the [`ArchivePath`] and the [`Mode`], and calls [`ArchiveFile::save`]. To load, it keeps the file
+//! it still has under that key, or opens it again **without `create`**, and calls [`ArchiveFile::load`]. A file that stays
+//! in its box over a rollback keeps its handle and what it has cached.
+//!
+//! What changes the host during a frame of Run-Ahead that may be thrown away goes through
+//! [`cal3ds_common::speculation`].
 
-use cal3ds_api::KResult;
+use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
 use cal3ds_common::bit_fields;
+use cal3ds_common::math::utf16_to_string;
+use std::any::Any;
+use std::sync::atomic::AtomicU32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u32)]
@@ -41,9 +56,12 @@ bit_fields! {
         create, set_create: 2, 1;
     }
 }
+impl Mode {
+    pub const READ_ONLY: Self = Self(1);
+}
 
-/// `FileSys::Path`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// `FileSys::Path`. `{:?}` is the text for the log (`DebugStr`).
+#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ArchivePath {
     #[default]
     Invalid,
@@ -53,18 +71,106 @@ pub enum ArchivePath {
     Wide(Vec<u16>),
 }
 impl ArchivePath {
-    /// From a command: kind and bytes, with the terminator.
+    /// From a command: kind and bytes, with the terminator. The last character goes, whatever it is. NULs before it stay,
+    /// for games that give the size of their buffer.
     pub fn from_guest(kind: u32, data: &[u8]) -> Self {
-        todo!("fs-archive-base")
+        match kind {
+            1 => Self::Empty,
+            2 => Self::Binary(data.to_vec()),
+            3 => {
+                let text = &data[..data.len().saturating_sub(1)];
+                // The C++ hands bytes that are no UTF-8 to the host as they are. Here each becomes a character of its own:
+                // with U+FFFD for all of them, two names of the game could be one file.
+                Self::Char(match std::str::from_utf8(text) {
+                    Ok(text) => text.to_owned(),
+                    Err(_) => text.iter().map(|&byte| char::from(byte)).collect(),
+                })
+            }
+            4 => {
+                let units = data.as_chunks().0.iter().map(|unit| u16::from_le_bytes(*unit));
+                Self::Wide(units.take((data.len() / 2).saturating_sub(1)).collect())
+            }
+            _ => Self::Invalid,
+        }
     }
+    /// `LowPathType`, as in a command.
+    pub fn kind(&self) -> u32 {
+        match self {
+            Self::Invalid => 0,
+            Self::Empty => 1,
+            Self::Binary(_) => 2,
+            Self::Char(_) => 3,
+            Self::Wide(_) => 4,
+        }
+    }
+    /// The bytes without a terminator.
     pub fn as_binary(&self) -> Vec<u8> {
-        todo!("fs-archive-base")
+        match self {
+            Self::Binary(data) => data.clone(),
+            Self::Char(text) => text.clone().into_bytes(),
+            Self::Wide(units) => units.iter().flat_map(|unit| unit.to_le_bytes()).collect(),
+            Self::Empty => Vec::new(),
+            Self::Invalid => {
+                log::error!("an invalid path has no bytes");
+                Vec::new()
+            }
+        }
     }
 }
-/// UTF-8 text of a path that names a file.
+impl From<&str> for ArchivePath {
+    fn from(path: &str) -> Self {
+        Self::Char(path.to_owned())
+    }
+}
+/// UTF-8 text of a path that names a file. Nothing for one that is no text.
 impl std::fmt::Display for ArchivePath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        todo!("fs-archive-base")
+        match self {
+            Self::Char(text) => f.write_str(text),
+            Self::Wide(units) => f.write_str(&utf16_to_string(units)),
+            Self::Empty => Ok(()),
+            Self::Invalid | Self::Binary(_) => {
+                log::error!("the path {self:?} is no text");
+                Ok(())
+            }
+        }
+    }
+}
+impl std::fmt::Debug for ArchivePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid => f.write_str("[Invalid]"),
+            Self::Empty => f.write_str("[Empty]"),
+            Self::Binary(data) => {
+                f.write_str("[Binary: ")?;
+                data.iter().try_for_each(|byte| write!(f, "{byte:02x}"))?;
+                f.write_str("]")
+            }
+            Self::Char(_) => write!(f, "[Char: {self}]"),
+            Self::Wide(_) => write!(f, "[Wchar: {self}]"),
+        }
+    }
+}
+impl State for ArchivePath {
+    fn save(&self, w: &mut StateWriter<'_>) {
+        w.pod(&self.kind());
+        match self {
+            Self::Invalid | Self::Empty => {}
+            Self::Binary(data) => w.slice(data),
+            Self::Char(text) => w.text(text),
+            Self::Wide(units) => w.slice(units),
+        }
+    }
+    fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
+        *self = match r.pod::<u32>()? {
+            0 => Self::Invalid,
+            1 => Self::Empty,
+            2 => Self::Binary(r.vec()?),
+            3 => Self::Char(r.text()?),
+            4 => Self::Wide(r.vec()?),
+            _ => return Err(StateError::Invalid("unknown kind of a path")),
+        };
+        Ok(())
     }
 }
 
@@ -78,14 +184,19 @@ pub struct FormatInfo {
     pub padding: [u8; 3],
 }
 
-/// Directory entry as the guest reads it, 0x228 bytes.
+/// Directory entry as the guest reads it, 0x228 bytes. <http://3dbrew.org/wiki/FSDir:Read#Entry_format>
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct DirEntry {
+    /// NUL-terminated.
     pub name: [u16; 0x106],
+    /// 8.3 name, NUL-terminated: `longfilename` is `LONGFI~1`.
     pub short_name: [u8; 9],
+    /// The console has 0x0A, 0x70 or 0xFD here.
     pub unknown1: u8,
+    /// Spaces for a directory, NUL-terminated.
     pub extension: [u8; 4],
+    /// On the console 1, and 0 or 8.
     pub unknown2: [u8; 2],
     pub is_directory: u8,
     pub is_hidden: u8,
@@ -93,10 +204,20 @@ pub struct DirEntry {
     pub is_read_only: u8,
     pub size: u64,
 }
-const _: () = assert!(size_of::<DirEntry>() == 0x228);
+const _: () = {
+    assert!(size_of::<FormatInfo>() == 16);
+    assert!(size_of::<DirEntry>() == 0x228);
+    assert!(std::mem::offset_of!(DirEntry, short_name) == 0x20C);
+    assert!(std::mem::offset_of!(DirEntry, extension) == 0x216);
+    assert!(std::mem::offset_of!(DirEntry, is_archive) == 0x21E);
+    assert!(std::mem::offset_of!(DirEntry, size) == 0x220);
+};
 
 /// An open file. Reads may come from a worker thread.
-pub trait ArchiveFile: Send + Sync {
+///
+/// `Any` is for `am`, which takes back the file that it gave to a session: `(file as &mut dyn Any).downcast_mut()`.
+pub trait ArchiveFile: Any + Send + Sync {
+    /// Fewer bytes than asked for only at the end of the file.
     fn read(&self, offset: u64, out: &mut [u8]) -> KResult<usize>;
     fn write(&self, offset: u64, data: &[u8], flush: bool, update_time: bool) -> KResult<usize>;
     fn size(&self) -> u64;
@@ -110,8 +231,14 @@ pub trait ArchiveFile: Send + Sync {
     fn is_slow(&self) -> bool {
         false
     }
-    fn is_cached(&self, offset: u64, len: usize) -> bool {
+    fn is_cached(&self, _offset: u64, _len: usize) -> bool {
         false
+    }
+    /// What a state needs beside archive, path and mode. See the module's text.
+    fn save(&self, _w: &mut StateWriter<'_>) {}
+    /// Reads what [`save`](Self::save) wrote.
+    fn load(&mut self, _r: &mut StateReader<'_>) -> Result<(), StateError> {
+        Ok(())
     }
 }
 pub trait ArchiveDirectory: Send {
@@ -119,6 +246,11 @@ pub trait ArchiveDirectory: Send {
     fn read(&mut self, out: &mut [DirEntry]) -> usize;
     fn is_slow(&self) -> bool {
         false
+    }
+    /// As for a file: how far the guest has read, and in what.
+    fn save(&self, _w: &mut StateWriter<'_>) {}
+    fn load(&mut self, _r: &mut StateReader<'_>) -> Result<(), StateError> {
+        Ok(())
     }
 }
 pub trait Archive: Send + Sync {
@@ -134,14 +266,21 @@ pub trait Archive: Send + Sync {
     fn free_bytes(&self) -> u64;
     fn close(&self) {}
     fn control(&self, action: u32, input: &[u8], output: &mut [u8]) -> KResult {
-        log::warn!("archive control {action:#x} is not implemented");
+        log::warn!(
+            "{}: control {action:#010x} is not implemented, {:#x} bytes in, {:#x} out",
+            self.name(),
+            input.len(),
+            output.len()
+        );
         Ok(())
     }
     fn set_secure_value(&self, slot: u32, value: u64, flush: bool) -> KResult {
+        log::warn!("{}: secure value {slot:#x} = {value:#018x} is not kept, flush {flush}", self.name());
         Ok(())
     }
     /// Exists, belongs to a game card, value.
     fn secure_value(&self, slot: u32) -> KResult<(bool, bool, u64)> {
+        log::warn!("{}: secure value {slot:#x} is not implemented", self.name());
         Ok((false, true, 0))
     }
     fn open_delay_ns(&self) -> u64 {
@@ -170,9 +309,87 @@ pub struct Delays {
     pub read_minimum_ns: u64,
 }
 impl Delays {
+    /// Measured for a RomFS, and taken for all that has no numbers of its own.
     pub const DEFAULT: Self =
-        Self { open_ns: 171_700, read_ns_per_byte: 94.0, read_offset_ns: 582_778.0, read_minimum_ns: 663_124 };
+        Self { open_ns: 9_438_006, read_ns_per_byte: 94.0, read_offset_ns: 582_778.0, read_minimum_ns: 663_124 };
+    /// Files of save data and of the SD card: averages of an O3DS and an O2DS, measured with
+    /// <https://gist.github.com/B3n30/ac40eac20603f519ff106107f4ac9182> (reading) and
+    /// <https://gist.github.com/FearlessTobi/c37e143c314789251f98f2c45cd706d2> (opening).
+    pub const SAVE_DATA: Self =
+        Self { open_ns: 269_082, read_ns_per_byte: 183.0, read_offset_ns: 524_879.0, read_minimum_ns: 631_826 };
+
     pub fn read_ns(&self, len: usize) -> u64 {
         ((len as f64 * self.read_ns_per_byte + self.read_offset_ns) as u64).max(self.read_minimum_ns)
+    }
+}
+
+/// For measurements: the nanoseconds per byte that a RomFS read takes instead of its own, or 0. The C++ has it in profile
+/// builds, and Android sets it from `debug.azahar.read_slope`.
+pub static DEBUG_ROMFS_NS_PER_BYTE: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cal3ds_api::StateMode;
+
+    #[test]
+    fn delays_are_those_of_the_cpp() {
+        let default = |len: u64| (len * 94 + 582_778).max(663_124);
+        let save = |len: u64| (len * 183 + 524_879).max(631_826);
+        for len in [0, 1, 584, 585, 854, 855, 4096, 0x10_0000, u32::MAX as usize] {
+            assert_eq!(Delays::DEFAULT.read_ns(len), default(len as u64), "{len}");
+            assert_eq!(Delays::SAVE_DATA.read_ns(len), save(len as u64), "{len}");
+        }
+        assert_eq!((Delays::DEFAULT.open_ns, Delays::SAVE_DATA.open_ns), (9_438_006, 269_082));
+    }
+
+    #[test]
+    fn paths_from_the_guest() {
+        let wide: Vec<u8> = "/é\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let path = ArchivePath::from_guest(4, &wide);
+        assert_eq!(path, ArchivePath::Wide(vec![0x2F, 0xE9]));
+        assert_eq!((path.to_string(), format!("{path:?}")), ("/é".into(), "[Wchar: /é]".into()));
+        assert_eq!(path.as_binary(), [0x2F, 0, 0xE9, 0]);
+        // An odd byte at the end is not part of a character.
+        assert_eq!(ArchivePath::from_guest(4, &[0x2F, 0, 0, 0, 7]), ArchivePath::Wide(vec![0x2F]));
+
+        let path = ArchivePath::from_guest(3, b"/a\0\0");
+        assert_eq!(path, ArchivePath::Char("/a\0".into()));
+        assert_eq!(path.as_binary(), b"/a\0");
+        // Two names in Shift-JIS stay two names.
+        assert_ne!(ArchivePath::from_guest(3, b"/\x82\xA0\0"), ArchivePath::from_guest(3, b"/\x82\xA2\0"));
+
+        let path = ArchivePath::from_guest(2, &[0x0A, 0xFF, 0]);
+        assert_eq!(format!("{path:?}"), "[Binary: 0aff00]");
+        assert_eq!((path.to_string(), path.as_binary()), (String::new(), vec![0x0A, 0xFF, 0]));
+
+        assert_eq!(ArchivePath::from_guest(1, &[0]), ArchivePath::Empty);
+        assert_eq!(ArchivePath::from_guest(0, &[0]), ArchivePath::Invalid);
+        assert_eq!(ArchivePath::from_guest(5, &[0]), ArchivePath::Invalid);
+        // The C++ throws at these.
+        assert_eq!(ArchivePath::from_guest(3, &[]), ArchivePath::Char(String::new()));
+        assert_eq!(ArchivePath::from_guest(4, &[1]), ArchivePath::Wide(Vec::new()));
+    }
+
+    #[test]
+    fn paths_in_a_state() {
+        let paths = [
+            ArchivePath::Invalid,
+            ArchivePath::Empty,
+            ArchivePath::Binary(vec![1, 2, 3]),
+            "/a/b".into(),
+            ArchivePath::Wide(vec![0x2F, 0xD800]),
+        ];
+        let mut out = Vec::new();
+        let mut w = StateWriter::new(&mut out, StateMode::SaveState);
+        paths.iter().for_each(|path| path.save(&mut w));
+        w.pod(&5u32);
+        let mut r = StateReader::new(&out, StateMode::SaveState);
+        for path in &paths {
+            let mut loaded = ArchivePath::Invalid;
+            loaded.load(&mut r).unwrap();
+            assert_eq!(&loaded, path);
+        }
+        assert!(ArchivePath::Invalid.load(&mut r).is_err());
     }
 }

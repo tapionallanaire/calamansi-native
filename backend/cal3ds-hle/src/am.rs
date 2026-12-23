@@ -1,21 +1,106 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/hle/service/am (am.h, am.cpp lines 2119 to 5895, am_app, am_net, am_sys, am_u).
+// Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `svc-a-am-ipc`: AM services am:app, am:net, am:sys, am:u.
 //!
-//! `am:app`, `am:net`, `am:sys` and `am:u`: the commands of the title manager (`am.cpp` lines 2119 to 5895).
-//! What they install and read is in `am_install`.
+//! `am:app`, `am:net`, `am:sys` and `am:u`: the commands of the title manager. What they install and read is in
+//! [`am_install`](crate::am_install).
+//!
+//! | file | commands |
+//! |---|---|
+//! | `titles` | programs, updates and DLC that are installed |
+//! | `tickets` | tickets, rights, certificates and the console's id |
+//! | `cia` | what is in a CIA file of the guest |
+//! | `import` | installation, as one CIA or piece by piece |
+//!
+//! `am:app` and `am:net` can answer for the console that an Artic server runs on; the other two have no such client.
+//!
+//! What is being imported is not in a state, as in the C++. During a frame that Run-Ahead may throw away nothing is
+//! changed: see [`put_off`].
+//!
+//! Where this differs from the C++:
+//!
+//! - `GetImportTitleContexts` reads each title id. The C++ reads the first one again and again.
+//! - `GetImportTitleContextList` writes nothing if the guest has room for nothing. The C++ writes one id.
+//! - An import that is given up or replaced ends at once, not when the guest has closed the last of its files. A content
+//!   file of an earlier import is refused, as metadata is; the C++ then deletes a file of the current one.
+//! - A content that is cancelled counts from 0 again.
+//! - `ExportTicketWrapped` fails without the key of the console. The C++ ends the program.
+//! - A list that does not fit in the guest's buffer is an error, where the C++ ends the program.
 
-use crate::am_install::BundledCias;
-use cal3ds_api::{KResult, State, StateError, StateReader, StateWriter};
+use crate::am_install::{self, BundledCias, CiaWriter, ImportContexts, ImportSession, TitleLists, codes};
+use crate::fs::Fs;
+use bytemuck::Pod;
+use cal3ds_api::{
+    ErrorDescription, ErrorLevel, ErrorModule, ErrorSummary, KRef, KResult, ResultCode, State, StateError, StateMode,
+    StateReader, StateWriter,
+};
+use cal3ds_common::speculation;
+use cal3ds_fs::archive::MediaType;
 use cal3ds_kernel::Machine;
+use cal3ds_kernel::errors::INVALID_BUFFER_DESCRIPTOR;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
-use cal3ds_kernel::ipc::Request;
-use cal3ds_net::artic::Client;
-use std::path::Path;
+use cal3ds_kernel::ipc::{Lane, MappedBuffer, Request, Wake};
+use cal3ds_kernel::process::{CodeSet, Process};
+use cal3ds_net::artic::{self, Client};
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+
+mod cia;
+mod import;
+#[cfg(test)]
+mod tests;
+mod tickets;
+mod titles;
+
+const TITLE_HIGH_UPDATE: u32 = 0x0004_000E;
+const TITLE_HIGH_DLC: u32 = 0x0004_008C;
+/// Data of a system title.
+const TITLE_HIGH_DATA: u32 = 0x0004_000D;
+
+const fn usage(description: u32) -> ResultCode {
+    ResultCode::new(description, ErrorModule::AM, ErrorSummary::InvalidArgument, ErrorLevel::Usage)
+}
+const INVALID_TITLE: ResultCode = usage(31);
+const SYSTEM_TITLE: ResultCode = usage(44);
+const INVALID_TITLE_IN_LIST: ResultCode = usage(60);
+const INVALID_SIZE: ResultCode = usage(ErrorDescription::InvalidSize as u32);
+/// For tickets and data of the console. A title that is missing is [`codes::NOT_FOUND`].
+const NOTHING_FOUND: ResultCode =
+    ResultCode::new(ErrorDescription::NotFound as u32, ErrorModule::AM, ErrorSummary::NotFound, ErrorLevel::Permanent);
+/// Not an error for the guest.
+const ALREADY_DONE: ResultCode =
+    ResultCode::new(ErrorDescription::AlreadyDone as u32, ErrorModule::AM, ErrorSummary::Success, ErrorLevel::Success);
+
+/// The title that arrives piece by piece.
+#[derive(Clone)]
+struct Importing {
+    session: ImportSession,
+    title_id: u64,
+    media: MediaType,
+}
+impl Importing {
+    fn is(&self, session: &ImportSession) -> bool {
+        Arc::ptr_eq(&self.session, session)
+    }
+}
 
 pub struct Am {
-    _private: (),
+    /// A CIA is being installed.
+    cia_installing: bool,
+    forced_new_3ds: Option<bool>,
+    system_updater_mutex: Option<KRef>,
+
+    lists: Arc<TitleLists>,
+    bundle: BundledCias,
+    artic: Option<Arc<Client>>,
+    importing: Option<Importing>,
+    contexts: Arc<Mutex<ImportContexts>>,
 }
+const AM_APP_PORT: u16 = 0;
+const AM_NET_PORT: u16 = 1;
 impl Module for Am {
     const NAME: &'static str = "AM";
     const PORTS: &'static [Port<Self>] = &[
@@ -27,35 +112,212 @@ impl Module for Am {
     const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: false, keeps_host_state: true };
 
     fn create(m: &mut Machine) -> Self {
-        todo!("svc-a-am-ipc")
+        Self {
+            cia_installing: false,
+            forced_new_3ds: None,
+            system_updater_mutex: Some(m.kernel.create_mutex(None, "AM::SystemUpdaterMutex")),
+            lists: Arc::default(),
+            bundle: BundledCias::default(),
+            artic: None,
+            importing: None,
+            contexts: Arc::default(),
+        }
+    }
+}
+impl Drop for Am {
+    fn drop(&mut self) {
+        self.lists.stop();
     }
 }
 impl State for Am {
     fn save(&self, w: &mut StateWriter<'_>) {
-        todo!("svc-a-am-ipc")
+        w.section(*b"AM  ", 1, |w| {
+            w.flag(self.cia_installing);
+            w.pod(&match self.forced_new_3ds {
+                None => 0u8,
+                Some(false) => 1,
+                Some(true) => 2,
+            });
+            w.object(self.system_updater_mutex.as_ref());
+        });
     }
+    /// The lists stay. After a save state was loaded, `scan_for_all_titles` looks what there is now.
     fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
-        todo!("svc-a-am-ipc")
+        r.section(*b"AM  ", |r, version| {
+            if version != 1 {
+                return Err(StateError::Version { found: version, want: 1 });
+            }
+            self.cia_installing = r.flag()?;
+            self.forced_new_3ds = match r.pod::<u8>()? {
+                0 => None,
+                1 => Some(false),
+                2 => Some(true),
+                _ => return Err(StateError::Invalid("the kind of console of am")),
+            };
+            self.system_updater_mutex = r.object()?;
+            Ok(())
+        })?;
+        // The files of an import are gone. At a rollback they are still there, and so is the import.
+        if r.mode() == StateMode::SaveState {
+            self.give_up_import();
+            *self.contexts.lock() = ImportContexts::default();
+        }
+        Ok(())
     }
 }
 impl Am {
+    /// Looks for titles and tickets on another thread. The core calls it after a boot and after a save state was loaded.
     pub fn scan_for_all_titles(&mut self, m: &mut Machine) {
-        todo!("svc-a-am-ipc")
+        let card = game_card(m);
+        let wait = m.settings.deterministic_async_operations;
+        self.lists.scan_all(&m.dirs, &self.bundle, card.as_deref(), wait);
     }
+    fn scan_titles(&mut self, m: &mut Machine, media: MediaType) {
+        let card = game_card(m);
+        let wait = m.settings.deterministic_async_operations;
+        self.lists.scan_titles(&m.dirs, &self.bundle, card.as_deref(), media, wait);
+    }
+    /// For `am:app` and `am:net`.
     pub fn use_artic_client(&mut self, client: Arc<Client>) {
-        todo!("svc-a-am-ipc")
+        self.artic = Some(client);
     }
     /// A bundle holds its update and DLC beside the game; `am` lists them as installed titles.
     pub fn register_bundle(&mut self, path: &Path) -> bool {
-        todo!("svc-a-am-ipc")
+        self.bundle.register(path)
     }
     pub fn bundle(&self) -> &BundledCias {
-        todo!("svc-a-am-ipc")
+        &self.bundle
     }
     /// Device id of an Old or a New 3DS, whatever the settings say.
     pub fn force_device_id(&mut self, new_3ds: bool) {
-        todo!("svc-a-am-ipc")
+        self.forced_new_3ds = Some(new_3ds);
     }
+
+    fn artic(&self, r: &Request) -> Option<Arc<Client>> {
+        self.artic.clone().filter(|_| matches!(r.target.port, AM_APP_PORT | AM_NET_PORT))
+    }
+    fn importing(&self) -> KResult<&Importing> {
+        self.importing.as_ref().ok_or(ResultCode::UNKNOWN)
+    }
+    fn give_up_import(&mut self) {
+        if let Some(importing) = self.importing.take() {
+            importing.session.lock().cancel();
+        }
+    }
+    fn new_writer(&self, m: &Machine, media: MediaType, from_cdn: bool) -> CiaWriter {
+        let mut writer = CiaWriter::new(&m.dirs, media, from_cdn);
+        writer.set_compression(m.settings.compress_cia_installs);
+        writer
+    }
+
+    /// Does `work`, which reads or writes files of the host, on another thread, and then `done` on this one.
+    fn run<T: Send + 'static>(
+        &mut self,
+        m: &mut Machine,
+        r: &mut Request,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, &mut Machine, &mut Request, T) -> KResult + Send + 'static,
+    ) -> KResult {
+        // `run_async` would call `done` while this module is on the stack. And a frame that may be thrown away never waits
+        // for a worker.
+        if m.settings.deterministic_async_operations || speculation::is_active() {
+            let value = work();
+            return done(self, m, r, value);
+        }
+        r.run_async(
+            m,
+            Lane::Other,
+            false,
+            |_| (work(), Duration::ZERO),
+            |m, r, value| m.with::<Self, _>(|am, m| done(am, m, r, value)).unwrap_or(Err(ResultCode::UNKNOWN)),
+        );
+        Ok(())
+    }
+}
+
+/// What an Artic server says: the result code of the console, which is no error, and buffers.
+type Answer = (ResultCode, artic::Response);
+
+/// Asks the Artic server and gives `done` the answer. It may take long, or for ever.
+fn ask(
+    m: &mut Machine,
+    r: &mut Request,
+    client: Arc<Client>,
+    question: artic::Request,
+    done: impl FnOnce(&mut Request, KResult<Answer>) -> KResult + Send + 'static,
+) -> KResult {
+    if put_off(m, r) {
+        return Ok(());
+    }
+    let work = move || {
+        let answer = client.send(question).ok_or(ResultCode::UNKNOWN)?;
+        let code = ResultCode(answer.result as u32);
+        if code.is_error() { Err(code) } else { Ok((code, answer)) }
+    };
+    r.run_async(m, Lane::Net, false, |_| (work(), Duration::ZERO), |_, r, answer| done(r, answer));
+    Ok(())
+}
+/// The first buffer of an answer.
+fn first_buffer((_, answer): &Answer) -> KResult<&[u8]> {
+    answer.buffer(0).ok_or(ResultCode::UNKNOWN)
+}
+
+/// For commands that change something on the host or in an import, neither of which is in a checkpoint. If Run-Ahead may
+/// throw this frame away it is told to, and the thread sleeps for the rest of it.
+fn put_off(m: &mut Machine, r: &mut Request) -> bool {
+    let is_active = speculation::is_active();
+    if is_active {
+        speculation::note_abort();
+        r.sleep(m, "am in Run-Ahead", None, Wake::default());
+    }
+    is_active
+}
+
+/// The card in the slot.
+fn game_card(m: &mut Machine) -> Option<PathBuf> {
+    m.with::<Fs, _>(|fs, _| fs.gamecard().map(Path::to_path_buf)).flatten()
+}
+fn may_decrypt(m: &Machine, r: &Request) -> bool {
+    let process = m.kernel.get::<Process>(r.process);
+    let code = process.and_then(|process| m.kernel.get::<CodeSet>(process.code_set.id()));
+    code.is_some_and(|code| am_install::may_decrypt(code.program_id))
+}
+
+fn title_high(title_id: u64) -> u32 {
+    (title_id >> 32) as u32
+}
+/// `None` if there is no such medium.
+fn medium(value: u32) -> Option<MediaType> {
+    match value {
+        0 => Some(MediaType::Nand),
+        1 => Some(MediaType::Sdmc),
+        2 => Some(MediaType::GameCard),
+        _ => None,
+    }
+}
+/// One that titles can be installed on.
+fn installable(media: Option<MediaType>) -> KResult<MediaType> {
+    media.filter(|media| am_install::is_installable(*media)).ok_or(codes::INVALID_MEDIA_TYPE)
+}
+
+/// `count` elements at the start of the buffer. The count is the guest's, so it is compared before memory is taken.
+fn read_list<T: Pod>(buffer: &MappedBuffer, count: u32) -> KResult<Vec<T>> {
+    if u64::from(count) * size_of::<T>() as u64 > u64::from(buffer.len()) {
+        log::error!(target: "Service.AM", "A buffer of {:#x} bytes does not have {count} elements", buffer.len());
+        return Err(INVALID_BUFFER_DESCRIPTOR);
+    }
+    let mut out = vec![T::zeroed(); count as usize];
+    if count != 0 {
+        buffer.read(0, bytemuck::cast_slice_mut(&mut out))?;
+    }
+    Ok(out)
+}
+fn write_list<T: Pod>(buffer: &MappedBuffer, items: &[T]) -> KResult {
+    if items.is_empty() { Ok(()) } else { buffer.write(0, bytemuck::cast_slice(items)) }
+}
+/// Not more than the guest says there is room for.
+fn write_part(buffer: &MappedBuffer, room: u32, data: &[u8]) -> KResult {
+    write_list(buffer, &data[..data.len().min(room as usize)])
 }
 
 static AM_APP: &[Command<Am>] = &[
@@ -377,262 +639,3 @@ static AM_U: &[Command<Am>] = &[
     Command { id: 0x0418, name: "BeginImportProgramForOverWrite", run: None },
     Command { id: 0x0419, name: "BeginImportSystemProgram", run: None },
 ];
-
-// Handlers of the tables above.
-impl Am {
-    fn get_dlc_content_info_count(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn find_dlc_content_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn list_dlc_content_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn delete_contents(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_dlc_title_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn list_data_title_ticket_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn is_data_title_in_use(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_patch_title_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_programs(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_program_list(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_program_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn delete_user_program(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_product_code(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn delete_ticket(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_tickets(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_ticket_list(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_device_id(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_import_title_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_import_title_context_list(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_import_title_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn delete_import_title_context(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_import_content_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_import_content_context_list(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_import_content_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn needs_cleanup(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn do_cleanup(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn query_available_title_database(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_personalized_ticket_info_list(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_import_title_contexts_filtered(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_import_title_context_list_filtered(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn check_content_rights(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_program_infos_ignore_platform(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn check_content_rights_ignore_platform(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn begin_import_program(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn begin_import_program_temporarily(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn cancel_import_program(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn end_import_program(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn end_import_program_without_commit(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn commit_import_programs(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_program_info_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_system_menu_data_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_dependency_list_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_transfer_size_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_core_version_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_required_size_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn commit_import_programs_and_update_firmware_auto(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn delete_program(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_system_updater_mutex(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_meta_size_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_meta_data_from_cia(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn begin_import_ticket(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn end_import_ticket(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn begin_import_title(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn stop_import_title(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn resume_import_title(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn cancel_import_title(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn end_import_title(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn commit_import_titles(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn begin_import_tmd(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn end_import_tmd(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn create_import_content_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn begin_import_content(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn stop_import_content(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn resume_import_content(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn cancel_import_content(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn end_import_content(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_current_import_content_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_current_import_content_context_list(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_current_import_content_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn sign(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_device_cert(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn import_certificates(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn import_certificate(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn commit_import_titles_and_update_firmware_auto(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn delete_ticket_id(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_ticket_ids(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_ticket_id_list(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_tickets_of_program(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn list_ticket_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn get_num_current_content_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn find_current_content_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn list_current_content_infos(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn calculate_context_required_size(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn update_import_content_contexts(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-    fn export_ticket_wrapped(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        todo!("svc-a-am-ipc")
-    }
-}

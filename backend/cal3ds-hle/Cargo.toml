@@ -32,3 +32,7 @@ sha1 = "0.10"
 sha2 = "0.10"
 socket2 = "0.6"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+
+[dev-dependencies]
+# A test that runs a program on the services.
+cal3ds-cpu.workspace = true

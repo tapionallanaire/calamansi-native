@@ -302,7 +302,8 @@ pub struct Settings {
     pub dynamic_resolution: bool,
     pub antialiasing: AntiAliasingMethod,
     pub use_integer_scaling: bool,
-    /// 0 to 1000
+    /// 0 to 1000 percent, 0 for no limit. Always the one in force: while turbo is on, the host sends settings that have
+    /// `turbo_limit` here. The C++ keeps a temporary limit beside it.
     pub frame_limit: f64,
     /// 0 to 1000
     pub turbo_limit: f64,
