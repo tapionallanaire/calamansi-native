@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/hle/service/cam (y2r_u). Copyright Citra / Azahar Emulator Project contributors.
 //! Unit `svc-a-cam-y2r`: CAM cameras and the Y2R service.
 //!
 //! `y2r:u`: the picture format converter. The conversion itself is `y2r_convert`.
@@ -89,7 +90,7 @@ const OUT_OF_RANGE: ResultCode = ResultCode(0xE0E0_53FD);
 const INVALID_ENUM: ResultCode = ResultCode(0xE0E0_53ED);
 
 /// What a number stands for.
-trait Numbered: Copy + 'static {
+pub(crate) trait Numbered: Copy + 'static {
     const ALL: &'static [Self];
 }
 #[rustfmt::skip]
@@ -108,8 +109,8 @@ impl Numbered for BlockAlignment {
     const ALL: &'static [Self] = &[Self::Linear, Self::Block8x8];
 }
 /// Numbers that stand for nothing leave the setting as it was. The C++ keeps them and fails at the conversion.
-fn choose<T: Numbered>(slot: &mut T, raw: u32) {
-    match T::ALL.get(raw as usize) {
+pub(crate) fn choose<T: Numbered>(slot: &mut T, raw: u8) {
+    match T::ALL.get(usize::from(raw)) {
         Some(value) => *slot = *value,
         None => log::error!("{} has no {raw}", std::any::type_name::<T>()),
     }
@@ -189,10 +190,10 @@ impl State for Y2r {
             }
             let c = &mut self.config;
             let formats: [u8; 4] = r.pod()?;
-            choose(&mut c.input_format, formats[0].into());
-            choose(&mut c.output_format, formats[1].into());
-            choose(&mut c.rotation, formats[2].into());
-            choose(&mut c.alignment, formats[3].into());
+            choose(&mut c.input_format, formats[0]);
+            choose(&mut c.output_format, formats[1]);
+            choose(&mut c.rotation, formats[2]);
+            choose(&mut c.alignment, formats[3]);
             [c.input_line_width, c.input_lines, c.alpha] = r.pod()?;
             c.coefficients = r.pod()?;
             for buffer in [&mut c.source_y, &mut c.source_u, &mut c.source_v, &mut c.source_yuyv, &mut c.destination] {
@@ -249,8 +250,8 @@ impl ConversionConfig {
         }
         Ok(())
     }
-    fn set_standard_coefficient(&mut self, index: u32) -> KResult {
-        self.coefficients = *STANDARD_COEFFICIENTS.get(index as usize).ok_or(INVALID_ENUM)?;
+    fn set_standard_coefficient(&mut self, index: u8) -> KResult {
+        self.coefficients = *STANDARD_COEFFICIENTS.get(usize::from(index)).ok_or(INVALID_ENUM)?;
         Ok(())
     }
 }
@@ -505,13 +506,13 @@ impl Y2r {
     fn set_package_parameter(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
         let package: Package = r.args().raw()?;
         let config = &mut self.config;
-        choose(&mut config.input_format, package.input_format.into());
-        choose(&mut config.output_format, package.output_format.into());
-        choose(&mut config.rotation, package.rotation.into());
-        choose(&mut config.alignment, package.alignment.into());
+        choose(&mut config.input_format, package.input_format);
+        choose(&mut config.output_format, package.output_format);
+        choose(&mut config.rotation, package.rotation);
+        choose(&mut config.alignment, package.alignment);
         config.set_input_line_width(package.input_line_width)?;
         config.set_input_lines(package.input_lines)?;
-        config.set_standard_coefficient(package.standard_coefficient.into())?;
+        config.set_standard_coefficient(package.standard_coefficient)?;
         config.alpha = package.alpha;
         r.reply_ok();
         Ok(())
@@ -564,41 +565,202 @@ fn buffer(r: &mut Request) -> KResult<ConversionBuffer> {
 mod tests {
     use super::*;
     use crate::services::testing::Rig;
-    use cal3ds_kernel::ipc::{copy_handles, header};
+    use cal3ds_api::StateMode;
+    use cal3ds_kernel::ipc::{COMMAND_WORDS, copy_handles, header};
+    use cal3ds_kernel::objects::Event;
+
+    struct Console {
+        rig: Rig,
+        session: KRef,
+        process: u32,
+    }
+    impl Console {
+        fn new() -> Self {
+            let mut rig = Rig::new();
+            cal3ds_kernel::framework::install::<Y2r>(&mut rig.m);
+            let session = rig.connect("y2r:u").unwrap();
+            let me = rig.m.kernel.strong(rig.process).unwrap();
+            let process = rig.give(&me);
+            Self { rig, session, process }
+        }
+        fn call(&mut self, id: u16, args: &[u32]) -> [u32; COMMAND_WORDS] {
+            self.rig.call(&self.session, &[&[header(id, args.len() as u32, 0)], args].concat())
+        }
+        fn set(&mut self, id: u16, args: &[u32]) {
+            assert_eq!(self.call(id, args)[..2], [header(id, 1, 0), 0]);
+        }
+        fn refuses(&mut self, id: u16, args: &[u32], code: ResultCode) {
+            assert_eq!(self.call(id, args)[..2], [header(id, 1, 0), code.0]);
+        }
+        fn get(&mut self, id: u16) -> u32 {
+            let reply = self.call(id, &[]);
+            assert_eq!(reply[..2], [header(id, 2, 0), 0]);
+            reply[2]
+        }
+        fn plane(&mut self, id: u16, from: u32, size: u32, unit: u32) {
+            let at = self.rig.memory().0 + from;
+            let command = [header(id, 4, 2), at, size, unit, 0, copy_handles(1), self.process];
+            assert_eq!(self.rig.call(&self.session, &command)[..2], [header(id, 1, 0), 0]);
+        }
+        /// A picture of 8 by 8 in planes, whose luma counts up, to RGB565 at 0x200.
+        fn picture(&mut self, rotation: u32) {
+            let luma: [u8; 64] = std::array::from_fn(|i| i as u8 * 4);
+            self.rig.space().write_block(self.rig.memory(), &luma);
+            self.rig.space().write_block(self.rig.memory().offset(64), &[0x80; 64]);
+            self.set(0x2B, &[]);
+            self.set(0x29, &[0x0000_0300 | rotation << 16, 8 | 8 << 16, 0]);
+            self.plane(0x10, 0, 64, 8);
+            self.plane(0x11, 64, 32, 4);
+            self.plane(0x12, 96, 32, 4);
+            self.plane(0x18, 0x200, 128, 16);
+        }
+        fn result(&self) -> [u16; 64] {
+            self.rig.space().read(self.rig.memory().offset(0x200))
+        }
+        fn signalled(&mut self) -> bool {
+            let event = self.rig.m.with::<Y2r, _>(|y2r, _| y2r.completed.id()).unwrap();
+            self.rig.m.kernel.get::<Event>(event).unwrap().signalled
+        }
+    }
 
     #[test]
     fn converts_a_picture_and_tells_when_it_is_ready() {
-        let mut rig = Rig::new();
-        cal3ds_kernel::framework::install::<Y2r>(&mut rig.m);
-        let y2r = rig.connect("y2r:u").unwrap();
-        let me = rig.m.kernel.strong(rig.process).unwrap();
-        let process = rig.give(&me);
-        let at = rig.memory();
-        // A grey picture of 8 by 8: luma alone counts.
-        rig.space().write_block(at, &[0x80; 64 * 2]);
+        let mut console = Console::new();
+        console.picture(0);
+        console.set(0x26, &[]);
+        assert_eq!((console.get(0x28), console.signalled()), (1, false));
+        // 50,000 cycles are 186 microseconds, and each command takes 40.
+        console.rig.reply_after(90_000);
+        assert_eq!(console.get(0x28), 1);
+        console.rig.reply_after(40_000);
+        assert_eq!((console.get(0x28), console.signalled()), (0, true));
 
-        let ok = |reply: [u32; 64]| assert_eq!(reply[1], 0, "{reply:08X?}");
-        ok(rig.call(&y2r, &[header(0x2B, 0, 0)]));
-        // 4:2:2 in planes to RGB565, lines, Rec. 601.
-        ok(rig.call(&y2r, &[header(0x29, 3, 0), 0x0000_0300, 8 | 8 << 16, 0]));
-        let mut plane = |command, from: u32, size, unit| {
-            ok(rig.call(&y2r, &[header(command, 4, 2), at.0 + from, size, unit, 0, copy_handles(1), process]));
-        };
-        plane(0x10, 0, 64, 8);
-        plane(0x11, 64, 32, 4);
-        plane(0x12, 96, 32, 4);
-        plane(0x18, 0x200, 128, 16);
-        ok(rig.call(&y2r, &[header(0x26, 0, 0)]));
-        assert_eq!(rig.call(&y2r, &[header(0x28, 0, 0)])[2], 1);
-        rig.reply_after(1_000_000);
-        assert_eq!(rig.call(&y2r, &[header(0x28, 0, 0)])[2], 0);
+        let picture = console.result();
+        let parts = picture.map(|pixel| [pixel >> 11, pixel >> 6 & 0x1F, pixel & 0x1F]);
+        for (at, [red, green, blue]) in parts.into_iter().enumerate() {
+            let grey = at as u16 / 2;
+            assert!(red.abs_diff(grey) <= 1 && green.abs_diff(grey) <= 1 && blue.abs_diff(grey) <= 1, "{picture:04X?}");
+        }
+    }
 
-        let mut picture = [0; 128];
-        rig.space().read_block(cal3ds_api::VAddr(at.0 + 0x200), &mut picture);
-        let first = u16::from_le_bytes([picture[0], picture[1]]);
-        assert!(first != 0 && picture.chunks(2).all(|pixel| pixel == first.to_le_bytes()), "{picture:02X?}");
-        let (red, green, blue) = (first >> 11, first >> 6 & 0x1F, first & 0x1F);
-        assert!(red.abs_diff(green) <= 1 && green.abs_diff(blue) <= 1, "{first:04X}");
-        assert_eq!(rig.call(&y2r, &[header(0x1A, 1, 0), 12])[1], OUT_OF_RANGE.0);
+    #[test]
+    fn turns_a_picture() {
+        let mut console = Console::new();
+        console.picture(0);
+        console.set(0x26, &[]);
+        let straight = console.result();
+        let at = |x: usize, y: usize| straight[y * 8 + x];
+        for (rotation, from) in [
+            (1, (|x, y| (y, 7 - x)) as fn(usize, usize) -> (usize, usize)),
+            (2, |x, y| (7 - x, 7 - y)),
+            (3, |x, y| (7 - y, x)),
+        ] {
+            console.picture(rotation);
+            assert_eq!(console.get(0x06), rotation);
+            console.set(0x26, &[]);
+            let want: [u16; 64] = std::array::from_fn(|i| {
+                let (x, y) = from(i % 8, i / 8);
+                at(x, y)
+            });
+            assert_eq!(console.result(), want, "{rotation}");
+        }
+    }
+
+    #[test]
+    fn a_conversion_that_is_stopped_or_started_anew() {
+        let mut console = Console::new();
+        console.picture(0);
+        console.set(0x26, &[]);
+        console.set(0x27, &[]);
+        assert_eq!(console.get(0x28), 0);
+        console.rig.reply_after(1_000_000);
+        assert!(!console.signalled());
+
+        // The second one counts its time from its own start, and there is one event.
+        console.set(0x26, &[]);
+        console.rig.reply_after(100_000);
+        console.set(0x26, &[]);
+        console.rig.reply_after(50_000);
+        assert_eq!(console.get(0x28), 1);
+        console.rig.reply_after(100_000);
+        assert_eq!((console.get(0x28), console.signalled()), (0, true));
+        let next = console.rig.m.with::<Y2r, _>(|y2r, m| m.timing.time_left(y2r.completion, 0)).unwrap();
+        assert_eq!(next, None);
+        // `DriverInitialize` takes the signal back.
+        console.set(0x2B, &[]);
+        assert!(!console.signalled());
+    }
+
+    #[test]
+    fn values_that_the_console_refuses() {
+        let mut console = Console::new();
+        console.set(0x1A, &[1024]);
+        console.set(0x1C, &[100]);
+        for width in [0, 12, 1032, 0xFFFF] {
+            console.refuses(0x1A, &[width], OUT_OF_RANGE);
+        }
+        for lines in [0, 1025] {
+            console.refuses(0x1C, &[lines], OUT_OF_RANGE);
+        }
+        assert_eq!((console.get(0x1B), console.get(0x1D)), (1024, 100));
+        // Taken, but without effect.
+        console.set(0x1C, &[1024]);
+        assert_eq!(console.get(0x1D), 100);
+
+        console.refuses(0x20, &[4], INVALID_ENUM);
+        console.refuses(0x21, &[4], INVALID_ENUM);
+        // The setter takes a byte, the getter the whole word.
+        console.refuses(0x21, &[0x100], INVALID_ENUM);
+        console.set(0x20, &[0x101]);
+        assert_eq!(console.call(0x1F, &[])[2], 0x0193_0100);
+        console.set(0x20, &[3]);
+        let coefficients = console.call(0x1F, &[]);
+        assert_eq!(coefficients[..6], [header(0x1F, 5, 0), 0, 0x01CA_012A, 0x0036_0088, 0xE0FC_021C, 0xDBDF_099C]);
+        assert_eq!(console.call(0x21, &[3])[2..6], coefficients[2..6]);
+
+        // A package takes effect up to what is wrong with it.
+        console.refuses(0x29, &[0x0102_0104, 7 | 8 << 16, 0], OUT_OF_RANGE);
+        assert_eq!([2, 4, 6, 8, 0x1B].map(|id| console.get(id)), [4, 1, 2, 1, 1024]);
+        console.refuses(0x29, &[0, 16 | 8 << 16, 0x0055_0009], INVALID_ENUM);
+        assert_eq!([0x1B, 0x1D, 0x23].map(|id| console.get(id)), [16, 8, 0]);
+        console.set(0x29, &[0x0001_0203, 24 | 32 << 16, 0x0055_0002]);
+        assert_eq!(console.call(0x2D, &[])[..5], [header(0x2D, 4, 0), 0, 0x0001_0203, 24 | 32 << 16, 0x0055_0002]);
+    }
+
+    #[test]
+    fn what_the_driver_starts_with_and_what_a_state_holds() {
+        let mut console = Console::new();
+        let weights: [u32; 8] = std::array::from_fn(|i| (2 * i as u32 + 1) << 16 | 2 * i as u32);
+        console.set(0x24, &weights);
+        for id in [0x09, 0x0B, 0x0D] {
+            console.set(id, &[1]);
+        }
+        console.picture(1);
+        console.set(0x22, &[0x7F]);
+        console.set(0x26, &[]);
+        // `DriverFinalize` changes nothing.
+        console.set(0x2C, &[]);
+        let mut state = Vec::new();
+        let mut w = StateWriter::new(&mut state, StateMode::RunAhead);
+        console.rig.m.kernel.save(&mut w);
+        console.rig.m.timing.save(&mut w);
+        console.rig.m.with::<Y2r, _>(|y2r, _| y2r.save(&mut w));
+
+        console.set(0x2B, &[]);
+        assert_eq!([2, 4, 6, 8, 0x1B, 0x1D, 0x23].map(|id| console.get(id)), [0, 0, 0, 0, 1024, 8, 0]);
+        assert_eq!(console.call(0x1F, &[])[2..6], [0; 4]);
+        console.rig.reply_after(1_000_000);
+        assert_eq!(console.get(0x28), 0);
+
+        let mut r = StateReader::new(&state, StateMode::RunAhead);
+        console.rig.m.kernel.load(&mut r).unwrap();
+        console.rig.m.timing.load(&mut r).unwrap();
+        console.rig.m.with::<Y2r, _>(|y2r, _| y2r.load(&mut r).unwrap());
+        // First of all, or the conversion is over by then.
+        assert_eq!([0x28, 4, 6, 0x1B, 0x23].map(|id| console.get(id)), [1, 3, 1, 8, 0x7F]);
+        assert_eq!([0x0A, 0x0C, 0x0E].map(|id| console.get(id)), [1; 3]);
+        assert_eq!(console.call(0x25, &[])[2..10], weights);
+        console.rig.reply_after(1_000_000);
+        assert_eq!((console.get(0x28), console.signalled()), (0, true));
     }
 }
