@@ -326,11 +326,12 @@ impl Game {
     fn put_miis(&self, owner: &PlayerOptions) -> Result<()> {
         /// The shared data with the play coins.
         const SHARED: u64 = 0x0004_8000_F000_000B;
-        let folder = cal3ds_fs::ext_save::path(&self.dirs, cal3ds_fs::archive::MediaType::Nand, SHARED);
-        if !folder.exists() {
+        // where it is depends on who made it
+        let folder = || cal3ds_fs::ext_save::path(&self.dirs, cal3ds_fs::archive::MediaType::Nand, SHARED);
+        if !folder().exists() {
             ptm::set_play_coins(&self.dirs, ptm::play_coins(&self.dirs)); // makes it
         }
-        let file = folder.join("user").join(mii_selector::DATABASE_FILE);
+        let file = folder().join(mii_selector::DATABASE_FILE);
         let there = match std::fs::read(&file) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             there => there?,
