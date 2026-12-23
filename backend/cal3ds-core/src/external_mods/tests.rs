@@ -125,6 +125,11 @@ fn links_are_refused() {
         std::os::unix::fs::symlink(target, temp.0.join(picked).join("romfs/a")).unwrap();
         assert_eq!(temp.import(picked).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
+    // The folder of the mod itself, inside of the picked one.
+    temp.write("elsewhere/code.ips", b"");
+    fs::create_dir_all(temp.0.join("wrapped")).unwrap();
+    std::os::unix::fs::symlink("../elsewhere", temp.0.join("wrapped/mod")).unwrap();
+    assert_eq!(temp.import("wrapped").unwrap_err().kind(), io::ErrorKind::InvalidData);
     assert!(!temp.0.join("user").exists());
 }
 
@@ -201,7 +206,8 @@ fn ids_fit_the_setting_and_the_loader() {
 /// Only the check, never [`remove`]: with a mistake in it that would delete what these name.
 #[test]
 fn a_path_is_no_file_name() {
-    for path in ["", ".", "..", "/", "\\", "/a", "a/", "a/b", "a\\b", "../a", "..\\a", "a/.."] {
+    for path in ["", ".", "..", "...", " ", ".. ", ". .", "/", "\\", "/a", "a/", "a/b", "a\\b", "../a", "..\\a", "a/.."]
+    {
         assert!(!is_file_name(path), "{path}");
     }
     #[cfg(windows)]
@@ -353,6 +359,8 @@ struct Tree(PathBuf);
 const TREE: &str = "content://external-mods-test/tree/primary%3Azelda%2Fcitra";
 impl Tree {
     fn host(&self, path: &str) -> PathBuf {
+        // Below `same` each folder is that one again, as with an app that looks at the start of the path only.
+        let path = path.find("same").map_or(path, |at| &path[..at + 4]);
         self.0.join(path.strip_prefix(TREE).unwrap().trim_start_matches(['/', '\\']))
     }
 }
@@ -364,8 +372,10 @@ impl StorageProvider for Tree {
     fn list(&self, path: &str) -> io::Result<Vec<String>> {
         let mut names: Vec<_> =
             fs::read_dir(self.host(path))?.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
-        if self.host(path).join("evil").exists() {
-            names.push("../../evil".into());
+        for (mark, name) in [("evil", "../../evil"), ("lost", "not there")] {
+            if self.host(path).join(mark).exists() {
+                names.push(name.into());
+            }
         }
         Ok(names)
     }
@@ -388,5 +398,16 @@ fn a_folder_of_androids_picker_is_imported() {
     temp.write("picked/romfs/evil", b"");
     let error = import(&temp.dirs(), TITLE, Path::new(TREE)).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    assert_eq!(list(&temp.dirs(), TITLE).len(), 1);
+    fs::remove_file(temp.0.join("picked/romfs/evil")).unwrap();
+
+    // Half way through the copy. Nothing of it stays.
+    temp.write("picked/romfs/lost", b"");
+    let error = import(&temp.dirs(), TITLE, Path::new(TREE)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    fs::remove_file(temp.0.join("picked/romfs/lost")).unwrap();
+
+    temp.write("picked/romfs/same/same/x", b"");
+    let error = import(&temp.dirs(), TITLE, Path::new(TREE)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(entries(&managed_folder(&temp.dirs(), TITLE)).len(), 1);
 }

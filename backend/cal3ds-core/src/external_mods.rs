@@ -255,6 +255,9 @@ pub fn import(dirs: &UserDirs, title_id: u64, from: &Path) -> io::Result<Externa
         log::error!("could not import {}: {error}", source.display());
         io::Error::new(error.kind(), format!("Failed to copy mod files: {error}"))
     };
+    if source.ancestors().take_while(|path| *path != from).any(is_link) {
+        return Err(copy_failed(io::Error::new(io::ErrorKind::InvalidData, "the folder of the mod is a link")));
+    }
     // All of it before the first copy: the source may be a folder around the one that is written.
     let mut plan = Vec::new();
     plan_copy(&source, Path::new(""), &mut plan).map_err(copy_failed)?;
@@ -289,10 +292,19 @@ pub fn remove(dirs: &UserDirs, title_id: u64, id: &str) -> io::Result<()> {
     files::delete_dir_all(&managed_folder(dirs, title_id).join(id))
 }
 
-/// Whether this names something right in a folder: no path, no `..`, no drive.
+/// Whether this names something right in a folder: no path, no `..`, no drive. Windows drops points and spaces at the end,
+/// so a name of nothing else could be the folder itself or the one around it.
 fn is_file_name(name: &str) -> bool {
     let mut parts = Path::new(name).components();
-    !name.contains(['/', '\\']) && matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None))
+    let is_empty = name.trim_end_matches([' ', '.']).is_empty();
+    !is_empty
+        && !name.contains(['/', '\\'])
+        && matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None))
+}
+
+/// A path that is not the host's is none.
+fn is_link(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|data| data.is_symlink())
 }
 
 /// Whether a mod may start here. An empty folder does not count.
@@ -328,16 +340,20 @@ fn content_folder(picked: &Path, title: &str) -> Option<PathBuf> {
 /// Everything below `folder`, folders before what is in them: where it is, its place in the mod, and whether it is a
 /// folder.
 fn plan_copy(folder: &Path, place: &Path, plan: &mut Vec<(PathBuf, PathBuf, bool)>) -> io::Result<()> {
+    /// No mod goes this deep. A storage provider that takes a folder for the one around it would never end.
+    const MAX_DEPTH: usize = 64;
     let refused = |name: &str, why| io::Error::new(io::ErrorKind::InvalidData, format!("{name:?} {why}"));
+    if place.components().count() > MAX_DEPTH {
+        return Err(refused(&place.to_string_lossy(), "is too deep"));
+    }
     for name in files::list(folder)? {
         // Android's storage providers are other apps, and give any name they like.
         if !is_file_name(&name) {
             return Err(refused(&name, "is not a file name"));
         }
         let (from, place) = (folder.join(&name), place.join(&name));
-        // It could lead to files that are not the mod's, or back to a folder around it. A path that is not the host's
-        // is none.
-        if from.symlink_metadata().is_ok_and(|data| data.is_symlink()) {
+        // It could lead to files that are not the mod's, or back to a folder around it.
+        if is_link(&from) {
             return Err(refused(&name, "is a link"));
         }
         let is_dir = files::is_dir(&from);
