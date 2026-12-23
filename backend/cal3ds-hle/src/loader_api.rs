@@ -72,7 +72,7 @@ pub trait AppLoader: Send {
     fn code(&mut self) -> LoadResult<Vec<u8>> {
         Err(LoadError::NotImplemented)
     }
-    fn icon(&mut self, prefer_update: bool) -> LoadResult<Vec<u8>> {
+    fn icon(&mut self, _prefer_update: bool) -> LoadResult<Vec<u8>> {
         Err(LoadError::NotImplemented)
     }
     fn banner(&mut self) -> LoadResult<Vec<u8>> {
@@ -93,7 +93,7 @@ pub trait AppLoader: Send {
     fn update_romfs(&mut self) -> LoadResult<Arc<dyn RomFs>> {
         Err(LoadError::NotImplemented)
     }
-    fn title(&mut self, prefer_update: bool) -> LoadResult<String> {
+    fn title(&mut self, _prefer_update: bool) -> LoadResult<String> {
         Err(LoadError::NotImplemented)
     }
     /// `false` when a server holds the title.

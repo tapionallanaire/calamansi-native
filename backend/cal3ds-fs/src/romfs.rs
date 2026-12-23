@@ -31,7 +31,7 @@ pub trait RomFs: Send + Sync {
     fn allows_cached_reads(&self) -> bool {
         false
     }
-    fn is_cached(&self, offset: u64, len: usize) -> bool {
+    fn is_cached(&self, _offset: u64, _len: usize) -> bool {
         false
     }
 }
@@ -197,10 +197,10 @@ impl Archive for IvfcArchive {
     fn name(&self) -> String {
         "IVFC".into()
     }
-    fn open_file(&self, path: &ArchivePath, mode: Mode, attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
+    fn open_file(&self, _path: &ArchivePath, _mode: Mode, _attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
         Ok(file(self.romfs.clone(), Delays::DEFAULT))
     }
-    fn open_directory(&self, path: &ArchivePath) -> KResult<Box<dyn ArchiveDirectory>> {
+    fn open_directory(&self, _path: &ArchivePath) -> KResult<Box<dyn ArchiveDirectory>> {
         Ok(Box::new(IvfcDirectory))
     }
     fn delete_file(&self, path: &ArchivePath) -> KResult {
@@ -212,15 +212,15 @@ impl Archive for IvfcArchive {
             ErrorLevel::Status,
         ))
     }
-    fn rename_file(&self, from: &ArchivePath, to: &ArchivePath) -> KResult {
+    fn rename_file(&self, from: &ArchivePath, _to: &ArchivePath) -> KResult {
         log::error!("IVFC archive: cannot rename the file {from:?}");
         Err(ResultCode::UNKNOWN)
     }
-    fn delete_directory(&self, path: &ArchivePath, recursively: bool) -> KResult {
+    fn delete_directory(&self, path: &ArchivePath, _recursively: bool) -> KResult {
         log::error!("IVFC archive: cannot delete the directory {path:?}");
         Err(ResultCode::UNKNOWN)
     }
-    fn create_file(&self, path: &ArchivePath, size: u64, attributes: u32) -> KResult {
+    fn create_file(&self, path: &ArchivePath, _size: u64, _attributes: u32) -> KResult {
         log::error!("IVFC archive: cannot create the file {path:?}");
         Err(ResultCode::new(
             ErrorDescription::NotAuthorized as u32,
@@ -229,11 +229,11 @@ impl Archive for IvfcArchive {
             ErrorLevel::Permanent,
         ))
     }
-    fn create_directory(&self, path: &ArchivePath, attributes: u32) -> KResult {
+    fn create_directory(&self, path: &ArchivePath, _attributes: u32) -> KResult {
         log::error!("IVFC archive: cannot create the directory {path:?}");
         Err(ResultCode::UNKNOWN)
     }
-    fn rename_directory(&self, from: &ArchivePath, to: &ArchivePath) -> KResult {
+    fn rename_directory(&self, from: &ArchivePath, _to: &ArchivePath) -> KResult {
         log::error!("IVFC archive: cannot rename the directory {from:?}");
         Err(ResultCode::UNKNOWN)
     }
@@ -262,7 +262,7 @@ impl ArchiveFile for IvfcFile {
     fn read(&self, offset: u64, out: &mut [u8]) -> KResult<usize> {
         Ok(self.romfs.read(offset, out))
     }
-    fn write(&self, offset: u64, data: &[u8], flush: bool, update_time: bool) -> KResult<usize> {
+    fn write(&self, _offset: u64, _data: &[u8], _flush: bool, _update_time: bool) -> KResult<usize> {
         // The code of the console is not known.
         log::error!("IVFC file: cannot be written to");
         Ok(0)
@@ -270,7 +270,7 @@ impl ArchiveFile for IvfcFile {
     fn size(&self) -> u64 {
         self.romfs.size()
     }
-    fn set_size(&self, size: u64) -> bool {
+    fn set_size(&self, _size: u64) -> bool {
         log::error!("IVFC file: cannot be resized");
         false
     }
@@ -287,18 +287,15 @@ impl ArchiveFile for IvfcFile {
 
 struct IvfcDirectory;
 impl ArchiveDirectory for IvfcDirectory {
-    fn read(&mut self, out: &mut [DirEntry]) -> usize {
+    fn read(&mut self, _out: &mut [DirEntry]) -> usize {
         0
     }
 }
 
 #[cfg(test)]
-#[path = "artic/fake_server.rs"]
-mod fake_server;
-#[cfg(test)]
 mod tests {
-    use super::fake_server::{FakeServer, Reply};
     use super::*;
+    use crate::artic::fake_server::{FakeServer, Reply};
     use cal3ds_api::code_of;
     use cal3ds_net::artic::{Callbacks, Client, Parameter};
     use std::io;

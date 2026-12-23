@@ -18,6 +18,7 @@ pub(super) struct Surface {
     pub handle: vk::SurfaceKHR,
     api: khr::surface::Instance,
     pub window: NativeWindow,
+    #[expect(dead_code, reason = "outlives the surface")]
     device: Arc<Device>,
 }
 impl Surface {

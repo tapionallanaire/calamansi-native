@@ -15,6 +15,7 @@ mod convert;
 #[cfg(not(target_os = "android"))]
 mod ffmpeg;
 #[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // Its tests give it a system of their own.
 mod mediacodec;
 #[cfg(test)]
 mod tests;

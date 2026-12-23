@@ -425,7 +425,7 @@ pub fn hints(
     pica: &mut PicaState,
     engine: &mut dyn ShaderEngine,
     caches: &mut FactCaches,
-    programs: &mut ProgramAnalysis,
+    _programs: &mut ProgramAnalysis,
     indexed: bool,
     upscaled: bool,
 ) -> DrawHints {

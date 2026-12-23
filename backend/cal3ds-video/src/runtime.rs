@@ -106,6 +106,6 @@ pub trait Runtime {
     fn note_read(&mut self, surface: &Self::Surface, within: Option<&Rect<u32>>);
 
     /// Names a group of commands in a capture. Ends with `end_scope`. `name` is only called for a capture.
-    fn begin_scope(&mut self, name: impl FnOnce() -> String) {}
+    fn begin_scope(&mut self, _name: impl FnOnce() -> String) {}
     fn end_scope(&mut self) {}
 }

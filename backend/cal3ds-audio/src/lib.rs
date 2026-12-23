@@ -2,6 +2,7 @@
 //! Sound: the DSP in two versions (HLE, and LLE on a Teak interpreter), CSND, and the output stream.
 //!
 //! `teak_bus` is a contract of wave 0; the other modules belong to units.
+#![cfg_attr(not(target_os = "android"), allow(unused_variables, dead_code))] // What only the handheld uses.
 
 pub mod aac;
 pub mod codec;

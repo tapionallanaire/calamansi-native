@@ -43,7 +43,7 @@ impl StorageProvider for Fake {
     fn handles(&self, path: &str) -> bool {
         path.starts_with("fake://")
     }
-    fn open(&self, path: &str, write: bool) -> io::Result<std::fs::File> {
+    fn open(&self, _: &str, _: bool) -> io::Result<std::fs::File> {
         unreachable!()
     }
     fn open_mode(&self, path: &str, mode: &str) -> io::Result<std::fs::File> {
@@ -551,7 +551,7 @@ fn a_provider_need_not_do_everything() {
                 Err(io::ErrorKind::NotFound.into())
             }
         }
-        fn list(&self, path: &str) -> io::Result<Vec<String>> {
+        fn list(&self, _: &str) -> io::Result<Vec<String>> {
             Err(io::ErrorKind::Unsupported.into())
         }
     }

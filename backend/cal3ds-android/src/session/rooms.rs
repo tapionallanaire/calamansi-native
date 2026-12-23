@@ -14,6 +14,7 @@ use std::time::Duration;
 /// The app knows these by their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
+#[expect(dead_code, reason = "the numbers of all are the app's; some are never sent")]
 pub enum NetPlayStatus {
     NoError,
     NetworkError,

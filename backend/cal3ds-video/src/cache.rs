@@ -249,7 +249,7 @@ impl<R: Runtime> RasterizerCache<R> {
         cache
     }
     /// New settings. What changes the images of surfaces comes into use with the next tick, which drops all surfaces.
-    pub fn apply_settings(&mut self, runtime: &mut R, settings: &Arc<Settings>) {
+    pub fn apply_settings(&mut self, _runtime: &mut R, settings: &Arc<Settings>) {
         self.settings = settings.clone();
         if !self.has_renderer_scales {
             self.wanted_scales = Scales::of_settings(settings);
@@ -518,7 +518,7 @@ impl<R: Runtime> RasterizerCache<R> {
     /// from then on.
     ///
     /// `liveness` is for a caller that did not give it to [`Self::set_liveness`].
-    pub fn note_cpu_read(&mut self, runtime: &mut R, liveness: Option<&FrameLiveness>, addr: PAddr, len: u32) {
+    pub fn note_cpu_read(&mut self, _runtime: &mut R, liveness: Option<&FrameLiveness>, addr: PAddr, len: u32) {
         if self.liveness.is_none()
             && let Some(liveness) = liveness
         {

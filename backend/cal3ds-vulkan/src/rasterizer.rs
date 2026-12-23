@@ -124,8 +124,11 @@ pub struct VulkanRasterizer {
     pub stand_in: Option<StandIn>,
     pub results: KeptResults,
 
+    #[expect(dead_code, reason = "held for its drop")]
     lights_view: TexelView,
+    #[expect(dead_code, reason = "held for its drop")]
     tables_rg_view: TexelView,
+    #[expect(dead_code, reason = "held for its drop")]
     tables_rgba_view: TexelView,
     /// Vertices and indices.
     stream: StreamBuffer,

@@ -45,6 +45,7 @@ const LOG: &str = super::LOG;
 pub(super) struct Chosen {
     pub hash: u64,
     /// `None` for a stage that is left out.
+    #[expect(dead_code, reason = "kept for the pipeline cache")]
     pub shader: Option<Arc<Shader>>,
 }
 impl From<Arc<Shader>> for Chosen {

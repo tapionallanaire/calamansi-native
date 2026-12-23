@@ -27,7 +27,7 @@ pub trait Renderer: Send {
     fn present(&mut self, memory: &GuestMemory, pica: &PicaState, source: &FrameSource);
     /// After `present`, on the same thread (`EndGpuFrame`): waits for the host GPU where it is too far
     /// behind and governs the resolution. `vblank` is the one of the `FrameSource`.
-    fn end_frame(&mut self, vblank: u64, times: &EmulationTimes) {}
+    fn end_frame(&mut self, _vblank: u64, _times: &EmulationTimes) {}
     /// Layouts, screenshots and scale, for a renderer with windows. `Gpu` tells it what changed on the screens.
     fn frame_state(&mut self) -> Option<&mut FrameState> {
         None
@@ -36,26 +36,26 @@ pub trait Renderer: Send {
     /// Returns only after the old window is out of use.
     fn set_window(&mut self, display: Display, window: Option<NativeWindow>);
     fn resize(&mut self, display: Display, width: u32, height: u32, portrait: bool);
-    fn set_visible(&mut self, display: Display, visible: bool) {}
+    fn set_visible(&mut self, _display: Display, _visible: bool) {}
     /// Shows the last frame again, after a layout or overlay change while paused.
-    fn redraw(&mut self, display: Display) {}
+    fn redraw(&mut self, _display: Display) {}
     fn screenshot(&mut self, width: u32, height: u32, done: Box<dyn FnOnce(Screenshot) + Send>);
     /// Frames for a video file, until `None` is set.
-    fn set_frame_sink(&mut self, sink: Option<Box<dyn FnMut(Screenshot) + Send>>) {}
+    fn set_frame_sink(&mut self, _sink: Option<Box<dyn FnMut(Screenshot) + Send>>) {}
 
     fn apply_settings(&mut self, settings: &Arc<Settings>);
     /// The console starts another title: what belongs to one, such as texture packs, is loaded anew.
-    fn set_title(&mut self, title_id: u64) {}
+    fn set_title(&mut self, _title_id: u64) {}
     /// Zero if it is not known.
     fn refresh_period(&self) -> Duration {
         Duration::ZERO
     }
     /// Time per frame that the game shows, for the frame pacer.
-    fn set_image_period(&mut self, period: Duration) {}
+    fn set_image_period(&mut self, _period: Duration) {}
     fn last_gpu_time(&self) -> Duration {
         Duration::ZERO
     }
-    fn want_gpu_time(&mut self, on: bool) {}
+    fn want_gpu_time(&mut self, _on: bool) {}
     /// Waits for the host GPU.
     fn wait_idle(&mut self) {}
 }

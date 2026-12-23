@@ -388,7 +388,7 @@ impl Nwm {
         self.peers.clear();
         self.receive_memory = None;
     }
-    pub fn uds_begin_hosting(&mut self, m: &mut Machine, network: &NetworkInfo, passphrase: &[u8]) -> KResult {
+    pub fn uds_begin_hosting(&mut self, m: &mut Machine, network: &NetworkInfo, _passphrase: &[u8]) -> KResult {
         self.host(m, NetworkBlock::of(network).ok_or(TOO_LARGE)?)
     }
     // TODO of the C++: store the passphrase, and ask those for it who want to join.
@@ -439,7 +439,7 @@ impl Nwm {
         networks.filter(|network| network.communication_id == communication_id).collect()
     }
     /// The status changes when the host answers; watch the event of `initialize`.
-    pub fn uds_connect(&mut self, m: &mut Machine, network: &NetworkInfo, kind: u8, passphrase: &[u8]) -> KResult {
+    pub fn uds_connect(&mut self, m: &mut Machine, network: &NetworkInfo, kind: u8, _passphrase: &[u8]) -> KResult {
         self.connect(m, NetworkBlock::of(network).ok_or(TOO_LARGE)?, kind);
         Ok(())
     }

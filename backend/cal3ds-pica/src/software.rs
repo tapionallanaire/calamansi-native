@@ -101,26 +101,26 @@ impl SoftwareRasterizer {
     }
 }
 impl Rasterizer for SoftwareRasterizer {
-    fn draw_accelerated(&mut self, pica: &mut PicaState, indexed: bool, hints: &DrawHints) -> bool {
+    fn draw_accelerated(&mut self, _pica: &mut PicaState, _indexed: bool, _hints: &DrawHints) -> bool {
         false
     }
-    fn draw_triangles(&mut self, pica: &mut PicaState, triangles: &[OutputVertex], hints: &DrawHints) {
+    fn draw_triangles(&mut self, pica: &mut PicaState, triangles: &[OutputVertex], _hints: &DrawHints) {
         triangle::draw(&self.memory, &pica.regs.internal, &pica.luts, triangles);
     }
-    fn fill(&mut self, config: &MemoryFillConfig) -> bool {
+    fn fill(&mut self, _config: &MemoryFillConfig) -> bool {
         false
     }
-    fn display_transfer(&mut self, config: &DisplayTransferConfig) -> bool {
+    fn display_transfer(&mut self, _config: &DisplayTransferConfig) -> bool {
         false
     }
-    fn texture_copy(&mut self, config: &DisplayTransferConfig) -> bool {
+    fn texture_copy(&mut self, _config: &DisplayTransferConfig) -> bool {
         false
     }
     // Nothing is cached.
-    fn flush(&mut self, addr: PAddr, len: u32) {}
-    fn invalidate(&mut self, addr: PAddr, len: u32) {}
+    fn flush(&mut self, _addr: PAddr, _len: u32) {}
+    fn invalidate(&mut self, _addr: PAddr, _len: u32) {}
     fn flush_all(&mut self) {}
-    fn clear_all(&mut self, flush: bool) {}
+    fn clear_all(&mut self, _flush: bool) {}
 }
 
 /// Picture of a screen as RGBA with its width and height, from guest memory.

@@ -196,7 +196,7 @@ impl<S: Send + Sync + 'static> DiskCache<S> {
     /// called with `Settings::use_disk_shader_cache` off: until it is, nothing touches the disk.
     ///
     /// Afterwards the caller builds [`Self::take_stored_pipelines`].
-    pub fn load(&mut self, gfx: &mut Gfx, stop: &AtomicBool, progress: LoadProgress<'_>) {
+    pub fn load(&mut self, _gfx: &mut Gfx, stop: &AtomicBool, progress: LoadProgress<'_>) {
         self.load_files(stop, progress);
     }
     pub fn take_stored_pipelines(&mut self) -> Vec<StoredPipeline<S>> {

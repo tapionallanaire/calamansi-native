@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Helpers that no 3DS subsystem owns.
+#![cfg_attr(not(target_arch = "aarch64"), allow(unused_variables, dead_code))] // What only the handheld uses.
 
 pub use bytemuck; // For `bit_fields!`.
 

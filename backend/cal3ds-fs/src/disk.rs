@@ -124,7 +124,7 @@ impl ArchiveFile for DiskFile {
         })
     }
     /// `flush` has nothing to do: `HostFile` holds nothing back.
-    fn write(&self, offset: u64, data: &[u8], flush: bool, update_time: bool) -> KResult<usize> {
+    fn write(&self, offset: u64, data: &[u8], _flush: bool, _update_time: bool) -> KResult<usize> {
         if self.mode.write() == 0 {
             return Err(errors::INVALID_OPEN_FLAGS);
         }
@@ -324,7 +324,7 @@ impl Archive for SaveDataArchive {
     fn name(&self) -> String {
         format!("SaveDataArchive: {}", self.mount.display())
     }
-    fn open_file(&self, path: &ArchivePath, mode: Mode, attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
+    fn open_file(&self, path: &ArchivePath, mode: Mode, _attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
         log::debug!("open {path:?} with mode {:x}", mode.0);
         let parsed = Self::parse(path)?;
         if mode.0 == 0 || (mode.create() != 0 && mode.write() == 0) {
@@ -401,7 +401,7 @@ impl Archive for SaveDataArchive {
             errors::DIRECTORY_NOT_EMPTY
         })
     }
-    fn create_file(&self, path: &ArchivePath, size: u64, attributes: u32) -> KResult {
+    fn create_file(&self, path: &ArchivePath, size: u64, _attributes: u32) -> KResult {
         let (host, status) = self.find(path)?;
         match status {
             HostStatus::NotFound => {}
@@ -429,7 +429,7 @@ impl Archive for SaveDataArchive {
             errors::TOO_LARGE
         })
     }
-    fn create_directory(&self, path: &ArchivePath, attributes: u32) -> KResult {
+    fn create_directory(&self, path: &ArchivePath, _attributes: u32) -> KResult {
         let (host, status) = self.find(path)?;
         match status {
             HostStatus::NotFound => {}

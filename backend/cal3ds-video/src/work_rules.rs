@@ -43,10 +43,10 @@ pub trait WorkRule: Send {
     /// For the statistics: what it means that this rule left work out.
     fn why(&self) -> &'static str;
     fn on_draw(&mut self, facts: &mut dyn DrawFacts) -> Vote;
-    fn on_fill(&mut self, facts: &FillFacts<'_>) -> Vote {
+    fn on_fill(&mut self, _facts: &FillFacts<'_>) -> Vote {
         Vote::Carry
     }
-    fn on_transfer(&mut self, facts: &TransferFacts<'_>) -> Vote {
+    fn on_transfer(&mut self, _facts: &TransferFacts<'_>) -> Vote {
         Vote::Carry
     }
     /// The work just voted on counts as done, whatever this rule made of it: one of the rules found its result to be
@@ -57,10 +57,10 @@ pub trait WorkRule: Send {
     /// Something that no rule was asked about is about to write what the GPU draws to: the result of a command list is
     /// put back in place of its draws.
     fn on_other_work(&mut self) {}
-    fn on_frame_end(&mut self, facts: &FrameFacts<'_>) {}
+    fn on_frame_end(&mut self, _facts: &FrameFacts<'_>) {}
     /// The game is about to read or write this memory, and the decoder has been waited for: what the rule put off of
     /// what lies there has to be carried out first.
-    fn on_game_access(&mut self, from: PAddr, to: PAddr, write: bool) {}
+    fn on_game_access(&mut self, _from: PAddr, _to: PAddr, _write: bool) {}
     /// What the GPU drew is about to be written to memory and its surfaces dropped (a state is saved): nothing may stay
     /// put off.
     fn on_settle(&mut self) {}

@@ -454,7 +454,7 @@ pub struct TextureRuntime {
     last_serial: u64,
 }
 impl TextureRuntime {
-    pub fn new(mut gfx: Gfx, settings: &Arc<Settings>, frames: u32) -> Self {
+    pub fn new(mut gfx: Gfx, settings: &Arc<Settings>, _frames: u32) -> Self {
         let blits = BlitHelper::new(&mut gfx);
         Self::with(gfx, blits, settings)
     }

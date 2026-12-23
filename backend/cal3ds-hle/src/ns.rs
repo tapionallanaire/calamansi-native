@@ -68,7 +68,7 @@ impl Ns {
         r.reply_ok();
         Ok(())
     }
-    fn card_update_initialize(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn card_update_initialize(&mut self, _m: &mut Machine, _r: &mut Request) -> KResult {
         // No card has an update.
         const NOT_NEEDED: ResultCode =
             ResultCode::new(11, ErrorModule::CUP, ErrorSummary::NothingHappened, ErrorLevel::Status);

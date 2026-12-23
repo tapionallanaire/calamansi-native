@@ -6,7 +6,7 @@
 //! `(?1yes:no)`), so this is a matcher of its own. It works on bytes and goes back over its choices, with a limit.
 //!
 //! Not here, and an error in a pattern: recursion, conditions, `\K`, `\R`, `\X`, `\G`, `\p` and the flag `x`. In a
-//! replacement the long names of Perl, such as `$MATCH` and `${^PREMATCH}`, stay as they are written.
+//! replacement `$LAST_SUBMATCH_RESULT` stays as it is written.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -813,6 +813,7 @@ impl Format<'_> {
                         self.at += usize::from(braces);
                         self.put_group(group as usize);
                     }
+                    _ if self.long_name(braces) => {}
                     _ => {
                         self.at = start;
                         self.put(b'$');
@@ -822,6 +823,30 @@ impl Format<'_> {
             }
         }
         self.at += 1;
+    }
+    /// `$MATCH`, `${MATCH}` or `${^MATCH}` and the like, after the brace. `false` if it is none.
+    fn long_name(&mut self, braces: bool) -> bool {
+        let whole = self.groups[0].expect("the match itself");
+        self.at += usize::from(braces && self.peek() == Some(b'^'));
+        let names: [(&[u8], _); 4] = [
+            (b"MATCH", Some(whole.0..whole.1)),
+            (b"PREMATCH", Some(self.before.clone())),
+            (b"POSTMATCH", Some(whole.1..self.text.len())),
+            (b"LAST_PAREN_MATCH", None),
+        ];
+        let Some((name, part)) = names.into_iter().find(|(name, _)| self.input[self.at..].starts_with(name)) else {
+            return false;
+        };
+        let end = self.at + name.len();
+        if braces && self.input.get(end) != Some(&b'}') {
+            return false;
+        }
+        self.at = end + usize::from(braces);
+        match part {
+            Some(part) => self.put_part(part),
+            None => self.put_group((self.groups.len() - 1).max(1)),
+        }
+        true
     }
     fn escape(&mut self) {
         self.at += 1;
@@ -1040,6 +1065,10 @@ mod tests {
             ("$`$'", "<<>>"),
             ("$$1", "<$1>"),
             ("$x", "<$x>"),
+            ("$MATCHx", "<Ab.cdx>"),
+            ("${^PREMATCH}${POSTMATCH}", "<<>>"),
+            ("$LAST_PAREN_MATCH", "<cd>"),
+            ("${MATCH", "<${MATCH>"),
             ("${1", "<${1>"),
             ("a$", "<a$>"),
             // Parentheses and question marks have to be escaped.

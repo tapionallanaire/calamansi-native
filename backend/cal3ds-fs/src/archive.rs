@@ -231,13 +231,13 @@ pub trait ArchiveFile: Any + Send + Sync {
     fn is_slow(&self) -> bool {
         false
     }
-    fn is_cached(&self, offset: u64, len: usize) -> bool {
+    fn is_cached(&self, _offset: u64, _len: usize) -> bool {
         false
     }
     /// What a state needs beside archive, path and mode. See the module's text.
-    fn save(&self, w: &mut StateWriter<'_>) {}
+    fn save(&self, _w: &mut StateWriter<'_>) {}
     /// Reads what [`save`](Self::save) wrote.
-    fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
+    fn load(&mut self, _r: &mut StateReader<'_>) -> Result<(), StateError> {
         Ok(())
     }
 }
@@ -248,8 +248,8 @@ pub trait ArchiveDirectory: Send {
         false
     }
     /// As for a file: how far the guest has read, and in what.
-    fn save(&self, w: &mut StateWriter<'_>) {}
-    fn load(&mut self, r: &mut StateReader<'_>) -> Result<(), StateError> {
+    fn save(&self, _w: &mut StateWriter<'_>) {}
+    fn load(&mut self, _r: &mut StateReader<'_>) -> Result<(), StateError> {
         Ok(())
     }
 }

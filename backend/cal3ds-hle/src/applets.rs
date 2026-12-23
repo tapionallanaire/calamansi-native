@@ -48,7 +48,7 @@ pub trait Applet: State + Send {
 
 /// The applet for an id, or `None` when there is no version for the host. Also makes the empty one a state is read
 /// into. The C++ keeps `preload` as well, and does nothing with it.
-pub fn create(id: AppletId, parent: AppletId, preload: bool) -> Option<Box<dyn Applet>> {
+pub fn create(id: AppletId, parent: AppletId, _preload: bool) -> Option<Box<dyn Applet>> {
     Some(Box::new(LibraryApplet::new(id, parent)?))
 }
 

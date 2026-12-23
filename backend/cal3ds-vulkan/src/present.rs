@@ -379,7 +379,7 @@ impl PresentWindow {
         Offscreen::new(&self.shared.device, self.format, extent, self.passes)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(any(target_os = "linux", target_os = "android"))))]
     pub(crate) fn offscreen_of(
         device: &Arc<crate::Device>,
         format: vk::Format,

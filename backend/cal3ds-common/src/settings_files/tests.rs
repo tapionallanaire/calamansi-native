@@ -298,7 +298,16 @@ fn what_applies_in_a_running_game() {
     for key in ["screen_upscaling", "latency_mode", "run_ahead_frames", "swap_screen", "turbo_limit"] {
         assert!(!needs_restart(key), "{key}");
     }
-    for key in ["region_value", "init_clock", "graphics_api", "stand_in_shaders", "fps_mod", "external_mods", "none"] {
+    for key in [
+        "region_value",
+        "init_clock",
+        "graphics_api",
+        "stand_in_shaders",
+        "fps_mod",
+        "external_mods",
+        "use_native_execution",
+        "none",
+    ] {
         assert!(needs_restart(key), "{key}");
     }
 }

@@ -21,7 +21,7 @@ pub(super) static KEYS: &[Key] = &[
     key("Controls", "use_artic_base_controller", Core, "false", Restart),
     key("Core", "use_cpu_jit", Core, "true", Restart),
     key("Core", "use_fastinterp", Core, "true", Restart),
-    key("Core", "use_native_execution", Core, "false", Live),
+    key("Core", "use_native_execution", Core, "false", Restart),
     key("Core", "cpu_clock_percentage", Core, "100", Live),
     key("Renderer", "shaders_accurate_mul", Core, "false", Restart),
     key("Renderer", "graphics_api", Core, "2", Restart),

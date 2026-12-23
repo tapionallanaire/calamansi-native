@@ -66,15 +66,15 @@ impl ArchiveFactory for SelfNcch {
         "SelfNCCH"
     }
     /// The archive of a title that is not registered opens too, and has nothing in it.
-    fn open(&self, path: &ArchivePath, program_id: u64) -> KResult<Box<dyn Archive>> {
+    fn open(&self, _path: &ArchivePath, program_id: u64) -> KResult<Box<dyn Archive>> {
         let data = self.titles.lock().get(&program_id).cloned().unwrap_or_default();
         Ok(Box::new(SelfNcchArchive { data, game_card_timing: self.game_card_timing.clone() }))
     }
-    fn format(&self, path: &ArchivePath, info: &FormatInfo, program_id: u64, buckets: (u32, u32)) -> KResult {
+    fn format(&self, _path: &ArchivePath, _info: &FormatInfo, _program_id: u64, _buckets: (u32, u32)) -> KResult {
         log::error!("SelfNCCH: cannot be formatted");
         Err(errors::INVALID_PATH)
     }
-    fn format_info(&self, path: &ArchivePath, program_id: u64) -> KResult<FormatInfo> {
+    fn format_info(&self, _path: &ArchivePath, _program_id: u64) -> KResult<FormatInfo> {
         log::error!("SelfNCCH: has no format");
         Err(errors::INVALID_PATH)
     }
@@ -100,7 +100,7 @@ impl Archive for SelfNcchArchive {
         "SelfNCCHArchive".into()
     }
     /// Whatever the mode.
-    fn open_file(&self, path: &ArchivePath, mode: Mode, attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
+    fn open_file(&self, path: &ArchivePath, _mode: Mode, _attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
         let [kind, rest @ ..] = binary_words::<3>(path)?;
         match kind {
             0 => self.romfs(&self.data.romfs),
@@ -140,19 +140,19 @@ impl Archive for SelfNcchArchive {
     fn delete_file(&self, path: &ArchivePath) -> KResult {
         self.unsupported("delete the file", path)
     }
-    fn rename_file(&self, from: &ArchivePath, to: &ArchivePath) -> KResult {
+    fn rename_file(&self, from: &ArchivePath, _to: &ArchivePath) -> KResult {
         self.unsupported("rename the file", from)
     }
-    fn delete_directory(&self, path: &ArchivePath, recursively: bool) -> KResult {
+    fn delete_directory(&self, path: &ArchivePath, _recursively: bool) -> KResult {
         self.unsupported("delete the directory", path)
     }
-    fn create_file(&self, path: &ArchivePath, size: u64, attributes: u32) -> KResult {
+    fn create_file(&self, path: &ArchivePath, _size: u64, _attributes: u32) -> KResult {
         self.unsupported("create the file", path)
     }
-    fn create_directory(&self, path: &ArchivePath, attributes: u32) -> KResult {
+    fn create_directory(&self, path: &ArchivePath, _attributes: u32) -> KResult {
         self.unsupported("create the directory", path)
     }
-    fn rename_directory(&self, from: &ArchivePath, to: &ArchivePath) -> KResult {
+    fn rename_directory(&self, from: &ArchivePath, _to: &ArchivePath) -> KResult {
         self.unsupported("rename the directory", from)
     }
     fn free_bytes(&self) -> u64 {
@@ -175,14 +175,14 @@ impl ArchiveFile for WholeFile {
         out.copy_from_slice(&self.0);
         Ok(out.len())
     }
-    fn write(&self, offset: u64, data: &[u8], flush: bool, update_time: bool) -> KResult<usize> {
+    fn write(&self, _offset: u64, _data: &[u8], _flush: bool, _update_time: bool) -> KResult<usize> {
         log::error!("SelfNCCH: a section cannot be written to");
         Err(errors::UNSUPPORTED_OPEN_FLAGS)
     }
     fn size(&self) -> u64 {
         self.0.len() as u64
     }
-    fn set_size(&self, size: u64) -> bool {
+    fn set_size(&self, _size: u64) -> bool {
         false
     }
 }
@@ -407,7 +407,7 @@ impl ArchiveFactory for NcchFactory {
     fn name(&self) -> &'static str {
         "NCCH"
     }
-    fn open(&self, path: &ArchivePath, program_id: u64) -> KResult<Box<dyn Archive>> {
+    fn open(&self, path: &ArchivePath, _program_id: u64) -> KResult<Box<dyn Archive>> {
         if let Some((client, caches)) = &self.artic {
             return artic::open_archive(client, ArchiveId::Ncch, path, 0, caches, false);
         }
@@ -421,11 +421,11 @@ impl ArchiveFactory for NcchFactory {
         let title_id = u64::from(high) << 32 | u64::from(low);
         Ok(Box::new(NcchArchive { titles: self.titles.clone(), title_id, media }))
     }
-    fn format(&self, path: &ArchivePath, info: &FormatInfo, program_id: u64, buckets: (u32, u32)) -> KResult {
+    fn format(&self, _path: &ArchivePath, _info: &FormatInfo, _program_id: u64, _buckets: (u32, u32)) -> KResult {
         log::error!("NCCH: cannot be formatted");
         Err(NOT_AUTHORIZED)
     }
-    fn format_info(&self, path: &ArchivePath, program_id: u64) -> KResult<FormatInfo> {
+    fn format_info(&self, _path: &ArchivePath, _program_id: u64) -> KResult<FormatInfo> {
         log::error!("NCCH: has no format");
         Err(ResultCode::UNKNOWN)
     }
@@ -456,7 +456,7 @@ impl Archive for NcchArchive {
     fn name(&self) -> String {
         "NCCHArchive".into()
     }
-    fn open_file(&self, path: &ArchivePath, mode: Mode, attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
+    fn open_file(&self, path: &ArchivePath, _mode: Mode, _attributes: u32) -> KResult<Box<dyn ArchiveFile>> {
         // The first word says whether it is content or save data, which the C++ does not look at either.
         let [_, index, part, name @ ..] = binary_words::<5>(path)?;
         let romfs_file = |romfs| romfs::file(romfs, romfs_delays(self.titles.game_card_timing.load(Ordering::Relaxed)));
@@ -486,19 +486,19 @@ impl Archive for NcchArchive {
         );
         self.refuse("delete the file", path, code)
     }
-    fn rename_file(&self, from: &ArchivePath, to: &ArchivePath) -> KResult {
+    fn rename_file(&self, from: &ArchivePath, _to: &ArchivePath) -> KResult {
         self.refuse("rename the file", from, ResultCode::UNKNOWN)
     }
-    fn delete_directory(&self, path: &ArchivePath, recursively: bool) -> KResult {
+    fn delete_directory(&self, path: &ArchivePath, _recursively: bool) -> KResult {
         self.refuse("delete the directory", path, ResultCode::UNKNOWN)
     }
-    fn create_file(&self, path: &ArchivePath, size: u64, attributes: u32) -> KResult {
+    fn create_file(&self, path: &ArchivePath, _size: u64, _attributes: u32) -> KResult {
         self.refuse("create the file", path, NOT_AUTHORIZED)
     }
-    fn create_directory(&self, path: &ArchivePath, attributes: u32) -> KResult {
+    fn create_directory(&self, path: &ArchivePath, _attributes: u32) -> KResult {
         self.refuse("create the directory", path, ResultCode::UNKNOWN)
     }
-    fn rename_directory(&self, from: &ArchivePath, to: &ArchivePath) -> KResult {
+    fn rename_directory(&self, from: &ArchivePath, _to: &ArchivePath) -> KResult {
         self.refuse("rename the directory", from, ResultCode::UNKNOWN)
     }
     fn free_bytes(&self) -> u64 {
@@ -514,7 +514,7 @@ impl ArchiveFile for NcchFile {
         // The C++ reads outside of the section if the offset is.
         Ok(RomFs::read(&self.0, offset, out))
     }
-    fn write(&self, offset: u64, data: &[u8], flush: bool, update_time: bool) -> KResult<usize> {
+    fn write(&self, _offset: u64, _data: &[u8], _flush: bool, _update_time: bool) -> KResult<usize> {
         // The code of the console is not known.
         log::error!("NCCH: a section cannot be written to");
         Ok(0)
@@ -522,7 +522,7 @@ impl ArchiveFile for NcchFile {
     fn size(&self) -> u64 {
         self.0.len() as u64
     }
-    fn set_size(&self, size: u64) -> bool {
+    fn set_size(&self, _size: u64) -> bool {
         log::error!("NCCH: a section cannot be resized");
         false
     }

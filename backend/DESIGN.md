@@ -7,18 +7,15 @@ backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azah
 This file says how the port is cut into parts, which rules the parts rely on, and where it differs from the C++ and from
 the first design. `port_map.tsv` says which C++ file goes where, and what is left.
 
-**State:** waves 1 to 8 are merged, and the backend boots games (section 4). What is left is `todo!("<unit id>")`;
-`port_map.tsv` says which files are done. These units of the finished waves work but stay open:
+**State:** waves 1 to 9 are merged, and the backend boots games (section 4). No `todo!` is left. Of the 1,514 rows of
+`port_map.tsv` 1,378 are done and 131 are not ported, each with its reason. Five files of two units work but stay open:
 
-- `rf-delta-jit-fuzz`: programs that run while another thread translates ahead. The fuzzer needs an engine for `JitCore`.
-- `arm-jit-glue-ahead`: aids of profiling builds only: the watch on a guest address (`SetDebugWatch`), and the experiments
-  `PreciseMemoryHalts`, `CountGuestInstructions` and `LegacySliceTicks`.
-- `core-root-system`: native execution comes with `arm-nce-host`; until then its setting takes the JIT. Requests of GDB and of
-  scripts are not answered while frames are advanced by hand.
-- `svc-b-http`: TLS 1.0, TLS 1.1 and the exchange of keys with RSA, which `rustls` does not have, so old servers are out of
-  reach; `$MATCH` and the like in a URL replacement; and the certificate below.
-- `svc-a-am-install` and `svc-b-http`: the certificates of the console that the C++ has built in. They wait for the owner
-  (section 9).
+- `svc-b-http` (`http_c.cpp`, `http_c.h`): TLS 1.0, TLS 1.1 and the exchange of keys with RSA, which `rustls` does not have, so
+  old servers are out of reach. In a URL replacement `$LAST_SUBMATCH_RESULT` stays as it is written.
+- `svc-a-am-install` (`am.cpp`, `trust_chain.cpp`, `trust_chain.h`): the certificates of the console that the C++ has built in. They
+  wait for the owner (section 9).
+
+No handheld has run the backend yet, and the app does not choose it yet (section 7).
 
 ## 1. Crates
 
@@ -30,7 +27,7 @@ Dependencies go downwards only: a crate uses crates above it in this table, neve
 | `cal3ds-common` | api | files, settings files, strings, threads, logs, zstd containers, vectors and hashes |
 | `cal3ds-mem` | api, common | guest RAM, page tables, GPU guard, Run-Ahead page log, the one fault handler |
 | `cal3ds-cpu` | api, common, mem | reference interpreter, fast interpreter, JIT, NCE host side, fuzzer |
-| `cal3ds-nce-runner` | api | 32-bit child process that runs guest code directly; a program of its own |
+| `cal3ds-nce-runner` | - | 32-bit child process that runs guest code directly; a program of its own, without `std`. Shares `cal3ds-cpu/src/nce_host/shared.rs` |
 | `cal3ds-kernel` | api, common, mem | time, objects, processes, IPC, SVCs, and the frame that services plug into |
 | `cal3ds-net` | api, common | Artic client, multiplayer rooms, web service |
 | `cal3ds-fs` | api, common, net | console crypto, titles, NCCH, RomFS, archives |
@@ -40,7 +37,7 @@ Dependencies go downwards only: a crate uses crates above it in this table, neve
 | `cal3ds-audio` | api, common, mem | DSP in HLE and LLE, CSND, output |
 | `cal3ds-hle` | api, common, mem, kernel, fs, net, audio | system services. Reaches the GPU only through `GpuPort` |
 | `cal3ds-core` | all above | `Backend`: boot, run loop, loaders, states, Run-Ahead, cheats, debugger. Program `cal3ds-run` |
-| `cal3ds-android` | core and what it needs | the session for the app, devices as a `Host`, driver choice |
+| `cal3ds-android` | core and what it needs | the session for the app (JSON over JNI), devices as a `Host`, driver choice |
 
 `engine/` (Zakuro) stays the host of native play. The backend does not extend it: that engine has one process and one
 core, and its timing is tuned per title.
@@ -209,6 +206,11 @@ Threads:
 
 **Processor** (`cal3ds-cpu`)
 
+- Native execution: `Backend` starts one `NceSession` for four cores while the descriptor of the guest's memory is open and
+  before the renderer is made. Its cores wrap those of the recompiler. The runner is the package's `libnce_runner.so`
+  (`tools/build_android.py` builds it, `runner_path()` finds it); without it, or on a processor without 32-bit code, the recompiler goes on alone.
+- `CpuEnv::kernel_facts` is asked by native execution before each run, for the calls that the runner answers by itself.
+  Who wraps a `CpuEnv` passes it on, or these calls come back to the emulator.
 - `CpuCore::is_native` is true only while guest code really runs on the processor: Run-Ahead stays off then. `arm-nce-host`
   gives the core back to the JIT while `CpuEnv` says that a debugger is there.
 - `ExclusiveMonitor` keeps 64-bit addresses, and "none" is `u64::MAX`: generated code compares 64 bits.
@@ -417,6 +419,10 @@ Threads:
 
 **The app's side**
 
+- `BackendBridge.java` beside `session/bridge.rs` is the whole border: it goes into the app as it is. Requests, answers and events are JSON.
+- `shaderPresets` lists the presets of the user's folder. `downloadShaderPresets` fetches a pack: only when the user asks for it, on
+  a thread that may block, with progress and a way to stop.
+- The app asks for `RECORD_AUDIO` before a game opens the microphone.
 - The session sets `files::set_storage_provider(JavaStorage)` at start. The Java class with the functions of the C++
   `NativeLibrary` is not written yet, and `content://` paths do not work without it. The root of `UserDirs` is a host path.
 - `AndroidHost::input` keeps a press until a read of the pad has seen it, and `layout::TouchState` a tap. It puts the
@@ -469,6 +475,8 @@ Threads:
 - `applets-misc-gdbstub` owns the watch handler of a page table while it is on, so it reports unmapped accesses as `SIGSEGV`.
 - `AppLoader::load` is also called for a state that needs a console of its own; the state replaces the process it makes.
   `dump_romfs` and `dump_update_romfs` are methods of `NcchLoader`.
+- `Backend::load_shader_cache` loads what the disk has for the title. The session calls it after `open` and before a window is
+  attached, and sends the event `shaders` with how far it is.
 - `rf-delta-jni-session`: the hitch overlay is its own (`set_enabled`, `take_report`). `Am::register_bundle` takes tar bundles
   only, so loose files are installed by the app. A nickname in a room has 4 to 20 characters. `HostEvent::ShaderCacheCrash`
   asks whether to go on; the title has ended by then.
@@ -537,7 +545,7 @@ A unit starts after the units it uses. Where the C++ has a cycle, code against t
 | 6 | fs-user-service, fs-boot-mods-plugins, video-root-gpu, vulkan-rasterizer, rf-delta-jit-fuzz, svc-b-gsp, svc-b-hid, svc-b-dsp-err-frd, svc-a-cfg, svc-a-csnd, svc-c-ldr-ro, svc-d-soc, svc-c-system-stubs, svc-a-am-install, applets-misc-hle-applets, arm-jit-ir-regalloc | JIT fuzz against the interpreter; one recorded command list drawn by both renderers |
 | 7 | core-root-system, fs-app-loaders, svc-a-apt-manager, arm-jit-glue-ahead, vulkan-stand-in, vulkan-rasterizer-policies, vulkan-renderer, svc-a-cecd, svc-a-boss, svc-a-am-ipc, core-root-cheats-movie-y2r, svc-c-nwm, svc-c-ir-mic, svc-b-http, svc-c-nfc, svc-d-system | **first boot** with `cal3ds-run`: a 3DSX and a retail title, first interpreter and software, then JIT and Vulkan, the same hash twice; then a state round trip |
 | 8 | svc-a-apt-ipc, svc-a-cam-y2r, svc-b-dlp, svc-d-plgldr, fs-artic, core-root-run-ahead, core-root-system-titles, applets-misc-gdbstub, applets-misc-rpc, applets-misc-dumping, rf-delta-bundled-mods, rf-delta-android-runtime, rf-delta-host-devices, vulkan-shader-preset, rf-delta-tests-video-policies (all done) | the app plays a title without a profile on a handheld; Run-Ahead on and off give the same hash |
-| 9 | rf-delta-jni-session, rf-delta-external-mods, rf-delta-shader-presets, rf-delta-tests-core, rf-delta-device-regression, arm-nce-host, arm-nce-runner | regression script, then 10 minutes of real play per title with the sound in sync |
+| 9 | rf-delta-jni-session, rf-delta-external-mods, rf-delta-shader-presets, rf-delta-tests-core, rf-delta-device-regression, arm-nce-host, arm-nce-runner (all done) | regression script, then 10 minutes of real play per title with the sound in sync |
 
 **The first boot** (wave 7, `cal3ds-run`, pictures looked at)
 
@@ -578,6 +586,28 @@ with a console, cameras, drivers from packages, librashader itself.
 The unit tests of all crates also run as programs for arm64 in Docker (QEMU). Ten fail there for reasons of the place: eight of
 `mic`, which speak to `Host::microphone` while Android takes AAudio; one that reads the source folder; and
 `a_request_breaks_off_the_wait_for_a_frame`, because a frame takes 60 ms under QEMU, so that nothing waits.
+
+**The regression** (wave 9, `cal3ds-run` with the same buttons for both renderers, pictures looked at)
+
+| title (retail, decrypted) | interpreter, software and Vulkan, PC, 7200 frames | interpreter + Vulkan, PC, 16000 frames | JIT + software, arm64 under QEMU, 1200 frames |
+|---|---|---|---|
+| Fire Emblem Fates: Birthright | to the name of a character, the same scenes | the first map, played | to the making of a character |
+| Radiant Historia: Perfect Chronology | to the first scenes of the story, the same scenes | further in the story | to the first scene |
+| Pokemon Omega Ruby | to the start, the same scenes | the player walks | to the professor |
+| Pokemon Ultra Sun | to the name, the same scenes | the first house | to the professor |
+
+- Refused as encrypted, since there are no keys on this PC: A Link Between Worlds, Tri Force Heroes, Olaf's Quest, another dump of
+  Fates.
+- A second run gave the same pictures at nine points up to frame 9000, for Fates only with a copy of the same user folder. A state that
+  was loaded and played on for 120 frames gave the same memory and pictures in all four.
+- Native execution ran for the first time together with its runner, on an emulated machine (QEMU with a Linux kernel of its own, arm64,
+  one processor): `nce_selftest`, the test `a_real_runner`, and Radiant Historia for 900 frames, to the choice of a mode.
+- `cal3ds-jitfuzz` found no difference in 6,500 programs: direct code against the IR, the interpreter against `JitCore`, and the IR against
+  code translated ahead.
+- Not tried: a handheld, Vulkan with the JIT, sound, encrypted titles. The scripts in `tools/device` have only seen a made-up device.
+
+Of the unit tests three fail on arm64 under QEMU besides the eight of `mic`: the two named above, and `the_cache_reads_a_file_once`, since a
+program linked statically has no `futimens`.
 
 ## 5. Where the port differs from the first design
 
@@ -732,7 +762,17 @@ Each point is what the C++ callers needed.
 71. The software renderer draws rows in order if a texture lies in the target. The C++ has several threads there, so that a game that
     blurs its own picture (Fates) gets another one each time.
 
-**Not ported** (129 rows in `port_map.tsv`, each with its reason)
+**Found in wave 9**
+
+72. `CpuCore::code_loaded` also says whether the process may run what lies there: native execution patches only that.
+73. A session that starts without native execution cannot turn it on later: the descriptor of the memory is closed by then. The setting
+    waits for the next start, as others do.
+74. A fault of the guest in a frame that is played ahead is taken back with the frame, and reported only if the frame that counts has it
+    too. The C++ reports it at once.
+75. The camera and the microphone are opened anew only if their own settings changed, not after each change of any.
+76. The certificate of `http:C` and its key come only from the title of the user's console, never from the program.
+
+**Not ported** (131 rows in `port_map.tsv`, each with its reason)
 
 - The OpenGL renderer, about 8,200 lines. Vulkan and the software renderer cover Android and the PC. The owner has to confirm this.
 - SDL, libretro, macOS and gamemode code, the GPU debugger of the Qt window with its tracer, microprofile, the x86-64 shader
@@ -798,4 +838,5 @@ and SoundTouch (LGPL) count only if their code is translated after all.
 - **Certificates:** the C++ has three certificates of the console built in, which section 2 keeps out of this repository. Without
   them `am` can only check a signature after a CIA with a whole chain was installed, and with `esRoot` in the user's keys. If
   the owner finds another way, `svc-a-am-install` is done.
-- **NCE** needs a 32-bit child process and comes last. Nothing depends on it.
+- **Native execution on a real processor:** run `nce_selftest`, then `a_real_runner` with `CAL3DS_NCE_RUNNER`, on a handheld whose
+  processor runs 32-bit code. The emulated machine says nothing about memory ordering, caches or speed.

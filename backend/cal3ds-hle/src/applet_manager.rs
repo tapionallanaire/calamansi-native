@@ -660,7 +660,7 @@ impl AppletManager {
         }
         self.next_parameter = Some(parameter);
     }
-    pub fn glance(&mut self, m: &mut Machine, app: AppletId) -> KResult<MessageParameter> {
+    pub fn glance(&mut self, _m: &mut Machine, app: AppletId) -> KResult<MessageParameter> {
         let parameter = self.next_parameter.as_ref().ok_or(NO_DATA)?;
         if parameter.destination != app {
             return Err(NOT_FOUND);
@@ -702,7 +702,7 @@ impl AppletManager {
     /// Attributes, state and the lock.
     pub fn lock_handle(
         &mut self,
-        m: &mut Machine,
+        _m: &mut Machine,
         attributes: AppletAttributes,
     ) -> KResult<(AppletAttributes, u32, ObjId)> {
         Ok((self.corrected(attributes), 0, self.lock.id()))
@@ -772,7 +772,7 @@ impl AppletManager {
         }
         Ok(())
     }
-    pub fn finalize(&mut self, m: &mut Machine, app: AppletId) -> KResult {
+    pub fn finalize(&mut self, _m: &mut Machine, app: AppletId) -> KResult {
         let slot = self.slot_of(app).ok_or(NOT_FOUND)?;
         self.place_mut(slot).reset();
         if self.active_position().is_none() {
@@ -850,7 +850,7 @@ impl AppletManager {
         m.timing.schedule(us_to_cycles(UPDATE_INTERVAL_US), self.applet_event, app.0.into(), None);
         Ok(())
     }
-    pub fn finish_preloading_library(&mut self, app: AppletId) -> KResult {
+    pub fn finish_preloading_library(&mut self, _app: AppletId) -> KResult {
         // TODO of the C++: it should fail if the applet was not prepared.
         self.place_mut(Slot::LibraryApplet).loaded = true;
         Ok(())
@@ -896,7 +896,7 @@ impl AppletManager {
         }
         Ok(())
     }
-    pub fn cancel_library(&mut self, m: &mut Machine, app_exiting: bool) -> KResult {
+    pub fn cancel_library(&mut self, m: &mut Machine, _app_exiting: bool) -> KResult {
         self.needs_no_parameter()?;
         let place = self.place(Slot::LibraryApplet);
         if !place.registered {
@@ -928,7 +928,7 @@ impl AppletManager {
         let _ = self.send(m, MessageParameter { sender: from, destination, signal, object, buffer: Vec::new() });
     }
 
-    pub fn prepare_system(&mut self, app: AppletId) -> KResult {
+    pub fn prepare_system(&mut self, _app: AppletId) -> KResult {
         if aborts_speculation() {
             return Ok(());
         }
@@ -1059,7 +1059,7 @@ impl AppletManager {
         let _ = self.send(m, MessageParameter { sender, destination, signal, ..Default::default() });
         Ok(())
     }
-    pub fn prepare_close_application(&mut self, m: &mut Machine, return_to_system: bool) -> KResult {
+    pub fn prepare_close_application(&mut self, _m: &mut Machine, return_to_system: bool) -> KResult {
         if self.active_position() != Some(AppletPos::Application) {
             return Err(INVALID_APPLET_SLOT);
         }
@@ -1252,7 +1252,7 @@ impl AppletManager {
             active: self.id_in(self.active),
         })
     }
-    pub fn applet_info(&self, m: &Machine, app: AppletId) -> KResult<AppletInfo> {
+    pub fn applet_info(&self, _m: &Machine, app: AppletId) -> KResult<AppletInfo> {
         let place = self.place(self.registered(app)?);
         Ok(AppletInfo {
             title_id: place.title_id,

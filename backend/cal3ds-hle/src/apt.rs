@@ -342,7 +342,7 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn get_applet_man_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn get_applet_man_info(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let info = self.manager.manager_info(AppletPos::from_raw(r.args().raw()?))?;
         let active = info.active_position as u32;
         r.reply(ResultCode::SUCCESS, 5, 0).raw([active, info.requested.0, info.home_menu.0, info.active.0]);
@@ -358,21 +358,21 @@ impl Apt {
             .raw(info.attributes.0);
         Ok(())
     }
-    fn count_registered_applet(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn count_registered_applet(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         r.reply(ResultCode::SUCCESS, 2, 0).raw(self.manager.registered_count());
         Ok(())
     }
-    fn is_registered(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn is_registered(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let registered = self.manager.is_registered(app(&mut r.args())?);
         r.reply(ResultCode::SUCCESS, 2, 0).flag(registered);
         Ok(())
     }
-    fn get_attribute(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn get_attribute(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let attributes = self.manager.attributes(app(&mut r.args())?)?;
         r.reply(ResultCode::SUCCESS, 2, 0).raw(attributes.0);
         Ok(())
     }
-    fn inquire_notification(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn inquire_notification(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let notification = self.manager.inquire_notification(app(&mut r.args())?)?;
         r.reply(ResultCode::SUCCESS, 2, 0).raw(notification as u32);
         Ok(())
@@ -400,7 +400,7 @@ impl Apt {
         reply_parameter(r, parameter, size);
         Ok(())
     }
-    fn cancel_parameter(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn cancel_parameter(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         let mut one = || Ok(if args.flag()? { Some(app(&mut args)?) } else { app(&mut args).map(|_| None)? });
         let (sender, receiver) = (one()?, one()?);
@@ -408,7 +408,7 @@ impl Apt {
         r.reply(ResultCode::SUCCESS, 2, 0).flag(cancelled);
         Ok(())
     }
-    fn map_program_id_for_debug(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn map_program_id_for_debug(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         // The console does nothing any more. This is for programs that run here only, which put the medium into the highest
         // byte. (The C++ takes over a medium that does not exist.)
         let mut args = r.args();
@@ -432,7 +432,7 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn finish_preloading_library_applet(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn finish_preloading_library_applet(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         self.manager.finish_preloading_library(app(&mut r.args())?)?;
         r.reply_ok();
         Ok(())
@@ -443,7 +443,7 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn prepare_to_start_system_applet(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn prepare_to_start_system_applet(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         self.manager.prepare_system(app(&mut r.args())?)?;
         r.reply_ok();
         Ok(())
@@ -503,14 +503,14 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn prepare_to_close_library_applet(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn prepare_to_close_library_applet(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         let (not_pause, exiting, jump_home) = (args.flag()?, args.flag()?, args.flag()?);
         self.manager.prepare_close_library(not_pause, exiting, jump_home)?;
         r.reply_ok();
         Ok(())
     }
-    fn prepare_to_close_system_applet(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn prepare_to_close_system_applet(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         self.manager.prepare_close_system()?;
         r.reply_ok();
         Ok(())
@@ -549,7 +549,7 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn prepare_to_leave_home_menu(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn prepare_to_leave_home_menu(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         self.manager.prepare_leave_home()?;
         r.reply_ok();
         Ok(())
@@ -582,19 +582,19 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn get_program_id_on_application_jump(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn get_program_id_on_application_jump(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let ((current, current_media), (next, next_media)) = self.manager.jump_parameters();
         r.reply(ResultCode::SUCCESS, 7, 0).raw(current).raw(current_media as u8).raw(next).raw(next_media as u8);
         Ok(())
     }
-    fn send_deliver_arg(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn send_deliver_arg(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         args.skip(2);
         self.manager.set_deliver_arg(Some(deliver_arg(&mut args)?));
         r.reply_ok();
         Ok(())
     }
-    fn receive_deliver_arg(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn receive_deliver_arg(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let [param_size, hmac_size] = r.args().raw::<[u32; 2]>()?;
         let arg = self.manager.take_deliver_arg();
         let none = DeliverArg { param: Vec::new(), hmac: Vec::new(), source_program_id: u64::MAX };
@@ -606,14 +606,14 @@ impl Apt {
             .static_buffer(1, resized(hmac, hmac_size.min(0x20)));
         Ok(())
     }
-    fn load_sys_menu_arg(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn load_sys_menu_arg(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let size = r.args().raw::<u32>()?.min(SYS_MENU_ARG_SIZE);
         // No error without one.
         let data = self.manager.sys_menu_arg().map_or_else(Vec::new, |arg| arg.to_vec());
         r.reply(ResultCode::SUCCESS, 1, 2).static_buffer(0, resized(data, size));
         Ok(())
     }
-    fn store_sys_menu_arg(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn store_sys_menu_arg(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         args.skip(1);
         self.manager.set_sys_menu_arg(resized(args.static_buffer()?, SYS_MENU_ARG_SIZE).try_into().ok());
@@ -640,29 +640,29 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn reply_sleep_query(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn reply_sleep_query(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         log::warn!("(STUBBED) called, app_id={:03X}", app(&mut r.args())?.0);
         r.reply_ok();
         Ok(())
     }
-    fn reply_sleep_notification_complete(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn reply_sleep_notification_complete(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         log::warn!("(STUBBED) called, app_id={:03X}", app(&mut r.args())?.0);
         r.reply_ok();
         Ok(())
     }
-    fn send_capture_buffer_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn send_capture_buffer_info(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         args.skip(1);
         *self.manager.capture_info() = Some(capture_buffer(&args.static_buffer()?)?);
         r.reply_ok();
         Ok(())
     }
-    fn receive_capture_buffer_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn receive_capture_buffer_info(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let size = r.args().raw()?;
         reply_capture(r, self.manager.capture_info().take(), size);
         Ok(())
     }
-    fn notify_to_wait(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn notify_to_wait(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         log::warn!("(STUBBED) called, app_id={:03X}", app(&mut r.args())?.0);
         r.reply_ok();
         Ok(())
@@ -690,12 +690,12 @@ impl Apt {
         r.reply(ResultCode::SUCCESS, 2, 2).raw(address).copy_object(&self.font);
         Ok(())
     }
-    fn get_wireless_reboot_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn get_wireless_reboot_info(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let size = r.args().raw::<u32>()?.min(MAX_WIRELESS_REBOOT_INFO);
         r.reply(ResultCode::SUCCESS, 1, 2).static_buffer(0, resized(self.wireless_reboot_info.clone(), size));
         Ok(())
     }
-    fn wrap(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn wrap(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let (input, output, nonce_offset, nonce_size) = wrap_arguments(r, true)?;
         let mut text = input.read_all()?;
         let at = nonce_offset as usize;
@@ -707,7 +707,7 @@ impl Apt {
         r.reply(ResultCode::SUCCESS, 1, 4).mapped(&input).mapped(&output);
         Ok(())
     }
-    fn unwrap(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn unwrap(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         const CANNOT_DECRYPT: ResultCode =
             ResultCode::new(1, ErrorModule::PS, ErrorSummary::WrongArgument, ErrorLevel::Status);
         let (input, output, nonce_offset, nonce_size) = wrap_arguments(r, false)?;
@@ -760,12 +760,12 @@ impl Apt {
         r.reply_ok();
         Ok(())
     }
-    fn get_capture_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn get_capture_info(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let size = r.args().raw()?;
         reply_capture(r, *self.manager.suspended_capture_info(), size);
         Ok(())
     }
-    fn applet_utility(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn applet_utility(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         let [command, input_size, output_size] = args.raw::<[u32; 3]>()?;
         log::warn!(
@@ -842,7 +842,7 @@ impl Apt {
         r.reply(limit.err().unwrap_or(ResultCode::SUCCESS), 2, 0).raw(limit.unwrap_or_default());
         Ok(())
     }
-    fn get_startup_argument(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn get_startup_argument(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         const OTHER_APP: u8 = 0;
         const RESTART: u8 = 1;
         const OTHER_MEDIUM: u8 = 2;
@@ -863,17 +863,17 @@ impl Apt {
         r.reply(ResultCode::SUCCESS, 2, 2).flag(exists).static_buffer(0, resized(param, size.min(0x1000)));
         Ok(())
     }
-    fn unknown54(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn unknown54(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         let medium = self.manager.unknown54(r.args().raw()?)?;
         r.reply(ResultCode::SUCCESS, 2, 0).raw(medium as u32);
         Ok(())
     }
-    fn set_screen_capture_post_permission(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn set_screen_capture_post_permission(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         self.screen_capture_post_permission = r.args().raw::<u32>()? & 0xF;
         r.reply_ok();
         Ok(())
     }
-    fn get_screen_capture_post_permission(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn get_screen_capture_post_permission(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         r.reply(ResultCode::SUCCESS, 2, 0).raw(self.screen_capture_post_permission);
         Ok(())
     }
@@ -909,7 +909,7 @@ impl Apt {
         r.reply(ResultCode::SUCCESS, 2, 0).flag(standard);
         Ok(())
     }
-    fn is_title_allowed(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
+    fn is_title_allowed(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
         // All are.
         r.reply(ResultCode::SUCCESS, 2, 0).flag(true);
         Ok(())

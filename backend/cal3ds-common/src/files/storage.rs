@@ -29,28 +29,28 @@ pub trait StorageProvider: Send + Sync {
     fn exists(&self, path: &str) -> bool {
         self.open(path, false).is_ok() || self.is_dir(path)
     }
-    fn is_dir(&self, path: &str) -> bool {
+    fn is_dir(&self, _path: &str) -> bool {
         false
     }
     fn size(&self, path: &str) -> io::Result<u64> {
         Ok(self.open(path, false)?.metadata()?.len())
     }
-    fn create_file(&self, folder: &str, name: &str) -> io::Result<()> {
+    fn create_file(&self, _folder: &str, _name: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
-    fn create_dir(&self, folder: &str, name: &str) -> io::Result<()> {
+    fn create_dir(&self, _folder: &str, _name: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
     /// A file or a folder.
-    fn delete(&self, path: &str) -> io::Result<()> {
+    fn delete(&self, _path: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
     /// Another name in the same folder. No file has that name.
-    fn rename(&self, path: &str, name: &str) -> io::Result<()> {
+    fn rename(&self, _path: &str, _name: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
     /// The same name in another folder. No file there has it.
-    fn move_to(&self, name: &str, from_folder: &str, to_folder: &str) -> io::Result<()> {
+    fn move_to(&self, _name: &str, _from_folder: &str, _to_folder: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }

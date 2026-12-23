@@ -242,11 +242,11 @@ pub fn default_secure_values(_dirs: &UserDirs) -> Arc<dyn SecureValueBackend> {
 }
 struct NoSecureValues;
 impl SecureValueBackend for NoSecureValues {
-    fn obsolete_get(&self, slot: u32, title_unique_id: u32, title_variation: u8) -> KResult<(bool, u64)> {
+    fn obsolete_get(&self, slot: u32, title_unique_id: u32, _title_variation: u8) -> KResult<(bool, u64)> {
         log::warn!("secure value {slot:#x} of title {title_unique_id:#x} is not implemented");
         Ok((false, 0))
     }
-    fn obsolete_set(&self, slot: u32, title_unique_id: u32, title_variation: u8, value: u64) -> KResult {
+    fn obsolete_set(&self, slot: u32, title_unique_id: u32, _title_variation: u8, value: u64) -> KResult {
         log::warn!("secure value {slot:#x} = {value:#018x} of title {title_unique_id:#x} is not kept");
         Ok(())
     }

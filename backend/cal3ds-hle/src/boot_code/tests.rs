@@ -9,9 +9,8 @@ use cal3ds_kernel::process;
 
 const TITLE: u64 = 0x0004_0000_0005_3F00;
 const TEXT: u32 = 0x10_0000;
-const RO: u32 = 0x10_2000;
 const DATA: u32 = 0x10_3000;
-/// Text of two pages, one of read-only data, one of data.
+/// Text of two pages, one of read-only data (0x10_2000), one of data.
 const SIZE: usize = 0x4000;
 
 fn segments(data_size: u32) -> [Segment; 3] {

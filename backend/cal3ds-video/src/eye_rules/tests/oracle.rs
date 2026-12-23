@@ -67,9 +67,6 @@ const ROW: u32 = 240 * 8 * 4;
 fn range(start: u32) -> (u32, u32) {
     (start, start + BYTES)
 }
-fn f24(value: f32) -> u32 {
-    if value == 0.0 { 0 } else { (value.to_bits() >> 7).wrapping_sub(64 << 16) & 0xFF_FFFF }
-}
 
 /// The frame of a game.
 struct Game {
