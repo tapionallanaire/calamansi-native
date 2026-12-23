@@ -18,6 +18,7 @@ class GameAreasTest {
     @Test
     fun aGameShowsOnlyAreasWithSomethingInThem() {
         assertEquals(listOf(SettingsTable.AREA_BUILD, SettingsTable.AREA_HELP), GameAreas.shown(tid) { false }.map { it.name })
+        assertEquals(listOf(SettingsTable.AREA_HELP), GameAreas.shown(tid, builds = false) { false }.map { it.name })
         val one = GameAreas.shown(tid) { it.id == "save_sync" }.map { it.name }
         assertEquals(listOf(SettingsTable.AREA_SAVES, SettingsTable.AREA_BUILD, SettingsTable.AREA_HELP), one)
     }
@@ -52,6 +53,7 @@ class GameAreasTest {
         assertEquals(GameAreas.Main.REBUILD, main(outdated = true))
         assertEquals(GameAreas.Main.PICK, main(outdated = true, dump = false))
         assertEquals(GameAreas.Main.PLAY, main(Way.EMULATION))
+        assertEquals(GameAreas.Main.PICK, GameAreas.main(Way.NATIVE, building = false, built = false, outdated = false, hasDump = true, locked = true))
         assertEquals(GameAreas.Main.PICK, main(Way.EMULATION, dump = false))
     }
 

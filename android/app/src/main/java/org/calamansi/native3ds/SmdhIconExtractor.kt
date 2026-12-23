@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import org.calamansi.native3ds.home.GameStart
+import org.calamansi.native3ds.home.LibraryBridge
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -55,7 +57,7 @@ object SmdhIconExtractor {
             readSmdh(dump)?.let { decodeSmdhLargeIcon(it, 0x24C0) }
         } catch (_: Exception) {
             null
-        } ?: return null
+        } ?: (if (GameStart.emulationWorks) LibraryBridge.picture(ctx, dump) else null) ?: return null
 
         // Scale up cleanly with bilinear filtering to 192x192 for crisp tile covers
         val scaled = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)

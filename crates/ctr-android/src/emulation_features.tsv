@@ -1,6 +1,10 @@
 # The settings and functions the app has a row for in emulation (`Row.emulation` in SettingsTable.kt), and the units of
 # backend/port_map.tsv that read them. One is told to the app when all its units are done (emulation.rs).
 # Not here: play_coins. Coins are spent in the game, so handing over the row's number would refill them at each start.
+# web_api_url, network_token: only the list of public rooms reads them, and no page of the app shows it yet.
+# use_artic_base_controller: the app can't stream a game from a console yet.
+# svc-a-am-install stays `todo` for the console's own certificates. Installing a .cia works without them, so what only
+# installs does not name it.
 # setting	units
 allow_plugin_loader	core-root-system svc-d-plgldr
 apply_region_free_patch	fs-ncch-container
@@ -21,9 +25,9 @@ cardboard_screen_size	applets-misc-frontend-surface
 cardboard_x_shift	applets-misc-frontend-surface
 cardboard_y_shift	applets-misc-frontend-surface
 cheats	core-root-cheats-movie-y2r
-compress_cia_installs	svc-a-am-install
+compress_cia_installs	fs-title-formats common-container-files
 console_id	svc-a-cfg
-content	svc-a-am-install fs-title-formats
+content	fs-title-formats
 country	svc-a-cfg
 cpu_clock_percentage	core-root-system
 custom_textures	raster-cache-core raster-cache-codec-packs
@@ -58,7 +62,6 @@ mac_address	svc-c-nwm
 menu_emulation_amiibo_load	svc-c-nfc
 mii	kernel-mii-romfs applets-misc-hle-applets
 movies	core-root-cheats-movie-y2r
-network_token	applets-misc-multiplayer-rooms
 output_resolution	vulkan-present
 performance_overlay_enable	common-hitch-tracker
 plugin_loader	svc-d-plgldr
@@ -76,7 +79,7 @@ screen_supersampling	vulkan-renderer
 screen_upscaling	vulkan-renderer vulkan-present
 screen_upscaling_bottom	vulkan-renderer
 screen_upscaling_sharpness	vulkan-renderer
-setup_system_files	core-root-system-titles svc-a-am-install
+setup_system_files	core-root-system-titles
 shaders_accurate_mul	video-root-gpu pica-vs-spirv
 simulate_3ds_gpu_timings	svc-b-gsp
 simulate_headphones_plugged	svc-b-dsp-err-frd
@@ -89,7 +92,6 @@ texture_filter	vulkan-blit-helper raster-cache-core
 texture_sampling	raster-cache-core
 toggle_unique_data_console_type	svc-a-am-install
 turbo_limit	core-root-timing-pacing
-use_artic_base_controller	fs-artic applets-misc-artic-client
 use_cpu_jit	arm-jit-runtime arm-jit-glue-ahead
 use_disk_shader_cache	vulkan-shader-disk-cache
 use_fastinterp	arm-fastinterp-exec-arm arm-fastinterp-exec-thumb
@@ -102,4 +104,3 @@ use_skip_duplicate_frames	vulkan-renderer
 use_vsync	vulkan-present
 username	svc-a-cfg
 volume	audio-output
-web_api_url	applets-misc-multiplayer-rooms svc-b-http

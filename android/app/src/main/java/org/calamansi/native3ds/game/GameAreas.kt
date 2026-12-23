@@ -32,7 +32,7 @@ internal object GameAreas {
         SettingsTable.AREA_HELP to listOf("save_log"),
     )
 
-    /** Areas with something of their own beside the table's rows: they are there for every game. */
+    /** Areas with something of their own beside the table's rows: they are there for every game, the build for one that can have it. */
     private val ALWAYS = setOf(SettingsTable.AREA_BUILD, SettingsTable.AREA_HELP)
 
     /** The rows of an area, by their group. */
@@ -46,7 +46,9 @@ internal object GameAreas {
     }
 
     /** The areas a game has: those with a row that [has] says is of use. */
-    fun shown(tid: String, has: (Row) -> Boolean): List<Area> = ALL.filter { area -> area.name in ALWAYS || groups(area.name, tid).values.any { it.any(has) } }
+    fun shown(tid: String, builds: Boolean = true, has: (Row) -> Boolean): List<Area> = ALL.filter { area ->
+        if (area.name == SettingsTable.AREA_BUILD && !builds) false else area.name in ALWAYS || groups(area.name, tid).values.any { it.any(has) }
+    }
 
     /** The area L1 and R1 lead to; it stays at the ends. */
     fun step(shown: List<Area>, now: String, by: Int): String {
@@ -63,8 +65,9 @@ internal object GameAreas {
         WATCH("See the build"),
     }
 
-    fun main(way: Way, building: Boolean, built: Boolean, outdated: Boolean, hasDump: Boolean): Main = when {
+    fun main(way: Way, building: Boolean, built: Boolean, outdated: Boolean, hasDump: Boolean, locked: Boolean = false): Main = when {
         building -> Main.WATCH
+        locked -> Main.PICK
         way == Way.EMULATION -> if (hasDump) Main.PLAY else Main.PICK
         built && !outdated -> Main.PLAY
         !hasDump -> Main.PICK
@@ -73,9 +76,9 @@ internal object GameAreas {
     }
 
     /** How the game will run, in one line under its name. [why] is the reason of the part that chose the way. */
-    fun line(main: Main, way: Way, why: String): String = when {
+    fun line(main: Main, way: Way, why: String, locked: Boolean = false): String = when {
         main == Main.WATCH -> "Being built for this device."
-        way == Way.EMULATION -> why
+        way == Way.EMULATION || locked -> why
         main == Main.PLAY -> "Runs natively."
         main == Main.PICK -> "Its game file was not found."
         main == Main.REBUILD -> "The build is out of date."

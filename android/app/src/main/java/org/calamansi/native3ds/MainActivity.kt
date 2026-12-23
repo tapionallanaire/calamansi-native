@@ -338,7 +338,9 @@ class MainActivity : ComponentActivity() {
             return
         }
         val dump = intent.getStringExtra("dump_path")?.takeIf { File(it).isFile }
-        if (dump != null) {
+        // with a way, the start is GameActivity's: the game the player asked for while another ran
+        val way = intent.getStringExtra("way")?.let { asked -> Way.entries.firstOrNull { it.name == asked } }.takeIf { GameStart.emulationWorks }
+        if (dump != null && way == null) {
             prefs.edit().putString("dump_$tid", dump).apply()
             Library.refresh(this)
         }
@@ -352,7 +354,8 @@ class MainActivity : ComponentActivity() {
             // only what is asked for: the rest is what the player set, which the game reads itself
             "play" -> GameStart.play(
                 this, tid, name, Library.buildDir(this, tid), noPrompt = intent.getBooleanExtra("no_prompt", false),
-                way = if (GameStart.emulationWorks) Seams.emulation.routeFor(tid).way else Way.NATIVE, dump = dump ?: Library.find(tid)?.dumpPath.orEmpty(),
+                way = way ?: if (GameStart.emulationWorks) Seams.emulation.routeFor(tid).way else Way.NATIVE,
+                dump = dump ?: Library.find(tid)?.let { it.playPath.ifEmpty { it.dumpPath } }.orEmpty(),
                 scale = intent.getIntExtra("res_scale", 0).takeIf { intent.hasExtra("res_scale") }?.coerceIn(1, 8),
                 swap = intent.getBooleanExtra("swap_screens", false).takeIf { intent.hasExtra("swap_screens") },
             )
@@ -388,7 +391,8 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putString("custom_driver_path", "").apply()
                 }
         } else {
-            sheet.setMessage("Another GPU driver may help, or building the game again.$report")
+            val again = if (GameStart.lastWay(this, failed.note.titleId) == Way.NATIVE) ", or building the game again" else ""
+            sheet.setMessage("Another GPU driver may help$again.$report")
                 .setPositiveButton("GPU drivers") { _, _ -> Seams.settings.openDriver(this) }
         }
         sheet.show()
@@ -479,6 +483,8 @@ class MainActivity : ComponentActivity() {
                 outdated = game.outdated.isNotEmpty(),
                 hasDump = game.hasDump,
                 playable = GameStart.playable(game),
+                emulates = GameStart.emulationWorks && game.playPath.isNotEmpty(),
+                encrypted = game.locked,
                 icon = SmdhIconExtractor.getCached(this, game.tid),
                 activeBuildName = build?.name,
                 activeBuildTid = build?.tid,

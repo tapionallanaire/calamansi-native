@@ -42,8 +42,8 @@ object Home : HomePages {
     override fun rescan(act: Activity) = Library.refresh(act)
 
     private fun writeFrontendFiles(act: Activity) {
-        val built = Library.games.filter { it.isBuilt }.associate { it.tid to it.name }
-        if (built.isEmpty()) return Toasts.makeText(act, "Build a game first.", 1).show()
+        val built = Library.games.filter { it.isBuilt || GameStart.emulated(it) }.associate { it.tid to it.name }
+        if (built.isEmpty()) return Toasts.makeText(act, if (GameStart.emulationWorks) "There is no game to play yet." else "Build a game first.", 1).show()
         Picks.folder(act) { tree ->
             inBackground(act, "${built.size} launch files written. README.txt there says how to use them.", "The launch files were not written") {
                 FrontendFiles.export(act.applicationContext, tree, built)

@@ -2,6 +2,7 @@ package org.calamansi.native3ds.home
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.os.SystemClock
@@ -18,6 +19,8 @@ import org.calamansi.native3ds.WirelessRoom
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.ContentSheet
 import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.emulation.EmulationFiles
+import org.calamansi.native3ds.emulation.Reason
 import org.calamansi.native3ds.movies.HdMovies
 import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.sync.CalamansiNativeSaveSync
@@ -34,10 +37,14 @@ object GameStart {
     val emulationWorks: Boolean get() = Seams.emulation.features().isNotEmpty()
 
     /** Whether the game is started in emulation: it can be, and that is how it runs. */
-    fun emulated(game: Game): Boolean = emulationWorks && Seams.emulation.routeFor(game.tid).way == Way.EMULATION
+    fun emulated(game: Game): Boolean = emulationWorks && !game.locked && Seams.emulation.routeFor(game.tid).way == Way.EMULATION
 
     /** Whether there is a way to play the game, now or after a build. */
-    fun playable(game: Game): Boolean = game.profile || emulationWorks
+    fun playable(game: Game): Boolean = !game.locked && (game.profile || emulationWorks)
+
+    /** How the game was started last. Its process can be gone when somebody asks. */
+    fun lastWay(context: Context, tid: String): Way =
+        if (appPrefs(context).getString("last_way_$tid", null) == Way.EMULATION.name) Way.EMULATION else Way.NATIVE
 
     /** What A does on a game: plays it, or asks how to make it ready. */
     fun open(act: Activity, game: Game) {
@@ -45,11 +52,17 @@ object GameStart {
         when {
             build != null && !build.failed && build.tid == game.tid -> askStop(act)
             BuildQueue.get(act).let { it.running && it.items().any { i -> i.titleId == game.tid } } -> askUnqueue(act, game)
+            game.locked -> sayLocked(act, game)
             game.isBuilt || emulated(game) -> play(act, game)
             !playable(game) -> Sheet(act).setTitle("Not supported yet")
                 .setMessage("${game.name} can't be played in this version of the app.").setPositiveButton("OK", null).show()
             else -> askBuild(act, game)
         }
+    }
+
+    private fun sayLocked(act: Activity, game: Game) {
+        Sheet(act).setTitle(game.name).setMessage(Reason.ENCRYPTED.why)
+            .setPositiveButton("Choose another file") { _, _ -> chooseFile(act, game.tid) { } }.setNegativeButton("Cancel", null).show()
     }
 
     private fun askBuild(act: Activity, game: Game) {
@@ -61,7 +74,7 @@ object GameStart {
         val sheet = Sheet(act).setTitle(game.name).setMessage(why).setNegativeButton("Cancel", null)
         if (game.hasDump) sheet.setPositiveButton("Build for native play") { _, _ -> build(act, game) }
         else sheet.setPositiveButton("Choose the file") { _, _ -> chooseFile(act, game.tid) { } }
-        if (emulationWorks && game.hasDump) sheet.setNeutralButton("Play now with emulation") { _, _ -> play(act, game, way = Way.EMULATION) }
+        if (emulationWorks && game.playPath.isNotEmpty()) sheet.setNeutralButton("Play now with emulation") { _, _ -> play(act, game, way = Way.EMULATION) }
         sheet.show().getButton(DialogInterface.BUTTON_POSITIVE)?.isFocusedByDefault = true   // a pad would start on the words
     }
 
@@ -144,14 +157,18 @@ object GameStart {
         if (wrong != null) Toasts.makeText(act, wrong, 1).show()
     }
 
+    /** The endings of game files, for the player. */
+    val formats: String get() = if (emulationWorks) ".3ds, .cci, .cxi, .app, .cia, .3dsx, .elf or a compressed one of these" else ".3ds, .cci, .cxi or .cia"
+
     /** Has the game play from [file]; what is wrong with that one, or null. */
     fun use(act: Activity, tid: String, file: File, changed: () -> Unit): String? {
         if (!file.canRead()) return "There is no file at ${file.path} that the app may read."
-        if (!GameFolders.isGameFile(file.name)) return "That is not a 3DS game. Choose a .3ds, .cci, .cxi or .cia file."
+        if (!GameFolders.isGameFile(file.name, if (emulationWorks) GameFolders.EMULATED else GameFolders.NATIVE)) return "That is not a 3DS game. Choose a $formats file."
         // an update or DLC is no game, and neither is a .cia that can't be read
-        val found = GameFolders.found(file) ?: return "That file holds no game. Updates and DLC are added on the game's page."
+        val found = (if (emulationWorks) LibraryBridge.read(act, file) else GameFolders.found(file)) ?: return "That file holds no game. Updates and DLC are added on the game's page."
         val other = Library.supported.firstOrNull { it.tid == found.titleId && it.tid != GameKey.programId(tid) }
         if (other != null) return "That file is ${other.name}."
+        if (found.told && found.titleId != GameKey.programId(tid)) return "That file is another game${if (found.name.isEmpty()) "" else ": ${found.name}"}."
         appPrefs(act).edit().putString("dump_$tid", file.path).apply()
         Library.refresh(act) { if (!act.isDestroyed) changed() }
         return null
@@ -163,14 +180,18 @@ object GameStart {
 
     /** [scale] and [swap] only for a start that is to go another way than the settings say. */
     fun play(act: Activity, game: Game, noPrompt: Boolean = false, scale: Int? = null, swap: Boolean? = null, way: Way = if (emulated(game)) Way.EMULATION else Way.NATIVE) =
-        play(act, game.tid, game.name, Library.buildDir(act, game.tid), noPrompt, scale, swap, way, game.dumpPath)
+        play(act, game.tid, game.name, Library.buildDir(act, game.tid), noPrompt, scale, swap, way, if (way == Way.EMULATION) game.playPath else game.dumpPath)
 
     fun play(
         act: Activity, tid: String, name: String, buildDir: File, noPrompt: Boolean = false, scale: Int? = null, swap: Boolean? = null,
         way: Way = Way.NATIVE, dump: String = "",
     ) {
+        if (way == Way.EMULATION) {
+            Library.find(tid)?.takeIf { it.locked }?.let { return sayLocked(act, it) }
+            if (!File(dump).isFile) return Toasts.makeText(act, "The game file was not found.", 1).show()
+            return EmulationFiles.beforeLaunch(act, tid, name, File(dump)) { start(act, tid, name, buildDir, noPrompt, scale, swap, way, it.path) }
+        }
         val start = { start(act, tid, name, buildDir, noPrompt, scale, swap, way, dump) }
-        if (way == Way.EMULATION) return start()
         ContentSheet.beforeLaunch(act, tid, name, buildDir, rebuild = { Library.find(tid)?.let { build(act, it) } }, start = start)
     }
 
@@ -178,7 +199,9 @@ object GameStart {
         fun go(room: String = "") {
             HdMovies.recover(act, tid)
             // written now, not later: the game's process reads the same file
-            appPrefs(act).edit().putLong("last_played_$tid", System.currentTimeMillis()).commit()
+            appPrefs(act).edit().putLong("last_played_$tid", System.currentTimeMillis())
+                // not while a game runs: this start may only lead back to it
+                .apply { if (GameSession.open(act) == null) putString("last_way_$tid", way.name) }.commit()
             val intent = Intent(act, GameActivity::class.java).apply {
                 putExtra("title_id", tid)
                 putExtra("title_name", name)
