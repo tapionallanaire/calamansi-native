@@ -1,6 +1,6 @@
 # The Rust 3DS backend
 
-Calamansi Native plays 3DS games that were recompiled ahead of time. A game without native support falls back to this
+Pomelo Native plays 3DS games that were recompiled ahead of time. A game without native support falls back to this
 backend, a port of the 3DS core of [azahar-rf](https://github.com/rfandango/azahar-rf) (branch `experimental`, commit
 `c6b535df8`) from C++ to Rust.
 

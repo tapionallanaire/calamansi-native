@@ -118,7 +118,7 @@ class SaveSheet(private val activity: ComponentActivity) {
                     }
                 }
             }
-            note("The save you replace is kept. Save editors find the files under “Calamansi Native saves” in Android's file picker.")
+            note("The save you replace is kept. Save editors find the files under “Pomelo Native saves” in Android's file picker.")
         }
         rows.show()
     }

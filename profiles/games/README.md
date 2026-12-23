@@ -1,6 +1,6 @@
 # Game Profiles
 
-Each 3DS title known to Calamansi Native has a folder `profiles/games/<title_id>/` containing `game.tsv` (tab-separated `key<TAB>value` rows with `#` comments).
+Each 3DS title known to Pomelo Native has a folder `profiles/games/<title_id>/` containing `game.tsv` (tab-separated `key<TAB>value` rows with `#` comments).
 
 Everything game-specific belongs here. Shared runtime code (`crates/ctr-runtime/` and `engine/`) reads the resolved profile and baseline gates rather than hardcoding per-game branches or silently flipping defaults for untested games.
 

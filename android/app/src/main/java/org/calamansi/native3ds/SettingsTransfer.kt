@@ -159,13 +159,13 @@ object SettingsTransfer {
         val version: Int
         val settings = try {
             val root = JSONObject(json)
-            require(root.optString("format") == FORMAT) { "This is not a Calamansi Native settings file." }
+            require(root.optString("format") == FORMAT) { "This is not a Pomelo Native settings file." }
             version = root.optInt("version")
             require(version in 1..VERSION) { "This settings file is from another version of the app." }
             val entries = root.getJSONObject("settings")
             entries.keys().asSequence().associateWith { entries.get(it) }
         } catch (e: JSONException) {
-            throw IllegalArgumentException("This is not a Calamansi Native settings file.", e)
+            throw IllegalArgumentException("This is not a Pomelo Native settings file.", e)
         }
         validate(settings)
         val edit = prefs.edit()

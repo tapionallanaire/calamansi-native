@@ -122,7 +122,7 @@ def build(work):
         f"FFmpeg {VERSION} - https://ffmpeg.org\n"
         f"lib{', lib'.join(LIBRARIES)}, built unmodified from {URL}\n"
         f"(SHA-256 {SHA256})\n"
-        f"by tools/build_ffmpeg.py of Calamansi Native, configured with:\n{' '.join(OPTIONS)}\n\n"
+        f"by tools/build_ffmpeg.py of Pomelo Native, configured with:\n{' '.join(OPTIONS)}\n\n"
         "They are licensed under the GNU Lesser General Public License, version 2.1 or later, which follows. The app\n"
         "loads them at run time as separate shared libraries, and they can be replaced with other builds of FFmpeg 7.1.\n\n"
         + (src / "COPYING.LGPLv2.1").read_text("utf-8"),

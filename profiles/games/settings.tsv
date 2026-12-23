@@ -1,4 +1,4 @@
-# Player-facing settings shown in Calamansi Native's per-game Game Settings sheet and in-game SidePanel.
+# Player-facing settings shown in Pomelo Native's per-game Game Settings sheet and in-game SidePanel.
 # Diagnostic and engine-internal switches stay in docs/env_switches.tsv and per-game profiles (profiles/games/<id>/game.tsv).
 # Columns, separated by tabs:
 #   variable  the environment variable / logical switch name (must exist in docs/env_switches.tsv with class=player)

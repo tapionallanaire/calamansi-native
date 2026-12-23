@@ -1,4 +1,4 @@
-"""Build pure-Rust `libcalamansi_native.so` (arm64-v8a) and assemble `calamansi-native` APK.
+"""Build pure-Rust `libcalamansi_native.so` (arm64-v8a) and assemble the Pomelo Native APK.
 
   --test    an APK that installs beside the app, as org.calamansi.native3ds.test
 """

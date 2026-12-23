@@ -236,7 +236,7 @@ pub fn cheats(program_id: u64, build: &str, on: &[String], resolution: u32) -> V
             let credit = if enhancement.author == "community" {
                 "Community code.".to_owned()
             } else if enhancement.author.eq_ignore_ascii_case("Calamansi") {
-                "Built-in Calamansi Native enhancement.".to_owned()
+                "Built-in Pomelo Native enhancement.".to_owned()
             } else {
                 format!("Code by {}, from the 60 FPS thread on GBAtemp.", enhancement.author)
             };

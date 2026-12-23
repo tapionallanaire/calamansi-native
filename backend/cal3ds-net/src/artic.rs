@@ -328,7 +328,7 @@ impl Shared {
         // Not a number is another version, too.
         let version = self.ask("$VERSION")?;
         if version.trim_start().parse() != Ok(SERVER_VERSION) {
-            self.fail("\nIncompatible Artic Server version.\nCheck for updates to the Artic Server or Calamansi.");
+            self.fail("\nIncompatible Artic Server version.\nCheck for updates to the Artic Server or Pomelo Native.");
             return Err(io::Error::new(ErrorKind::InvalidData, format!("incompatible server version: {version}")));
         }
         self.max_request_size = self.ask_number("$MAXSIZE")? as usize;
