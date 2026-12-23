@@ -8,6 +8,7 @@ use cal3ds_api::{CpuState, Halt, PAddr, SvcExit, VAddr};
 use cal3ds_cpu::fast_exec_arm::FastInterpreter;
 use cal3ds_cpu::jit_asm::{Fpscr, Location};
 use cal3ds_cpu::jit_direct::{self, Config, Guest, Origin, Region};
+use cal3ds_cpu::jit_glue::JitCore;
 use cal3ds_cpu::jit_ir::{self, IrBlock, Operand, Place};
 use cal3ds_cpu::jit_runtime::{Block, JitRuntime, TranslateContext, Translated, Tuning, stored};
 use cal3ds_cpu::ref_decode::decode_arm;
@@ -15,6 +16,7 @@ use cal3ds_cpu::ref_exec::{self, RefInterpreter};
 use cal3ds_cpu::{CpuCore, CpuEnv, ExclusiveMonitor, RunContext, jit_ops, jit_thumb};
 use cal3ds_mem::{AccessKind, AddressSpace, GuestMemory, PageMark, PageTable, WriteLog};
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
@@ -137,11 +139,17 @@ pub enum EngineKind {
     Fast,
     /// `jit`, or `jit:` and options with commas between them.
     Jit(JitOptions),
+    /// `core`, or `core:folder=PATH`: the recompiler as the emulator has it, with its own thread that translates ahead
+    /// while programs run. In the folder is what earlier runs came through, which the thread begins with.
+    Core { folder: Option<PathBuf> },
 }
 
 impl EngineKind {
     pub fn is_jit(&self) -> bool {
-        matches!(self, Self::Jit(_))
+        matches!(self, Self::Jit(_) | Self::Core { .. })
+    }
+    pub fn is_core(&self) -> bool {
+        matches!(self, Self::Core { .. })
     }
 }
 
@@ -151,8 +159,16 @@ impl FromStr for EngineKind {
         let list = match text {
             "ref" => return Ok(Self::Reference),
             "fast" => return Ok(Self::Fast),
+            "core" => return Ok(Self::Core { folder: None }),
             "jit" => "",
-            _ => text.strip_prefix("jit:").ok_or_else(|| format!("no engine {text}: ref, fast, jit or jit:OPTIONS"))?,
+            _ => {
+                if let Some(folder) = text.strip_prefix("core:folder=").filter(|folder| !folder.is_empty()) {
+                    return Ok(Self::Core { folder: Some(folder.into()) });
+                }
+                let options = text.strip_prefix("jit:");
+                options
+                    .ok_or_else(|| format!("no engine {text}: ref, fast, jit, jit:OPTIONS, core or core:folder=PATH"))?
+            }
         };
         let mut options = JitOptions::default();
         for option in list.split(',').filter(|option| !option.is_empty()) {
@@ -487,7 +503,11 @@ pub enum Engine {
     Reference(RefInterpreter),
     Fast(FastInterpreter),
     Jit(Box<Recompiler>),
+    Core(JitCore),
 }
+
+/// Any number but 0: without one nothing is kept or translated ahead.
+const TITLE: u64 = 1;
 
 /// One side: an engine and its own memory.
 pub struct Machine {
@@ -499,6 +519,9 @@ pub struct Machine {
     pub code: Vec<std::ops::Range<u32>>,
     /// The bytes that were written where no memory is.
     stray: Arc<Mutex<BTreeSet<u32>>>,
+    /// Some programs are run a second time from their start. By then a [`JitCore`] has code that was kept of the first
+    /// time and that its thread made meanwhile. The other side does the same, as a program finds what it left in memory.
+    pub twice: bool,
 }
 
 /// What a run came to.
@@ -534,6 +557,7 @@ impl Machine {
         let engine = match kind {
             EngineKind::Reference => Engine::Reference(RefInterpreter::new()),
             EngineKind::Fast => Engine::Fast(FastInterpreter::new()),
+            EngineKind::Core { folder } => Engine::Core(JitCore::new(folder.clone())?.for_title(TITLE)),
             EngineKind::Jit(options) => {
                 assert!(
                     !mode.has_view() || !JIT_RUNS || memory.space.host_view().is_some(),
@@ -558,7 +582,7 @@ impl Machine {
             }
         })));
         let env = Env { monitor: Some(memory.monitor.clone()), ..Env::default() };
-        Some(Self { memory, engine, env, state: CpuState::default(), code: Vec::new(), stray })
+        Some(Self { memory, engine, env, state: CpuState::default(), code: Vec::new(), stray, twice: false })
     }
 
     /// Has the memory for programs that are made up.
@@ -571,7 +595,13 @@ impl Machine {
         for (page, words) in corpus.pages() {
             self.memory.map(page, PAGE_SIZE);
             self.memory.write(page, bytemuck::cast_slice(&words));
-            self.code.push(page..page + PAGE_SIZE);
+            match self.code.last_mut() {
+                Some(before) if before.end == page => before.end += PAGE_SIZE,
+                _ => self.code.push(page..page + PAGE_SIZE),
+            }
+        }
+        for area in self.code.clone() {
+            self.announce(area, true);
         }
         if let Engine::Jit(jit) = &mut self.engine
             && jit.options.ahead
@@ -591,11 +621,34 @@ impl Machine {
         self
     }
 
+    /// The kernel says that code was loaded, whereupon the thread of a [`JitCore`] has something to do.
+    pub fn announce(&mut self, area: std::ops::Range<u32>, read_only: bool) {
+        if let Engine::Core(core) = &mut self.engine {
+            core.code_loaded(&self.memory.space, VAddr(area.start), area.end - area.start, read_only);
+        }
+    }
+    /// Whether a [`JitCore`] has run data as code, which the recompilers here do not. If so it is told that it changed.
+    pub fn has_run_data(&mut self) -> bool {
+        let Engine::Core(core) = &mut self.engine else { return false };
+        let mut pieces = Vec::new();
+        core.dump_block_locations(0, &mut pieces).expect("a list in memory");
+        let locations =
+            std::str::from_utf8(&pieces).expect("numbers").lines().filter_map(|line| line.split(' ').nth(3));
+        let has = locations
+            .map(|location| Location(u64::from_str_radix(location, 16).expect("a location")))
+            .any(|location| DATA.contains(&location.pc().0));
+        if has {
+            core.invalidate_code(VAddr(DATA.start), DATA.end - DATA.start);
+        }
+        has
+    }
+
     pub fn clear_code(&mut self) {
         match &mut self.engine {
             Engine::Reference(core) => core.clear_code(),
             Engine::Fast(core) => core.clear_code(),
             Engine::Jit(jit) => jit.runtime.clear(),
+            Engine::Core(core) => core.clear_code(),
         }
     }
     /// Another program is there.
@@ -605,6 +658,14 @@ impl Machine {
     /// The recompiler is told of the new program, in one way or the other.
     fn forget(&mut self, rng: &mut Rng) {
         match &mut self.engine {
+            Engine::Core(_) => {
+                // Without the first of these the thread mostly goes on with its copy of an earlier program.
+                match &mut self.engine {
+                    Engine::Core(core) if rng.chance(60) => core.invalidate_code(VAddr(CODE_BASE), CODE_SIZE),
+                    _ => self.clear_code(),
+                }
+                self.announce(CODE_BASE..CODE_BASE + CODE_SIZE, rng.chance(80));
+            }
             Engine::Jit(jit) if rng.chance(60) => jit.runtime.invalidate(VAddr(CODE_BASE), CODE_SIZE),
             _ => self.clear_code(),
         }
@@ -639,9 +700,19 @@ impl Machine {
     pub fn run_program(&mut self, program: &Program, run: &Run<'_>) -> Outcome {
         let image = program.image();
         let mut rng = run.rng.clone();
-        self.load(&image);
-        self.forget(&mut rng);
-        self.translate_ahead(&image, program.code.len() as u32 * program.size(), run.start, &mut rng);
+        let again = self.twice && rng.chance(50);
+        let first = again.then(|| self.run_image(program, &image, run, &mut rng));
+        let mut outcome = self.run_image(program, &image, run, &mut rng);
+        if let Some(first) = first {
+            outcome.wrote_code |= first.wrote_code;
+            outcome.excuse = first.excuse.or(outcome.excuse);
+        }
+        outcome
+    }
+    fn run_image(&mut self, program: &Program, image: &[u8], run: &Run<'_>, rng: &mut Rng) -> Outcome {
+        self.load(image);
+        self.forget(rng);
+        self.translate_ahead(image, program.code.len() as u32 * program.size(), run.start, rng);
         let mut outcome = self.run(run);
         outcome.wrote_code = self.memory.read(CODE_BASE, image.len()) != image;
         outcome
@@ -717,6 +788,7 @@ impl Machine {
         match engine {
             Engine::Reference(core) => core.run(state, &mut cx),
             Engine::Fast(core) => core.run(state, &mut cx),
+            Engine::Core(core) => core.run(state, &mut cx),
             Engine::Jit(jit) => {
                 let Recompiler { runtime, options, mode, ahead, rng } = &mut **jit;
                 runtime

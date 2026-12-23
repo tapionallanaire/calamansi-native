@@ -57,6 +57,7 @@ impl Pair {
         let machine = |kind| {
             let mut machine = Machine::new(kind, mode)?;
             machine.env.slice = slice;
+            machine.twice = reference.is_core() || test.is_core();
             Some(machine)
         };
         Some(Self { reference: machine(reference)?, test: machine(test)? })
@@ -110,7 +111,9 @@ impl Pair {
                 return Verdict::Same;
             }
             let wrote = (a.wrote_code || b.wrote_code).then_some("the program wrote into its own code");
-            return match a.excuse.or(b.excuse).or(wrote) {
+            let [one, two] = [&mut self.reference, &mut self.test].map(Machine::has_run_data);
+            let ran_data = (one || two).then_some("data that is run as code, and may change itself");
+            return match a.excuse.or(b.excuse).or(wrote).or(ran_data) {
                 Some(excuse) => Verdict::Excused(excuse),
                 None => Verdict::Different { one_sided, text },
             };

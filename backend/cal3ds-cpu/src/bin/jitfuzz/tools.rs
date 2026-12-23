@@ -6,7 +6,7 @@ use super::compare::RUNNING;
 use super::machine::*;
 use super::programs::*;
 use cal3ds_api::VAddr;
-use cal3ds_api::regions::{FCRAM_PADDR, LINEAR_HEAP_VADDR};
+use cal3ds_api::regions::{FCRAM_PADDR, LINEAR_HEAP_VADDR, PAGE_SIZE};
 use cal3ds_cpu::jit_asm::Location;
 use cal3ds_cpu::jit_direct::{self, Config, Guest, Layout, Origin, Region};
 use cal3ds_cpu::jit_runtime::{JitRuntime, Translated};
@@ -229,6 +229,8 @@ pub fn kernel(kind: &EngineKind, plan: &Kernel<'_>) -> Result<Vec<u32>, String> 
     m.memory.space.map(VAddr(DATA_BASE), WORK_SIZE, physical);
     m.memory.map(CODE_BASE, (plan.code.len() as u32).max(1));
     m.memory.write(CODE_BASE, plan.code);
+    // (Nobody knows whether the program writes among its code.)
+    m.announce(CODE_BASE..CODE_BASE + (plan.code.len() as u32).next_multiple_of(PAGE_SIZE), false);
     if matches!(kind, EngineKind::Jit(options) if options.ahead) {
         let placed = m.place_all(Location::new(VAddr(CODE_BASE), USER, RUN_FAST));
         println!("translated ahead: {placed} pieces");

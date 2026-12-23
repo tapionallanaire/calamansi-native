@@ -185,6 +185,10 @@ fn what_a_command_says() {
     assert!(one.options.newer && !one.options.modes && one.options.length == 40 && one.time == 9);
     assert_eq!(one.skip, Some(3..=5));
     assert!(plan("ff", 1, 1, "jit", "fast", &[]).is_err());
+    assert_eq!(of("core:folder=a,b"), Ok(EngineKind::Core { folder: Some("a,b".into()) }));
+    assert!(["core:", "core:folder=", "core:ir"].iter().all(|text| of(text).is_err()));
+    assert!(plan("ff", 1, 1, "ref", "core", &[]).is_ok() && plan("pt", 1, 1, "ref", "core", &[]).is_err());
+    assert!(plan("ff", 1, 1, "fast", "core", &[]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["thumbs"]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["5000"]).is_err());
 }
@@ -306,6 +310,42 @@ mod on_arm {
         is_same("ff 2000 42 jit:ir jit:ahead,mixed,fold slice=60");
     }
     #[test]
+    fn programs_while_a_thread_translates_ahead() {
+        is_same("fm 1500 51 ref core");
+        is_same("ff 1500 52 jit:ir core slice=60");
+        is_same("ff 1000 53 core jit:mixed 80");
+        is_same("fm 500 54 ref core thumb");
+        let totals = fuzz_quietly("fm 1000 6 jit:ir core spoil");
+        assert!((3..=20).contains(&(totals.different + totals.one_sided)), "{totals:?}");
+    }
+    #[test]
+    fn a_game_while_a_thread_translates_ahead() {
+        // Programs that lead from one to the next, without changes of the modes: vectors are mostly excused.
+        const APART: u32 = 0x100;
+        let mut text = String::new();
+        for number in 0..600 {
+            let start = CODE_BASE + number * APART;
+            let mut code = Case::make(8, number as u64, &Options { modes: false, ..PLAIN }).program.code;
+            code.push(0xEA00_0000 | (APART / 4 - code.len() as u32 - 2));
+            text += &format!("e {start:x}\n");
+            text.extend((start..).step_by(4).zip(code).map(|(at, word)| format!("w {at:x} {word:x}\n")));
+        }
+        let folder = std::env::temp_dir().join(format!("cal3ds-jitfuzz-game-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let corpus = folder.join("corpus.txt");
+        std::fs::write(&corpus, text).unwrap();
+        // The second session begins with what the first came through, all of which the thread translates meanwhile.
+        for (seed, reference) in [(55, "ref"), (56, "jit:ir")] {
+            let [corpus, folder] = [&corpus, &folder].map(|path| path.display());
+            is_same(&format!("ff 1500 {seed} {reference} core:folder={folder} corpus={corpus}"));
+            let list = std::fs::read_dir(folder.to_string())
+                .unwrap()
+                .any(|file| file.unwrap().path().extension().is_some_and(|kind| kind == "list"));
+            assert!(list, "nothing was left for the next session");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+    #[test]
     fn a_spoiled_program() {
         let totals = fuzz_quietly("fm 1000 6 jit:ir jit spoil");
         assert!((3..=20).contains(&(totals.different + totals.one_sided)), "{totals:?}");
@@ -326,7 +366,7 @@ mod on_arm {
     #[test]
     fn a_kernel_translated_ahead() {
         let code = [0xE3A0_0000u32, 0xE080_0002, 0xE253_3001, 0x1AFF_FFFC, 0xE12F_FF1E];
-        for (kind, slice) in [("jit", 0), ("jit:ahead", 0), ("jit:ahead", 77), ("jit:ir", 77)] {
+        for (kind, slice) in [("jit", 0), ("core", 77), ("jit:ahead", 0), ("jit:ahead", 77), ("jit:ir", 77)] {
             let code = bytemuck::cast_slice(&code);
             let plan = tools::Kernel { code, which: 0, turns: 1000, slice, times: 2, events: &[0x8] };
             assert_eq!(tools::kernel(&kind.parse().unwrap(), &plan).unwrap(), [(8u32 << 20).wrapping_mul(1000); 2]);

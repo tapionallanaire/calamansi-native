@@ -4,13 +4,17 @@
 //! Random programs are run on two engines, each from the same start and with memory of its own, and everything the guest
 //! can see is compared at the end: registers, flags, floating point state, memory, calls of the kernel, and where it
 //! stopped. In the C++ (`tools/jitfuzz`) both engines are recompilers that differ in how they are set up. Here they may
-//! also be the interpreters, and code that was translated ahead of time.
+//! also be the interpreters, code that was translated ahead of time, and the emulator's own `JitCore`, which translates
+//! ahead on a thread while programs run: what differs there may not differ the next time.
 //!
 //! A program ends in a way that does not depend on how the code was cut into blocks: by running into a word that is
 //! undefined (everything around the program is that word), which raises an exception at a known place. Programs that are
 //! still running when their time is up are not compared (their end depends on where the recompiler looks at the time),
 //! only counted. The interpreters are not the processor in all that they do, but what the C++ interpreter is: what is
 //! known of that is in `machine::excuse_of`, and counted apart.
+//!
+//! Direct code does not look at its time where it calls (see `jit_direct::Config::entry_table`), so a corpus in which
+//! calls go round without ever returning, as no compiler makes them, does not come back. The C++ is the same.
 //!
 //! The instruction generator follows dynarmic's own fuzz test (0BSD, Copyright (c) 2016 MerryMage).
 
@@ -43,7 +47,9 @@ cal3ds-jitfuzz MODE COUNT SEED REFERENCE TEST [LENGTH] [OPTION...]
         before each access), fold (loads from the program are constants), ahead (some translated ahead of time, some of
         that from code that has changed), stored (the IR's code by way of its form in a file), passes (the IR's passes
         and its allocator), nolink, noconstants, noaddresses, nomerge, nocold, noreturns, most=N,
-        faults=N (so many of an access until it is made in another way)
+        faults=N (so many of an access until it is made in another way); core or core:folder=PATH, only in fm and ff:
+        what the emulator runs on, whose own thread translates ahead while programs run. With a folder a second run has it
+        begin with all that the first came to
     LENGTH: most instructions of a program, 24
     thumb; spoil: some programs begin differently, to see that it is found; modes=0: no changes of the floating point
         mode; slice=N: time in pieces of at most N; time=N: how much in all; from=N: begins at program N; skip=A-B;
@@ -84,6 +90,9 @@ fn plan(mode: &str, count: u64, seed: u32, reference: &str, test: &str, rest: &[
     // Only it knows where the interpreters are not the processor.
     {
         return Err("fast is compared with ref, and ref with jit".into());
+    }
+    if !plan.mode.has_view() && (plan.reference.is_core() || plan.test.is_core()) {
+        return Err("core reaches memory in its own way: fm or ff".into());
     }
     plan.options.newer = plan.reference.is_jit() && plan.test.is_jit();
     let mut time = None;
@@ -181,7 +190,25 @@ fn command(arguments: &[&str]) -> Result<u8, String> {
     Ok(0)
 }
 
+/// `core` says in the log every few seconds how much was translated ahead, and how much of that was taken. The rest of it
+/// is about programs that access what is not there, as they do all the time.
+struct FromTheRecompiler;
+impl log::Log for FromTheRecompiler {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.target().starts_with("cal3ds_cpu::jit_glue")
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            println!("  {}", record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
 fn main() -> std::process::ExitCode {
+    if log::set_logger(&FromTheRecompiler).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match command(&arguments) {
