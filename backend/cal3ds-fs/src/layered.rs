@@ -262,11 +262,16 @@ impl Tree {
 
     /// `LoadRelocations`: files that replace or add.
     fn replace_from(&mut self, dir: usize, folder: &Path) {
-        for name in sorted(folder) {
-            let path = folder.join(&name);
-            let units = utf16(&name);
+        let names = sorted(folder);
+        // Where the host tells "A" and "a" apart and the mod has both, neither stands for the other.
+        let is_own =
+            |found: &[u16], name: &[u16]| found == name || names.binary_search(&utf16_to_string(found)).is_err();
+        for name in &names {
+            let path = folder.join(name);
+            let units = utf16(name);
             if files::is_dir(&path) {
-                let child = self.find_dir(dir, &units).unwrap_or_else(|| {
+                let found = self.find_dir(dir, &units).filter(|&id| is_own(&self.dirs[id].name, &units));
+                let child = found.unwrap_or_else(|| {
                     log::info!("LayeredFS: new directory {}", path.display());
                     self.add_dir(dir, units)
                 });
@@ -280,7 +285,7 @@ impl Tree {
                     continue;
                 }
             };
-            let found = self.find_file(dir, &units);
+            let found = self.find_file(dir, &units).filter(|&id| is_own(&self.files[id].name, &units));
             let what = if found.is_some() { "replaced by" } else { "added from" };
             log::info!("LayeredFS: file {what} {}", path.display());
             let source = Source::Host(path);
@@ -797,6 +802,27 @@ mod tests {
         folder.put("3/romfs_ext/d/only.stub", &[]);
         let image = whole(&*folder.over(one, &["3"]));
         check(&image, "d/only", None);
+    }
+
+    /// Not on Windows, whose folders cannot have both.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_mod_with_names_that_differ_only_in_case() {
+        let folder = Folder::new("both-cases");
+        folder.put("1/romfs/LAST", &[1]);
+        folder.put("1/romfs/last", &[2]);
+        folder.put("1/romfs/NEW/x", &[3]);
+        folder.put("1/romfs/new/x", &[4]);
+        let image = whole(&*folder.over(base(), &["1"]));
+        for (path, value) in [("LAST", 1), ("last", 2), ("NEW/x", 3), ("new/x", 4)] {
+            check(&image, path, Some(&[value]));
+        }
+        let base = Image::new(&[F("Foo", vec![0])]);
+        folder.put("2/romfs/Foo", &[5]);
+        folder.put("2/romfs/foo", &[6]);
+        let image = whole(&*folder.over(base, &["2"]));
+        check(&image, "Foo", Some(&[5]));
+        check(&image, "foo", Some(&[6]));
     }
 
     #[test]
