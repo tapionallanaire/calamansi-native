@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/arm/nce/runner/runner.c. Copyright 2026 Azahar Emulator Project.
 //! Unit `arm-nce-runner`: words the runner replaces in its own copy of the program's code, and the stubs the
 //! replacements branch to.
 //!
@@ -197,7 +198,8 @@ fn stub_for(_lock: &MapLock, slot: &Site, site: u32, number: u32) -> Option<u32>
         unsafe { write_code(stub + 32, number) };
         return Some(stub);
     }
-    if next + STUB_SIZE > STUB_END || !in_reach(site, next) {
+    // (The C++ looks at the end of the room only, and in a full one writes over the stubs that grow down from there.)
+    if next + STUB_SIZE > NEXT_TRAP.load(Relaxed) || !in_reach(site, next) {
         return None;
     }
     NEXT_STUB.store(next + STUB_SIZE, Relaxed);
@@ -310,6 +312,8 @@ pub fn patch_access(site: u32, address: u32) {
     if !on || !is_site(site) || !(GUEST_BOTTOM..GUEST_TOP).contains(&address) {
         return;
     }
+    // (held from here on: the emulator may take the page away at any time)
+    let lock = MapLock::take();
     if page(site / PAGE).load(Relaxed) & MAPPED == 0 {
         // A jump to where nothing is: there is no instruction to read. (The C++ reads it all the same, which ends
         // its runner.)
@@ -331,13 +335,9 @@ pub fn patch_access(site: u32, address: u32) {
     if !may_be_kept {
         return;
     }
-    let lock = MapLock::take();
     let Some((number, slot)) = slot_for(site) else {
         return;
     };
-    if page(site / PAGE).load(Relaxed) & MAPPED == 0 {
-        return;
-    }
     let cooldown = slot.cooldown.load(Relaxed);
     if slot.site.load(Relaxed) == site && cooldown != 0 {
         slot.cooldown.store(cooldown - 1, Relaxed);

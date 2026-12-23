@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/arm/nce/runner/runner.c. Copyright 2026 Azahar Emulator Project.
 //! Unit `arm-nce-runner`: loads and stores the runner makes for the program, beside what the renderer keeps
 //! (`shared::Watch`).
 //!

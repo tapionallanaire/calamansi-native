@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/arm/nce/runner/runner.c. Copyright 2026 Azahar Emulator Project.
 //! Unit `arm-nce-runner`: the emulated address space: which pages show what, and the emulator's changes to them.
 
 use super::{nr, sites, sys};

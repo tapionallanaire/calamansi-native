@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/arm/nce/runner/runner.c. Copyright 2026 Azahar Emulator Project.
 //! Unit `arm-nce-runner`: which system calls the runner's threads may make once programs run.
 //!
 //! The kernel keeps to it whatever becomes of the runner's memory, and it cannot be taken off again.

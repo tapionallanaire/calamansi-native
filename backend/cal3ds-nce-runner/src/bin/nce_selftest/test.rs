@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/arm/nce/test/nce_selftest.cpp. Copyright 2026 Azahar Emulator Project.
 //! Unit `arm-nce-runner`: the checks (`nce_selftest.cpp`, and more of the runner's own).
 
 use super::host::{Answers, Host, Shared, Stop};
@@ -377,7 +378,7 @@ impl Test {
 
         println!("a loop of nothing but answered calls, ended by the emulator:");
         let answers = Answers { current_thread_id: 5, ..Answers::default() };
-        let (mut ended, mut longest) = (true, Duration::ZERO);
+        let (mut ended, mut late, mut longest) = (true, 0, Duration::ZERO);
         let before = self.core(0).answered_calls.load(Relaxed);
         for _ in 0..100 {
             begin(self.core(0), CODE + 0x600, 0, 0);
@@ -385,10 +386,12 @@ impl Test {
             let s = self.host.run(0, 1, answers);
             ended &= s.reason == stop::PREEMPT || (s.reason == stop::SVC && s.arg == 0x37);
             longest = longest.max(s.took);
+            late += u32::from(s.took > Duration::from_millis(4) * self.host.patience);
         }
         let answered = self.core(0).answered_calls.load(Relaxed).wrapping_sub(before);
         println!("  100 runs, the longest {longest:?}, {answered} calls answered");
-        self.check(ended && answered > 100, "every run ended");
+        // (a run now and then is held back by the system, which is not the hand-over's doing)
+        self.check(ended && late <= 1 && answered > 100, "every run ended near its time");
     }
 
     fn replaced_words(&mut self) {
@@ -847,12 +850,64 @@ impl Test {
         self.check(ok, "it sleeps once its rest is over, and wakes for the next");
         self.host.control().rest_rounds.store(u32::MAX, Relaxed);
         self.calls(0x10);
+        let rests = self.host.control().hand.rests_done.load(Relaxed);
+        std::thread::sleep(Duration::from_millis(10));
+        self.calls(0x10);
+        // (counted when the next run comes; the kernel's events are 100 us apart)
+        let rests = self.host.control().hand.rests_done.load(Relaxed).wrapping_sub(rests);
+        println!("  at rest it waited for an event {rests} times in 10 ms");
+        if self.host.patience == 1 {
+            // (QEMU's processors go on at once)
+            self.check((1..2000).contains(&rests), "its rest waits");
+        }
         self.host.control().nap_us.store(50_000, Relaxed);
         self.host.control().nap_seq.fetch_add(1, SeqCst);
         std::thread::sleep(Duration::from_millis(20));
         let ok = asleep(self) && self.calls(0x10);
         self.check(ok, "and while the emulator says it waits itself, a command ends that too");
         self.host.control().rest_rounds.store(200, Relaxed);
+    }
+
+    /// The stubs of calls grow up and those of status register writes down, in the same room.
+    fn no_room_for_stubs(&mut self) {
+        println!("more calls and status register writes than there is room for stubs:");
+        const WRITES: u32 = 12_000;
+        const CALLS: u32 = 2_300;
+        const AT: u32 = 0x40000;
+        const PAGE: u32 = 0x0080_0000;
+        const CALLS_AT: u32 = 0x10000;
+        for n in 0..WRITES {
+            self.mem.write(AT + 4 * n, 0xEEE1_2A10u32); // vmsr fpscr, r2
+        }
+        self.mem.put(AT + 4 * WRITES, &[0xEEF1_3A10, 0xEF00_001D]); // vmrs r3, fpscr; svc 0x1D
+        for n in 0..CALLS {
+            self.mem.write(AT + CALLS_AT + 4 * n, 0xEF00_1000 | n);
+        }
+        let mut ok = self.host.map(PAGE, AT, 0x20000, false);
+        let named: Vec<_> =
+            (0..WRITES).map(|n| [op::REPLACE, PAGE + 4 * n, 0xEEE1_2A10, 0, op_flag::FPSCR_WRITE]).collect();
+        for ops in named.chunks(MAX_OPS) {
+            ok &= self.host.change(ops);
+        }
+        self.check(ok, "the writes are named to the runner");
+        for round in ["by their signals", "through stubs as far as there are any"] {
+            begin(self.core(0), PAGE + CALLS_AT, 0x1000, Z);
+            let (mut ok, mut through) = (true, 0);
+            for n in 0..CALLS {
+                let s = self.go();
+                ok &= s.reason == stop::SVC && s.arg == 0x1000 | n && kept(self.core(0), 0x1000, Z, &[]);
+                through += u32::from(s.via_stub);
+            }
+            println!("  {through} of {CALLS} calls came through a stub");
+            self.check(ok, round);
+        }
+        begin(self.core(0), PAGE, 0x1000, Z);
+        set(self.core(0), &[(2, 0x0300_0000)]);
+        let ok = self.calls(0x1D) && kept(self.core(0), 0x1000, Z, &[2, 3]);
+        let ok = ok && regs(self.core(0))[3] & 0x0337_0000 == 0x0300_0000;
+        self.check(ok, "every write still goes through its own");
+        self.core(0).fpscr.store(0, Relaxed);
+        self.host.unmap(PAGE, 0x20000);
     }
 
     fn ends(&mut self, path: &str) {
@@ -933,6 +988,7 @@ pub fn main() -> ExitCode {
     t.conditional_breakpoint();
     t.fpscr_writes();
     t.waiting();
+    t.no_room_for_stubs();
     t.ends(&path);
 
     println!("other ends of a runner:");

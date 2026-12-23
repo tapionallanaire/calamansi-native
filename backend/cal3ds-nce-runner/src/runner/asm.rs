@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/core/arm/nce/runner/runner_asm.S. Copyright 2026 Azahar Emulator Project.
 //! Unit `arm-nce-runner`: the runner's entry, its return from signal handlers, the start of its thread, and what
 //! has to be exact about registers (`runner_asm.S`).
 //!
