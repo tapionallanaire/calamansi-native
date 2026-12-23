@@ -4,7 +4,7 @@ CAL3DS_CPP_SHADERS	test			Folder `src/video_core/host_shaders` of the C++ emulat
 CAL3DS_GDB	test			Which of its programs the ignored test `serve_gdb` offers to a real GDB, a number (`cal3ds_core::gdbstub` tests)
 CAL3DS_NCE_NO_CALLS	test			Set: the ignored test `a_real_runner` ends before the supervisor calls, for a kernel without seccomp (`cal3ds_cpu::nce_host` tests)
 CAL3DS_NCE_RUNNER	test			The program of native execution that the ignored test `a_real_runner` starts (`cal3ds_cpu::nce_host` tests)
-CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear, `4` Pixels, or both in one: ten times the upscaler (`1` sharp, `2` pixels) plus the FXAA level, as `11`; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
+CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear, `4` Pixels, `6` and `7` 3D models drawn with 2 and 4 samples a pixel, or both in one: ten times the upscaler (`1` sharp, `2` pixels) plus the anti-aliasing, as `11`; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
 CALAMANSI_AUDIO_LOW_LATENCY	player			`1` asks Android for its low-latency output and keeps 70 to 100 ms of sound queued instead of 140, falling back to the normal output when refused; `0` default, set from SidePanel Sound
 CALAMANSI_AUDIO_MUTE	player			`1` silences the game; set from SidePanel Sound
 CALAMANSI_AUDIO_QUEUE	switch	6	0	`1` trims playback by up to 1% to hold the sound queue on its target, fades out and refills when it runs dry, and matches stretched pieces by shape instead of loudness (`ctr_runtime::audio`); `0` keeps the plain WSOLA pacer
@@ -111,6 +111,8 @@ ZAKURO_MASH_UNTIL	diagnostic			Headless runner frame number at which button mash
 ZAKURO_MERGE_DRAWS	switch			`1` merges like draws into one on OpenGL ES, `0` does not; default on for Arm's own Mali driver only (`zakuro_gpu::raster::gles`, only in builds with the `gles` feature)
 ZAKURO_MIC	path			Headless runner microphone PCM source file
 ZAKURO_MIC_FRAMES	diagnostic			Headless runner active microphone frame range
+ZAKURO_MSAA	switch			Samples a pixel 3D models are drawn with, in place of the player's anti-aliasing: `2` or `4` smooths their edges, `1` draws them as they are (default: by `CALAMANSI_AA`, which is off); Vulkan only
+ZAKURO_MSAA_KEPT	diagnostic			`1` keeps the samples of colors in an image of their own with `ZAKURO_MSAA`, as on a driver without `VK_EXT_multisampled_render_to_single_sampled`, to compare the two
 ZAKURO_NATIVES	switch			`0` disables native C override functions (such as `lz.c`, `memcpy.c`) inside recompiled `.so` modules (`zakuro_core::recompiled`; default `1`)
 ZAKURO_NEW3DS	switch			Headless runner `1` selects New 3DS hardware model
 ZAKURO_NICK	switch			Headless runner console nickname

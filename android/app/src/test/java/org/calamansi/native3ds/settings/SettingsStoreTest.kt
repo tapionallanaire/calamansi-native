@@ -112,7 +112,7 @@ class SettingsStoreTest {
     fun smoothingAndTheUpscalerAreApart() {
         val aa = SettingsTable["aa"]
         val upscaler = SettingsTable["upscaler"]
-        for (mode in (0..4) + listOf(11, 12, 21, 22)) {
+        for (mode in (0..4) + listOf(6, 7, 11, 12, 16, 21, 22, 27)) {
             store.setPictureMode(game, false, mode)
             assertEquals(mode, store.pictureMode(game))
         }

@@ -604,9 +604,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         lastStatsObj = startObj
         pace.loadProfile(startObj)
         allowBgPause = startObj.optBoolean("bg_pause", true)
-        if (antiAliasing != 0) {
-            NativeBridge.nativeSetAntiAliasing(antiAliasing)
-        }
+        NativeBridge.nativeSetAntiAliasing(antiAliasing)
         NativeBridge.nativeSetHalfResBottom(halfResBottom)
         SoundSettings.apply(prefs)
         val driverWarning = startObj.optString("driver_warning", "")

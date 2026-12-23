@@ -18,6 +18,8 @@ pub struct SharedDevice {
     pub(crate) statistics: bool,
     /// the blend state draws set as they go
     pub(crate) dynamic: crate::raster::hardware::Dynamic,
+    /// does it draw multisampled into images of one sample a pixel, see raster::hardware's samples_into
+    pub(crate) multisampled: bool,
 }
 
 impl SharedDevice {

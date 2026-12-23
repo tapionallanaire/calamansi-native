@@ -541,7 +541,10 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeSetAntiAl
     _cls: JClass,
     mode: jint,
 ) {
-    session::post(move |sess| sess.set_anti_aliasing(mode.max(0) as u32));
+    let mode = mode.max(0) as u32;
+    // at once too, so the renderer a starting game's first turn makes needs no second making
+    zakuro_gpu::set_multisampling(ctr_runtime::model_samples(mode));
+    session::post(move |sess| sess.set_anti_aliasing(mode));
 }
 
 #[unsafe(no_mangle)]

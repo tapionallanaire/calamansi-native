@@ -74,7 +74,7 @@ class DebugReceiver : BroadcastReceiver() {
 
     companion object {
         /** [SettingsStore.pictureMode]'s. */
-        private val MODES = (0..4) + listOf(11, 12, 21, 22)
+        private val MODES = (0..4) + listOf(6, 7, 11, 12, 16, 17, 21, 22, 26, 27)
 
         fun parseEnv(text: String): LinkedHashMap<String, String> {
             val out = LinkedHashMap<String, String>()

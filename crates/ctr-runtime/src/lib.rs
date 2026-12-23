@@ -510,9 +510,13 @@ impl NativeTitleSession {
         self.apply_screens();
     }
 
-    /// See `screen_filter`.
+    /// See `screen_filter` and `model_samples`.
     pub fn set_anti_aliasing(&mut self, mode: u32) {
         self.filter = screen_filter(mode);
+        zakuro_gpu::set_multisampling(model_samples(mode));
+        if self.system.gpu.multisampling_changed() {
+            self.restart_renderer(self.system.gpu.scale());
+        }
         self.apply_screens();
     }
 
@@ -831,8 +835,18 @@ fn sizes(windows: &[Option<AndroidWindow>; 2]) -> [(u32, u32); 2] {
     windows.map(|window| window.map_or((0, 0), |(_, width, height)| (width, height)))
 }
 
+/// The samples a pixel the app's number for anti-aliasing draws models with: 2 with 6 and 4 with 7 as its ones, else 1.
+pub fn model_samples(mode: u32) -> u32 {
+    match mode % 10 {
+        6 => 2,
+        7 => 4,
+        _ => 1,
+    }
+}
+
 /// What the app's number for anti-aliasing and upscaling asks for: 0 neither, 1 FXAA, 2 FXAA high, 3 sharp,
 /// 4 pixels, or both in one, the tens the upscaler (1 sharp, 2 pixels) and the ones the anti-aliasing.
+/// The other two kinds of anti-aliasing, 6 and 7, are drawn, not filtered: see `model_samples`.
 fn screen_filter(mode: u32) -> ScreenFilter {
     let (edges, scaling) = match mode {
         3 | 4 => (0, mode - 2),
