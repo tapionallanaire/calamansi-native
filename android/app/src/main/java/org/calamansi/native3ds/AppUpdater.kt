@@ -180,7 +180,7 @@ object AppUpdater {
 
     private fun download(activity: Activity, release: Release) {
         if (!activity.packageManager.canRequestPackageInstalls()) {
-            say(activity, "Allow Calamansi Native to install updates, then check again.")
+            say(activity, "Allow Pomelo Native to install updates, then check again.")
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             return
         }

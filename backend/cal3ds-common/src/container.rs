@@ -111,7 +111,7 @@ fn write_whole(to: &Path, body: impl FnOnce(&mut HostFile) -> io::Result<()>) ->
 
 /// For the metadata of a container.
 fn program_name() -> String {
-    format!("Calamansi Native {}", env!("CARGO_PKG_VERSION"))
+    format!("Pomelo Native {}", env!("CARGO_PKG_VERSION"))
 }
 /// As `2026-01-31T23:59:59Z`.
 fn utc_now() -> String {

@@ -2,7 +2,7 @@
 //! Which build this is. `build.rs` of this crate finds out.
 // Ported from azahar-rf src/common/scm_rev.h. Copyright Citra / Azahar Emulator Project contributors.
 
-pub const NAME: &str = "Calamansi Native";
+pub const NAME: &str = "Pomelo Native";
 /// The commit in full, or `UNKNOWN` without git and in a build for development.
 pub const REVISION: &str = env!("CAL3DS_BUILD_REVISION");
 pub const BRANCH: &str = env!("CAL3DS_BUILD_BRANCH");

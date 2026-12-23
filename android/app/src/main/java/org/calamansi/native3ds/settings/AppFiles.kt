@@ -186,7 +186,7 @@ internal object AppFiles {
         Sheet(act).setTitle("Export and import settings")
             .setMessage("The file has the settings for all games and of each game. Drivers, Miis, game files and Save Sync belong to one device and are not in it.")
             .setPositiveButton("Export") { _, _ ->
-                Picks.pick(act, ActivityResultContracts.CreateDocument("application/json"), "calamansi-native-settings.json") { uri ->
+                Picks.pick(act, ActivityResultContracts.CreateDocument("application/json"), "pomelo-native-settings.json") { uri ->
                     if (uri != null) background(act, {
                         val out = act.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("The file can't be written.")
                         out.use { it.write(SettingsTransfer.export(appPrefs(act)).toByteArray()) }

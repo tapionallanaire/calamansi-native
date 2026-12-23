@@ -81,7 +81,7 @@ public class BackdropView extends View implements Choreographer.FrameCallback, A
     /** Called once for each fruit popped (the launcher gives a light tick) */
     public void setOnPop(Runnable r) { onPop = r; }
 
-    /** A tap at (x, y) in this view's coordinates: Calamansi's fruit under it bursts into drops and grows back a few seconds later. True when there was one */
+    /** A tap at (x, y) in this view's coordinates: Pomelo's fruit under it bursts into drops and grows back a few seconds later. True when there was one */
     public boolean popAt(float x, float y) {
         if (!Backdrop.tap(this, x, y)) return false;
         invalidate();

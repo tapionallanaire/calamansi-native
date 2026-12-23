@@ -330,7 +330,7 @@ pub(crate) fn stop() {
 pub(crate) fn caught<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
         let text = payload.downcast_ref::<String>().map(String::as_str).or_else(|| payload.downcast_ref::<&str>().copied());
-        Err(anyhow::anyhow!("Calamansi Native ran into an internal error: {}", text.unwrap_or("unknown")))
+        Err(anyhow::anyhow!("Pomelo Native ran into an internal error: {}", text.unwrap_or("unknown")))
     })
 }
 

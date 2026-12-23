@@ -80,17 +80,31 @@ class ThemesTest {
     @Test
     fun everyThemeIsReadable() {
         for ((name, items) in styles("CalamansiColors")) if (name != "Calamansi") readable(name, items)
-        readable("Calamansi by day", calamansi(false))
-        readable("Calamansi at night", calamansi(true))
+        readable("Pomelo by day", calamansi(false))
+        readable("Pomelo at night", calamansi(true))
     }
 
-    /** The grove lies under Home's titles: each of its colours, over the ground and a far shadow, leaves the quiet text 4.5 : 1 */
+    /**
+     * The grove lies under Home's titles: on its sky and on the brightest (at night) or darkest (by day) spot of every picture the quiet text keeps 4.5 : 1
+     * and the accent, in large words and marks, 3 : 1. tools/pomelo_art.py measured the pictures; the hashes say these are the ones it measured
+     */
     @Test
     fun theGroveLeavesTextReadable() {
-        for ((night, p) in listOf(false to CalamansiGrove.DAY, true to CalamansiGrove.NIGHT)) for (ground in listOf(p.skyTop, p.skyLow, p.far)) for (ink in p.inks) {
-            val under = mix(rgb(ground), rgb(ink), p.strength * CalamansiGrove.SHARE.toDouble())
-            val is_ = contrast(rgb(calamansi(night).getValue("pnText2")), under)
-            assertTrue("night=$night ${Integer.toHexString(ink)} on ${Integer.toHexString(ground)}: ${"%.2f".format(is_)}", is_ >= 4.5)
+        val lines = File("src/test/resources/pomelo_art.tsv").readLines().filter { !it.startsWith("#") }.map { it.split('\t') }
+        assertEquals(File(res, "drawable-nodpi").list()!!.filter { it.startsWith("pomelo_") }.toSet(), lines.map { it[0] }.toSet())
+        for ((name, _, _, sha) in lines) {
+            val bytes = File(res, "drawable-nodpi/$name").readBytes()
+            assertEquals("$name: run tools/pomelo_art.py", sha, java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
+        }
+        for (night in listOf(false, true)) {
+            val sky = if (night) CalamansiGrove.NIGHT else CalamansiGrove.DAY
+            val pictures = lines.filter { ("_night" in it[0]) == night }.map { it[0] to it[if (night) 2 else 1].toDouble() }
+            assertTrue(pictures.size > 10)
+            for ((what, under) in pictures + listOf("sky" to lum(rgb(sky.skyTop)), "low sky" to lum(rgb(sky.skyLow)))) for ((role, least) in listOf("text_2" to 4.5, "accent" to 3.0)) {
+                val over = lum(rgb(calamansi(night).getValue(attr(role))))
+                val is_ = (max(over, under) + 0.05) / (min(over, under) + 0.05)
+                assertTrue("night=$night $role on $what: ${"%.2f".format(is_)}", is_ >= least)
+            }
         }
     }
 

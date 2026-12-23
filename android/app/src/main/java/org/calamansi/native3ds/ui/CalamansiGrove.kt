@@ -2,15 +2,18 @@ package org.calamansi.native3ds.ui
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
+import org.calamansi.native3ds.R
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -18,44 +21,32 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * The Calamansi theme's background: a grove seen in three depths. Far away soft leaf shadows, then sprigs with fruit and blossom, and nearest cut slices,
- * whole fruit, blossoms and loose petals. Each depth is a hand-placed tile that repeats and drifts at its own speed, so the field has no seam, over one
- * screen or two. Light by day, dark at night (Android's dark mode). A tap on a loose fruit bursts it into drops; it grows back.
+ * The Pomelo theme's background: a pomelo grove seen in three depths. Far away fruit and flowering tips out of focus, then boughs with fruit and blossom,
+ * and nearest cut and whole pomelos, segments, blossoms, leaves and loose petals. Each depth is a hand-placed tile that repeats and drifts at its own
+ * speed, so the field has no seam, over one screen or two. In the sun by day, moonlit at night (Android's dark mode). A tap on a loose fruit bursts it into
+ * drops of juice; it grows back.
  *
- * Everything is in dp of the field. The pictures are drawn once per density into bitmaps; a frame only places them.
+ * Everything is in dp of the field. The pictures are rendered by tools/pomelo_art.py, which also keeps them quiet enough for text (ThemesTest). They are
+ * read once per density, off the main thread: the first frame shows the sky, then they fade in. A frame only places them.
  */
 object CalamansiGrove {
-    /** The pictures' colours. Quiet on purpose: text sits on them, and ThemesTest holds each at its depth's strength against the quiet text's colour */
-    internal class Palette(
-        val leaf: Int, val leafShade: Int, val vein: Int, val stem: Int,
-        val fruitLit: Int, val fruit: Int, val fruitShade: Int,
-        val rind: Int, val zest: Int, val pith: Int, val pulpLit: Int, val pulp: Int,
-        val petal: Int, val petalShade: Int, val stamen: Int,
-        val far: Int, val skyTop: Int, val skyLow: Int, val sun: Int, val strength: Float,
-    ) {
-        /** What a frame can put under text (the far shadows and the sky are fainter than these) */
-        val inks get() = intArrayOf(leaf, leafShade, vein, stem, fruitLit, fruit, fruitShade, rind, zest, pith, pulpLit, pulp, petal, petalShade, stamen)
+    /** The sky behind the pictures, and how strongly they stand before it */
+    internal class Light(val skyTop: Int, val skyLow: Int, val sun: Int, val strength: Float)
+
+    internal val NIGHT = Light(skyTop = 0xFF0F1D14.toInt(), skyLow = 0xFF070D09.toInt(), sun = 0x26F2B8A0, strength = 1f)
+    internal val DAY = Light(skyTop = 0xFFFBFBF0.toInt(), skyLow = 0xFFEFF4DC.toInt(), sun = 0x66FFE6A8, strength = 0.9f)
+
+    private enum class Kind(val night: Int, val day: Int, val pops: Boolean = false) {
+        FAR_WHOLE(R.drawable.pomelo_far_whole_night, R.drawable.pomelo_far_whole_day), FAR_SLICE(R.drawable.pomelo_far_slice_night, R.drawable.pomelo_far_slice_day),
+        FAR_LEAVES(R.drawable.pomelo_far_leaves_night, R.drawable.pomelo_far_leaves_day),
+        BOUGH(R.drawable.pomelo_bough_night, R.drawable.pomelo_bough_day), SPRIG(R.drawable.pomelo_sprig_night, R.drawable.pomelo_sprig_day),
+        HALF(R.drawable.pomelo_half_night, R.drawable.pomelo_half_day, true), SLICE(R.drawable.pomelo_slice_night, R.drawable.pomelo_slice_day, true),
+        WHOLE(R.drawable.pomelo_whole_night, R.drawable.pomelo_whole_day, true), SEGMENT(R.drawable.pomelo_segment_night, R.drawable.pomelo_segment_day, true),
+        BLOSSOM(R.drawable.pomelo_blossom_night, R.drawable.pomelo_blossom_day), LEAF(R.drawable.pomelo_leaf_night, R.drawable.pomelo_leaf_day),
+        PETAL(R.drawable.pomelo_petal_night, R.drawable.pomelo_petal_day), DROP(R.drawable.pomelo_drop_night, R.drawable.pomelo_drop_day),
     }
-
-    internal val NIGHT = Palette(
-        leaf = 0xFF3F7A46.toInt(), leafShade = 0xFF2C5C37.toInt(), vein = 0xFF6FA36A.toInt(), stem = 0xFF4B6B3C.toInt(),
-        fruitLit = 0xFF9DBB45.toInt(), fruit = 0xFF6E9A2E.toInt(), fruitShade = 0xFF36611F.toInt(),
-        rind = 0xFF3F7326.toInt(), zest = 0xFF8FB53A.toInt(), pith = 0xFFB3B98A.toInt(), pulpLit = 0xFFD3A23C.toInt(), pulp = 0xFFB9791F.toInt(),
-        petal = 0xFFA9B89C.toInt(), petalShade = 0xFF7E9873.toInt(), stamen = 0xFFCFA03A.toInt(),
-        far = 0xFF1B3324.toInt(), skyTop = 0xFF0E1A12.toInt(), skyLow = 0xFF070D09.toInt(), sun = 0x24FBBF24, strength = 0.28f,
-    )
-    internal val DAY = Palette(
-        leaf = 0xFF6FAE55.toInt(), leafShade = 0xFF529647.toInt(), vein = 0xFFD9EBC0.toInt(), stem = 0xFF8C9A5A.toInt(),
-        fruitLit = 0xFFDDF07A.toInt(), fruit = 0xFFA9D043.toInt(), fruitShade = 0xFF6FA436.toInt(),
-        rind = 0xFF6FA83A.toInt(), zest = 0xFFC2E05A.toInt(), pith = 0xFFFFFCE6.toInt(), pulpLit = 0xFFFFD96A.toInt(), pulp = 0xFFF5AE35.toInt(),
-        petal = 0xFFFFFFFF.toInt(), petalShade = 0xFFC9DDAE.toInt(), stamen = 0xFFEDB12E.toInt(),
-        far = 0xFFDFEAC2.toInt(), skyTop = 0xFFFBFBF0.toInt(), skyLow = 0xFFF0F4DC.toInt(), sun = 0x66FFE28A, strength = 0.42f,
-    )
-
-    private enum class Kind { FAR_LEAVES, FAR_FRUIT, BOUGH, SPRIG, SLICE, FRUIT, BLOSSOM, PETAL }
 
     /** size: across, dp. turn: degrees at rest. spin: degrees a second. The rest sway a few degrees */
     private class Item(val kind: Kind, val x: Float, val y: Float, val size: Float, val turn: Float, val spin: Float = 0f)
@@ -66,25 +57,23 @@ object CalamansiGrove {
     private val DEPTHS = arrayOf(
         Depth(
             900f, 700f, 1.6f, 1.0f, 1f, false,
-            Item(Kind.FAR_LEAVES, 170f, 150f, 330f, 20f), Item(Kind.FAR_FRUIT, 470f, 90f, 120f, 0f), Item(Kind.FAR_LEAVES, 690f, 330f, 380f, 200f),
-            Item(Kind.FAR_FRUIT, 250f, 480f, 160f, 0f), Item(Kind.FAR_LEAVES, 440f, 600f, 280f, 110f), Item(Kind.FAR_FRUIT, 830f, 620f, 90f, 0f),
+            Item(Kind.FAR_LEAVES, 150f, 130f, 330f, 0f), Item(Kind.FAR_WHOLE, 470f, 110f, 210f, 8f), Item(Kind.FAR_LEAVES, 720f, 320f, 360f, 170f),
+            Item(Kind.FAR_SLICE, 250f, 450f, 250f, -10f), Item(Kind.FAR_LEAVES, 500f, 600f, 280f, 80f), Item(Kind.FAR_WHOLE, 830f, 620f, 170f, -12f),
         ),
         Depth(
-            980f, 760f, 3.2f, 2.0f, 0.86f, false,
-            Item(Kind.BOUGH, 210f, 190f, 330f, -14f), Item(Kind.SPRIG, 640f, 120f, 210f, 24f), Item(Kind.BOUGH, 730f, 470f, 290f, 168f),
-            Item(Kind.SPRIG, 300f, 560f, 240f, 205f), Item(Kind.SPRIG, 940f, 690f, 170f, -40f),
+            980f, 760f, 3.2f, 2.0f, 0.8f, false,
+            Item(Kind.BOUGH, 200f, 190f, 370f, 0f), Item(Kind.SPRIG, 640f, 120f, 240f, 14f), Item(Kind.BOUGH, 740f, 480f, 330f, -8f),
+            Item(Kind.SPRIG, 300f, 570f, 270f, 175f), Item(Kind.SPRIG, 940f, 710f, 200f, -60f),
         ),
         Depth(
-            860f, 660f, 5.4f, 3.6f, 1f, true,
-            Item(Kind.SLICE, 110f, 120f, 92f, 10f, 2.2f), Item(Kind.FRUIT, 420f, 60f, 54f, -16f), Item(Kind.PETAL, 250f, 60f, 20f, 40f, 9f),
-            Item(Kind.BLOSSOM, 640f, 170f, 56f, 0f, -1.6f), Item(Kind.PETAL, 780f, 60f, 16f, 110f, -7f), Item(Kind.SLICE, 330f, 300f, 60f, 80f, -3f),
-            Item(Kind.PETAL, 505f, 285f, 18f, 200f, 8f), Item(Kind.FRUIT, 770f, 360f, 66f, 22f), Item(Kind.BLOSSOM, 90f, 420f, 42f, 30f, 2f),
-            Item(Kind.PETAL, 215f, 470f, 16f, 300f, -8f), Item(Kind.SLICE, 580f, 520f, 118f, 35f, -1.7f), Item(Kind.FRUIT, 300f, 600f, 44f, 40f),
-            Item(Kind.PETAL, 730f, 610f, 20f, 160f, 7f),
+            920f, 700f, 5.4f, 3.6f, 1f, true,
+            Item(Kind.SLICE, 110f, 120f, 150f, 10f, 1.6f), Item(Kind.WHOLE, 450f, 80f, 136f, -8f), Item(Kind.PETAL, 285f, 60f, 28f, 40f, 9f),
+            Item(Kind.BLOSSOM, 690f, 170f, 96f, 0f, -1.4f), Item(Kind.PETAL, 830f, 70f, 22f, 110f, -7f), Item(Kind.SEGMENT, 330f, 300f, 84f, -24f),
+            Item(Kind.LEAF, 540f, 300f, 112f, 32f), Item(Kind.HALF, 800f, 400f, 226f, 6f), Item(Kind.BLOSSOM, 90f, 430f, 70f, 30f, 1.8f),
+            Item(Kind.PETAL, 215f, 480f, 20f, 300f, -8f), Item(Kind.SLICE, 585f, 545f, 112f, 35f, -2f), Item(Kind.WHOLE, 300f, 610f, 120f, 14f),
+            Item(Kind.PETAL, 745f, 620f, 26f, 160f, 7f), Item(Kind.LEAF, 40f, 620f, 90f, 200f),
         ),
     )
-
-    internal val SHARE = DEPTHS.maxOf { it.share }
 
     // ---- A frame ----
 
@@ -92,42 +81,51 @@ object CalamansiGrove {
     @JvmStatic
     fun paint(c: Canvas, ctx: Context, ox: Float, oy: Float, fw: Float, fh: Float, vw: Float, vh: Float, d: Float, t: Double) {
         val night = Themes.night(ctx)
-        val p = if (night) NIGHT else DAY
-        val art = art(night, min(d, 3f))
-        sky(c, p, ox, oy, fw, fh, vw, vh)
+        val light = if (night) NIGHT else DAY
+        sky(c, light, ox, oy, fw, fh, vw, vh)
+        val art = art(ctx, night, min(d, 4f)) ?: return
         val now = SystemClock.uptimeMillis()
         popped.values.removeAll { now - it > AWAY_MS + GROW_MS }
-        val moves = android.animation.ValueAnimator.areAnimatorsEnabled()
-        for ((n, depth) in DEPTHS.withIndex()) {
-            BITMAP.alpha = (255 * depth.share * if (n == 0) 1f else p.strength).toInt()
+        val moves = android.animation.ValueAnimator.areAnimatorsEnabled() && !Backdrop.reduced(ctx)
+        val there = if (moves) ((now - art.since) / FADE_MS.toFloat()).coerceIn(0f, 1f) else 1f
+        if (there < 1f) redraw()
+        for (depth in DEPTHS) {
+            val strength = 255 * depth.share * light.strength * there
+            BITMAP.alpha = strength.toInt()
             place(depth, ox, oy, vw, vh, t) { item, key, x, y ->
                 var scale = 1f
                 val at = if (depth.pops) popped[key] else null
                 if (at != null) {
                     val age = now - at
-                    if (moves && age < BURST_MS) burst(c, p, x, y, item.size, age / BURST_MS.toFloat())
+                    if (moves && age < BURST_MS) {
+                        burst(c, art, x, y, item.size, age / BURST_MS.toFloat())
+                        BITMAP.alpha = strength.toInt()
+                    }
                     if (age < AWAY_MS) return@place
                     scale = Motion.OVERSHOOT.getInterpolation(((age - AWAY_MS) / GROW_MS.toFloat()).coerceIn(0f, 1f))
                 }
-                val b = art.getValue(item.kind)
                 val sway = if (item.spin != 0f) ((item.spin * t) % 360.0).toFloat() else (3.0 * sin(t * 0.35 + item.x)).toFloat()
-                c.save()
-                c.translate(x, y)
-                c.rotate(item.turn + sway)
-                val s = scale * item.size / b.width
-                c.scale(s, s)
-                c.drawBitmap(b, -b.width / 2f, -b.height / 2f, BITMAP)
-                c.restore()
+                put(c, art, item.kind, x, y, item.turn + sway, scale * item.size)
             }
         }
         BITMAP.alpha = 255
+    }
+
+    /** A picture with its middle at (x, y), size across */
+    private fun put(c: Canvas, art: Art, kind: Kind, x: Float, y: Float, turn: Float, size: Float) {
+        c.save()
+        c.translate(x, y)
+        c.rotate(turn)
+        AT.set(-size / 2, -size / 2, size / 2, size / 2)
+        c.drawBitmap(art.of.getValue(kind), null, AT, BITMAP)
+        c.restore()
     }
 
     /** Every item of a depth that shows in the view's part of the field at t, with its place there and a key that stays with it while the tile repeats */
     private inline fun place(depth: Depth, ox: Float, oy: Float, vw: Float, vh: Float, t: Double, each: (Item, Long, Float, Float) -> Unit) {
         val dx = t * depth.vx
         val dy = t * depth.vy
-        val reach = 200f   // half the largest picture
+        val reach = 200f   // more than half the largest picture
         for (row in floor((oy - reach - dy) / depth.h).toLong()..floor((oy + vh + reach - dy) / depth.h).toLong()) {
             for (col in floor((ox - reach - dx) / depth.w).toLong()..floor((ox + vw + reach - dx) / depth.w).toLong()) {
                 for ((i, item) in depth.items.withIndex()) {
@@ -141,10 +139,10 @@ object CalamansiGrove {
         }
     }
 
-    private val SKIES = HashMap<Triple<Palette, Float, Float>, List<Shader>>()
+    private val SKIES = HashMap<Triple<Light, Float, Float>, List<Shader>>()
 
     /** The ground, and sun from the upper right */
-    private fun sky(c: Canvas, p: Palette, ox: Float, oy: Float, fw: Float, fh: Float, vw: Float, vh: Float) {
+    private fun sky(c: Canvas, p: Light, ox: Float, oy: Float, fw: Float, fh: Float, vw: Float, vh: Float) {
         if (SKIES.size > 16) SKIES.clear()   // the Theme page's previews each have a size
         for (light in SKIES.getOrPut(Triple(p, fw, fh)) {
             listOf(
@@ -167,12 +165,12 @@ object CalamansiGrove {
     /** The fruit that burst, by their key, with when (uptime, ms) */
     private val popped = HashMap<Long, Long>()
 
-    /** A tap at (x, y) of the field, which last drew at t: the loose fruit or slice there bursts. True when there was one */
+    /** A tap at (x, y) of the field, which last drew at t: the loose fruit there bursts. True when there was one */
     @JvmStatic
     fun pop(x: Float, y: Float, t: Double): Boolean {
         val now = SystemClock.uptimeMillis()
         for (depth in DEPTHS) if (depth.pops) place(depth, x, y, 0f, 0f, t) { item, key, ix, iy ->
-            if ((item.kind == Kind.FRUIT || item.kind == Kind.SLICE) && key !in popped && hypot(x - ix, y - iy) < item.size / 2) {
+            if (item.kind.pops && key !in popped && hypot(x - ix, y - iy) < item.size / 2) {
                 popped[key] = now
                 return true
             }
@@ -181,229 +179,71 @@ object CalamansiGrove {
     }
 
     /** Drops of juice flying out of a fruit, f of the way */
-    private fun burst(c: Canvas, p: Palette, x: Float, y: Float, size: Float, f: Float) {
+    private fun burst(c: Canvas, art: Art, x: Float, y: Float, size: Float, f: Float) {
         val e = 1 - (1 - f) * (1 - f)
-        for (i in 0 until 10) {
-            val a = i * 2 * PI / 10 + 0.3
-            val far = size * (0.25f + 0.65f * e) * if (i % 2 == 0) 1f else 0.72f
-            FILL.color = if (i % 2 == 0) p.pulpLit else p.zest
-            FILL.alpha = (190 * (1 - f)).toInt()
-            c.drawCircle(x + (cos(a) * far).toFloat(), y + (sin(a) * far).toFloat() + 14 * f * f, size * 0.055f * (1 - 0.5f * f), FILL)
+        for (i in 0 until 12) {
+            val a = i * 2 * PI / 12 + 0.3
+            val far = size * (0.18f + 0.52f * e) * if (i % 2 == 0) 1f else 0.68f
+            BITMAP.alpha = (255 * min(1f, 2 * (1 - f))).toInt()
+            put(c, art, Kind.DROP, x + (cos(a) * far).toFloat(), y + (sin(a) * far).toFloat() + 14 * f * f, i * 40f, min(18f, size * if (i % 3 == 0) 0.13f else 0.08f) * (1 - 0.4f * f))
         }
-        FILL.alpha = 255
     }
 
     // ---- The pictures ----
 
+    private const val FADE_MS = 360L
     private val FILL = Paint(Paint.ANTI_ALIAS_FLAG)
     private val BITMAP = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val ART = HashMap<Pair<Boolean, Float>, Map<Kind, Bitmap>>()
+    private val AT = RectF()
+    private val MAIN by lazy { Handler(Looper.getMainLooper()) }
 
-    /** The pictures for a density, each at the largest size it is placed at (both screens of a handheld may differ) */
-    private fun art(night: Boolean, d: Float): Map<Kind, Bitmap> = ART.getOrPut(night to d) {
-        ART.keys.removeAll { it.first != night }   // dark mode changed: the other set goes
-        Kind.entries.associateWith { kind ->
-            val dp = DEPTHS.flatMap { it.items.toList() }.filter { it.kind == kind }.maxOf { it.size }
-            val q = if (kind.name.startsWith("FAR")) 0.5f else d   // soft ones need no detail
-            val px = ceil(dp * q).toInt()
-            Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888).also {
-                val c = Canvas(it)
-                c.translate(px / 2f, px / 2f)
-                c.scale(px / 2f, px / 2f)   // the picture's half is 1
-                draw(c, kind, if (night) NIGHT else DAY)
-            }
-        }
-    }
+    /** One light's pictures for one density, there since (uptime, ms) */
+    private class Art(val of: Map<Kind, Bitmap>, val since: Long)
 
-    private fun draw(c: Canvas, kind: Kind, p: Palette) {
-        when (kind) {
-            Kind.FAR_LEAVES -> {
-                val u = 100f   // a mask blur's radius has a fixed part of half a unit: units this small keep it out of the picture
-                val soft = fill(p.far).apply { maskFilter = BlurMaskFilter(0.05f * u, BlurMaskFilter.Blur.NORMAL) }
-                for ((x, y, turn, len) in listOf(P(-0.7f, 0.1f, -58f, 0.8f), P(-0.45f, 0.1f, 40f, 0.75f), P(-0.15f, 0.05f, -36f, 0.9f), P(0.05f, 0.05f, 52f, 0.7f), P(0.25f, 0f, -4f, 0.62f))) {
-                    c.save()
-                    c.translate(x, y)
-                    c.rotate(turn)
-                    c.scale(1 / u, 1 / u)
-                    c.drawPath(leafPath(len * u, len * 0.25f * u), soft)
-                    c.restore()
+    /** Main thread only. A key without pictures: they are being read, or could not be */
+    private val ART = HashMap<Pair<Boolean, Float>, Art?>()
+
+    private fun art(ctx: Context, night: Boolean, d: Float): Art? {
+        val key = night to d
+        if (key !in ART) {
+            ART.keys.removeAll { it.first != night }   // dark mode changed: the other set goes
+            ART[key] = null
+            val app = ctx.applicationContext
+            Thread({
+                try {
+                    val of = Kind.entries.associateWith { read(app, it, night, d).apply { prepareToDraw() } }
+                    MAIN.post {
+                        if (key in ART) ART[key] = Art(of, SystemClock.uptimeMillis())
+                        Backdrop.redraw()
+                    }
+                } catch (e: Exception) {
+                    Log.w("CalamansiThemes", "the theme's pictures: $e")
+                } catch (e: OutOfMemoryError) {
+                    Log.w("CalamansiThemes", "the theme's pictures: $e")
                 }
-            }
-            Kind.FAR_FRUIT -> c.drawCircle(0f, 0f, 1f, fill(p.far).apply {
-                shader = RadialGradient(0f, 0f, 1f, intArrayOf(p.far, p.far, p.far and 0xFFFFFF), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-            })
-            Kind.BOUGH -> bough(c, p)
-            Kind.SPRIG -> sprig(c, p)
-            Kind.SLICE -> slice(c, p, 0.96f)
-            Kind.FRUIT -> {
-                leafAt(c, p, 0.04f, -0.5f, -28f, 0.86f)
-                leafAt(c, p, -0.04f, -0.5f, 212f, 0.62f)
-                at(c, 0f, 0.16f, 0f) { fruit(c, p, 0.74f) }
-            }
-            Kind.BLOSSOM -> blossom(c, p, 0.95f)
-            Kind.PETAL -> at(c, 0f, 0.9f, 0f) { petal(c, p, 1.75f) }
+            }, "calamansi-grove").start()
         }
+        return ART[key]
     }
 
-    private data class P(val x: Float, val y: Float, val turn: Float, val len: Float)
-
-    /** A hanging branch: leaves in pairs along a bent stem, three fruit under it, one blossom at its tip */
-    private fun bough(c: Canvas, p: Palette) {
-        val stem = Path().apply { moveTo(-0.94f, -0.26f); cubicTo(-0.5f, -0.46f, 0.05f, -0.4f, 0.8f, -0.02f) }
-        for (q in listOf(P(-0.72f, -0.35f, -64f, 0.42f), P(-0.5f, -0.39f, 118f, 0.4f), P(-0.34f, -0.4f, -44f, 0.5f), P(0f, -0.34f, -72f, 0.46f), P(0.2f, -0.28f, 66f, 0.44f), P(0.42f, -0.2f, -38f, 0.5f), P(0.74f, -0.05f, 12f, 0.24f)))
-            leafAt(c, p, q.x, q.y, q.turn, q.len)
-        c.drawPath(stem, line(p.stem, 0.034f))
-        for (q in listOf(P(-0.62f, 0.2f, 0f, 0.2f), P(-0.16f, 0.12f, 0f, 0.235f), P(0.16f, 0.42f, 0f, 0.185f))) {
-            c.drawPath(Path().apply { moveTo(q.x + 0.03f, -0.37f); quadTo(q.x + 0.05f, q.y - 0.34f, q.x, q.y - q.len) }, line(p.stem, 0.02f))
-            at(c, q.x, q.y, 0f) { fruit(c, p, q.len) }
+    /** A picture at the largest size it is placed at (its own size at most), in plain memory: a hardware bitmap came up as a black square now and then */
+    private fun read(app: Context, kind: Kind, night: Boolean, d: Float): Bitmap =
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(app.resources, if (night) kind.night else kind.day)) { decoder, info, _ ->
+            val dp = DEPTHS.flatMap { it.items.toList() }.filter { it.kind == kind }.maxOfOrNull { it.size } ?: 18f
+            val px = min(ceil(dp * d).toInt(), info.size.width)
+            decoder.setTargetSize(px, px)
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        at(c, 0.6f, 0.14f, 20f) { blossom(c, p, 0.2f) }
-    }
 
-    /** A flowering tip: five leaves fanned out, two blossoms and a bud, one small fruit */
-    private fun sprig(c: Canvas, p: Palette) {
-        val stem = Path().apply { moveTo(-0.9f, 0.5f); cubicTo(-0.45f, 0.34f, -0.05f, 0.1f, 0.36f, -0.36f) }
-        for (q in listOf(P(-0.62f, 0.4f, -88f, 0.56f), P(-0.4f, 0.3f, 48f, 0.54f), P(-0.14f, 0.13f, -104f, 0.62f), P(0.06f, -0.02f, 28f, 0.66f), P(0.34f, -0.34f, -58f, 0.62f)))
-            leafAt(c, p, q.x, q.y, q.turn, q.len)
-        c.drawPath(stem, line(p.stem, 0.045f))
-        at(c, -0.2f, 0.42f, 0f) { fruit(c, p, 0.24f) }
-        at(c, 0.1f, 0.1f, -10f) { blossom(c, p, 0.33f) }
-        at(c, 0.44f, -0.16f, 28f) { blossom(c, p, 0.25f) }
-        at(c, 0.12f, -0.42f, -20f) { petal(c, p, 0.2f) }
-    }
+    private var asked = false
 
-    private inline fun at(c: Canvas, x: Float, y: Float, turn: Float, what: () -> Unit) {
-        c.save()
-        c.translate(x, y)
-        c.rotate(turn)
-        what()
-        c.restore()
-    }
-
-    private fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
-
-    private fun line(color: Int, width: Float) = fill(color).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = width
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-
-    /** A citrus leaf from its stalk at (0, 0) to its tip at (len, 0) */
-    private fun leafPath(len: Float, half: Float) = Path().apply {
-        moveTo(0f, 0f)
-        cubicTo(len * 0.18f, -half * 1.25f, len * 0.66f, -half * 1.2f, len, 0f)
-        cubicTo(len * 0.66f, half * 1.2f, len * 0.18f, half * 1.25f, 0f, 0f)
-        close()
-    }
-
-    /** A leaf in two tones, folded along its rib, with its side veins */
-    private fun leafAt(c: Canvas, p: Palette, x: Float, y: Float, turn: Float, len: Float) = at(c, x, y, turn) {
-        val half = len * 0.26f
-        val leaf = leafPath(len, half)
-        c.drawPath(leaf, fill(p.leafShade))
-        c.save()
-        c.clipRect(0f, -len, len, 0f)
-        c.drawPath(leaf, fill(p.leaf))
-        c.restore()
-        val rib = line(p.vein, len * 0.022f).apply { alpha = 170 }
-        c.drawLine(0f, 0f, len * 0.94f, 0f, rib)
-        rib.strokeWidth = len * 0.012f
-        rib.alpha = 110
-        for (i in 1..5) {
-            val from = len * (0.1f + 0.14f * i)
-            val reach = half * 0.72f * sin(PI * (0.12 + 0.15 * i)).toFloat()
-            c.drawLine(from, 0f, from + reach * 0.8f, -reach, rib)
-            c.drawLine(from, 0f, from + reach * 0.8f, reach, rib)
+    /** Another frame for every view that shows the field, while the pictures fade in (a still one, a preview, asks for none itself) */
+    private fun redraw() {
+        if (asked) return
+        asked = true
+        MAIN.post {
+            asked = false
+            Backdrop.redraw()
         }
-    }
-
-    /** A whole fruit: a slightly flat ball lit from the upper left, its pores, the green star where it hung */
-    private fun fruit(c: Canvas, p: Palette, r: Float) {
-        val ball = fill(p.fruit)
-        ball.shader = RadialGradient(-r * 0.36f, -r * 0.42f, r * 1.6f, intArrayOf(p.fruitLit, p.fruit, p.fruitShade), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-        c.drawOval(RectF(-r, -r * 0.94f, r, r * 0.94f), ball)
-        val pore = fill(p.fruitShade).apply { alpha = 90 }
-        for (i in 1..34) {   // a sunflower's spiral: even, never in rows
-            val a = i * 2.39996
-            val far = r * 0.84f * sqrt(i / 34f)
-            c.drawCircle((cos(a) * far).toFloat(), (sin(a) * far * 0.94).toFloat(), r * 0.026f, pore)
-        }
-        at(c, -r * 0.42f, -r * 0.44f, -40f) { c.drawOval(RectF(-r * 0.24f, -r * 0.1f, r * 0.24f, r * 0.1f), fill(p.pith).apply { alpha = 120 }) }
-        val star = Path()
-        for (i in 0 until 10) {
-            val a = i * PI / 5 - PI / 2
-            val far = r * if (i % 2 == 0) 0.24f else 0.1f
-            val x = (cos(a) * far).toFloat()
-            val y = -r * 0.8f + (sin(a) * far * 0.55).toFloat()
-            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
-        }
-        star.close()
-        c.drawPath(star, fill(p.leafShade))
-    }
-
-    /** A cut half: rind, zest, pith, nine segments of pulp with their juice sacs, two seeds */
-    private fun slice(c: Canvas, p: Palette, r: Float) {
-        c.drawCircle(0f, 0f, r, fill(p.rind))
-        c.drawCircle(0f, 0f, r * 0.945f, fill(p.zest))
-        c.drawCircle(0f, 0f, r * 0.885f, fill(p.pith))
-        val n = 9
-        val pulp = fill(p.pulp).apply {
-            shader = RadialGradient(0f, 0f, r * 0.84f, intArrayOf(p.pulpLit, p.pulpLit, p.pulp), floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
-            style = Paint.Style.FILL_AND_STROKE   // the stroke's round joins are the segments' round corners
-            strokeJoin = Paint.Join.ROUND
-            strokeWidth = r * 0.075f
-        }
-        val sac = line(p.pith, r * 0.018f).apply { alpha = 130 }
-        val half = PI / n
-        for (i in 0 until n) at(c, 0f, 0f, i * 360f / n) {
-            val out = r * 0.77f
-            val inn = r * 0.2f
-            val gap = 0.075 + 0.02 * (i % 2)
-            val a = half - gap
-            c.drawPath(Path().apply {
-                moveTo(inn, 0f)
-                lineTo((cos(a) * out).toFloat(), (-sin(a) * out).toFloat())
-                arcTo(RectF(-out, -out, out, out), Math.toDegrees(-a).toFloat(), Math.toDegrees(2 * a).toFloat())
-                close()
-            }, pulp)
-            for (j in -1..1) {
-                val b = j * a * 0.52
-                val from = r * (0.42f + 0.06f * ((i + j + 9) % 3))
-                val to = r * (0.66f + 0.05f * ((i * 2 + j + 9) % 3))
-                c.drawLine((cos(b) * from).toFloat(), (sin(b) * from).toFloat(), (cos(b) * to).toFloat(), (sin(b) * to).toFloat(), sac)
-            }
-            if (i == 1 || i == 5) at(c, r * 0.4f, 0f, 90f) { c.drawPath(Path().apply { moveTo(0f, r * 0.1f); cubicTo(-r * 0.09f, r * 0.02f, -r * 0.06f, -r * 0.1f, 0f, -r * 0.1f); cubicTo(r * 0.06f, -r * 0.1f, r * 0.09f, r * 0.02f, 0f, r * 0.1f); close() }, fill(p.pith)) }
-        }
-        c.drawCircle(0f, 0f, r * 0.075f, fill(p.pith))
-    }
-
-    /** One petal, from its foot at (0, 0) up to its tip */
-    private fun petal(c: Canvas, p: Palette, len: Float) {
-        val shape = Path().apply {
-            moveTo(0f, 0f)
-            cubicTo(-len * 0.4f, -len * 0.3f, -len * 0.4f, -len * 0.86f, -len * 0.04f, -len)
-            quadTo(0f, -len * 0.95f, len * 0.04f, -len)
-            cubicTo(len * 0.4f, -len * 0.86f, len * 0.4f, -len * 0.3f, 0f, 0f)
-            close()
-        }
-        c.drawPath(shape, fill(p.petal).apply { shader = LinearGradient(0f, 0f, 0f, -len * 0.8f, p.petalShade, p.petal, Shader.TileMode.CLAMP) })
-        c.drawPath(shape, line(p.petalShade, len * 0.03f))
-        c.drawLine(0f, -len * 0.2f, 0f, -len * 0.7f, line(p.petalShade, len * 0.025f))
-    }
-
-    /** A blossom from above: five petals round a ring of golden stamens */
-    private fun blossom(c: Canvas, p: Palette, r: Float) {
-        for (i in 0 until 5) at(c, 0f, 0f, i * 72f) { petal(c, p, r) }
-        val thread = line(p.stamen, r * 0.03f)
-        for (i in 0 until 12) {
-            val a = i * PI / 6 + 0.2
-            val far = r * if (i % 2 == 0) 0.36f else 0.28f
-            val x = (cos(a) * far).toFloat()
-            val y = (sin(a) * far).toFloat()
-            c.drawLine(0f, 0f, x, y, thread)
-            c.drawCircle(x, y, r * 0.045f, fill(p.stamen))
-        }
-        c.drawCircle(0f, 0f, r * 0.12f, fill(p.zest))
     }
 }

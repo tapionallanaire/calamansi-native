@@ -168,7 +168,7 @@ impl ArticLoader {
             let version = client.send(Request::new("System_ArticSetupVersion").i32(SETUP_TOOL_VERSION as i32));
             if version.and_then(|version| version.value::<u32>(0)) != Some(SETUP_TOOL_VERSION) {
                 log::error!(
-                    "Incompatible Artic Setup Tool version. Check for updates to the Artic Setup Tool or Calamansi."
+                    "Incompatible Artic Setup Tool version. Check for updates to the Artic Setup Tool or Pomelo Native."
                 );
                 client.stop();
                 return Err(FAILED);
