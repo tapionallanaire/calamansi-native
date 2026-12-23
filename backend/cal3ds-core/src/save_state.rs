@@ -276,7 +276,7 @@ impl Backend {
     fn roll_back(&mut self, data: &[u8]) -> Result<(), StateError> {
         let mut r = StateReader::new(data, StateMode::RunAhead);
         let slot = r.pod::<u8>()?.into();
-        self.transfer.before_restore(slot);
+        self.transfer.before_restore(&self.machine, slot);
         let modules = self.transfer.modules(slot).to_vec();
         let result = Console::read(&mut r).and_then(|_| self.read_machine(&mut r, &modules));
         if result.is_err() {

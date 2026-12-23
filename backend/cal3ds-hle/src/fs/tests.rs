@@ -500,6 +500,11 @@ fn run_ahead_reads_small_pieces_at_once() {
     let buffer = game.mapped(DATA_2, 0x800, 2);
     assert_eq!(wait_of(&mut game, &file, 0x0802, &[0, 0, 0x7D0], &buffer), 0);
     assert_eq!(game.rig.reply_after(40_000)[1..3], [0, 0x7D0]);
+    // The guest would see the difference to a run without Run-Ahead.
+    Arc::make_mut(&mut game.rig.m.settings).deterministic_async_operations = true;
+    assert!((20..=21).contains(&wait_of(&mut game, &file, 0x0802, &[0, 0, 0x7D0], &buffer)));
+    game.rig.reply_after(0);
+    Arc::make_mut(&mut game.rig.m.settings).deterministic_async_operations = false;
     game.with(|fs, _| fs.set_run_ahead(false));
     assert_eq!(game.read(&file, 0, 4).unwrap(), [7; 4], "a worker does it");
 }

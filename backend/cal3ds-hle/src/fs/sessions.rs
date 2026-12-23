@@ -248,7 +248,9 @@ impl Fs {
             return Ok(());
         }
 
-        let at_once = self.run_ahead && (is_cached || span.len <= SYNC_READ_SIZE);
+        // The guest would notice, and a run that is to be the same each time has no worker to avoid.
+        let may_hurry = self.run_ahead && !m.settings.deterministic_async_operations;
+        let at_once = may_hurry && (is_cached || span.len <= SYNC_READ_SIZE);
         let inline = is_cached || at_once;
         let time = HostTime::start(m, inline);
         let room = buffer.len();

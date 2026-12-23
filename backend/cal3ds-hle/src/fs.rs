@@ -93,7 +93,8 @@ impl Module for Fs {
         Port { name: "", kind: PortKind::Session, max_sessions: 1, commands: FILE },
         Port { name: "", kind: PortKind::Session, max_sessions: 1, commands: DIRECTORY },
     ];
-    const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: false, keeps_host_state: true };
+    /// In each checkpoint, because an archive that was opened in a frame that is taken back belongs to no session.
+    const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: true, keeps_host_state: true };
 
     fn create(m: &mut Machine) -> Self {
         Self {

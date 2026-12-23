@@ -473,6 +473,9 @@ impl Hid {
     pub fn freeze(&mut self, input: Option<InputState>) {
         self.frozen = input;
     }
+    pub fn frozen(&self) -> Option<InputState> {
+        self.frozen
+    }
 
     /// Input comes from the console at the other end from now on. Also tells `ir`.
     pub fn use_artic_client(&mut self, m: &mut Machine, client: &Arc<Client>) {

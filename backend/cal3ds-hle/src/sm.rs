@@ -9,7 +9,8 @@
 mod tests;
 
 use cal3ds_api::{
-    ErrorLevel, ErrorModule, ErrorSummary, KRef, KResult, ResultCode, State, StateError, StateReader, StateWriter,
+    ErrorLevel, ErrorModule, ErrorSummary, KRef, KResult, ObjId, ResultCode, State, StateError, StateReader,
+    StateWriter,
 };
 use cal3ds_kernel::errors::MAX_CONNECTIONS_REACHED;
 use cal3ds_kernel::framework::{
@@ -18,7 +19,7 @@ use cal3ds_kernel::framework::{
 };
 use cal3ds_kernel::ipc::{ClientPort, Request, ServerPort, ServerSession, Wake};
 use cal3ds_kernel::machine::ShutdownRequest;
-use cal3ds_kernel::{Machine, WakeReason};
+use cal3ds_kernel::{Machine, Target, WakeReason};
 use std::collections::HashSet;
 
 /// 0xD0406401
@@ -43,6 +44,8 @@ const POWER_OFF: u32 = 0x203;
 pub struct HostStateTransfer {
     checkpoints: [Vec<ModuleId>; Self::SLOTS],
     restoring: Vec<ModuleId>,
+    /// With modules that the checkpoint does not hold.
+    new_sessions: Vec<(Target, ObjId)>,
 }
 
 impl HostStateTransfer {
@@ -70,11 +73,18 @@ impl HostStateTransfer {
     pub fn modules(&self, slot: usize) -> &[ModuleId] {
         &self.checkpoints[slot % Self::SLOTS]
     }
-    pub fn before_restore(&mut self, slot: usize) {
+    pub fn before_restore(&mut self, m: &Machine, slot: usize) {
         self.restoring.clone_from(&self.checkpoints[slot % Self::SLOTS]);
+        let sessions = m.kernel.all::<ServerSession>().filter_map(|(id, session)| Some((session.hle?, id)));
+        self.new_sessions = sessions.filter(|(target, _)| !self.restoring.contains(&target.module)).collect();
     }
     /// Once per module, however many ports it has.
     pub fn after_restore(&mut self, m: &mut Machine) {
+        // Nobody had a session with these at the checkpoint, so all are gone, and their numbers come again. What a module
+        // keeps for one must not wait for the next.
+        for (target, session) in self.new_sessions.drain(..) {
+            m.with_dyn(target.module, |module, m| module.closed(m, target, session));
+        }
         for id in self.restoring.drain(..) {
             m.with_dyn(id, |module, m| {
                 if module.run_ahead().keeps_host_state {
@@ -85,6 +95,7 @@ impl HostStateTransfer {
     }
     pub fn drop_restore(&mut self) {
         self.restoring.clear();
+        self.new_sessions.clear();
     }
 }
 

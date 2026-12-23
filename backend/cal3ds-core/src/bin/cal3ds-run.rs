@@ -2,15 +2,20 @@
 //! Unit `core-root-system`: System object: boot, run loop, reset, shutdown and save states.
 //!
 //! Runs a title on the PC without a window, for tests: a number of frames, scripted input, and a picture or a hash of
-//! the screens at the end. `cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE]`. With `--every N` it also
-//! writes one every N frames, with the frame's number in the name.
+//! the screens at the end. `cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE]`. With `--every N` it does so
+//! every N frames too, with the frame's number in the name of the picture.
 //!
 //! It starts with the interpreter, the software renderer, a fixed clock, no sound and no speed limit, so that two runs
 //! give the same pictures; `--set KEY=VALUE` changes a setting. A line of the input file is `<frame> <buttons> [circle=X,Y] [touch=X,Y]`, such as `120 A+UP touch=160,120`
 //! or `130 -`, and counts until the next one. `--round-trip N` checks save states: it saves, runs N frames, loads, runs
 //! them again and compares. With `--other-model` the console is made an Old 3DS instead of a New one, or the other way
 //! round, before the first load.
+//!
+//! With Run-Ahead (`--set run_ahead_frames=1`) a frame sees input that came after the picture before it was shown, so the
+//! same script does not make the same run. `--record FILE` writes what each frame saw. A run with that as `--input` and
+//! without Run-Ahead has to give the same pictures.
 
+use cal3ds_api::gpu::FRAME_TICKS;
 use cal3ds_api::host::{Host, HostCommand, HostEvent, InputState, button as buttons};
 use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, SinkType};
 use cal3ds_api::{Settings, StateMode};
@@ -18,18 +23,20 @@ use cal3ds_common::logging::{self, LogConfig};
 use cal3ds_common::settings::fields::{Field, Value};
 use cal3ds_core::{Backend, OpenRequest, RunOutcome};
 use cal3ds_hle::applets::{HostReply, default_reply};
+use cal3ds_hle::hid::Hid;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 
 const USAGE: &str = "cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE] [--every N] [--user DIR] \
-                     [--set KEY=VALUE]... [--round-trip N] [--other-model]";
+                     [--set KEY=VALUE]... [--round-trip N] [--other-model] [--record FILE]";
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -37,9 +44,14 @@ type Fallible<T> = Result<T, Box<dyn Error>>;
 struct Script {
     /// By frame, ascending.
     steps: Vec<(u64, InputState)>,
+    /// Of the console, not of the calls: a frame that Run-Ahead takes back counts once.
     frame: AtomicU64,
+    /// Where the clock of the console was at the end of that frame.
+    ticks: AtomicI64,
     username: String,
     replies: Mutex<Vec<HostReply>>,
+    /// What each frame of the console saw in the end.
+    seen: Mutex<BTreeMap<u64, InputState>>,
 }
 
 impl Host for Script {
@@ -58,27 +70,44 @@ impl Host for Script {
     }
 }
 
+const BUTTONS: [(&str, u32); 16] = [
+    ("A", buttons::A),
+    ("B", buttons::B),
+    ("X", buttons::X),
+    ("Y", buttons::Y),
+    ("UP", buttons::UP),
+    ("DOWN", buttons::DOWN),
+    ("LEFT", buttons::LEFT),
+    ("RIGHT", buttons::RIGHT),
+    ("L", buttons::L),
+    ("R", buttons::R),
+    ("ZL", buttons::ZL),
+    ("ZR", buttons::ZR),
+    ("START", buttons::START),
+    ("SELECT", buttons::SELECT),
+    ("HOME", buttons::HOME),
+    ("POWER", buttons::POWER),
+];
+
 fn button(name: &str) -> Option<u32> {
-    Some(match name.to_ascii_uppercase().as_str() {
-        "A" => buttons::A,
-        "B" => buttons::B,
-        "X" => buttons::X,
-        "Y" => buttons::Y,
-        "UP" => buttons::UP,
-        "DOWN" => buttons::DOWN,
-        "LEFT" => buttons::LEFT,
-        "RIGHT" => buttons::RIGHT,
-        "L" => buttons::L,
-        "R" => buttons::R,
-        "ZL" => buttons::ZL,
-        "ZR" => buttons::ZR,
-        "START" => buttons::START,
-        "SELECT" => buttons::SELECT,
-        "HOME" => buttons::HOME,
-        "POWER" => buttons::POWER,
-        "-" => 0,
-        _ => return None,
-    })
+    if name == "-" {
+        return Some(0);
+    }
+    BUTTONS.iter().find(|(known, _)| name.eq_ignore_ascii_case(known)).map(|(_, button)| *button)
+}
+
+/// The line of an input file that [`parse_step`] reads.
+fn write_step(frame: u64, input: &InputState) -> String {
+    let pressed: Vec<_> =
+        BUTTONS.iter().filter(|(_, button)| input.buttons & button != 0).map(|(name, _)| *name).collect();
+    let mut line = format!("{frame} {}", if pressed.is_empty() { "-".into() } else { pressed.join("+") });
+    if input.circle != [0.0; 2] {
+        line += &format!(" circle={},{}", input.circle[0], input.circle[1]);
+    }
+    if let Some([x, y]) = input.touch {
+        line += &format!(" touch={x},{y}");
+    }
+    line
 }
 
 fn parse_step(line: &str) -> Option<(u64, InputState)> {
@@ -147,13 +176,24 @@ fn take_picture(backend: &Backend, path: Option<&Path>) -> Fallible<Option<Strin
     Ok(Some(format!("{}x{} sha256 {}", shot.width, shot.height, hash(&shot.rgba))))
 }
 
+/// Counts the frame that has ended.
+fn count(backend: &mut Backend, host: &Script) {
+    let now = backend.machine().timing.global_ticks();
+    let frames = (now - host.ticks.swap(now, Relaxed)) as f64 / FRAME_TICKS as f64;
+    // The clock starts anywhere, and anew after a reset.
+    let frames = if frames.abs() < 8.0 { frames.round() as i64 } else { 1 };
+    host.frame.fetch_add(frames as u64, Relaxed); // Wraps for one that was taken back.
+}
+
 /// `false` if the title ended or failed before that.
 fn run_frames(backend: &mut Backend, host: &Script, frames: u64) -> bool {
     let handle = backend.handle();
     let end = host.frame.load(Relaxed) + frames;
     while host.frame.load(Relaxed) < end {
+        let frozen = backend.machine().with::<Hid, _>(|hid, _| hid.frozen()).flatten();
+        host.seen.lock().insert(host.frame.load(Relaxed), frozen.unwrap_or_else(|| host.input()));
         match backend.run_frame() {
-            RunOutcome::Frame => _ = host.frame.fetch_add(1, Relaxed),
+            RunOutcome::Frame => count(backend, host),
             RunOutcome::Paused => {}
             RunOutcome::Exited | RunOutcome::Fault => return false,
         }
@@ -179,7 +219,7 @@ fn run() -> Fallible<bool> {
     let mut args = std::env::args_os().skip(1);
     let (mut dump, mut picture, mut input) = (None, None, None);
     let (mut frames, mut every, mut round_trip) = (60, u64::MAX, 0);
-    let mut other_model = false;
+    let (mut other_model, mut record) = (false, None);
     let mut user_dir = PathBuf::from("cal3ds-user");
     let mut settings = Settings {
         use_cpu_jit: false,
@@ -206,6 +246,7 @@ fn run() -> Fallible<bool> {
             Some("--user") => user_dir = value()?.into(),
             Some("--set") => set(&mut settings, &value()?.to_string_lossy())?,
             Some("--round-trip") => round_trip = value()?.to_string_lossy().parse()?,
+            Some("--record") => record = Some(PathBuf::from(value()?)),
             Some("--other-model") => other_model = true,
             Some(option) if option.starts_with("--") => return Err(USAGE.into()),
             _ if dump.is_none() => dump = Some(PathBuf::from(arg)),
@@ -235,13 +276,20 @@ fn run() -> Fallible<bool> {
     while good && host.frame.load(Relaxed) < frames {
         let frame = host.frame.load(Relaxed);
         good = run_frames(&mut backend, &host, every.min(frames - frame));
-        if let Some(path) = picture.as_ref().filter(|_| every < frames) {
+        if every < frames {
             let frame = host.frame.load(Relaxed);
-            let shot = take_picture(&backend, Some(&path.with_extension(format!("{frame}.png"))))?;
+            let path = picture.as_ref().map(|path| path.with_extension(format!("{frame}.png")));
+            let shot = take_picture(&backend, path.as_deref())?;
             println!("{frame}: {}", shot.unwrap_or_default());
         }
     }
 
+    if let Some(path) = record {
+        let mut last = InputState::default();
+        let seen = host.seen.lock();
+        let changes = seen.iter().filter(|(_, input)| std::mem::replace(&mut last, **input) != **input);
+        std::fs::write(path, changes.map(|(frame, input)| write_step(*frame, input) + "\n").collect::<String>())?;
+    }
     if good && round_trip > 0 {
         let state = state_of(&mut backend, &host);
         let at = host.frame.load(Relaxed);
@@ -254,6 +302,7 @@ fn run() -> Fallible<bool> {
         let mut after = || {
             backend.read_state(StateMode::SaveState, &state)?;
             host.frame.store(at, Relaxed);
+            host.ticks.store(backend.machine().timing.global_ticks(), Relaxed);
             let runs = run_frames(&mut backend, &host, round_trip);
             Ok::<_, Box<dyn Error>>((runs, hash(&state_of(&mut backend, &host)), take_picture(&backend, None)?))
         };
@@ -299,6 +348,8 @@ mod tests {
             ..InputState::default()
         };
         assert_eq!(steps, [(120, input), (130, InputState::default())]);
+        assert_eq!(parse_step(&write_step(120, &input)), Some((120, input)));
+        assert_eq!(write_step(130, &InputState::default()), "130 -");
         let host = Script { steps, ..Script::default() };
         for (frame, want) in [(119, InputState::default()), (125, input), (131, InputState::default())] {
             host.frame.store(frame, Relaxed);

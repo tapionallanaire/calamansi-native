@@ -261,7 +261,7 @@ fn a_state_has_mask_and_events() {
 
         register(&mut rig, &session, 2, 2, 0);
         rig.call(&session, &[header(0x17, 1, 0), 0]);
-        transfer.before_restore(0);
+        transfer.before_restore(&rig.m, 0);
         let mut r = StateReader::new(&state, mode);
         rig.m.kernel.load(&mut r).unwrap();
         rig.m.with::<Dsp, _>(|dsp, _| dsp.load(&mut r)).unwrap().unwrap();

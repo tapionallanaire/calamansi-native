@@ -407,6 +407,7 @@ mod installed {
         runs: bool,
         loads: u32,
         event: Option<KRef>,
+        sessions: Vec<ObjId>,
     }
     #[rustfmt::skip]
     impl State for Device {
@@ -422,6 +423,12 @@ mod installed {
         const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: false, keeps_host_state: true };
         fn create(_: &mut Machine) -> Self {
             Self::default()
+        }
+        fn connected(&mut self, _: &mut Machine, _: Target, session: ObjId) {
+            self.sessions.push(session);
+        }
+        fn closed(&mut self, _: &mut Machine, _: Target, session: ObjId) {
+            self.sessions.retain(|known| *known != session);
         }
         fn loaded(&mut self, _: &mut Machine) {
             self.runs = self.wanted;
@@ -478,7 +485,7 @@ mod installed {
             device(&mut rig, |device| State::save(device, &mut StateWriter::new(state, StateMode::RunAhead)));
         }
         let mut roll_back = |rig: &mut Rig, slot: usize, fails: bool| {
-            transfer.before_restore(slot);
+            transfer.before_restore(&rig.m, slot);
             device(rig, |device| State::load(device, &mut StateReader::new(&states[slot % 4], StateMode::RunAhead)))
                 .unwrap();
             if fails {
@@ -491,6 +498,26 @@ mod installed {
         assert_eq!(roll_back(&mut rig, 4, false), (false, 2));
         assert_eq!(roll_back(&mut rig, 5, false), (true, 3));
         assert_eq!(roll_back(&mut rig, 0, true), (true, 3));
+    }
+
+    /// The replay gets a session of the same number. A module that still had the old one would mistake it for that.
+    #[test]
+    fn a_first_session_that_is_taken_back_is_closed() {
+        let mut rig = Rig::new();
+        install::<Sm>(&mut rig.m);
+        install::<Device>(&mut rig.m);
+        let mut transfer = HostStateTransfer::new();
+        transfer.checkpoint(&rig.m, 0);
+        let mut state = Vec::new();
+        rig.m.kernel.save(&mut StateWriter::new(&mut state, StateMode::RunAhead));
+        let session = rig.m.connect(rig.m.kernel.services.services["dev:a"].id()).unwrap();
+        assert_eq!(device(&mut rig, |device| device.sessions.len()), 1);
+
+        transfer.before_restore(&rig.m, 0);
+        rig.m.kernel.load(&mut StateReader::new(&state, StateMode::RunAhead)).unwrap();
+        transfer.after_restore(&mut rig.m);
+        assert_eq!(device(&mut rig, |device| (device.sessions.len(), device.loads)), (0, 0));
+        drop(session);
     }
 
     /// Its event has to outlive the rollback, and what the replay made has to go.
@@ -509,7 +536,7 @@ mod installed {
         rig.m.kernel.save(&mut StateWriter::new(&mut state, StateMode::RunAhead));
         let made_by_replay = rig.m.kernel.create_event(cal3ds_kernel::Reset::Sticky, "of the replay").id();
         rig.m.signal(kept);
-        transfer.before_restore(0);
+        transfer.before_restore(&rig.m, 0);
         rig.m.kernel.load(&mut StateReader::new(&state, StateMode::RunAhead)).unwrap();
         transfer.after_restore(&mut rig.m);
         rig.m.collect();
