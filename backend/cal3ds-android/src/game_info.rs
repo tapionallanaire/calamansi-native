@@ -50,7 +50,7 @@ impl GameInfo {
             return String::new();
         }
         let names: Vec<_> =
-            (0..).zip(REGIONS).filter(|(bit, _)| self.regions >> bit & 1 != 0).map(|(_, n)| n).collect();
+            (0..).zip(REGIONS).filter(|(bit, _)| (self.regions >> bit) & 1 != 0).map(|(_, n)| n).collect();
         match names.len() {
             0 => "Invalid region".into(),
             7 => "Region free".into(),
@@ -95,7 +95,7 @@ pub fn read(path: &Path, dirs: &UserDirs) -> io::Result<GameInfo> {
         title_id,
         title: text(Smdh::long_title),
         company: text(Smdh::publisher),
-        regions: smdh.iter().flat_map(Smdh::regions).fold(0, |bits, region| bits | 1 << region as u32),
+        regions: smdh.iter().flat_map(Smdh::regions).fold(0, |bits, region| bits | (1 << region as u32)),
         kind: loader.file_type(),
         compressed,
         bundled,
@@ -250,7 +250,7 @@ fn encode(entries: &[Entry]) -> io::Result<Vec<u8>> {
         }
         out.write_all(&game.regions.to_le_bytes())?;
         let flags = [game.compressed, game.bundled, game.new_3ds_only, game.encrypted, game.executable, game.visible];
-        let flags = flags.iter().rev().fold(0, |bits, &on| bits << 1 | u8::from(on));
+        let flags = flags.iter().rev().fold(0, |bits, &on| (bits << 1) | u8::from(on));
         let kind = KINDS.iter().position(|&kind| kind == game.kind).unwrap_or(0);
         out.write_all(&[flags, kind as u8, u8::from(!game.icon.is_empty())])?;
         for text in [&*game.path.to_string_lossy(), &game.title, &game.company] {
@@ -295,7 +295,7 @@ fn decode(mut data: &[u8]) -> Option<Vec<Entry>> {
         let stamp = Stamp { size: long(data)?, modified: long(data)?, update: long(data)? };
         let (title_id, regions) = (long(data)?, word(data)?);
         let [flags, kind, has_icon] = bytes(data)?;
-        let flag = |bit: u8| flags >> bit & 1 != 0;
+        let flag = |bit: u8| (flags >> bit) & 1 != 0;
         let kind = *KINDS.get(usize::from(kind))?;
         let (path, title, company) = (text(data)?.into(), text(data)?, text(data)?);
         let icon = match has_icon {

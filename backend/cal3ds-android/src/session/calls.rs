@@ -367,6 +367,7 @@ impl Frontend {
         answer.unwrap_or_else(|error| json!({ "error": error })).to_string()
     }
 
+    #[expect(clippy::unit_arg, reason = "a call without an answer is one line this way")]
     fn answer(&self, call: Call) -> Result<Value, String> {
         let dirs = &self.dirs;
         Ok(match call {
@@ -539,7 +540,7 @@ impl Frontend {
                 // A negative one is the choice "of the title".
                 let of_settings = u32::try_from(region).is_ok_and(is_wrong);
                 let of_console = config.console_region().is_some_and(|region| is_wrong(region.into()));
-                (u8::from(of_settings) | u8::from(of_console) << 1).into()
+                (u8::from(of_settings) | (u8::from(of_console) << 1)).into()
             }
 
             Call::Cheats { title } => {
