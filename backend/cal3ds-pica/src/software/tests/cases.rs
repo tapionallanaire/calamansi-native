@@ -347,6 +347,34 @@ fn draws_wider_than_the_target_are_those_of_the_cpp() {
     });
 }
 
+/// The C++ has a race there, so this compares with one thread.
+#[test]
+fn draws_that_sample_their_target_are_always_the_same() {
+    let memory = memory(0);
+    let draw = |random: &mut Random| {
+        let (mut regs, luts, vertices) = random_large_draw(random);
+        regs.texturing.main_config_mut().set_texture0_enable(true);
+        regs.texturing.set_texture0_format(TextureFormat::RGBA8);
+        let texture = regs.texturing.texture0_mut();
+        texture.set_address((BASE.0 + 0x18000) / 8);
+        texture.set_texture_type(TextureType::TEXTURE_2D);
+        texture.set_width(128);
+        texture.set_height(128);
+        let merger = regs.framebuffer.output_merger_mut();
+        merger.set_depth_test_func(CompareFunc::ALWAYS);
+        merger.stencil_test_mut().set_func(CompareFunc::ALWAYS);
+        merger.alpha_test_mut().set_enable(false);
+        let target = regs.framebuffer.framebuffer_mut();
+        target.set_color_buffer_address((BASE.0 + 0x18000) / 8);
+        target.set_depth_buffer_address(BASE.0 / 8);
+        (regs, luts, vertices)
+    };
+    let alone = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    for seed in 1000..1200 {
+        assert_eq!(run_draw(&memory, seed, draw), alone.install(|| run_draw(&memory, seed, draw)), "seed {seed}");
+    }
+}
+
 #[test]
 fn transfers_are_those_of_the_cpp() {
     let memory = memory(0);
