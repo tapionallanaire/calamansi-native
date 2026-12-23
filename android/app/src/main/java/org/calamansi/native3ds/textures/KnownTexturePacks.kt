@@ -232,12 +232,26 @@ object KnownTexturePacks {
             titleIds = setOf("00040000000EC300"),
             name = "ALBW 4K Texture Pack (Google Drive)",
             author = "Henriko Magnifico",
-            version = "v2.0a",
+            version = "v2.0b",
             sizeLabel = "External Drive",
             approxBytes = 0L,
             source = SourceKind.BROWSER_LINK,
             pageUrl = "https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k",
             notes = "Opens author page with the download. Bring the .zip in with From a file.",
+        ),
+
+        PackEntry(
+            id = "albw-hd-menus",
+            titleIds = setOf("00040000000EC300"),
+            name = "ALBW HD Inventory and Menus",
+            author = "MalVR",
+            version = "GameBanana",
+            sizeLabel = "GameBanana",
+            approxBytes = 0L,
+            source = SourceKind.GAMEBANANA_MOD,
+            gbModId = 740328L,
+            pageUrl = "https://gamebanana.com/mods/740328",
+            notes = "Made as an add-on to Henriko Magnifico's 4K pack.",
         ),
 
         // ---- Super Mario 3D Land ----
@@ -246,7 +260,7 @@ object KnownTexturePacks {
             titleIds = setOf("0004000000054000"),
             name = "SM3DL HD UI Pack",
             author = "GalacticMoblin",
-            version = "v1.2",
+            version = "v2.0",
             sizeLabel = "3.0 MB",
             approxBytes = 3_100_000L,
             source = SourceKind.GAMEBANANA_MOD,
@@ -323,19 +337,6 @@ object KnownTexturePacks {
             notes = "HD Awakening pack (optional files on GameBanana; main packs via alternate links).",
         ),
         PackEntry(
-            id = "fe-fates-compilation",
-            titleIds = setOf("0004000000179400", "0004000000179600"),
-            name = "Fates Texture Compilation 6.7",
-            author = "YiannisG",
-            version = "v6.7",
-            sizeLabel = "542 MB",
-            approxBytes = 542_000_000L,
-            source = SourceKind.GAMEBANANA_MOD,
-            gbModId = 388979L,
-            pageUrl = "https://gamebanana.com/mods/388979",
-            notes = "Comprehensive HD texture compilation for Fire Emblem Fates.",
-        ),
-        PackEntry(
             id = "fe-fates-hd-additions",
             titleIds = setOf("0004000000179400", "0004000000179600"),
             name = "Fates HD Additions",
@@ -373,6 +374,35 @@ object KnownTexturePacks {
             notes = "Opens GameBanana page with MediaFire 7z download link.",
         ),
 
+        // ---- Kid Icarus: Uprising ----
+        PackEntry(
+            id = "kid-icarus-hd",
+            titleIds = setOf("0004000000030100"),
+            name = "Kid Icarus: Uprising HD",
+            author = "simplysanatori & Darkshade",
+            version = "1.4.2",
+            sizeLabel = "2.7 GB, External Drive",
+            approxBytes = 0L,
+            source = SourceKind.BROWSER_LINK,
+            pageUrl = "https://github.com/simplysanatori/3ds-game-fixes/blob/main/docs/kid-icarus-uprising-hd.md",
+            notes = "The whole game at 4x. Opens the author page with the download. Bring the archive in with From a file.",
+        ),
+
+        // ---- Kirby: Triple Deluxe ----
+        PackEntry(
+            id = "kirby-td-hd",
+            titleIds = setOf("000400000010BF00"),
+            name = "Kirby: Triple Deluxe in HD",
+            author = "ShadowThenHedHog",
+            version = "GameBanana",
+            sizeLabel = "808 MB",
+            approxBytes = 808_000_000L,
+            source = SourceKind.GAMEBANANA_MOD,
+            gbModId = 626409L,
+            pageUrl = "https://gamebanana.com/mods/626409",
+            notes = "The whole game in HD.",
+        ),
+
         // ---- Dragon Quest VIII ----
         PackEntry(
             id = "dq8-hd-pack",
@@ -385,7 +415,7 @@ object KnownTexturePacks {
             source = SourceKind.GAMEBANANA_MOD,
             gbModId = 489556L,
             pageUrl = "https://gamebanana.com/mods/489556",
-            notes = "Choose 2x, 4x UI-only, or 4x patch directly from GameBanana.",
+            notes = "Menus and patches come from GameBanana. The full 2x and 4x packs are Google Drive links on the same page.",
         ),
 
         // ---- Radiant Historia: Perfect Chronology ----
@@ -397,13 +427,25 @@ object KnownTexturePacks {
             version = "v1.0",
             sizeLabel = "727 MB",
             approxBytes = 727_000_000L,
-            source = SourceKind.GAMEBANANA_MOD,
-            gbModId = 373806L,
+            source = SourceKind.BROWSER_LINK,
             pageUrl = "https://gamebanana.com/mods/373806",
-            notes = "Full HD upscaled pack for Radiant Historia: Perfect Chronology.",
+            notes = "Full HD upscaled pack. It is a .rar file: unpack it, then bring the folder in as a .zip with From a file.",
         ),
 
         // ---- Metroid: Samus Returns ----
+        PackEntry(
+            id = "msr-new-hd",
+            titleIds = setOf("00040000001BB200"),
+            name = "NEW HD Textures",
+            author = "Jereciah137",
+            version = "GameBanana",
+            sizeLabel = "1.29 GB",
+            approxBytes = 1_286_000_000L,
+            source = SourceKind.GAMEBANANA_MOD,
+            gbModId = 760921L,
+            pageUrl = "https://gamebanana.com/mods/760921",
+            notes = "The whole game in HD.",
+        ),
         PackEntry(
             id = "msr-hd-samus",
             titleIds = setOf("00040000001BB200"),
@@ -412,10 +454,9 @@ object KnownTexturePacks {
             version = "1.0",
             sizeLabel = "8.1 MB",
             approxBytes = 8_100_000L,
-            source = SourceKind.GAMEBANANA_MOD,
-            gbModId = 428781L,
+            source = SourceKind.BROWSER_LINK,
             pageUrl = "https://gamebanana.com/mods/428781",
-            notes = "High-definition Samus armor textures.",
+            notes = "High-definition Samus armor textures. It is a .rar file: unpack it, then bring it in as a .zip with From a file.",
         ),
         PackEntry(
             id = "msr-dread-pack",
