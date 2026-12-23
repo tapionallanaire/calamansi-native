@@ -200,7 +200,12 @@ internal class EmulationAsks(private val act: ComponentActivity, private val hos
                 val names = ask.getJSONArray("names").let { list -> List(list.length(), list::getString) }
                 var chosen = ask.optInt("initial").coerceIn(0, maxOf(names.lastIndex, 0))
                 sheet.setTitle(ask.optString("title").ifBlank { "Choose a Mii" })
-                    .setSingleChoiceItems(names.toTypedArray(), chosen) { _, which -> chosen = which }
+                    .setSingleChoiceItems(names.toTypedArray(), chosen) { list, which ->
+                        // a pad's confirm on the chosen one is the OK, as in the console's own selector
+                        val ok = (list as AlertDialog).takeIf { which == chosen && !it.listView.isInTouchMode }?.getButton(AlertDialog.BUTTON_POSITIVE)
+                        chosen = which
+                        ok?.performClick()
+                    }
                     .setPositiveButton("OK") { _, _ -> answer(if (names.isEmpty()) -1 else chosen) }
                 if (ask.getBoolean("cancel")) sheet.setNegativeButton("Cancel") { _, _ -> answer(-1) }
             }

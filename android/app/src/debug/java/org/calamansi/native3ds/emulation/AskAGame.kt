@@ -27,6 +27,7 @@ import org.json.JSONObject
  */
 class AskAGame : ContentProvider() {
     private var game: GameActivity? = null
+    private var asks: Pair<GameActivity, EmulationAsks>? = null
     private val nobody = object : EmulationAsks.Host {
         override fun starting(says: String) {}
         override fun rate(rate: Float) {}
@@ -43,6 +44,7 @@ class AskAGame : ContentProvider() {
 
             override fun onActivityDestroyed(activity: Activity) {
                 if (activity === game) game = null
+                if (activity === asks?.first) asks = null
             }
 
             override fun onActivityCreated(activity: Activity, saved: Bundle?) {}
@@ -58,7 +60,7 @@ class AskAGame : ContentProvider() {
                 when (ask.getString("ask")) {
                     "keyboard" -> GameKeyboard(act).show(ask)
                     "captures" -> PhoneCapture(act, Way.EMULATION).poll(3)
-                    else -> EmulationAsks(act, nobody).show(ask)
+                    else -> (asks?.takeIf { it.first === act } ?: (act to EmulationAsks(act, nobody)).also { asks = it }).second.show(ask)
                 }
             }
         }

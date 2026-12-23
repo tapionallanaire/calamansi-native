@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.text.InputFilter
 import android.text.InputType
+import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import org.calamansi.native3ds.ui.Sheet
+import org.calamansi.native3ds.ui.Ui
 import org.json.JSONObject
 
 /** The 3DS software keyboard: the game's own buttons, which it is told of, and its rules for the text. */
@@ -44,11 +46,18 @@ class GameKeyboard(private val act: Activity) {
             setText(prompt.optString("text", ""))
             if (maxLength > 0) filters = arrayOf(InputFilter.LengthFilter(maxLength))
             setSelection(length())
+            nextFocusDownId = android.R.id.button1 // the button that confirms, not the one under the text's start
+        }
+        // over the field, where the keyboard leaves it to be read
+        val refusal = Ui.status(act, "", R.color.pn_danger).apply { visibility = View.GONE; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        fun refuse(why: String) {
+            Ui.status(refusal, why, R.color.pn_danger)
+            refusal.visibility = View.VISIBLE
         }
         // left to right as on the console, where the last button confirms: a dialog has a place for each of the three
         val places = listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
             .take(last) + AlertDialog.BUTTON_POSITIVE
-        val sheet = Sheet(act).setTitle(hint.ifBlank { "Enter text" }).setView(Sheet.Body(act).apply { group(edit) }).setCancelable(false)
+        val sheet = Sheet(act).setTitle(hint.ifBlank { "Enter text" }).setView(Sheet.Body(act).apply { group(refusal); under(edit) }).setCancelable(false)
         for ((button, place) in places.withIndex()) {
             val label = labels[button].ifBlank { "OK" }
             when (place) {
@@ -62,7 +71,7 @@ class GameKeyboard(private val act: Activity) {
             if (NativeBridge.nativeAnswerKeyboard(edit.text.toString(), button)) {
                 shown.dismiss()
             } else {
-                edit.error = if (edit.text.isBlank()) "The game needs some text here" else "The game does not take this text"
+                refuse(if (edit.text.isBlank()) "The game needs some text here" else "The game does not take this text")
                 edit.requestFocus()
             }
         }
@@ -76,7 +85,7 @@ class GameKeyboard(private val act: Activity) {
             shown.getButton(place)?.setOnClickListener { answer(button) }
         }
         edit.requestFocus()
-        if (!prompt.isNull("error")) edit.error = prompt.optString("error").ifEmpty { null } // the game's word on the text before
+        if (!prompt.isNull("error")) prompt.optString("error").ifEmpty { null }?.let(::refuse) // the game's word on the text before
         dialog = shown
     }
 }

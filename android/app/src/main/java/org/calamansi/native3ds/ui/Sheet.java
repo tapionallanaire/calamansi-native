@@ -164,7 +164,9 @@ public class Sheet extends AlertDialog.Builder {
                 if (!has) return;
                 decor.getViewTreeObserver().removeOnWindowFocusChangeListener(this);
                 decor.post(() -> {
-                    View start = decor.isInTouchMode() && d.getCurrentFocus() == null ? start(d, decor) : null;
+                    View now = d.getCurrentFocus();
+                    boolean nothingToChoose = now instanceof ListView && ((ListView) now).getCount() == 1;
+                    View start = now == null || nothingToChoose ? start(d, decor) : null;
                     if (start == null) return;
                     start.requestFocusFromTouch();
                     if (start instanceof ListView && ((ListView) start).getCheckedItemPosition() >= 0) ((ListView) start).setSelection(((ListView) start).getCheckedItemPosition());
