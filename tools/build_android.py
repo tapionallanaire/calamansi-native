@@ -10,6 +10,7 @@ import sys
 
 import android_sysroot
 import build_ffmpeg
+import build_librashader
 
 ROOT = Path(__file__).resolve().parent.parent
 NDK_BIN = Path(r"C:\Users\slash\AppData\Local\Android\Sdk\ndk\30.0.16248370\toolchains\llvm\prebuilt\windows-x86_64\bin")
@@ -59,6 +60,10 @@ def main():
     for name in build_ffmpeg.LIBRARIES:
         shutil.copy2(ffmpeg / "lib" / f"lib{name}.so", jni_dst / f"lib{name}.so")
 
+    # librashader for the screen effects of a game in emulation (MPL-2.0 or GPL-3.0), as a library of its own too
+    librashader = build_librashader.build(target_dir / "librashader")
+    shutil.copy2(librashader / "librashader.so", jni_dst / "librashader.so")
+
     # 2. The C library headers and stubs title overrides compile against. The overrides themselves are in the .so
     assets = ROOT / "android" / "app" / "src" / "main" / "assets"
     shutil.rmtree(assets / "titles", ignore_errors=True)
@@ -69,6 +74,7 @@ def main():
     licenses = ROOT / "android" / "app" / "src" / "main" / "assets" / "licenses"
     licenses.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ffmpeg / "LICENSE-FFMPEG.txt", licenses / "FFMPEG.txt")
+    shutil.copy2(librashader / "LICENSE-LIBRASHADER.txt", licenses / "LIBRASHADER.txt")
     shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.txt", licenses)
     run([sys.executable, "-I", ROOT / "tools" / "rust_licenses.py", ROOT, licenses / "RUST-CRATES.txt"], cwd=ROOT, env=env)
 

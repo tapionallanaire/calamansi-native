@@ -30,7 +30,7 @@ class SettingsTableTest {
     @Test
     fun everyRowOfTheDesignIsThere() {
         val design = javaClass.getResource("/spec_keys.tsv")!!.readText().lines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split('\t') }
-        assertEquals(195, design.size)
+        assertEquals(196, design.size)
         val missing = design.mapNotNull { (group, name, keys) ->
             // one name may be in two groups; the headset's place is two rows, one for each way it moves
             val rows = SettingsTable.rows.filter { it.name == name || name == "Headset picture place" && it.id == "cardboard_y_shift" }

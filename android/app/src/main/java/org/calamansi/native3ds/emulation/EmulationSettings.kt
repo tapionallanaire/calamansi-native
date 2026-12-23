@@ -50,6 +50,11 @@ object EmulationSettings {
         out["preload_textures"] = loadFirst
         out["async_custom_loading"] = !loadFirst
 
+        out["shader_preset"] = store.value("pp_shader_name", tid, docked)
+        out["fps_mod"] = store.value("included_mods", tid, docked)
+        // the backend widens the scene to 16:9 and no further
+        out["wide_top_screen"] = (store.value("top_width", tid, docked) as Number).toDouble() > 400.0
+
         out["frame_limit"] = number("speed_limit")
         out["turbo_limit"] = number("fast_forward_max").let { if (it == 1) 150 else it * 100 }
 

@@ -63,7 +63,7 @@ object AboutPage {
     fun licences(act: Activity) = ColumnPage(act, "Licences") { column ->
         val files = act.assets.list("licenses").orEmpty().sorted()
         column.card(null, listOf(
-            "THIRD_PARTY_LICENSES.txt" to "Third-party work", "FFMPEG.txt" to "FFmpeg", "RUST-CRATES.txt" to "Libraries",
+            "THIRD_PARTY_LICENSES.txt" to "Third-party work", "FFMPEG.txt" to "FFmpeg", "LIBRASHADER.txt" to "librashader", "RUST-CRATES.txt" to "Libraries",
         ).filter { it.first in files }.map { (file, name) -> line(act, "copies", name, null) { text(act, name, "licenses/$file") } })
         if (files.isEmpty()) Ui.add(column, Ui.body(act, "This build has no licence texts in it."), 12)
     }.show()

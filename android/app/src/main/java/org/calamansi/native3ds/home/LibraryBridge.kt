@@ -48,15 +48,48 @@ object LibraryBridge {
     /** Installs the .cia [file] in [user]. What went wrong, for the player, or null. "stopped" when [install] was stopped. */
     fun install(user: File, file: File, compress: Boolean): String? = nativeInstall(user.path, file.path, compress).ifEmpty { null }
 
-    /** Of the installation that runs, in thousandths. */
-    fun installed(stop: Boolean): Int = nativeInstallProgress(stop)
-
     fun uninstall(user: File, titleId: String): Boolean = nativeUninstall(user.path, titleId.toLong(16))
 
     /** Bytes of the shaders the emulation keeps for a game. */
     fun shaderCache(context: Context, key: String, delete: Boolean = false): Long =
         nativeShaderCache(userDir(context, key).path, GameKey.programId(key).toLong(16), delete)
 
+    // ---- what comes with the app, or is downloaded for all games ----
+
+    /** `included_mods` in library.rs, as JSON. */
+    fun includedMods(context: Context, key: String): String = nativeIncludedMods(context.filesDir.path, GameKey.programId(key).toLong(16))
+
+    /** The screen effects that were downloaded, null when this build of the app can't draw any. */
+    fun effects(context: Context): List<String>? =
+        nativeEffects(context.filesDir.path)?.let(::JSONArray)?.let { list -> List(list.length(), list::getString) }
+
+    /** What went wrong, or null. */
+    fun downloadEffects(context: Context): String? = nativeDownloadEffects(context.filesDir.path, context.cacheDir.path).ifEmpty { null }
+
+    /** Runs an [install] or [downloadEffects] and tells [progress] five times a second how far it is, in thousandths. */
+    fun <T> following(progress: (Int) -> Unit, stops: () -> Boolean, work: () -> T): T {
+        val watch = Thread({
+            try {
+                while (true) {
+                    Thread.sleep(200)
+                    progress(nativeInstallProgress(stops()))
+                }
+            } catch (_: InterruptedException) {
+                // it is through
+            }
+        }, "progress")
+        watch.start()
+        return try {
+            work()
+        } finally {
+            watch.interrupt()
+            watch.join()
+        }
+    }
+
+    private external fun nativeIncludedMods(files: String, titleId: Long): String
+    private external fun nativeEffects(files: String): String?
+    private external fun nativeDownloadEffects(files: String, cache: String): String
     private external fun nativeShaderCache(user: String, titleId: Long, delete: Boolean): Long
     private external fun nativeScan(user: String, cache: String, paths: String): String
     private external fun nativeRead(user: String, path: String): String?

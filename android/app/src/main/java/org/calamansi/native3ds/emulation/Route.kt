@@ -7,6 +7,7 @@ import org.calamansi.native3ds.NativeBridge
 import org.calamansi.native3ds.appPrefs
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.home.Library
+import org.calamansi.native3ds.home.LibraryBridge
 import org.calamansi.native3ds.settings.Place
 import org.calamansi.native3ds.settings.Scope
 import org.calamansi.native3ds.settings.SettingsStore
@@ -116,6 +117,11 @@ object Emulation : EmulationPart {
             Toasts.makeText(act, if (tid == null) "Emulation settings are back to normal." else "This game uses the emulation settings for all games.", 1).show()
             changed()
         },
+        "pp_shader_name" to RowAction(EffectsSheet::says, { act, _ -> LibraryBridge.effects(act) != null }) { act, tid, changed -> EffectsSheet.show(act, tid, changed) },
+        "included_mods" to RowAction({ act, tid -> tid?.let { IncludedMods.says(act, it) } }, { act, tid -> tid != null && IncludedMods.of(act, tid).isNotEmpty() }) { act, tid, changed ->
+            if (tid != null) IncludedMods.show(act, tid, changed)
+        },
+        "emulation_folders" to RowAction { act, _, _ -> EmulationProvider.open(act) },
         "system_titles" to RowAction(fits = { act, _ -> act is ComponentActivity && notInGame(act) }) { act, _, changed -> EmulationFiles.installSystemTitle(act, changed) },
     )
 

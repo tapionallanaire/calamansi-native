@@ -6,6 +6,7 @@ use cal3ds_android::game_info::{self, GameInfo, MetadataCache};
 use cal3ds_android::session::calls;
 use cal3ds_common::container::{open_z3ds, TarArchive};
 use cal3ds_common::files::{self, RandomRead, UserDirs};
+use cal3ds_core::bundled_mods::{self, BundledMod};
 use cal3ds_core::loader;
 use cal3ds_fs::archive::MediaType;
 use cal3ds_fs::smdh::Smdh;
@@ -14,6 +15,7 @@ use cal3ds_fs::title_paths;
 use cal3ds_hle::am_install::{self, InstallStatus};
 use cal3ds_hle::fs::installed_on;
 use cal3ds_hle::loader_api::FileType;
+use cal3ds_vulkan::shader_pack;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jshortArray, jstring};
 use jni::JNIEnv;
@@ -165,7 +167,77 @@ fn install(dirs: &UserDirs, path: &Path, compress: bool) -> &'static str {
     }
 }
 
+// ---- what comes with the app, or is downloaded for all games ----
+
+/// The pack of screen effects. All games share it, ROM hacks with a user folder of their own too.
+pub(crate) fn effects(files: &Path) -> PathBuf {
+    files.join("effects").join("slang")
+}
+
+/// The mods that come with the app for a title, and which can't be on together. Not those for a wide top screen, which come
+/// and go with that setting.
+fn included_mods(files: &Path, title_id: u64) -> Value {
+    let mods = bundled_mods::list(&bundled_mods::install(files), title_id);
+    let mods: Vec<_> = mods.iter().filter(|one| !one.wide).collect();
+    let clash = |a: &BundledMod, b: &BundledMod| !bundled_mods::conflicts(&[a.clone(), b.clone()]).is_empty();
+    let row = |one: &BundledMod| {
+        let clashes: Vec<_> = mods.iter().filter(|other| clash(one, other)).map(|other| &other.id).collect();
+        json!({
+            "id": one.id, "name": one.name, "about": one.description, "credit": one.credit, "version": one.version,
+            "rate": !one.addon, "refresh": one.refresh_multiplier, "clashes": clashes,
+        })
+    };
+    mods.iter().map(|one| row(one)).collect::<Vec<_>>().into()
+}
+
 // ---- JNI ----
+
+/// See [`included_mods`]. `files` is the app's folder of files.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_home_LibraryBridge_nativeIncludedMods(
+    mut env: JNIEnv,
+    _cls: JClass,
+    files: JString,
+    title_id: jlong,
+) -> jstring {
+    let files = PathBuf::from(jstr(&mut env, &files));
+    ret_jstr(&env, &included_mods(&files, title_id as u64).to_string())
+}
+
+/// The screen effects of the downloaded pack, as a JSON list of paths in it. Null when this build of the app has none.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_home_LibraryBridge_nativeEffects(mut env: JNIEnv, _cls: JClass, files: JString) -> jstring {
+    let folder = effects(Path::new(&jstr(&mut env, &files)));
+    if !calls::runs_shader_presets() {
+        return std::ptr::null_mut();
+    }
+    let found = if shader_pack::is_downloaded(&folder) { shader_pack::presets(&folder) } else { Vec::new() };
+    ret_jstr(&env, &Value::from(found).to_string())
+}
+
+/// Downloads the pack; as `nativeInstall` in its answer, its progress and how it is stopped.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_home_LibraryBridge_nativeDownloadEffects(
+    mut env: JNIEnv,
+    _cls: JClass,
+    files: JString,
+    cache: JString,
+) -> jstring {
+    android_log::init();
+    let (folder, cache) = (effects(Path::new(&jstr(&mut env, &files))), PathBuf::from(jstr(&mut env, &cache)));
+    DONE.store(0, Relaxed);
+    STOP.store(false, Relaxed);
+    let progress = &mut |done: u64, total: u64| {
+        DONE.store(done.saturating_mul(1000) / total.max(1), Relaxed);
+        !STOP.load(Relaxed)
+    };
+    let said = match calls::download_shader_pack(shader_pack::URL, &folder, &cache, progress) {
+        Ok(_) => String::new(),
+        Err(_) if STOP.load(Relaxed) => "stopped".to_owned(),
+        Err(error) => error.to_string(),
+    };
+    ret_jstr(&env, &said)
+}
 
 fn dirs(env: &mut JNIEnv, user: &JString) -> UserDirs {
     UserDirs::new(PathBuf::from(jstr(env, user)))
@@ -350,6 +422,32 @@ mod tests {
             out.extend_from_slice(section);
         }
         out
+    }
+
+    #[test]
+    fn included_mods_say_what_they_do_and_what_they_clash_with() {
+        let files = std::env::temp_dir().join(format!("ctr-included-mods-{}", std::process::id()));
+        let folders = bundled_mods::install(&files);
+        let titles = fs::read_dir(folders).unwrap().flatten().filter_map(|entry| u64::from_str_radix(entry.file_name().to_str()?, 16).ok());
+        let (mut rates, mut wide) = (0, 0);
+        for title in titles {
+            let all = bundled_mods::list(&files.join("bundled_mods"), title);
+            let shown = included_mods(&files, title);
+            let shown = shown.as_array().unwrap();
+            wide += all.len() - shown.len();
+            for one in shown {
+                assert!(!one["name"].as_str().unwrap().is_empty() && !one["about"].as_str().unwrap().is_empty(), "{one}");
+                // one frame rate at a time
+                let others = shown.iter().filter(|other| one["rate"] == true && other["rate"] == true && other["id"] != one["id"]);
+                for other in others {
+                    rates += 1;
+                    assert!(one["clashes"].as_array().unwrap().contains(&other["id"]), "{one}");
+                }
+            }
+        }
+        assert!(rates > 0 && wide > 0);
+        assert_eq!(included_mods(&files, 1), json!([]));
+        fs::remove_dir_all(files).unwrap();
     }
 
     #[test]

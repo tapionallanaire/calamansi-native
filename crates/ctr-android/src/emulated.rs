@@ -6,7 +6,7 @@
 
 use crate::air::Air;
 use crate::session::{self, Window, ENDED};
-use crate::{input, screens};
+use crate::{input, library, screens};
 use anyhow::{anyhow, bail, Context, Result};
 use cal3ds_android::host::code;
 use cal3ds_android::host::CameraRequest;
@@ -14,10 +14,13 @@ use cal3ds_android::session::{Ending, Frontend, Places, RunResult};
 use cal3ds_api::host::{Display, HostCommand, HostEvent, KeyboardRequest};
 use cal3ds_api::settings::{StereoRenderOption, StereoWhichDisplay};
 use cal3ds_common::files::UserDirs;
+use cal3ds_common::hitch_tracker;
 use cal3ds_common::settings::{Field, Value as Setting};
 use cal3ds_core::MovieRequest;
 use cal3ds_hle::movie::{Movie, Validation};
 use cal3ds_hle::ptm;
+use cal3ds_kernel::perf::PerfResults;
+use cal3ds_video::frame_output::set_shader_preset_folder;
 use ctr_runtime::options::{self, PlayerOptions};
 use ctr_runtime::states::StateFiles;
 use ctr_runtime::{wireless, CtrInputState, MotionSample};
@@ -243,6 +246,8 @@ impl Game {
             }
         }));
 
+        hitch_tracker::forget_game_frame_times();
+        set_shader_preset_folder(library::effects(&start.files));
         self.recording.store(start.recording.is_some(), Relaxed);
         if let Some(Recording { path, records: false }) = &start.recording {
             if matches!(Movie::validate(path), Validation::Invalid) {
@@ -746,9 +751,23 @@ impl Game {
             "frame_count": title.started.map_or(0, |started| (started.elapsed().as_secs_f64() * 59.83) as u64),
             "bg_pause": true,
             "driver_warning": title.driver_warning,
+            "perf": perf(&hitch_tracker::game_frame_times(300), &stats),
         })
         .to_string()
     }
+}
+
+/// The numbers beside the graph, of those that native play has (`ctr_runtime::performance::PerfStats`).
+fn perf(times: &[u32], stats: &PerfResults) -> Value {
+    let mut times: Vec<f64> = times.iter().map(|&time| f64::from(time) / 1000.0).collect();
+    times.sort_by(f64::total_cmp);
+    let part = |percent: usize| times.get(times.len() * percent / 100).copied().unwrap_or_default();
+    json!({
+        "speed_pct": stats.emulation_speed * 100.0,
+        "game_fps": stats.game_fps,
+        "worst_ms": times.last().copied().unwrap_or_default(),
+        "frame_ms": [part(50), part(95), part(99)],
+    })
 }
 
 impl Told {

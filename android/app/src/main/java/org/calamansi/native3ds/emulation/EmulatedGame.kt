@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -92,7 +93,9 @@ internal object EmulatedGame {
                 val own = Picks.path(act, uri)?.takeIf { it.canRead() && it.canWrite() }
                 val bytes = act.contentResolver.openInputStream(uri)?.use { it.readNBytesUpTo(AMIIBO_BYTES + 1) } ?: throw IOException("it can't be opened")
                 if (bytes.size > AMIIBO_BYTES) throw IOException("it is too big")
-                nativeAmiibo((own ?: File(act.filesDir, "amiibo.bin").apply { writeBytes(bytes) }).path)
+                giveBack?.stopWatching()
+                giveBack = null
+                nativeAmiibo((own ?: copyOf(act, uri, bytes)).path)
                 null
             } catch (e: IOException) {
                 e.message
@@ -101,6 +104,27 @@ internal object EmulatedGame {
             }
             if (error != null) act.runOnUiThread { Toasts.makeText(act, "This is not an amiibo file: $error", 1).show() }
         }
+    }
+
+    /** While a copy of an amiibo is used. Android stops one that nobody holds. */
+    @Volatile
+    private var giveBack: FileObserver? = null
+
+    /** A file in place of one that has no path. What the game writes to it goes to the player's own. */
+    private fun copyOf(act: ComponentActivity, uri: Uri, bytes: ByteArray): File {
+        val copy = File(act.filesDir, "amiibo/amiibo.bin").apply { parentFile!!.mkdirs(); writeBytes(bytes) }
+        giveBack = object : FileObserver(copy.parentFile!!, CLOSE_WRITE or MOVED_TO) {
+            override fun onEvent(event: Int, name: String?) {
+                if (name != copy.name) return
+                try {
+                    (act.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("it can't be opened")).use { it.write(copy.readBytes()) }
+                } catch (e: Exception) { // whatever the app that has the file thinks of it
+                    Log.w("CalamansiNative", "The amiibo was not written back", e)
+                    act.runOnUiThread { Toasts.makeText(act, "What the game wrote to the amiibo could not be saved in your file: ${e.message}", 1).show() }
+                }
+            }
+        }.apply { startWatching() }
+        return copy
     }
 
     private fun java.io.InputStream.readNBytesUpTo(most: Int): ByteArray {

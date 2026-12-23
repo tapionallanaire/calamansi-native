@@ -20,21 +20,23 @@ class PerfGraphView(context: Context) : View(context) {
         fun targetUs(times: IntArray): Float = if (times.isNotEmpty() && times.average() > 25_000) 33_333f else 16_667f
 
         /** The last lines of the on-screen numbers, from the runtime's `perf` numbers. */
-        fun detail(perf: JSONObject, device: DeviceStatus): String {
+        fun detail(perf: JSONObject, device: DeviceStatus): String =
+            (numbers(perf) + listOf(device.battery, device.temperatures).filter { it.isNotEmpty() }.joinToString("  ")).filter { it.isNotEmpty() }.joinToString("\n")
+
+        internal fun numbers(perf: JSONObject): List<String> {
             val percentiles = perf.optJSONArray("frame_ms")
+            // emulation doesn't have all of them
+            fun number(format: String, key: String) = if (perf.has(key)) String.format(Locale.ROOT, format, perf.optDouble(key, 0.0)) else null
             return listOf(
-                String.format(
-                    Locale.ROOT, "%.0f %%  game %.0f  different %.0f  shown %.0f",
-                    perf.optDouble("speed_pct", 0.0), perf.optDouble("game_fps", 0.0),
-                    perf.optDouble("distinct_fps", 0.0), perf.optDouble("shown_fps", 0.0),
-                ),
-                String.format(
-                    Locale.ROOT, "longest %.1f ms  p95 %.1f  p99 %.1f  %d shaders",
-                    perf.optDouble("worst_ms", 0.0), percentiles?.optDouble(1, 0.0) ?: 0.0,
-                    percentiles?.optDouble(2, 0.0) ?: 0.0, perf.optInt("compiles", 0),
-                ),
-                listOf(device.battery, device.temperatures).filter { it.isNotEmpty() }.joinToString("  "),
-            ).filter { it.isNotEmpty() }.joinToString("\n")
+                listOfNotNull(
+                    number("%.0f %%", "speed_pct"), number("game %.0f", "game_fps"), number("different %.0f", "distinct_fps"), number("shown %.0f", "shown_fps"),
+                ).joinToString("  "),
+                listOfNotNull(
+                    number("longest %.1f ms", "worst_ms"),
+                    String.format(Locale.ROOT, "p95 %.1f  p99 %.1f", percentiles?.optDouble(1, 0.0) ?: 0.0, percentiles?.optDouble(2, 0.0) ?: 0.0),
+                    number("%.0f shaders", "compiles"),
+                ).joinToString("  "),
+            )
         }
     }
 

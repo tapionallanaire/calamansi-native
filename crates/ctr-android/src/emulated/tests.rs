@@ -297,6 +297,14 @@ fn a_game_meets_the_others_of_the_room() {
     crate::air::follow_server();
 }
 
+#[test]
+fn the_numbers_of_the_graph_are_those_of_the_last_frames() {
+    let times: Vec<u32> = (1..=100).rev().map(|ms| ms * 1000).collect();
+    let numbers = perf(&times, &PerfResults { emulation_speed: 0.5, game_fps: 30.0, ..Default::default() });
+    assert_eq!(numbers, json!({ "speed_pct": 50.0, "game_fps": 30.0, "worst_ms": 100.0, "frame_ms": [51.0, 96.0, 100.0] }));
+    assert_eq!(perf(&[], &PerfResults::default())["frame_ms"], json!([0.0, 0.0, 0.0]));
+}
+
 fn said(error: LoadError) -> String {
     match error {
         LoadError::Refused(why) => why,

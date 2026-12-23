@@ -575,6 +575,7 @@ impl Frontend {
         let mut live = self.live.lock();
         let Some(running) = &mut live.running else { return };
         running.paused = on;
+        hitch_tracker::note_paused(on);
         // While the title loads, it hears of this when it is there.
         if live.send(HostCommand::Pause(on)) {
             match on {

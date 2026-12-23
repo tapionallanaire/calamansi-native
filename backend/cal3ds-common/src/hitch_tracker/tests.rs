@@ -572,3 +572,19 @@ fn says_what_the_cpp_says() {
         long.bytes().fold(0xCBF29CE484222325, |hash: u64, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100000001B3));
     assert_eq!(hash, 0xFEB1A2522371CE98);
 }
+
+#[test]
+fn the_times_between_frames_are_kept_in_order() {
+    let times = FrameTimes::new();
+    assert!(times.last(90).is_empty());
+    for at in 1..=300 {
+        times.note(1_000_000 * at * (at + 1) / 2);
+    }
+    // the newest last, and no more than are kept
+    assert_eq!(times.last(2), [299_000, 300_000]);
+    assert_eq!((times.last(1000).len(), times.last(1000)[0]), (256, 45_000));
+    // a pause is no frame time
+    times.last.store(0, Relaxed);
+    times.note(i64::MAX);
+    assert_eq!(times.last(1), [300_000]);
+}
