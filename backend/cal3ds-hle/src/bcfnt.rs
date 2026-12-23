@@ -6,13 +6,17 @@
 //! The shared font: unpacks it into the layout of the shared memory and moves its pointers to where the guest maps it.
 //! What is damaged gives `None`; the C++ reads and writes outside of its buffers then.
 
+mod glyphs;
+pub mod stand_in;
+
 /// Before the font in the shared memory: status, region, size.
 const HEADER: usize = 0x80;
+/// The status.
+const LOADED: u32 = 2;
 
 /// From a file of the NAND, `*.bcfnt.lz`. `region` is 1 for the font of Japan, Europe and America, then China, Korea and
 /// Taiwan.
 pub fn unpack(file: &[u8], region: u32) -> Option<Vec<u8>> {
-    const LOADED: u32 = 2;
     let font = unpack_lz11(file)?;
     let mut out = Vec::with_capacity(HEADER + font.len());
     [LOADED, region, font.len() as u32].iter().for_each(|word| out.extend_from_slice(&word.to_le_bytes()));

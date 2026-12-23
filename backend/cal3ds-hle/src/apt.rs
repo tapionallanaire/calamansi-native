@@ -13,6 +13,7 @@ use crate::applet_manager::{
 };
 use crate::cfg::Cfg;
 use crate::fs::Fs;
+use crate::loader_api::Loaders;
 use crate::{bcfnt, pm, ptm, title_launch};
 use cal3ds_api::regions::{FCRAM_PADDR, LINEAR_HEAP_VADDR};
 use cal3ds_api::{
@@ -22,16 +23,18 @@ use cal3ds_api::{
 use cal3ds_common::files::UserPath;
 use cal3ds_fs::aes_keys::{self, CCM_MAC_SIZE, ccm_decrypt, ccm_encrypt, slot};
 use cal3ds_fs::archive::MediaType;
-use cal3ds_fs::ncch_archive::read_shared_romfs;
-use cal3ds_fs::romfs_file;
+use cal3ds_fs::{romfs_file, title_paths};
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
 use cal3ds_kernel::ipc::{Args, MappedBuffer, Request};
 use cal3ds_kernel::process::{MemoryMode, RegionId, SharedMemory, perm};
+use std::path::Path;
 
-const FONT_SIZE: u32 = 0x33_2000;
+pub(crate) const FONT_SIZE: u32 = 0x33_2000;
 const SYS_MENU_ARG_SIZE: u32 = 0x40;
 const MAX_WIRELESS_REBOOT_INFO: u32 = 0x10;
+/// More does not fit into the descriptor of a static buffer.
+const MAX_STATIC_BUFFER: u32 = 0x3_FFFF;
 
 pub struct Apt {
     manager: AppletManager,
@@ -45,9 +48,9 @@ pub struct Apt {
 impl Module for Apt {
     const NAME: &'static str = "APT";
     const PORTS: &'static [Port<Self>] = &[
-        Port { name: "APT:A", kind: PortKind::Service, max_sessions: 2, commands: APT_A },
-        Port { name: "APT:S", kind: PortKind::Service, max_sessions: 2, commands: APT_S },
-        Port { name: "APT:U", kind: PortKind::Service, max_sessions: 2, commands: APT_U },
+        Port { name: "APT:A", kind: PortKind::Service, max_sessions: 2, commands: COMMANDS },
+        Port { name: "APT:S", kind: PortKind::Service, max_sessions: 2, commands: COMMANDS },
+        Port { name: "APT:U", kind: PortKind::Service, max_sessions: 2, commands: COMMANDS },
     ];
     const RUN_AHEAD: RunAheadPolicy = RunAheadPolicy { always_active: true, keeps_host_state: true };
 
@@ -105,16 +108,20 @@ impl Apt {
     }
 
     /// From the title of the NAND that has the font of the region, or from `shared_font.bin`, a dump of the shared memory.
+    /// Without both a title gets a font that is drawn here. (The C++ has one built in, and nothing else is left if that fails.)
     ///
     /// The console does this when it boots. Here the region may follow the title, so it waits until somebody asks.
-    fn load_font(&mut self, m: &mut Machine) -> bool {
+    fn load_font(&mut self, m: &mut Machine) {
         const NAMES: [&str; 4] =
             ["cbf_std.bcfnt.lz", "cbf_zh-Hans-CN.bcfnt.lz", "cbf_ko-Hang-KR.bcfnt.lz", "cbf_zh-Hant-TW.bcfnt.lz"];
         let font = match m.with::<Cfg, _>(|cfg, m| cfg.region(m)) {
             Some(region @ 4..=6) => region as usize - 3,
             _ => 0,
         };
-        let romfs = read_shared_romfs(&m.dirs, 0x0004_009B_0001_4002 | (font as u64) << 8).ok();
+        // As `fs` sees the NAND: with bundled titles, and with a replacement of the host. `fs` can be the console's own.
+        let sources = m.with::<Fs, _>(|fs, _| fs.archives().ncch_sources().clone()).unwrap_or_default();
+        *sources.settings.write() = m.settings.clone();
+        let romfs = sources.read_shared_romfs(&m.dirs, 0x0004_009B_0001_4002 | (font as u64) << 8).ok();
         let packed = romfs
             .as_ref()
             .and_then(|romfs| romfs_file::find(romfs, &[NAMES[font]]).or_else(|| romfs_file::find(romfs, &[NAMES[0]])));
@@ -124,9 +131,11 @@ impl Apt {
             log::warn!("Loaded shared font by legacy method");
             Some(dump)
         });
-        let Some(data) = data.filter(|data| data.len() <= FONT_SIZE as usize) else { return false };
+        let data = data.filter(|data| data.len() <= FONT_SIZE as usize).unwrap_or_else(|| {
+            log::error!("The shared font of the console is missing. Only ASCII is shown; dump the font from a 3DS");
+            bcfnt::stand_in::build()
+        });
         m.kernel.write_shared(self.font.id(), 0, &data);
-        true
     }
 }
 
@@ -138,8 +147,26 @@ fn media(raw: u8) -> KResult<MediaType> {
         0 => Ok(MediaType::Nand),
         1 => Ok(MediaType::Sdmc),
         2 => Ok(MediaType::GameCard),
-        _ => Err(INVALID_ARGUMENT),
+        // The C++ finds no title there.
+        _ => Err(ResultCode::UNKNOWN),
     }
+}
+/// `NS::RebootToTitle` for a medium that the guest names. The running title starts again if there is no such medium.
+pub(crate) fn reboot(m: &mut Machine, medium: u8, title_id: u64, mode: u8) {
+    let (medium, title_id) = media(medium).map_or((MediaType::Nand, 0), |medium| (medium, title_id));
+    title_launch::reboot(m, medium, title_id, MemoryMode::from_raw(mode));
+}
+/// With zeroes behind it, or cut off.
+fn resized(mut data: Vec<u8>, size: u32) -> Vec<u8> {
+    data.resize(size.min(MAX_STATIC_BUFFER) as usize, 0);
+    data
+}
+/// The C++ goes on with zeroes too.
+fn wrap_key() -> aes_keys::Key {
+    aes_keys::keys().normal(slot::APT_WRAP).unwrap_or_else(|| {
+        log::error!("The key of slot {:#04X} is missing", slot::APT_WRAP);
+        [0; 16]
+    })
 }
 /// What most commands end with that hand something on: a size, which the buffer has as well, an object and a buffer.
 fn message(args: &mut Args<'_>) -> KResult<(Option<KRef>, Vec<u8>)> {
@@ -156,22 +183,19 @@ fn capture_buffer(data: &[u8]) -> KResult<CaptureBufferInfo> {
 }
 /// The size of what there is and a buffer of the size that was asked for.
 fn reply_capture(r: &mut Request, info: Option<CaptureBufferInfo>, size: u32) {
-    let mut data = info.map_or_else(Vec::new, |info| bytemuck::bytes_of(&info).to_vec());
+    let data = info.map_or_else(Vec::new, |info| bytemuck::bytes_of(&info).to_vec());
     let real_size = size.min(data.len() as u32);
-    data.resize(size as usize, 0);
-    r.reply(ResultCode::SUCCESS, 2, 2).raw(real_size).static_buffer(0, data);
+    r.reply(ResultCode::SUCCESS, 2, 2).raw(real_size).static_buffer(0, resized(data, size));
 }
 fn reply_parameter(r: &mut Request, parameter: MessageParameter, buffer_size: u32) {
-    let mut buffer = parameter.buffer;
-    let size = buffer_size.min(buffer.len() as u32);
-    // The buffer always has the size that was asked for.
-    buffer.resize(buffer_size as usize, 0);
+    let size = buffer_size.min(parameter.buffer.len() as u32);
     r.reply(ResultCode::SUCCESS, 4, 4)
         .raw(parameter.sender.0)
         .raw(parameter.signal as u32)
         .raw(size)
         .move_objects(vec![parameter.object])
-        .static_buffer(0, buffer);
+        // Always of the size that was asked for.
+        .static_buffer(0, resized(parameter.buffer, buffer_size));
 }
 /// Sizes of the two buffers, and where the nonce is among the text.
 fn wrap_arguments(r: &mut Request, wraps: bool) -> KResult<(MappedBuffer, MappedBuffer, u32, usize)> {
@@ -191,199 +215,8 @@ fn wrap_arguments(r: &mut Request, wraps: bool) -> KResult<(MappedBuffer, Mapped
     Ok((input, output, nonce_offset, nonce_size as usize))
 }
 
-static APT_A: &[Command<Apt>] = &[
-    Command { id: 0x0001, name: "GetLockHandle", run: Some(Apt::get_lock_handle) },
-    Command { id: 0x0002, name: "Initialize", run: Some(Apt::initialize) },
-    Command { id: 0x0003, name: "Enable", run: Some(Apt::enable) },
-    Command { id: 0x0004, name: "Finalize", run: Some(Apt::finalize) },
-    Command { id: 0x0005, name: "GetAppletManInfo", run: Some(Apt::get_applet_man_info) },
-    Command { id: 0x0006, name: "GetAppletInfo", run: Some(Apt::get_applet_info) },
-    Command { id: 0x0007, name: "GetLastSignaledAppletId", run: None },
-    Command { id: 0x0008, name: "CountRegisteredApplet", run: Some(Apt::count_registered_applet) },
-    Command { id: 0x0009, name: "IsRegistered", run: Some(Apt::is_registered) },
-    Command { id: 0x000A, name: "GetAttribute", run: Some(Apt::get_attribute) },
-    Command { id: 0x000B, name: "InquireNotification", run: Some(Apt::inquire_notification) },
-    Command { id: 0x000C, name: "SendParameter", run: Some(Apt::send_parameter) },
-    Command { id: 0x000D, name: "ReceiveParameter", run: Some(Apt::receive_parameter) },
-    Command { id: 0x000E, name: "GlanceParameter", run: Some(Apt::glance_parameter) },
-    Command { id: 0x000F, name: "CancelParameter", run: Some(Apt::cancel_parameter) },
-    Command { id: 0x0010, name: "DebugFunc", run: None },
-    Command { id: 0x0011, name: "MapProgramIdForDebug", run: Some(Apt::map_program_id_for_debug) },
-    Command { id: 0x0012, name: "SetHomeMenuAppletIdForDebug", run: None },
-    Command { id: 0x0013, name: "GetPreparationState", run: None },
-    Command { id: 0x0014, name: "SetPreparationState", run: None },
-    Command { id: 0x0015, name: "PrepareToStartApplication", run: Some(Apt::prepare_to_start_application) },
-    Command { id: 0x0016, name: "PreloadLibraryApplet", run: Some(Apt::preload_library_applet) },
-    Command { id: 0x0017, name: "FinishPreloadingLibraryApplet", run: Some(Apt::finish_preloading_library_applet) },
-    Command { id: 0x0018, name: "PrepareToStartLibraryApplet", run: Some(Apt::prepare_to_start_library_applet) },
-    Command { id: 0x0019, name: "PrepareToStartSystemApplet", run: Some(Apt::prepare_to_start_system_applet) },
-    Command { id: 0x001A, name: "PrepareToStartNewestHomeMenu", run: Some(Apt::prepare_to_start_newest_home_menu) },
-    Command { id: 0x001B, name: "StartApplication", run: Some(Apt::start_application) },
-    Command { id: 0x001C, name: "WakeupApplication", run: Some(Apt::wakeup_application) },
-    Command { id: 0x001D, name: "CancelApplication", run: Some(Apt::cancel_application) },
-    Command { id: 0x001E, name: "StartLibraryApplet", run: Some(Apt::start_library_applet) },
-    Command { id: 0x001F, name: "StartSystemApplet", run: Some(Apt::start_system_applet) },
-    Command { id: 0x0020, name: "StartNewestHomeMenu", run: Some(Apt::start_newest_home_menu) },
-    Command { id: 0x0021, name: "OrderToCloseApplication", run: Some(Apt::order_to_close_application) },
-    Command { id: 0x0022, name: "PrepareToCloseApplication", run: Some(Apt::prepare_to_close_application) },
-    Command { id: 0x0023, name: "PrepareToJumpToApplication", run: None },
-    Command { id: 0x0024, name: "JumpToApplication", run: None },
-    Command { id: 0x0025, name: "PrepareToCloseLibraryApplet", run: Some(Apt::prepare_to_close_library_applet) },
-    Command { id: 0x0026, name: "PrepareToCloseSystemApplet", run: Some(Apt::prepare_to_close_system_applet) },
-    Command { id: 0x0027, name: "CloseApplication", run: Some(Apt::close_application) },
-    Command { id: 0x0028, name: "CloseLibraryApplet", run: Some(Apt::close_library_applet) },
-    Command { id: 0x0029, name: "CloseSystemApplet", run: Some(Apt::close_system_applet) },
-    Command { id: 0x002A, name: "OrderToCloseSystemApplet", run: Some(Apt::order_to_close_system_applet) },
-    Command { id: 0x002B, name: "PrepareToJumpToHomeMenu", run: Some(Apt::prepare_to_jump_to_home_menu) },
-    Command { id: 0x002C, name: "JumpToHomeMenu", run: Some(Apt::jump_to_home_menu) },
-    Command { id: 0x002D, name: "PrepareToLeaveHomeMenu", run: Some(Apt::prepare_to_leave_home_menu) },
-    Command { id: 0x002E, name: "LeaveHomeMenu", run: Some(Apt::leave_home_menu) },
-    Command { id: 0x002F, name: "PrepareToLeaveResidentApplet", run: None },
-    Command { id: 0x0030, name: "LeaveResidentApplet", run: None },
-    Command { id: 0x0031, name: "PrepareToDoApplicationJump", run: Some(Apt::prepare_to_do_application_jump) },
-    Command { id: 0x0032, name: "DoApplicationJump", run: Some(Apt::do_application_jump) },
-    Command { id: 0x0033, name: "GetProgramIdOnApplicationJump", run: Some(Apt::get_program_id_on_application_jump) },
-    Command { id: 0x0034, name: "SendDeliverArg", run: Some(Apt::send_deliver_arg) },
-    Command { id: 0x0035, name: "ReceiveDeliverArg", run: Some(Apt::receive_deliver_arg) },
-    Command { id: 0x0036, name: "LoadSysMenuArg", run: Some(Apt::load_sys_menu_arg) },
-    Command { id: 0x0037, name: "StoreSysMenuArg", run: Some(Apt::store_sys_menu_arg) },
-    Command { id: 0x0038, name: "PreloadResidentApplet", run: None },
-    Command { id: 0x0039, name: "PrepareToStartResidentApplet", run: None },
-    Command { id: 0x003A, name: "StartResidentApplet", run: None },
-    Command { id: 0x003B, name: "CancelLibraryApplet", run: Some(Apt::cancel_library_applet) },
-    Command { id: 0x003C, name: "SendDspSleep", run: Some(Apt::send_dsp_sleep) },
-    Command { id: 0x003D, name: "SendDspWakeUp", run: Some(Apt::send_dsp_wake_up) },
-    Command { id: 0x003E, name: "ReplySleepQuery", run: Some(Apt::reply_sleep_query) },
-    Command { id: 0x003F, name: "ReplySleepNotificationComplete", run: Some(Apt::reply_sleep_notification_complete) },
-    Command { id: 0x0040, name: "SendCaptureBufferInfo", run: Some(Apt::send_capture_buffer_info) },
-    Command { id: 0x0041, name: "ReceiveCaptureBufferInfo", run: Some(Apt::receive_capture_buffer_info) },
-    Command { id: 0x0042, name: "SleepSystem", run: None },
-    Command { id: 0x0043, name: "NotifyToWait", run: Some(Apt::notify_to_wait) },
-    Command { id: 0x0044, name: "GetSharedFont", run: Some(Apt::get_shared_font) },
-    Command { id: 0x0045, name: "GetWirelessRebootInfo", run: Some(Apt::get_wireless_reboot_info) },
-    Command { id: 0x0046, name: "Wrap", run: Some(Apt::wrap) },
-    Command { id: 0x0047, name: "Unwrap", run: Some(Apt::unwrap) },
-    Command { id: 0x0048, name: "GetProgramInfo", run: Some(Apt::get_program_info) },
-    Command { id: 0x0049, name: "Reboot", run: Some(Apt::reboot) },
-    Command { id: 0x004A, name: "GetCaptureInfo", run: Some(Apt::get_capture_info) },
-    Command { id: 0x004B, name: "AppletUtility", run: Some(Apt::applet_utility) },
-    Command { id: 0x004C, name: "SetFatalErrDispMode", run: None },
-    Command { id: 0x004D, name: "GetAppletProgramInfo", run: Some(Apt::get_applet_program_info) },
-    Command { id: 0x004E, name: "HardwareResetAsync", run: Some(Apt::hardware_reset_async) },
-    Command { id: 0x004F, name: "SetAppCpuTimeLimit", run: Some(Apt::set_app_cpu_time_limit) },
-    Command { id: 0x0050, name: "GetAppCpuTimeLimit", run: Some(Apt::get_app_cpu_time_limit) },
-    Command { id: 0x0051, name: "GetStartupArgument", run: Some(Apt::get_startup_argument) },
-    Command { id: 0x0052, name: "Wrap1", run: None },
-    Command { id: 0x0053, name: "Unwrap1", run: None },
-    Command { id: 0x0054, name: "Unknown54", run: Some(Apt::unknown54) },
-    Command { id: 0x0055, name: "SetScreenCapturePostPermission", run: Some(Apt::set_screen_capture_post_permission) },
-    Command { id: 0x0056, name: "GetScreenCapturePostPermission", run: Some(Apt::get_screen_capture_post_permission) },
-    Command { id: 0x0057, name: "WakeupApplication2", run: Some(Apt::wakeup_application2) },
-    Command { id: 0x0058, name: "GetProgramId", run: Some(Apt::get_program_id) },
-    Command { id: 0x0101, name: "GetTargetPlatform", run: Some(Apt::get_target_platform) },
-    Command { id: 0x0102, name: "CheckNew3DS", run: Some(Apt::check_new3_ds) },
-    Command { id: 0x0103, name: "GetApplicationRunningMode", run: Some(Apt::get_application_running_mode) },
-    Command { id: 0x0104, name: "IsStandardMemoryLayout", run: Some(Apt::is_standard_memory_layout) },
-    Command { id: 0x0105, name: "IsTitleAllowed", run: Some(Apt::is_title_allowed) },
-];
-
-static APT_S: &[Command<Apt>] = &[
-    Command { id: 0x0001, name: "GetLockHandle", run: Some(Apt::get_lock_handle) },
-    Command { id: 0x0002, name: "Initialize", run: Some(Apt::initialize) },
-    Command { id: 0x0003, name: "Enable", run: Some(Apt::enable) },
-    Command { id: 0x0004, name: "Finalize", run: Some(Apt::finalize) },
-    Command { id: 0x0005, name: "GetAppletManInfo", run: Some(Apt::get_applet_man_info) },
-    Command { id: 0x0006, name: "GetAppletInfo", run: Some(Apt::get_applet_info) },
-    Command { id: 0x0007, name: "GetLastSignaledAppletId", run: None },
-    Command { id: 0x0008, name: "CountRegisteredApplet", run: Some(Apt::count_registered_applet) },
-    Command { id: 0x0009, name: "IsRegistered", run: Some(Apt::is_registered) },
-    Command { id: 0x000A, name: "GetAttribute", run: Some(Apt::get_attribute) },
-    Command { id: 0x000B, name: "InquireNotification", run: Some(Apt::inquire_notification) },
-    Command { id: 0x000C, name: "SendParameter", run: Some(Apt::send_parameter) },
-    Command { id: 0x000D, name: "ReceiveParameter", run: Some(Apt::receive_parameter) },
-    Command { id: 0x000E, name: "GlanceParameter", run: Some(Apt::glance_parameter) },
-    Command { id: 0x000F, name: "CancelParameter", run: Some(Apt::cancel_parameter) },
-    Command { id: 0x0010, name: "DebugFunc", run: None },
-    Command { id: 0x0011, name: "MapProgramIdForDebug", run: Some(Apt::map_program_id_for_debug) },
-    Command { id: 0x0012, name: "SetHomeMenuAppletIdForDebug", run: None },
-    Command { id: 0x0013, name: "GetPreparationState", run: None },
-    Command { id: 0x0014, name: "SetPreparationState", run: None },
-    Command { id: 0x0015, name: "PrepareToStartApplication", run: Some(Apt::prepare_to_start_application) },
-    Command { id: 0x0016, name: "PreloadLibraryApplet", run: Some(Apt::preload_library_applet) },
-    Command { id: 0x0017, name: "FinishPreloadingLibraryApplet", run: Some(Apt::finish_preloading_library_applet) },
-    Command { id: 0x0018, name: "PrepareToStartLibraryApplet", run: Some(Apt::prepare_to_start_library_applet) },
-    Command { id: 0x0019, name: "PrepareToStartSystemApplet", run: Some(Apt::prepare_to_start_system_applet) },
-    Command { id: 0x001A, name: "PrepareToStartNewestHomeMenu", run: Some(Apt::prepare_to_start_newest_home_menu) },
-    Command { id: 0x001B, name: "StartApplication", run: Some(Apt::start_application) },
-    Command { id: 0x001C, name: "WakeupApplication", run: Some(Apt::wakeup_application) },
-    Command { id: 0x001D, name: "CancelApplication", run: Some(Apt::cancel_application) },
-    Command { id: 0x001E, name: "StartLibraryApplet", run: Some(Apt::start_library_applet) },
-    Command { id: 0x001F, name: "StartSystemApplet", run: Some(Apt::start_system_applet) },
-    Command { id: 0x0020, name: "StartNewestHomeMenu", run: Some(Apt::start_newest_home_menu) },
-    Command { id: 0x0021, name: "OrderToCloseApplication", run: Some(Apt::order_to_close_application) },
-    Command { id: 0x0022, name: "PrepareToCloseApplication", run: Some(Apt::prepare_to_close_application) },
-    Command { id: 0x0023, name: "PrepareToJumpToApplication", run: None },
-    Command { id: 0x0024, name: "JumpToApplication", run: None },
-    Command { id: 0x0025, name: "PrepareToCloseLibraryApplet", run: Some(Apt::prepare_to_close_library_applet) },
-    Command { id: 0x0026, name: "PrepareToCloseSystemApplet", run: Some(Apt::prepare_to_close_system_applet) },
-    Command { id: 0x0027, name: "CloseApplication", run: Some(Apt::close_application) },
-    Command { id: 0x0028, name: "CloseLibraryApplet", run: Some(Apt::close_library_applet) },
-    Command { id: 0x0029, name: "CloseSystemApplet", run: Some(Apt::close_system_applet) },
-    Command { id: 0x002A, name: "OrderToCloseSystemApplet", run: Some(Apt::order_to_close_system_applet) },
-    Command { id: 0x002B, name: "PrepareToJumpToHomeMenu", run: Some(Apt::prepare_to_jump_to_home_menu) },
-    Command { id: 0x002C, name: "JumpToHomeMenu", run: Some(Apt::jump_to_home_menu) },
-    Command { id: 0x002D, name: "PrepareToLeaveHomeMenu", run: Some(Apt::prepare_to_leave_home_menu) },
-    Command { id: 0x002E, name: "LeaveHomeMenu", run: Some(Apt::leave_home_menu) },
-    Command { id: 0x002F, name: "PrepareToLeaveResidentApplet", run: None },
-    Command { id: 0x0030, name: "LeaveResidentApplet", run: None },
-    Command { id: 0x0031, name: "PrepareToDoApplicationJump", run: Some(Apt::prepare_to_do_application_jump) },
-    Command { id: 0x0032, name: "DoApplicationJump", run: Some(Apt::do_application_jump) },
-    Command { id: 0x0033, name: "GetProgramIdOnApplicationJump", run: Some(Apt::get_program_id_on_application_jump) },
-    Command { id: 0x0034, name: "SendDeliverArg", run: Some(Apt::send_deliver_arg) },
-    Command { id: 0x0035, name: "ReceiveDeliverArg", run: Some(Apt::receive_deliver_arg) },
-    Command { id: 0x0036, name: "LoadSysMenuArg", run: Some(Apt::load_sys_menu_arg) },
-    Command { id: 0x0037, name: "StoreSysMenuArg", run: Some(Apt::store_sys_menu_arg) },
-    Command { id: 0x0038, name: "PreloadResidentApplet", run: None },
-    Command { id: 0x0039, name: "PrepareToStartResidentApplet", run: None },
-    Command { id: 0x003A, name: "StartResidentApplet", run: None },
-    Command { id: 0x003B, name: "CancelLibraryApplet", run: Some(Apt::cancel_library_applet) },
-    Command { id: 0x003C, name: "SendDspSleep", run: Some(Apt::send_dsp_sleep) },
-    Command { id: 0x003D, name: "SendDspWakeUp", run: Some(Apt::send_dsp_wake_up) },
-    Command { id: 0x003E, name: "ReplySleepQuery", run: Some(Apt::reply_sleep_query) },
-    Command { id: 0x003F, name: "ReplySleepNotificationComplete", run: Some(Apt::reply_sleep_notification_complete) },
-    Command { id: 0x0040, name: "SendCaptureBufferInfo", run: Some(Apt::send_capture_buffer_info) },
-    Command { id: 0x0041, name: "ReceiveCaptureBufferInfo", run: Some(Apt::receive_capture_buffer_info) },
-    Command { id: 0x0042, name: "SleepSystem", run: None },
-    Command { id: 0x0043, name: "NotifyToWait", run: Some(Apt::notify_to_wait) },
-    Command { id: 0x0044, name: "GetSharedFont", run: Some(Apt::get_shared_font) },
-    Command { id: 0x0045, name: "GetWirelessRebootInfo", run: Some(Apt::get_wireless_reboot_info) },
-    Command { id: 0x0046, name: "Wrap", run: Some(Apt::wrap) },
-    Command { id: 0x0047, name: "Unwrap", run: Some(Apt::unwrap) },
-    Command { id: 0x0048, name: "GetProgramInfo", run: Some(Apt::get_program_info) },
-    Command { id: 0x0049, name: "Reboot", run: Some(Apt::reboot) },
-    Command { id: 0x004A, name: "GetCaptureInfo", run: Some(Apt::get_capture_info) },
-    Command { id: 0x004B, name: "AppletUtility", run: Some(Apt::applet_utility) },
-    Command { id: 0x004C, name: "SetFatalErrDispMode", run: None },
-    Command { id: 0x004D, name: "GetAppletProgramInfo", run: Some(Apt::get_applet_program_info) },
-    Command { id: 0x004E, name: "HardwareResetAsync", run: Some(Apt::hardware_reset_async) },
-    Command { id: 0x004F, name: "SetAppCpuTimeLimit", run: Some(Apt::set_app_cpu_time_limit) },
-    Command { id: 0x0050, name: "GetAppCpuTimeLimit", run: Some(Apt::get_app_cpu_time_limit) },
-    Command { id: 0x0051, name: "GetStartupArgument", run: Some(Apt::get_startup_argument) },
-    Command { id: 0x0052, name: "Wrap1", run: None },
-    Command { id: 0x0053, name: "Unwrap1", run: None },
-    Command { id: 0x0054, name: "Unknown54", run: Some(Apt::unknown54) },
-    Command { id: 0x0055, name: "SetScreenCapturePostPermission", run: Some(Apt::set_screen_capture_post_permission) },
-    Command { id: 0x0056, name: "GetScreenCapturePostPermission", run: Some(Apt::get_screen_capture_post_permission) },
-    Command { id: 0x0057, name: "WakeupApplication2", run: Some(Apt::wakeup_application2) },
-    Command { id: 0x0058, name: "GetProgramId", run: Some(Apt::get_program_id) },
-    Command { id: 0x0101, name: "GetTargetPlatform", run: Some(Apt::get_target_platform) },
-    Command { id: 0x0102, name: "CheckNew3DS", run: Some(Apt::check_new3_ds) },
-    Command { id: 0x0103, name: "GetApplicationRunningMode", run: Some(Apt::get_application_running_mode) },
-    Command { id: 0x0104, name: "IsStandardMemoryLayout", run: Some(Apt::is_standard_memory_layout) },
-    Command { id: 0x0105, name: "IsTitleAllowed", run: Some(Apt::is_title_allowed) },
-];
-
-static APT_U: &[Command<Apt>] = &[
+/// The three ports have the same ones.
+static COMMANDS: &[Command<Apt>] = &[
     Command { id: 0x0001, name: "GetLockHandle", run: Some(Apt::get_lock_handle) },
     Command { id: 0x0002, name: "Initialize", run: Some(Apt::initialize) },
     Command { id: 0x0003, name: "Enable", run: Some(Apt::enable) },
@@ -574,10 +407,12 @@ impl Apt {
     }
     fn map_program_id_for_debug(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         // The console does nothing any more. This is for programs that run here only, which put the medium into the highest
-        // byte.
+        // byte. (The C++ takes over a medium that does not exist.)
         let mut args = r.args();
         let (app, title_id) = (app(&mut args)?, args.raw::<u64>()?);
-        self.manager.program_id_for_debug(app, title_id & !(0xFF << 56), media((title_id >> 56) as u8)?);
+        if let Ok(medium) = media((title_id >> 56) as u8) {
+            self.manager.program_id_for_debug(app, title_id & !(0xFF << 56), medium);
+        }
         r.reply_ok();
         Ok(())
     }
@@ -726,10 +561,9 @@ impl Apt {
         let mut args = r.args();
         let (flags, title_id, medium) = (args.raw::<u8>()?, args.raw::<u64>()?, args.raw::<u8>()?);
         let flags = match flags {
-            0 => JumpFlags::UseInput,
             1 => JumpFlags::UseStored,
             2 => JumpFlags::UseCurrent,
-            _ => return Err(INVALID_ARGUMENT),
+            _ => JumpFlags::UseInput,
         };
         // The medium may be anything where the title is not named.
         let medium = if flags == JumpFlags::UseInput { media(medium)? } else { MediaType::Nand };
@@ -761,29 +595,25 @@ impl Apt {
         let [param_size, hmac_size] = r.args().raw::<[u32; 2]>()?;
         let arg = self.manager.take_deliver_arg();
         let none = DeliverArg { param: Vec::new(), hmac: Vec::new(), source_program_id: u64::MAX };
-        let DeliverArg { mut param, mut hmac, source_program_id } = arg.unwrap_or(none);
-        param.resize(param_size as usize, 0);
-        hmac.resize(hmac_size.min(0x20) as usize, 0);
+        let DeliverArg { param, hmac, source_program_id } = arg.unwrap_or(none);
         r.reply(ResultCode::SUCCESS, 4, 4)
             .raw(source_program_id)
             .raw(1u8)
-            .static_buffer(0, param)
-            .static_buffer(1, hmac);
+            .static_buffer(0, resized(param, param_size))
+            .static_buffer(1, resized(hmac, hmac_size.min(0x20)));
         Ok(())
     }
     fn load_sys_menu_arg(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
-        let size = r.args().raw::<u32>()?.min(SYS_MENU_ARG_SIZE) as usize;
-        let mut data = self.manager.sys_menu_arg().unwrap_or([0; 0x40]).to_vec();
-        data.truncate(size);
-        r.reply(ResultCode::SUCCESS, 1, 2).static_buffer(0, data);
+        let size = r.args().raw::<u32>()?.min(SYS_MENU_ARG_SIZE);
+        // No error without one.
+        let data = self.manager.sys_menu_arg().map_or_else(Vec::new, |arg| arg.to_vec());
+        r.reply(ResultCode::SUCCESS, 1, 2).static_buffer(0, resized(data, size));
         Ok(())
     }
     fn store_sys_menu_arg(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         args.skip(1);
-        let mut data = args.static_buffer()?;
-        data.resize(SYS_MENU_ARG_SIZE as usize, 0);
-        self.manager.set_sys_menu_arg(data.try_into().ok());
+        self.manager.set_sys_menu_arg(resized(args.static_buffer()?, SYS_MENU_ARG_SIZE).try_into().ok());
         r.reply_ok();
         Ok(())
     }
@@ -836,15 +666,8 @@ impl Apt {
     }
     fn get_shared_font(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         if !self.font_loaded {
-            self.font_loaded = self.load_font(m);
-        }
-        if !self.font_loaded {
-            log::error!("shared font file missing - go dump it from your 3ds");
-            r.reply(ResultCode(u32::MAX), 2, 2).raw(0u32).copy_objects(&[None]);
-            for hook in m.hooks.guest_error.clone() {
-                hook(m, None, "The shared font of the console is missing. It is part of the system files.");
-            }
-            return Ok(());
+            self.load_font(m);
+            self.font_loaded = true;
         }
         let block = m.kernel.get::<SharedMemory>(self.font.id()).and_then(|font| font.blocks.first());
         let physical = block.map_or(FCRAM_PADDR, |(address, _)| address.0);
@@ -866,9 +689,7 @@ impl Apt {
     }
     fn get_wireless_reboot_info(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let size = r.args().raw::<u32>()?.min(MAX_WIRELESS_REBOOT_INFO);
-        let mut data = self.wireless_reboot_info.clone();
-        data.resize(size as usize, 0);
-        r.reply(ResultCode::SUCCESS, 1, 2).static_buffer(0, data);
+        r.reply(ResultCode::SUCCESS, 1, 2).static_buffer(0, resized(self.wireless_reboot_info.clone(), size));
         Ok(())
     }
     fn wrap(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
@@ -877,13 +698,9 @@ impl Apt {
         let at = nonce_offset as usize;
         let mut nonce = [0; 12];
         nonce[..nonce_size].copy_from_slice(&text.drain(at..at + nonce_size).collect::<Vec<_>>());
-        let key = aes_keys::keys().normal(slot::APT_WRAP).unwrap_or_else(|| {
-            log::error!("The key of slot {:#04X} is missing", slot::APT_WRAP);
-            [0; 16]
-        });
         // The nonce goes to the beginning.
         output.write(0, &nonce[..nonce_size])?;
-        output.write(nonce_size as u32, &ccm_encrypt(&key, &nonce, &text))?;
+        output.write(nonce_size as u32, &ccm_encrypt(&wrap_key(), &nonce, &text))?;
         r.reply(ResultCode::SUCCESS, 1, 4).mapped(&input).mapped(&output);
         Ok(())
     }
@@ -895,8 +712,7 @@ impl Apt {
         let (start, cipher) = data.split_at(nonce_size);
         let mut nonce = [0; 12];
         nonce[..nonce_size].copy_from_slice(start);
-        let key = aes_keys::keys().normal(slot::APT_WRAP).unwrap_or_default();
-        let mut text = ccm_decrypt(&key, &nonce, cipher);
+        let mut text = ccm_decrypt(&wrap_key(), &nonce, cipher);
         let code = if text.is_empty() {
             log::error!("Failed to decrypt data");
             CANNOT_DECRYPT
@@ -917,7 +733,16 @@ impl Apt {
             log::error!("No memory mode or core version of title {title_id:016X}: {error:?}");
             ResultCode::UNKNOWN
         };
-        let mut loader = title_launch::open(m, medium, title_id).map_err(failed)?;
+        // Not `title_launch::open`: a game card is the title that runs here, whatever card is in the slot, and a plugin does
+        // not change the memory mode.
+        let path = match medium {
+            MediaType::GameCard => {
+                m.with::<Fs, _>(|fs, _| fs.registered_gamecard().map(Path::to_path_buf)).flatten().unwrap_or_default()
+            }
+            _ => title_paths::content_path(&m.dirs, medium, title_id, 0, false),
+        };
+        let loaders = m.ext.get::<Loaders>().ok_or(ResultCode::UNKNOWN)?;
+        let mut loader = (loaders.open)(&path, &m.dirs, &m.settings).map_err(failed)?;
         let mode = loader.memory_mode().map_err(failed)?.ok_or(ResultCode::UNKNOWN)?;
         let version = loader.core_version().map_err(failed)?.ok_or(ResultCode::UNKNOWN)?;
         r.reply(ResultCode::SUCCESS, 3, 0).raw(mode as u8).raw(version);
@@ -925,11 +750,10 @@ impl Apt {
     }
     fn reboot(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
-        let (title_id, medium) = (args.raw::<u64>()?, media(args.raw()?)?);
+        let (title_id, medium) = (args.raw()?, args.raw()?);
         args.skip(1);
         // TODO of the C++: the lower half of the title id of the firmware comes after it.
-        let mode = MemoryMode::from_raw(args.raw()?);
-        title_launch::reboot(m, medium, title_id, mode);
+        reboot(m, medium, title_id, args.raw()?);
         r.reply_ok();
         Ok(())
     }
@@ -944,7 +768,7 @@ impl Apt {
         log::warn!(
             "(STUBBED) called command={command:#010X}, input_size={input_size:#X}, output_size={output_size:#X}"
         );
-        let mut out = vec![0u8; output_size as usize];
+        let mut out = resized(Vec::new(), output_size);
         // TryLockTransition says whether it did. There are no locks here.
         if command == 6
             && let Some(locked) = out.first_mut()
@@ -964,7 +788,8 @@ impl Apt {
         let [program, flags] = r.args().raw::<[u32; 2]>()?;
         let title_id = if flags & IS_APPLET != 0 {
             let region = m.with::<Cfg, _>(|cfg, m| cfg.region_of_console(m)).unwrap_or_default();
-            AppletId(program).title_id_on(region, m.settings.is_new_3ds)
+            // 0, which is not installed, for one that the region does not have.
+            Some(AppletId(program).title_id_on(region, m.settings.is_new_3ds).unwrap_or_default())
         } else if flags & IS_NO_APPLET != 0 {
             let high: u64 = if flags & IS_SYSTEM_TITLE != 0 { 0x0004_0010 } else { 0x0004_0000 };
             Some(high << 32 | u64::from(program))
@@ -982,7 +807,8 @@ impl Apt {
                 version = version.or_else(|_| installed(*medium));
             }
             if version.is_err() && flags & ON_CARD != 0 {
-                let card = m.with::<Fs, _>(|fs, _| fs.registered_gamecard().map(|path| path.to_path_buf())).flatten();
+                // Here it is the card in the slot.
+                let card = m.with::<Fs, _>(|fs, _| fs.gamecard().map(Path::to_path_buf)).flatten();
                 version = game_card_info(card.as_deref(), title_id).map(|info| info.version);
             }
         }
@@ -1030,9 +856,8 @@ impl Apt {
                 OTHER_MEDIUM => current_media != next_media,
                 _ => false,
             };
-        let mut param = arg.map_or_else(Vec::new, |arg| arg.param);
-        param.resize(size.min(0x1000) as usize, 0);
-        r.reply(ResultCode::SUCCESS, 2, 2).flag(exists).static_buffer(0, param);
+        let param = arg.map_or_else(Vec::new, |arg| arg.param);
+        r.reply(ResultCode::SUCCESS, 2, 2).flag(exists).static_buffer(0, resized(param, size.min(0x1000)));
         Ok(())
     }
     fn unknown54(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
@@ -1089,52 +914,4 @@ impl Apt {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::services::testing::Rig;
-    use cal3ds_api::VAddr;
-    use cal3ds_kernel::ipc::{copy_handles, header, static_buffer};
-
-    const APPLICATION: u32 = 0x300;
-    const REQUEST: u32 = SignalType::Request as u32;
-
-    #[test]
-    fn an_application_registers_is_woken_and_gets_its_parameters_once() {
-        let mut rig = Rig::new();
-        cal3ds_kernel::framework::install::<Apt>(&mut rig.m);
-        let apt = rig.connect("APT:U").unwrap();
-        let at = rig.memory();
-        let registered = |rig: &mut Rig| rig.call(&apt, &[header(9, 1, 0), APPLICATION])[1..3].to_vec();
-        assert_eq!(registered(&mut rig), [0, 0]);
-
-        let reply = rig.call(&apt, &[header(2, 2, 0), APPLICATION, 0]);
-        assert_eq!((reply[1], reply[2]), (0, copy_handles(2)), "{reply:08X?}");
-        assert!(reply[3] != 0 && reply[4] != 0 && reply[3] != reply[4]);
-        assert_eq!(registered(&mut rig), [0, 1]);
-        assert_ne!(rig.call(&apt, &[header(2, 2, 0), APPLICATION, 0])[1], 0, "the slot is taken");
-
-        // The first one to register is woken by the module itself. A glance leaves the parameter there.
-        let out = VAddr(at.0 + 0x800);
-        rig.receive_static(0, 0x20, out);
-        for command in [0xE, 0xE, 0xD] {
-            let reply = rig.call(&apt, &[header(command, 2, 0), APPLICATION, 0x20]);
-            assert_eq!(reply[1..5], [0, 0, SignalType::Wakeup as u32, 0], "{command:X}");
-        }
-        assert_ne!(rig.call(&apt, &[header(0xD, 2, 0), APPLICATION, 0x20])[1], 0, "it was received");
-
-        // The reply has the size asked for, and says how much of it was sent.
-        rig.space().write_block(at, &[0xAB; 16]);
-        rig.space().write_block(out, &[0xFF; 0x20]);
-        let message = [header(0xC, 4, 4), APPLICATION, APPLICATION, REQUEST, 16, copy_handles(1), 0];
-        let send = [&message[..], &[static_buffer(16, 0), at.0]].concat();
-        assert_eq!(rig.call(&apt, &send)[1], 0);
-        assert_ne!(rig.call(&apt, &send)[1], 0, "one waits already");
-        let reply = rig.call(&apt, &[header(0xD, 2, 0), APPLICATION, 0x20]);
-        assert_eq!(reply[1..5], [0, APPLICATION, REQUEST, 16]);
-        let mut data = [0; 0x20];
-        rig.space().read_block(out, &mut data);
-        assert_eq!((data[..16].to_vec(), data[16..].to_vec()), (vec![0xAB; 16], vec![0; 16]));
-        let unknown = [&[message[0], APPLICATION, APPLICATION, 0x99], &send[4..]].concat();
-        assert_eq!(rig.call(&apt, &unknown)[1], INVALID_ARGUMENT.0);
-    }
-}
+mod tests;
