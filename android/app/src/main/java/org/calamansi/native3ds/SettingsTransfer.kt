@@ -73,7 +73,7 @@ object SettingsTransfer {
 
     /** Each followed by a game's key: its title ID, and for a ROM hack its own name after it. */
     private val PER_GAME: Map<String, (Any?) -> Boolean> = mapOf(
-        "aa_" to ints(0..4),
+        "aa_" to ints(0..7),
         "swap_" to flag,
         ScreenSettings.prefKey("") to lenient,
         "speed_limit_" to oneOf(PaceControls.SPEEDS),

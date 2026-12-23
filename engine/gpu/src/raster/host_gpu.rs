@@ -111,6 +111,15 @@ impl HostGpu {
         }
     }
 
+    /// the samples a pixel asked for when it was made, see set_multisampling. OpenGL ES never draws so.
+    pub(crate) fn multisampling(&self) -> u32 {
+        match self {
+            HostGpu::Vulkan(hardware) => hardware.multisampling(),
+            #[cfg(feature = "gles")]
+            HostGpu::Gles(_) => crate::multisampling_wanted(),
+        }
+    }
+
     pub(crate) fn scale(&self) -> u32 {
         match self {
             HostGpu::Vulkan(hardware) => hardware.scale(),

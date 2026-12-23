@@ -85,6 +85,23 @@ pub static TEXTURES_AHEAD: [std::sync::atomic::AtomicU32; 4] = [const { std::syn
 pub static WARM_LEFT: [std::sync::atomic::AtomicUsize; 2] = [std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)];
 pub static WARM_QUEUED: [std::sync::atomic::AtomicUsize; 2] = [std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)];
 
+/// the samples a pixel the player asked for, see set_multisampling.
+#[cfg(feature = "vulkan")]
+static MULTISAMPLING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// the samples a pixel renderers made from now on draw a screen's models with, 2 or 4 for smoother edges, 1 for none.
+#[cfg(feature = "vulkan")]
+pub fn set_multisampling(samples: u32) {
+    MULTISAMPLING.store(samples, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// what set_multisampling said, or ZAKURO_MSAA in its place.
+#[cfg(feature = "vulkan")]
+pub(crate) fn multisampling_wanted() -> u32 {
+    let asked = std::env::var("ZAKURO_MSAA").ok().and_then(|samples| samples.parse().ok());
+    asked.unwrap_or_else(|| MULTISAMPLING.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// the driver CALAMANSI_VK_DRIVER names did not load and the system's took its place.
 pub static CUSTOM_DRIVER_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1196,6 +1213,12 @@ impl Gpu {
             return true;
         }
         false
+    }
+
+    /// whether set_multisampling asked for other samples since the renderer was made, which only a new one draws with.
+    #[cfg(feature = "vulkan")]
+    pub fn multisampling_changed(&self) -> bool {
+        self.resources.hardware.as_ref().is_some_and(|hardware| hardware.multisampling() != multisampling_wanted())
     }
 
     /// the copy that marks where a title's 3D scene is brightened, from the next one on,

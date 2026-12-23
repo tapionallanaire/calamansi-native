@@ -622,9 +622,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         pace.loadProfile(startObj)
         allowBgPause = startObj.optBoolean("bg_pause", true)
         if (way == Way.NATIVE) { // emulation got them with its start
-            if (antiAliasing != 0) {
-                NativeBridge.nativeSetAntiAliasing(antiAliasing)
-            }
+            NativeBridge.nativeSetAntiAliasing(antiAliasing)
             NativeBridge.nativeSetHalfResBottom(halfResBottom)
             SoundSettings.apply(prefs)
         }

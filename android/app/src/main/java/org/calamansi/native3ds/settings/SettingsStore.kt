@@ -253,11 +253,12 @@ class SettingsStore(
 
     /**
      * `nativeSetAntiAliasing`: 0 to 2 for FXAA, 3 for the Sharp upscaler and 4 for Pixels. With both, the FXAA and ten times
-     * the upscaler: 11 is FXAA with Sharp.
+     * the upscaler: 11 is FXAA with Sharp. 6 and 7 are models drawn smoothed, in place of FXAA.
      */
     fun pictureMode(tid: String, docked: Boolean = false): Int {
         // emulation's own choices are none here
-        val (aa, upscaler) = listOf(AA, UPSCALER).map { id -> number(id, tid, docked).takeIf { it in 1..2 } ?: 0 }
+        val aa = number(AA, tid, docked).takeIf { it in 1..2 || it in 6..7 } ?: 0
+        val upscaler = number(UPSCALER, tid, docked).takeIf { it in 1..2 } ?: 0
         return if (aa == 0 && upscaler > 0) upscaler + 2 else aa + 10 * upscaler
     }
 

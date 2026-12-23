@@ -238,7 +238,7 @@ object SettingsTable {
             // 3 and 4 were Sharp and Pixels before those became an upscaler (OldKeys)
             row(
                 "aa", "Anti-aliasing", "Smooths jagged edges.", "clarity", BOTH,
-                Control.Choice(options(0 to "Off") + options(NATIVE_ONLY, 1 to "FXAA", 2 to "FXAA High") + options(EMULATION_ONLY, 5 to "Supersampling")),
+                Control.Choice(options(0 to "Off") + options(NATIVE_ONLY, 1 to "FXAA", 2 to "FXAA High", 6 to "Smooth 3D edges, light", 7 to "Smooth 3D edges") + options(EMULATION_ONLY, 5 to "Supersampling")),
                 0, Place.Pref("aa"), docked = true, emulation = setOf("screen_supersampling"), switch = "CALAMANSI_AA",
             )
             row(
