@@ -65,6 +65,7 @@ impl Host for Script {
     fn event(&self, event: HostEvent) {
         self.replies.lock().extend(default_reply(&event, &self.username));
         match event {
+            HostEvent::MovieOver => eprintln!("the movie is over"),
             HostEvent::Message(text) | HostEvent::StateDone { error: Some(text) } => eprintln!("message: {text}"),
             HostEvent::GuestError { code, text } => eprintln!("error of the title {code:08X?}: {text}"),
             HostEvent::ShaderCacheCrash { .. } => eprintln!("the shader cache crashed the last run"),

@@ -143,8 +143,11 @@ pub enum HostEvent {
     /// Colour of the notification LED (red, green, blue, 255), whenever it changes; black is off. The patterns of the game
     /// are played by `mcu`. Each value is a duty cycle, so the brightness is not that of a colour on a screen.
     InfoLed([u8; 4]),
-    /// The frame pacer wants another display refresh rate.
+    /// The display should show this many pictures a second, because a mod in use makes more than the console does or none
+    /// does any more. It is 60 before the first of these.
     Refresh(f32),
+    /// The movie was played to its end, or closed by [`HostCommand::StopMovie`]. A recorded one is written.
+    MovieOver,
     /// The app was closed by the shaders of this title the last time it loaded them, which the driver may do again. As
     /// after an error, the next call of `run_frame` goes on, and loads them.
     ShaderCacheCrash {
@@ -183,6 +186,8 @@ pub enum HostCommand {
     Pause(bool),
     /// Errors of the program do not stop it any more, until the session ends.
     IgnoreErrors(bool),
+    /// Closes the movie that is recorded, which writes it, or the one that plays. The title goes on without it.
+    StopMovie,
     /// Records picture and sound to a file, or ends that.
     Record(Option<PathBuf>),
     Home,

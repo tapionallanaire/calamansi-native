@@ -144,6 +144,14 @@ impl Server {
         self.port
     }
 
+    pub fn name(&self) -> String {
+        self.seats.lock().map(|seats| seats.name.clone()).unwrap_or_default()
+    }
+
+    pub fn password(&self) -> String {
+        self.seats.lock().map(|seats| seats.password.clone()).unwrap_or_default()
+    }
+
     pub fn members(&self) -> Vec<Member> {
         self.seats.lock().map(|seats| seats.members()).unwrap_or_default()
     }

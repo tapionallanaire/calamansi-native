@@ -4,6 +4,7 @@
 //! The emulation has a thread of its own and paces itself there. The app's game thread only hands over what the player
 //! does, and learns that the game ended.
 
+use crate::air::Air;
 use crate::session::{self, Window, ENDED};
 use crate::{input, screens};
 use anyhow::{anyhow, bail, Context, Result};
@@ -14,8 +15,10 @@ use cal3ds_api::host::{Display, HostCommand, HostEvent, KeyboardRequest};
 use cal3ds_api::settings::{StereoRenderOption, StereoWhichDisplay};
 use cal3ds_common::files::UserDirs;
 use cal3ds_common::settings::{Field, Value as Setting};
-use ctr_runtime::options::{self, PlayerOptions};
+use cal3ds_core::MovieRequest;
+use cal3ds_hle::movie::{Movie, Validation};
 use cal3ds_hle::ptm;
+use ctr_runtime::options::{self, PlayerOptions};
 use ctr_runtime::states::StateFiles;
 use ctr_runtime::{wireless, CtrInputState, MotionSample};
 use zakuro_core::services::mii_selector;
@@ -63,14 +66,14 @@ pub(crate) fn set_battery(percent: u8, charging: bool) {
     }
 }
 
-/// The app's moments of this way of playing. The other way cannot load them, so they are apart from its own.
-fn states(save_root: &Path, title_id: u64) -> StateFiles {
-    StateFiles::new(&save_root.join("emulation"), title_id)
 /// The folder with the emulation's console, its settings and its shaders, for the saves in `save_root`. Kotlin has the
 /// same one (`EmulatedGame.momentsRoot`).
 pub(crate) fn user_folder(save_root: &Path) -> PathBuf {
     save_root.join("emulation")
 }
+/// The app's moments of this way of playing. The other way cannot load them, so they are apart from its own.
+fn states(save_root: &Path, title_id: u64) -> StateFiles {
+    StateFiles::new(&save_root.join("emulation"), title_id)
 }
 
 /// What `EmulatedGame.kt` says.
@@ -89,6 +92,15 @@ struct Start {
     api_level: i32,
     settings: Map<String, Value>,
     swap: bool,
+    recording: Option<Recording>,
+}
+
+/// A recording of the buttons, from the start of the game.
+#[derive(Deserialize)]
+struct Recording {
+    path: PathBuf,
+    /// Makes it, and else plays it.
+    records: bool,
 }
 
 /// What the game was last told of the player's input.
@@ -115,6 +127,9 @@ pub(crate) struct Game {
     /// What the app has to show, beside the keyboard.
     asks: Mutex<VecDeque<Value>>,
     state_done: Mutex<Option<Option<String>>>,
+    air: Mutex<Option<Air>>,
+    /// The buttons are recorded or played.
+    recording: AtomicBool,
     /// The game waits to be allowed a camera.
     camera: AtomicBool,
 }
@@ -195,6 +210,8 @@ impl Game {
             keyboard: Mutex::default(),
             asks: Mutex::default(),
             state_done: Mutex::default(),
+            air: Mutex::default(),
+            recording: AtomicBool::new(false),
             camera: AtomicBool::new(false),
         })
     }
@@ -214,8 +231,27 @@ impl Game {
         *self.title.lock() = Title { states_of: title_id, name: start.title_name, driver_warning, started: None };
         *self.told.lock() = Told::default();
         self.display_turned();
+        if let Some((percent, charging)) = *BATTERY.lock() {
+            self.frontend.set_battery(percent, charging);
+        }
         screens::set_swap(start.swap);
         self.take_windows();
+        let game = Arc::downgrade(self);
+        *self.air.lock() = Some(Air::new(self.frontend.room_member().clone(), self.title.lock().name.clone(), move || {
+            if let Some(game) = game.upgrade() {
+                game.asks.lock().push_back(json!({ "ask": "say", "text": "The others in this room who play with emulation can't be reached." }));
+            }
+        }));
+
+        self.recording.store(start.recording.is_some(), Relaxed);
+        if let Some(Recording { path, records: false }) = &start.recording {
+            if matches!(Movie::validate(path), Validation::Invalid) {
+                bail!("The recording can't be played. It may be damaged.");
+            }
+        }
+        // the name of who made it is for nobody here
+        let movie = |Recording { path, records }| MovieRequest { path, record_as: records.then(String::new), read_only: true };
+        self.frontend.use_movie(start.recording.map(movie));
 
         let (game, expects_second) = (self.clone(), self.windows.lock()[1].is_some());
         let run = std::thread::Builder::new()
@@ -224,7 +260,15 @@ impl Game {
             .spawn(move || session::caught(|| Ok(game.frontend.run(&start.dump, expects_second))))?;
         while !self.frontend.running().is_some_and(|(_, loaded, _)| loaded) {
             if run.is_finished() {
-                bail!(why(joined(run)));
+                let ending = joined(run);
+                // it was over before anyone saw it loaded
+                let ran = matches!(&ending, Ok(ending) if ending.result == RunResult::ShutdownRequested);
+                let message = why(ending);
+                if !ran {
+                    bail!(message);
+                }
+                session::set_ended(Some(message));
+                return Ok(self.stats_json());
             }
             sleep(Duration::from_millis(4));
         }
@@ -233,12 +277,10 @@ impl Game {
         Ok(self.stats_json())
     }
 
-        if let Some((percent, charging)) = *BATTERY.lock() {
-            self.frontend.set_battery(percent, charging);
-        }
     /// Ends the title that runs, with its saves written.
     fn end(&self) {
         self.frontend.stop();
+        *self.air.lock() = None;
         if let Some(run) = self.run.lock().take() {
             let _ = joined(run);
         }
@@ -253,13 +295,15 @@ impl Game {
 
     /// The console's owner, who is the same in both ways of playing.
     fn set_owner(&self, owner: &PlayerOptions) {
+        // games tell the consoles in a room apart by it, as in native play
+        let in_room = wireless::place().map(|place| place.console_id).filter(|&id| id != 0);
         let mut call = json!({
             "call": "changeSystemSave",
             "username": owner.username,
             "birthday": [owner.birth_month, owner.birth_day],
             "language": owner.language,
             "soundOutput": owner.sound_output,
-            "consoleId": owner.console_id.map_or(CONSOLE_ID, |id| id as u64),
+            "consoleId": in_room.or(owner.console_id.map(|id| id as u64)).unwrap_or(CONSOLE_ID),
         });
         if owner.country != 0 {
             call["country"] = owner.country.into();
@@ -268,6 +312,28 @@ impl Game {
         if answer.contains("\"error\"") {
             log::error!("the console's owner is not set: {answer}");
         }
+        if let Err(error) = self.put_miis(owner) {
+            log::error!("the Miis were not taken over: {error}");
+        }
+    }
+
+    /// The imported Miis are in the console's list of Miis, as in native play.
+    fn put_miis(&self, owner: &PlayerOptions) -> Result<()> {
+        /// The shared data with the play coins.
+        const SHARED: u64 = 0x0004_8000_F000_000B;
+        let folder = cal3ds_fs::ext_save::path(&self.dirs, cal3ds_fs::archive::MediaType::Nand, SHARED);
+        if !folder.exists() {
+            ptm::set_play_coins(&self.dirs, ptm::play_coins(&self.dirs)); // makes it
+        }
+        let file = folder.join("user").join(mii_selector::DATABASE_FILE);
+        let there = match std::fs::read(&file) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            there => there?,
+        };
+        if let Some(database) = mii_selector::database_with_miis(&there, &owner.username, &owner.imported_miis(&self.save_root)) {
+            cal3ds_common::files::write_atomic(&file, &database)?;
+        }
+        Ok(())
     }
 
     /// The cheats of the title are in one file for both ways of playing, and it is read at the user folder's place.
@@ -312,28 +378,6 @@ impl Game {
     }
 
     /// In percent, 0 for no limit.
-        if let Err(error) = self.put_miis(owner) {
-            log::error!("the Miis were not taken over: {error}");
-        }
-    }
-
-    /// The imported Miis are in the console's list of Miis, as in native play.
-    fn put_miis(&self, owner: &PlayerOptions) -> Result<()> {
-        /// The shared data with the play coins.
-        const SHARED: u64 = 0x0004_8000_F000_000B;
-        let folder = cal3ds_fs::ext_save::path(&self.dirs, cal3ds_fs::archive::MediaType::Nand, SHARED);
-        if !folder.exists() {
-            ptm::set_play_coins(&self.dirs, ptm::play_coins(&self.dirs)); // makes it
-        }
-        let file = folder.join("user").join(mii_selector::DATABASE_FILE);
-        let there = match std::fs::read(&file) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            there => there?,
-        };
-        if let Some(database) = mii_selector::database_with_miis(&there, &owner.username, &owner.imported_miis(&self.save_root)) {
-            cal3ds_common::files::write_atomic(&file, &database)?;
-        }
-        Ok(())
     pub(crate) fn set_speed(&self, percent: u32) {
         self.frontend.set_turbo(Some(percent.into()));
     }
@@ -507,6 +551,10 @@ impl Game {
                 HostEvent::ShaderProgress { done, total, .. } => {
                     json!({ "ask": "progress", "percent": (total != 0).then(|| u64::from(done) * 100 / u64::from(total)) })
                 }
+                HostEvent::MovieOver => {
+                    self.recording.store(false, Relaxed);
+                    json!({ "ask": "recorded" })
+                }
                 HostEvent::Refresh(rate) => json!({ "ask": "rate", "rate": rate }),
                 HostEvent::InfoLed(_) | HostEvent::Exited => continue,
             };
@@ -595,12 +643,31 @@ impl Game {
         cal3ds_core::save_state::path(&self.dirs, title_id, None, slot.into())
     }
 
+    /// The game goes on without the recording that is made or played. False when it was not written.
+    pub(crate) fn end_recording(&self) -> bool {
+        const PATIENCE: Duration = Duration::from_secs(5);
+        let since = Instant::now();
+        self.frontend.send(HostCommand::StopMovie);
+        // one that was over before is written
+        while self.recording.load(Relaxed) && !self.run.lock().as_ref().is_none_or(|run| run.is_finished()) {
+            if since.elapsed() > PATIENCE {
+                return false;
+            }
+            self.pump();
+            sleep(Duration::from_millis(2));
+        }
+        true
+    }
+
+    /// A recording ends before this: a moment kept in one could only be loaded in that one.
     pub(crate) fn save_state(&self, slot: u8) -> Result<(), String> {
+        self.end_recording();
         self.until_state_done(HostCommand::SaveState(slot.into()))?;
         states(&self.save_root, self.title.lock().states_of).take(slot, &self.emulation_state(slot))
     }
 
     pub(crate) fn load_state(&self, slot: u8, previous: bool) -> Result<(), String> {
+        self.end_recording();
         let files = states(&self.save_root, self.title.lock().states_of);
         let given = self.emulation_state(slot);
         let copied = std::fs::create_dir_all(given.parent().expect("in a folder")).and_then(|()| std::fs::copy(files.path(slot, previous), &given));

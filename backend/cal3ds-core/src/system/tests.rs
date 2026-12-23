@@ -95,6 +95,7 @@ impl Host for Listener {
             HostEvent::StateDone { error: Some(text) } => format!("state: {text}"),
             HostEvent::GuestError { text, .. } => format!("error: {text}"),
             HostEvent::Exited => "exited".into(),
+            HostEvent::MovieOver => "movie: over".into(),
             HostEvent::Refresh(rate) => format!("rate: {rate}"),
             HostEvent::ShaderCacheCrash { title_id } => format!("shaders: {title_id:X}"),
             _ => return,
@@ -216,11 +217,17 @@ fn a_movie_starts_with_the_title() {
     assert!(!console.slot_file(1).exists());
     let id = console.backend.machine.ext.get::<Movie>().unwrap().id();
     assert!(self::path(&console.backend.machine.dirs, TITLE, id, 1).exists());
-    // The end of the session writes it.
+    // Its end writes it, or that of the session.
     assert!(!path.exists());
-    drop(console);
+    console.send(HostCommand::StopMovie);
+    console.send(HostCommand::StopMovie);
+    console.send(HostCommand::SaveState(2));
+    console.frames(1);
+    assert_eq!(console.heard(), ["movie: over"]);
     let movie = Movie::metadata(&path).unwrap();
     assert_eq!((movie.program_id, &*movie.author, movie.inputs), (TITLE, "me", 1));
+    assert!(console.slot_file(2).exists());
+    drop(console);
 
     // Its clock counts, not that of the settings.
     let mut console = clock(Settings { init_ticks_override: 5_000_000, ..settings() }, request(None));
@@ -228,7 +235,7 @@ fn a_movie_starts_with_the_title() {
     assert_eq!(console.backend.machine.timing.global_ticks(), ticks);
     (pad, circle) = (0, (0, 0));
     console.backend.machine.ext.get_mut::<Movie>().unwrap().handle_pad(&mut pad, &mut circle);
-    assert_eq!((pad, circle, console.heard()), (1, (2, 3), vec!["message: The movie is over".into()]));
+    assert_eq!((pad, circle, console.heard()), (1, (2, 3), vec!["movie: over".into()]));
     drop(console);
     fs::remove_dir_all(folder).unwrap();
 }
@@ -661,13 +668,6 @@ fn pause_and_stop() {
     assert_eq!(console.backend.run_frame(), RunOutcome::Exited);
 }
 
-#[test]
-fn faults_are_reported() {
-    let cases = [
-        ("crash", &CRASHER[..], "Undefined Instruction", 1),
-        ("break", &BREAKER[..], "Reason: USER", 0),
-        ("stray", &STRAY[..], "Unmapped Read", 0),
-    ];
 /// The mod that asked for more is not there any more.
 #[test]
 fn the_display_goes_back_to_60() {
@@ -679,6 +679,13 @@ fn the_display_goes_back_to_60() {
     assert_eq!(console.heard(), ["rate: 60"]);
 }
 
+#[test]
+fn faults_are_reported() {
+    let cases = [
+        ("crash", &CRASHER[..], "Undefined Instruction", 1),
+        ("break", &BREAKER[..], "Reason: USER", 0),
+        ("stray", &STRAY[..], "Unmapped Read", 0),
+    ];
     for (name, program, text, count) in cases {
         let enable_exception_handler = true;
         let mut console = Console::with(name, program, Settings { enable_exception_handler, ..settings() });

@@ -1,7 +1,7 @@
 //! JNI for local wireless: the room, and Download Play as a guest in it. Those that say they wait do so
 //! on the network or the storage, call them off the main thread.
 
-use crate::{android_log, jstr, ret_jstr};
+use crate::{air, android_log, jstr, ret_jstr};
 use ctr_runtime::wireless::{self, Who};
 use jni::objects::{JClass, JString};
 use jni::sys::{jint, jlong, jstring};
@@ -39,6 +39,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeWirelessH
     let (name, password) = (jstr(&mut env, &name), jstr(&mut env, &password));
     let port = u16::try_from(port).unwrap_or(wireless::DEFAULT_PORT);
     let error = wireless::host(&name, port, &password).err().map(|error| format!("{error:#}")).unwrap_or_default();
+    air::follow_server();
     ret_jstr(&env, &error)
 }
 
@@ -52,12 +53,14 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeWirelessJ
 ) -> jstring {
     let (address, password) = (jstr(&mut env, &address), jstr(&mut env, &password));
     let error = wireless::join(&address, &password).err().map(|error| format!("{error:#}")).unwrap_or_default();
+    air::follow_server(); // the one that was open here is not any more
     ret_jstr(&env, &error)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeWirelessLeave(_env: JNIEnv, _cls: JClass) {
     wireless::leave();
+    air::follow_server();
 }
 
 /// The seat in the room as text for the app's other process, see `wireless::hand_over`. Empty without one.
@@ -75,6 +78,7 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeWirelessT
 ) -> jstring {
     let handover = jstr(&mut env, &handover);
     let error = wireless::take_over(&handover).err().map(|error| format!("{error:#}")).unwrap_or_default();
+    air::follow_server();
     ret_jstr(&env, &error)
 }
 
@@ -84,7 +88,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativeWirelessS
     env: JNIEnv,
     _cls: JClass,
 ) -> jstring {
-    ret_jstr(&env, &serde_json::to_string(&wireless::status()).unwrap_or_else(|_| "{}".to_owned()))
+    let status = wireless::status();
+    air::follow_server(); // the room may have closed by itself
+    ret_jstr(&env, &serde_json::to_string(&status).unwrap_or_else(|_| "{}".to_owned()))
 }
 
 /// The Download Play programs at hand, `wireless::Child` in a JSON list. Waits.

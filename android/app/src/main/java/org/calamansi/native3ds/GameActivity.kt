@@ -308,7 +308,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         NativeBridge.nativeSetScreens(screens.toJson())
         pace = PaceControls(prefs, titleId)
         device = DeviceStatus(applicationContext)
-        recording = ButtonRecording(File(saveRoot), GameKey.programId(titleId))
+        recording = ButtonRecording(File(saveRoot), GameKey.programId(titleId), way)
         applyControls()
 
         root = FrameLayout(this).apply {
@@ -629,6 +629,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
             Way.EMULATION -> EmulatedGame.start(
                 this, titleId, titleName, intent.getStringExtra("dump_path").orEmpty(), saveRoot, customDriver, docked,
                 scale = resScale.takeIf { intent.hasExtra("res_scale") }, swap = swapScreens,
+                recording = recording.forStart,
             )
         }
         val startObj = try { JSONObject(startJson) } catch (_: Exception) { null }
@@ -882,9 +883,9 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         else -> null
     }
 
-    /** Both begin at the game's start, so both ask for one. */
     private fun sayRecorded() = Toasts.makeText(this, if (recording.finish()) "Recording saved" else "The recording could not be saved", 0).show()
 
+    /** Both begin at the game's start, so both ask for one. */
     override fun openRecording() {
         val sheet = Sheet(this).setTitle("Record buttons").setNegativeButton("Cancel", null)
         when (recordingState()) {
@@ -1128,8 +1129,8 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
 
             override fun onDisplayChanged(displayId: Int) {
                 runOnUiThread {
-                    applyMotion() // a half turn changes nothing else than the rotation the sensors are read with
                     tellRates()
+                    applyMotion() // a half turn changes nothing else than the rotation the sensors are read with
                     // changes come often, only the failed display turning on or off is worth new tries
                     val state = dm.getDisplay(displayId)?.state
                     if (displayId == failedDisplay && state != null && state != failedDisplayState) {

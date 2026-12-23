@@ -875,6 +875,7 @@ fn event_data(event: HostEvent) -> Value {
         HostEvent::InfoLed(color) => json!({ "event": "led", "color": color }),
         HostEvent::Refresh(rate) => json!({ "event": "refresh", "rate": rate }),
         HostEvent::ShaderCacheCrash { title_id } => json!({ "event": "shaderCacheCrash", "title": title_id }),
+        HostEvent::MovieOver => json!({ "event": "message", "text": "The movie is over" }),
         HostEvent::Message(text) => json!({ "event": "message", "text": text }),
         HostEvent::StateDone { error } => json!({ "event": "stateDone", "error": error }),
         HostEvent::ShaderProgress { stage, done, total } => {

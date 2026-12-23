@@ -7,6 +7,7 @@
 
 #[cfg(any(target_os = "android", test))]
 mod log_level;
+mod air;
 mod awakening;
 mod content;
 mod emulated;

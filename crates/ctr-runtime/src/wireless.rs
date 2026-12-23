@@ -22,7 +22,7 @@ use crate::builder::{inspect_ctr_dump, load_build_manifest, DumpInfo, BUILD_SCHE
 pub use zakuro_core::room::DEFAULT_PORT;
 
 /// As many as one room takes.
-const MOST_MEMBERS: usize = 16;
+pub const MOST_MEMBERS: usize = 16;
 
 /// Raised whenever a room is joined or left, for a running game to follow.
 static CHANGES: AtomicU32 = AtomicU32::new(0);
@@ -116,6 +116,46 @@ pub struct Status {
     /// What went wrong, told once.
     pub message: String,
     pub start: Option<Start>,
+}
+
+/// Where the player's seat is, for emulation, which has its own way to the others in the room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// `host:port`
+    pub address: String,
+    pub password: String,
+    /// [`Who::console_id`]
+    pub console_id: u64,
+}
+
+/// None outside a room.
+pub fn place() -> Option<Place> {
+    let room = ROOM.lock();
+    let (address, password) = room.connection.as_ref().map(|_| room.place.clone())?;
+    Some(Place { address, password, console_id: room.who.console_id })
+}
+
+/// The room this process keeps open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hosted {
+    pub name: String,
+    pub port: u16,
+    pub password: String,
+}
+
+/// None when the player's room is another's, or in the app's other process.
+pub fn hosted() -> Option<Hosted> {
+    let room = ROOM.lock();
+    let server = room.server.as_ref()?;
+    Some(Hosted { name: server.name(), port: server.port(), password: server.password() })
+}
+
+/// What a game that has no [`Seat`] is called in the room, none when it ended. No program is downloaded meanwhile.
+pub fn set_playing(title: Option<&str>) {
+    PLAYING.store(title.is_some(), Relaxed);
+    if let Some(connection) = &ROOM.lock().connection {
+        connection.playing(title.unwrap_or_default());
+    }
 }
 
 fn changed() {

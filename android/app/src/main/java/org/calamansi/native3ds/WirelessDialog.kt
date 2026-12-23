@@ -160,6 +160,7 @@ class WirelessDialog(
             }
         }
         section("Players")
+        note("Those who play natively can play with each other, and so can those who play with emulation.")
         val members = status.optJSONArray("members") ?: JSONArray()
         for (i in 0 until members.length()) {
             val member = members.getJSONObject(i)
@@ -174,7 +175,7 @@ class WirelessDialog(
             return
         }
         val offers = status.optJSONArray("offers") ?: JSONArray()
-        if (offers.length() == 0) note("No one in the room offers a game to download. A game offers one from its own Download Play menu.")
+        if (offers.length() == 0) note("No one in the room offers a game to download. A game that is played natively offers one from its own Download Play menu.")
         for (i in 0 until offers.length()) {
             val offer = offers.getJSONObject(i)
             val blocked = offer.optString("blocked").ifEmpty { null }

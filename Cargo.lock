@@ -1015,6 +1015,7 @@ dependencies = [
  "cal3ds-core",
  "cal3ds-fs",
  "cal3ds-hle",
+ "cal3ds-net",
  "ctr-runtime",
  "hd-movies",
  "jni",

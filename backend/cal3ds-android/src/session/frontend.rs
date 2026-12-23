@@ -11,11 +11,14 @@ use cal3ds_common::settings::{Field, PlayTime, Value, build, for_title};
 use cal3ds_common::settings_files::{SettingsFiles, reset_native_execution_once};
 use cal3ds_common::{hitch_tracker, host};
 use cal3ds_core::host_input::GcAdapter;
-use cal3ds_core::{BackendHandle, OpenError, OpenRequest, RunOutcome, bundled_mods, loader, run_ahead_policy};
+use cal3ds_core::{
+    BackendHandle, MovieRequest, OpenError, OpenRequest, RunOutcome, bundled_mods, loader, run_ahead_policy,
+};
 use cal3ds_cpu::nce_host::runner_path;
 use cal3ds_fs::LoadError;
 use cal3ds_hle::loader_api::FileType;
 use cal3ds_kernel::perf::PerfResults;
+use cal3ds_net::room_member::RoomMember;
 use parking_lot::{Condvar, Mutex};
 use std::collections::HashMap;
 use std::io;
@@ -207,6 +210,7 @@ pub struct Frontend {
     pub surfaces: Surfaces,
     pub gc_adapter: Arc<GcAdapter>,
     pub(super) rooms: Rooms,
+    movie: Mutex<Option<MovieRequest>>,
     pub(super) play_time: Mutex<PlayTime>,
     pub(super) job: Job,
     /// 48x48 in RGB565, of the games that the app was told of.
@@ -249,6 +253,7 @@ impl Frontend {
             surfaces: Surfaces::new(),
             gc_adapter: Arc::new(GcAdapter::fed()),
             rooms: Rooms::new(),
+            movie: Mutex::default(),
             job: Job::default(),
             icons: Mutex::default(),
             one_title: Mutex::default(),
@@ -413,7 +418,7 @@ impl Frontend {
             start_state,
             nce_runner: runner_path(),
             room: Some(self.rooms.member.clone()),
-            movie: None,
+            movie: self.movie.lock().take(),
         };
         let mut session = BackendSession::open(request, host.clone(), windows)?;
         // Before the windows are given to the renderer, as the app would wait for it to have time for them.
@@ -558,6 +563,14 @@ impl Frontend {
         self.live.lock().stop();
         self.changed.notify_all();
     }
+    /// The user's place in a room, which stays when a title ends.
+    pub fn room_member(&self) -> &Arc<RoomMember> {
+        &self.rooms.member
+    }
+    /// The next title is played with it.
+    pub fn use_movie(&self, movie: Option<MovieRequest>) {
+        *self.movie.lock() = movie;
+    }
     pub fn pause(&self, on: bool) {
         let mut live = self.live.lock();
         let Some(running) = &mut live.running else { return };
@@ -568,6 +581,11 @@ impl Frontend {
                 true => live.host.disable_sensors(),
                 false => self.listen_to_sensors(&live.host),
             }
+        }
+        let host = live.host.clone();
+        drop(live);
+        if on {
+            host.pause_cameras();
         }
     }
     /// After [`HostEvent::GuestError`] or `ShaderCacheCrash`. The title stands still until then.
@@ -582,11 +600,6 @@ impl Frontend {
         self.live.lock().running.as_ref().map(|running| (running.title_id, running.handle.is_some(), running.paused))
     }
     /// `false` if no title is there that could do it.
-        let host = live.host.clone();
-        drop(live);
-        if on {
-            host.pause_cameras();
-        }
     pub fn send(&self, command: HostCommand) -> bool {
         self.live.lock().send(command)
     }

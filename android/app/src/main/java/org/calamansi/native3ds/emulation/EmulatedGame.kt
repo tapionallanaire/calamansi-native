@@ -49,6 +49,7 @@ internal object EmulatedGame {
     external fun nativeAnswerPicture(rgba: ByteArray?, width: Int, height: Int)
     external fun nativeAmiibo(path: String)
 
+    external fun nativeEndRecording(): Boolean
     external fun nativeSetBattery(percent: Int, charging: Boolean)
     external fun nativeSetDisplay(second: Boolean, active: Float, highest: Float)
 
@@ -62,7 +63,7 @@ internal object EmulatedGame {
     }
 
     /** For [nativeStart]. [scale] is another resolution than the settings have, null for theirs. */
-    fun start(context: Context, tid: String, name: String, dump: String, saveRoot: String, driver: String, docked: Boolean, scale: Int?, swap: Boolean): String {
+    fun start(context: Context, tid: String, name: String, dump: String, saveRoot: String, driver: String, docked: Boolean, scale: Int?, swap: Boolean, recording: Pair<File, Boolean>?): String {
         val settings = JSONObject(EmulationSettings.of(SettingsStore.of(context), tid, docked))
         if (scale != null) settings.put("resolution_factor", scale)
         return nativeStart(
@@ -78,6 +79,7 @@ internal object EmulatedGame {
                 .put("apiLevel", Build.VERSION.SDK_INT)
                 .put("settings", settings)
                 .put("swap", swap)
+                .put("recording", recording?.let { (file, records) -> JSONObject(mapOf("path" to file.path, "records" to records)) })
                 .toString(),
         )
     }
@@ -137,8 +139,6 @@ internal class EmulationAsks(private val act: ComponentActivity, private val hos
         }
     }
 
-    fun follow() {
-        handler.post(look)
     private val battery = object : BroadcastReceiver() {
         override fun onReceive(context: Context, status: Intent) {
             val (level, scale) = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) to status.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
@@ -146,13 +146,15 @@ internal class EmulationAsks(private val act: ComponentActivity, private val hos
         }
     }
 
+    fun follow() {
+        handler.post(look)
+        act.registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) // the last one comes at once
     }
 
-        act.registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) // the last one comes at once
     fun stop() {
+        act.unregisterReceiver(battery)
         handler.removeCallbacks(look)
         dialog?.dismiss()
-        act.unregisterReceiver(battery)
         dialog = null
     }
 
@@ -165,10 +167,10 @@ internal class EmulationAsks(private val act: ComponentActivity, private val hos
                 dialog = null
                 return
             }
-            "say" -> return Toasts.makeText(act, ask.getString("text"), 1).show()
-            "progress" -> return host.starting(startingText(if (ask.isNull("percent")) null else ask.getInt("percent")))
             "rate" -> return host.rate(ask.getDouble("rate").toFloat())
             "recorded" -> return host.recorded()
+            "say" -> return Toasts.makeText(act, ask.getString("text"), 1).show()
+            "progress" -> return host.starting(startingText(if (ask.isNull("percent")) null else ask.getInt("percent")))
             "picture" -> return pickPicture()
             "mii" -> {
                 val names = ask.getJSONArray("names").let { list -> List(list.length(), list::getString) }
