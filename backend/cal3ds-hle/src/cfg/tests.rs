@@ -296,7 +296,7 @@ fn the_console_id_has_the_friend_code_seed() {
     assert_eq!(id, 0x3_1234_5678 | u64::from(random) << 48);
     assert_eq!(config.console_region(), Some(2));
     config.set_console_id(1, 0x0102_0304_0506_0708);
-    // SHA-256 of 08 07 06 05 04 03 02 01.
+    config.store().unwrap();
     // Two players with the same number are two consoles in a room.
     let known_by = console_id_hash(&config);
     assert_eq!((known_by.len(), &known_by), (64, &console_id_hash(&folder.open())));
