@@ -544,5 +544,7 @@ mod tests {
             (Edges::AsDrawn, Scaling::Sharp), (Edges::AsDrawn, Scaling::Pixels),
         ]);
         assert_eq!([11, 22].map(of), [(Edges::Fxaa, Scaling::Sharp), (Edges::FxaaHigh, Scaling::Pixels)]);
+        assert_eq!([6, 17].map(of), [(Edges::AsDrawn, Scaling::Smooth), (Edges::AsDrawn, Scaling::Sharp)]);
+        assert_eq!([0, 2, 4, 6, 7, 11, 16, 27].map(crate::model_samples), [1, 1, 1, 2, 4, 1, 2, 4]);
     }
 }
