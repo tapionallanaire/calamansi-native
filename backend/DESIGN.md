@@ -575,6 +575,10 @@ slow was switched off, or Run-Ahead stops after 40 frames there.) What differs h
 The three titles of the first boot still start, with both renderers. Not tried in wave 8: a handheld, sound, encrypted titles, Artic
 with a console, cameras, drivers from packages, librashader itself.
 
+The unit tests of all crates also run as programs for arm64 in Docker (QEMU). Ten fail there for reasons of the place: eight of
+`mic`, which speak to `Host::microphone` while Android takes AAudio; one that reads the source folder; and
+`a_request_breaks_off_the_wait_for_a_frame`, because a frame takes 60 ms under QEMU, so that nothing waits.
+
 ## 5. Where the port differs from the first design
 
 Each point is what the C++ callers needed.
