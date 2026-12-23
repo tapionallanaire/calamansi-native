@@ -222,7 +222,7 @@ internal class EmulationAsks(private val act: ComponentActivity, private val hos
                 .setNegativeButton("Stop game") { _, _ -> answer(0) }
         }
         dialog?.dismiss()
-        dialog = sheet.setCancelable(false).show().also { it.window?.let(PadFocus::watch) }
+        dialog = sheet.startOnConfirm().setCancelable(false).show().also { it.window?.let(PadFocus::watch) }
     }
 
     private fun pickPicture() = Picks.pick(act, ActivityResultContracts.GetContent(), "image/*") { uri ->
