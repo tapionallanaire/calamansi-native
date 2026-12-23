@@ -246,6 +246,14 @@ impl Archive for IvfcArchive {
     }
 }
 
+/// `delays` with what [`DEBUG_ROMFS_NS_PER_BYTE`] has.
+fn with_slope(delays: Delays, tried: u32) -> Delays {
+    match tried {
+        0 => delays,
+        tried => Delays { read_ns_per_byte: tried.into(), ..delays },
+    }
+}
+
 struct IvfcFile {
     romfs: Arc<dyn RomFs>,
     delays: Delays,
@@ -267,10 +275,7 @@ impl ArchiveFile for IvfcFile {
         false
     }
     fn delays(&self) -> Delays {
-        match DEBUG_ROMFS_NS_PER_BYTE.load(Ordering::Relaxed) {
-            0 => self.delays,
-            tried => Delays { read_ns_per_byte: tried.into(), ..self.delays },
-        }
+        with_slope(self.delays, DEBUG_ROMFS_NS_PER_BYTE.load(Ordering::Relaxed))
     }
     fn is_slow(&self) -> bool {
         self.romfs.allows_cached_reads()
@@ -556,9 +561,7 @@ mod tests {
                 assert_eq!(delays.read_ns(len as usize), (len * slope + 582_778).max(663_124), "{card} {len}");
             }
         }
-        DEBUG_ROMFS_NS_PER_BYTE.store(1000, Ordering::Relaxed);
-        let tried = file(romfs, romfs_delays(true)).delays().read_ns(1000);
-        DEBUG_ROMFS_NS_PER_BYTE.store(0, Ordering::Relaxed);
-        assert_eq!(tried, 1_582_778);
+        // Not by way of the global, which other tests read at the same time.
+        assert_eq!(with_slope(romfs_delays(true), 1000).read_ns(1000), 1_582_778);
     }
 }
