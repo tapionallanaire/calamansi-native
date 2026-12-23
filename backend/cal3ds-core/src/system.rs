@@ -32,7 +32,7 @@ use cal3ds_cpu::fast_exec_arm::FastInterpreter;
 use cal3ds_cpu::interface::exception::ExceptionHandler;
 use cal3ds_cpu::interface::{CpuCore, ExclusiveMonitor};
 use cal3ds_cpu::jit_glue::JitCore;
-use cal3ds_cpu::nce_host::NceCore;
+use cal3ds_cpu::nce_host::{NceCore, NceSession, native_execution_wanted};
 use cal3ds_cpu::ref_exec::RefInterpreter;
 use cal3ds_fs::LoadError;
 use cal3ds_fs::unique::UniqueData;
@@ -62,6 +62,7 @@ use cal3ds_kernel::{Kernel, Machine};
 use cal3ds_mem::{GuestMemory, GuestSlice};
 use cal3ds_net::room::GameInfo;
 use cal3ds_net::room_member::RoomMember;
+use cal3ds_pica::rasterizer::LoadProgress;
 use cal3ds_video::frame_liveness::FrameLiveness;
 use cal3ds_video::frame_output::create_renderer;
 use cal3ds_video::gpu::{Decoder, Gpu};
@@ -71,6 +72,7 @@ use parking_lot::Mutex;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -82,8 +84,9 @@ use crate::rpc::RpcServer;
 use crate::run_ahead::RunAhead;
 use crate::session::{BackendHandle, MovieRequest, OpenError, OpenRequest, RunOutcome};
 use pending_work::PendingWork;
+use schedule::MAX_CORES;
 use schedule::tally::SliceTally;
-use schedule::{DebugNotes, Watch};
+use schedule::{DebugNotes, Rounds, Watch};
 
 /// How long a paused or stopped console waits for a command in one call of `run_frame`.
 const PAUSED_WAIT: Duration = Duration::from_millis(10);
@@ -193,6 +196,10 @@ pub struct Backend {
     /// For checkpoints of Run-Ahead.
     pub(crate) transfer: HostStateTransfer,
     pub(crate) checkpoints: u8,
+    /// Shares the memory with the process that runs code of the guest, so it is there from the start of the session, or
+    /// not at all. Its cores are only used while the settings ask for it.
+    nce: Option<Arc<NceSession>>,
+    rounds: Rounds,
     /// Of the host. Those of the machine may have another speed limit, and always have the model that it is.
     base_settings: Arc<Settings>,
     pub(crate) exceptions: ExceptionHandler,
@@ -203,8 +210,8 @@ pub struct Backend {
     pub(crate) run_ahead_engaged: bool,
     pub(crate) pending_state: Option<(StateOp, u32, Instant)>,
     home_vblanks: u8,
-    /// The error of a program was reported in this slice.
-    failed: bool,
+    /// A program stopped with an error in this slice, which nobody was told yet.
+    failed: Option<GuestFailure>,
     /// The session is over.
     over: bool,
 }
@@ -250,7 +257,7 @@ impl Backend {
         let plan = Plan::of(&mut *loader, &settings, None, None)?;
 
         let pacing = Arc::<Pacing>::default();
-        let (mem, video) = setup.make_hardware(&plan, &settings, &pacing, window)?;
+        let (mem, video, nce) = setup.make_hardware(&plan, &settings, &pacing, window)?;
         if second_window.is_some() {
             video.set_window(Display::Secondary, second_window);
         }
@@ -270,8 +277,9 @@ impl Backend {
         let mut limiter = FrameLimiter::new(pacing.clone());
         limiter.configure(&settings);
         let (sender, commands) = channel();
+        let (cores, rounds) = setup.make_cores(&plan, &settings, nce.as_ref());
         let mut backend = Self {
-            cores: setup.make_cores(&plan, &settings),
+            cores,
             machine: setup.bare_machine(&plan, &settings, mem, video.clone(), pacing, ticks),
             monitor: Arc::new(ExclusiveMonitor::new(core_count(plan.mode))),
             commands,
@@ -291,6 +299,8 @@ impl Backend {
             title_process: 0,
             transfer: HostStateTransfer::new(),
             checkpoints: 0,
+            nce,
+            rounds,
             base_settings: settings,
             exceptions: ExceptionHandler::default(),
             watch: Watch::default(),
@@ -299,7 +309,7 @@ impl Backend {
             run_ahead_engaged: false,
             pending_state: request.start_state.map(|slot| (StateOp::Load, slot, Instant::now())),
             home_vblanks: 0,
-            failed: false,
+            failed: None,
             over: false,
         };
         backend.toggle_debugger();
@@ -330,6 +340,11 @@ impl Backend {
 
     pub fn handle(&self) -> BackendHandle {
         BackendHandle::new(self.sender.clone(), self.machine.gpu.clone())
+    }
+    /// Once after [`Self::open`], for a host that shows how far it is: see [`Gpu::load_disk_resources`]. The settings of the
+    /// title are in force. `progress` may be called on any thread.
+    pub fn load_shader_cache(&self, stop: &AtomicBool, progress: LoadProgress<'_>) {
+        self.video.load_disk_resources(stop, progress);
     }
     pub fn machine(&mut self) -> &mut Machine {
         &mut self.machine
@@ -497,7 +512,11 @@ impl Backend {
             self.handle_pending_state();
             let goes_on = self.run_slice(false);
             // What the slice left, before more events.
-            if std::mem::take(&mut self.failed) {
+            if let Some(GuestFailure(code, text)) = self.failed.take() {
+                if self.take_back_fault() {
+                    continue;
+                }
+                self.machine.host.event(HostEvent::GuestError { code, text });
                 return RunOutcome::Fault;
             }
             if let Some(crash) = self.machine.ext.take::<ShaderCacheCrash>() {
@@ -757,7 +776,7 @@ impl Backend {
         clear_memory(&mem, plan.mode);
         // The recompiler is there once in the process, so the old cores go first.
         self.cores.clear();
-        self.cores = self.setup.make_cores(&plan, &settings);
+        (self.cores, self.rounds) = self.setup.make_cores(&plan, &settings, self.nce.as_ref());
         self.monitor = Arc::new(ExclusiveMonitor::new(self.cores.len()));
         self.watch.forget_processes();
         self.home_vblanks = 0;
@@ -792,8 +811,15 @@ impl Backend {
             m.kernel.set_3d_slider_value(settings.factor_3d as f32 / 100.0);
         }
         // `hid`, `ir` and `apt` ask the host each time, so only these two have devices of their own.
-        m.with::<Cam, _>(|cam, m| cam.reload(m));
-        m.with::<Mic, _>(|mic, m| mic.reload(m));
+        // They are opened anew for that, so not for the settings of others: turbo speed is one.
+        let cameras = |settings: &Settings| settings.cameras.clone();
+        if cameras(&before) != cameras(&settings) {
+            m.with::<Cam, _>(|cam, m| cam.reload(m));
+        }
+        let microphone = |settings: &Settings| (settings.input_type, settings.input_device.clone());
+        if microphone(&before) != microphone(&settings) {
+            m.with::<Mic, _>(|mic, m| mic.reload(m));
+        }
         self.apply_plugin_settings();
     }
     pub(crate) fn apply_plugin_settings(&mut self) {
@@ -937,8 +963,14 @@ impl Setup {
         settings: &Arc<Settings>,
         pacing: &Arc<Pacing>,
         window: Option<NativeWindow>,
-    ) -> Result<(Arc<GuestMemory>, Arc<Gpu>), OpenError> {
-        let memory = GuestMemory::new(true)?;
+    ) -> Result<(Arc<GuestMemory>, Arc<Gpu>, Option<Arc<NceSession>>), OpenError> {
+        let runner = self.nce_runner.as_deref().filter(|runner| native_execution_wanted(settings, runner));
+        let memory = match runner {
+            Some(_) => GuestMemory::with_descriptor(true)?,
+            None => GuestMemory::new(true)?,
+        };
+        // For the model with the most cores, which a reset can bring.
+        let nce = runner.and_then(|runner| NceSession::start(&memory, runner, MAX_CORES));
         // The driver of an Adreno takes no memory whose file is open.
         memory.close_backing_descriptor();
         let liveness = Arc::<FrameLiveness>::default();
@@ -967,19 +999,19 @@ impl Setup {
         );
         memory.bind_rasterizer(gpu.hooks());
         gpu.set_load_dir(self.dirs.path(UserPath::LoadDir));
-        Ok((memory, gpu))
+        Ok((memory, gpu, nce))
     }
 
-    fn make_cores(&self, plan: &Plan, settings: &Settings) -> Vec<CoreSlot> {
+    fn make_cores(&self, plan: &Plan, settings: &Settings, nce: Option<&Arc<NceSession>>) -> (Vec<CoreSlot>, Rounds) {
         // The cores run in turns and share one recompiler.
         let jit = settings.use_cpu_jit.then(|| JitCore::new(Some(self.cache_dir.join("jit")))).flatten();
         let jit = jit.map(|jit| jit.for_title(plan.program_id));
         if settings.use_cpu_jit && jit.is_none() {
             log::warn!("The recompiler was asked for, but does not run here");
         }
-        let runner = self.nce_runner.as_deref().filter(|_| settings.use_native_execution);
-        if settings.use_native_execution && runner.is_none() {
-            log::warn!("Native execution was asked for, but nobody said where its runner is");
+        let nce = nce.filter(|nce| settings.use_native_execution && jit.is_some() && !nce.host().is_dead());
+        if settings.use_native_execution && nce.is_none() {
+            log::warn!("Native execution was asked for, but does not run in this session");
         }
         let make_emulated = || -> Box<dyn CpuCore> {
             match &jit {
@@ -989,12 +1021,13 @@ impl Setup {
             }
         };
         let make = || -> Box<dyn CpuCore> {
-            match runner.and_then(|runner| NceCore::new(runner, make_emulated())) {
-                Some(core) => Box::new(core),
+            match nce {
+                Some(nce) => Box::new(NceCore::with_session(nce.clone(), make_emulated())),
                 None => make_emulated(),
             }
         };
-        (0..core_count(plan.mode)).map(|_| CoreSlot { cpu: make(), state: CpuState::default() }).collect()
+        let make = |_| CoreSlot { cpu: make(), state: CpuState::default() };
+        ((0..core_count(plan.mode)).map(make).collect(), Rounds::new(nce.is_some()))
     }
 
     /// With nothing in it yet, not even memory layout or events: the one before it may still exist.
@@ -1064,7 +1097,7 @@ impl Plan {
 }
 
 fn core_count(mode: MemoryMode) -> usize {
-    if mode.is_new_3ds() { 4 } else { 2 }
+    if mode.is_new_3ds() { MAX_CORES } else { 2 }
 }
 
 /// A console that serves the title, and no file.

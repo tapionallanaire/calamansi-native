@@ -14,6 +14,9 @@
 //! With Run-Ahead (`--set run_ahead_frames=1`) a frame sees input that came after the picture before it was shown, so the
 //! same script does not make the same run. `--record FILE` writes what each frame saw. A run with that as `--input` and
 //! without Run-Ahead has to give the same pictures.
+//!
+//! On arm64 `--set use_cpu_jit=true` takes the recompiler, and `--runner FILE --set use_native_execution=true` with it the
+//! program of `cal3ds-nce-runner`, whose time is the host's: two such runs differ.
 
 use cal3ds_api::gpu::FRAME_TICKS;
 use cal3ds_api::host::{Host, HostCommand, HostEvent, InputState, button as buttons};
@@ -36,7 +39,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 
 const USAGE: &str = "cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE] [--every N] [--user DIR] \
-                     [--set KEY=VALUE]... [--round-trip N] [--other-model] [--record FILE]";
+                     [--set KEY=VALUE]... [--round-trip N] [--other-model] [--record FILE] [--runner FILE]";
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -219,7 +222,7 @@ fn run() -> Fallible<bool> {
     let mut args = std::env::args_os().skip(1);
     let (mut dump, mut picture, mut input) = (None, None, None);
     let (mut frames, mut every, mut round_trip) = (60, u64::MAX, 0);
-    let (mut other_model, mut record) = (false, None);
+    let (mut other_model, mut record, mut nce_runner) = (false, None, None);
     let mut user_dir = PathBuf::from("cal3ds-user");
     let mut settings = Settings {
         use_cpu_jit: false,
@@ -247,6 +250,7 @@ fn run() -> Fallible<bool> {
             Some("--set") => set(&mut settings, &value()?.to_string_lossy())?,
             Some("--round-trip") => round_trip = value()?.to_string_lossy().parse()?,
             Some("--record") => record = Some(PathBuf::from(value()?)),
+            Some("--runner") => nce_runner = Some(PathBuf::from(value()?)),
             Some("--other-model") => other_model = true,
             Some(option) if option.starts_with("--") => return Err(USAGE.into()),
             _ if dump.is_none() => dump = Some(PathBuf::from(arg)),
@@ -267,7 +271,7 @@ fn run() -> Fallible<bool> {
         settings: Arc::new(settings.clone()),
         driver: None,
         start_state: None,
-        nce_runner: None,
+        nce_runner,
         room: None,
         movie: None,
     };

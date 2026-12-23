@@ -524,9 +524,8 @@ fn an_installed_title_saves_once_with_and_without_run_ahead() {
 
 /// A write in a frame that is played ahead is left out, and the frame is thrown away for it. Until it ends the program
 /// goes on, and one that stops when its save does not read back as written stops there. The player must not hear of that.
-/// The C++ answers such a write in the same way.
+/// (The C++ answers such a write in the same way, and stops.)
 #[test]
-#[ignore = "core-root-run-ahead: a fault in a frame that is thrown away is reported as if it were real"]
 fn a_fault_in_a_frame_that_is_thrown_away_is_not_reported() {
     let fail = SAVER.iter().position(|word| *word == 0xE7F0_00F0).unwrap() as u32;
     let mismatch = SAVER.iter().position(|word| *word == 0x1598_0008).unwrap();

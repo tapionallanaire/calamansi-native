@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Helpers that no 3DS subsystem owns.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
 
 pub use bytemuck; // For `bit_fields!`.
 

@@ -14,7 +14,7 @@ mod host;
 #[allow(dead_code)]
 mod insn;
 #[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux")))]
-#[path = "../../shared.rs"]
+#[path = "../../../../cal3ds-cpu/src/nce_host/shared.rs"]
 #[allow(dead_code)]
 mod shared;
 #[cfg(all(target_arch = "aarch64", any(target_os = "android", target_os = "linux")))]

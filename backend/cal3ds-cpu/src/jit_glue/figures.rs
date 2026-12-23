@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `arm-jit-glue-ahead`: what profiling builds write to the log of the program that runs.
 
+use crate::interface::KernelFacts;
 use crate::jit_asm::Location;
 use crate::jit_direct::Guest;
 use crate::{CpuEnv, RunContext};
@@ -127,6 +128,9 @@ impl CpuEnv for Measured<'_> {
     }
     fn debugging(&self) -> bool {
         self.inner.debugging()
+    }
+    fn kernel_facts(&self) -> Option<KernelFacts> {
+        self.inner.kernel_facts()
     }
 }
 

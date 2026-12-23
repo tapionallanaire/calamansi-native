@@ -714,7 +714,11 @@ impl CpuCore for Scripted {
     fn run(&mut self, _: &mut CpuState, cx: &mut RunContext<'_>) -> Halt {
         let given = cx.env.ticks_left();
         self.log.lock().push((cx.core, given));
-        cx.env.add_ticks(if self.script.is_empty() { given } else { self.script.remove(0) });
+        let before = cx.env.kernel_facts().unwrap();
+        assert!(before.thread_id != 0 && before.handle_epoch.is_some() && before.clock_scale == 1.0);
+        let ran = if self.script.is_empty() { given } else { self.script.remove(0) };
+        cx.env.add_ticks(ran);
+        assert_eq!(cx.env.kernel_facts().unwrap().ticks, before.ticks + ran);
         Halt::SliceEnd
     }
     fn step(&mut self, _: &mut CpuState, cx: &mut RunContext<'_>) -> Halt {
@@ -783,6 +787,19 @@ fn a_core_that_is_behind_catches_up_alone() {
     log.lock().clear();
     console.backend.run_slice(false);
     assert_eq!(log.lock().iter().map(|(core, _)| *core).collect::<Vec<_>>(), [0, 1]);
+}
+
+#[test]
+fn an_event_does_not_cut_a_round_below_the_least() {
+    for (least, first) in [(0, 500), (2000, 2000)] {
+        let (mut console, log) = scripted("least", &[], Some(&[]));
+        console.backend.rounds.least = least;
+        let m = &mut console.backend.machine;
+        let event = m.register_event("test", |_, _, _| {});
+        m.timing.schedule(500, event, 0, Some(1));
+        console.backend.run_slice(false);
+        assert_eq!(*log.lock(), [(0, first), (1, 500)]);
+    }
 }
 
 #[test]

@@ -23,13 +23,16 @@ use cal3ds_hle::{ptm, system_titles};
 use cal3ds_net::room::{MessageType, RoomInfo};
 use cal3ds_net::room_member::{JoinOptions, MemberState};
 use cal3ds_net::web::WebClient;
-use cal3ds_video::frame_output::{post_shader_list, set_shader_preset_folder};
+use cal3ds_video::frame_output::{post_shader_list, set_shader_preset_folder, shader_preset_folder};
+use cal3ds_vulkan::shader_pack::{self, Step};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering::Relaxed;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use super::Frontend;
 use crate::game_info::{self, GameInfo, MetadataCache, is_system_title};
@@ -150,6 +153,11 @@ enum Call {
     ShaderPresetFolder {
         path: PathBuf,
     },
+    /// Of the pack in that folder. `null` if there is none.
+    ShaderPresets {},
+    /// libretro's pack, in place of the one there. The answer is that of `shaderPresets`, or `null` if it was cancelled with
+    /// `progress`, which counts bytes and then files.
+    DownloadShaderPresets {},
     DeleteShaderCache {
         title: u64,
     },
@@ -360,8 +368,8 @@ fn text_of(error: impl ToString) -> String {
 }
 
 impl Frontend {
-    /// Some calls take long: `scanGames`, `compress`, `decompress`, `installCia`, `publicRooms`, `createRoom`, `joinRoom`
-    /// and `leaveRoom`. Not on the thread of the user interface.
+    /// Some calls take long: `scanGames`, `compress`, `decompress`, `installCia`, `downloadShaderPresets`, `publicRooms`,
+    /// `createRoom`, `joinRoom` and `leaveRoom`. Not on the thread of the user interface.
     pub fn call(&self, call: &str) -> String {
         let answer = serde_json::from_str(call).map_err(text_of).and_then(|call| self.answer(call));
         answer.unwrap_or_else(|error| json!({ "error": error })).to_string()
@@ -458,6 +466,11 @@ impl Frontend {
                 json!({ "shaders": post_shader_list(&dirs.path(UserPath::Shader), false), "presets": presets })
             }
             Call::ShaderPresetFolder { path } => done(set_shader_preset_folder(path)),
+            Call::ShaderPresets {} => {
+                let folder = shader_preset_folder(&dirs.path(UserPath::Shader));
+                if shader_pack::is_downloaded(&folder) { shader_pack::presets(&folder).into() } else { Value::Null }
+            }
+            Call::DownloadShaderPresets {} => self.download_shader_presets(shader_pack::URL).map_err(text_of)?,
             Call::DeleteShaderCache { title } => done(self.delete_shader_cache(title)),
             Call::Log { level, text } => {
                 match level {
@@ -620,6 +633,32 @@ impl Frontend {
             json!({ "slot": state.slot, "time": time, "loads": state.loads })
         });
         states.collect()
+    }
+
+    pub(super) fn download_shader_presets(&self, url: &str) -> std::io::Result<Value> {
+        let folder = shader_preset_folder(&self.dirs.path(UserPath::Shader));
+        // No limit for the whole, which may take minutes: only for a server that says nothing.
+        let config = cal3ds_net::http_config()
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_per_read(Some(Duration::from_secs(30)));
+        let result = self.job.run(|progress| {
+            let mut answer = config.build().new_agent().get(url).call().map_err(std::io::Error::other)?;
+            if answer.status() != 200 {
+                return Err(std::io::Error::other(answer.status().to_string()));
+            }
+            let total = answer.body().content_length();
+            let progress = RefCell::new(progress);
+            let note = |step| match step {
+                Step::Downloading { done, total } => progress.borrow_mut()(done, total.unwrap_or(0)),
+                Step::Unpacking { done, total } => progress.borrow_mut()(done, total),
+            };
+            let zip = self.places.cache.join("shaders_slang.zip");
+            shader_pack::download(&mut answer.body_mut().as_reader(), total, &zip, &folder, &note)
+        });
+        match result {
+            Err(error) if error.kind() == ErrorKind::Interrupted => Ok(Value::Null),
+            result => result.map(Value::from),
+        }
     }
 
     fn delete_shader_cache(&self, title: u64) {

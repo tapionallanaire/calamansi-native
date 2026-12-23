@@ -313,7 +313,7 @@ mod runs {
             state.ctx.r[0]
         }
         fn announce(&mut self) {
-            self.core.code_loaded(&self.space, VAddr(CODE), 0x2000, true);
+            self.core.code_loaded(&self.space, VAddr(CODE), 0x2000, true, true);
         }
         fn figures(&self) -> [u64; 4] {
             let glue = self.core.glue();
@@ -411,7 +411,7 @@ mod runs {
         let mut machine = Machine::titled(None, &chain(6));
         write(&machine.space, CODE + 0x100, &[0xE59F_0EF8, BX_LR]);
         write(&machine.space, LITERALS, &[7]);
-        machine.core.code_loaded(&machine.space, VAddr(CODE), 0x2000, false);
+        machine.core.code_loaded(&machine.space, VAddr(CODE), 0x2000, false, true);
         assert_eq!(machine.call(0), 6);
         machine.wait_for(|store| store.size().regions >= 4);
         machine.core.clear_code();

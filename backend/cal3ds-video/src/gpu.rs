@@ -53,6 +53,7 @@ use cal3ds_mem::{ArmRequest, GuestMemory};
 use cal3ds_pica::core::Luts;
 use cal3ds_pica::facts::DrawJudge;
 use cal3ds_pica::list_handover::{LIST_SLACK, ListScanState, take_called_lists};
+use cal3ds_pica::rasterizer::LoadProgress;
 use cal3ds_pica::regs::DirtyRegs;
 use cal3ds_pica::software::Blitter;
 use cal3ds_pica::{PicaCore, frame_state};
@@ -817,6 +818,16 @@ impl Gpu {
             rasterizer.clear_all(flush);
             // What was learnt of surfaces that are gone.
             core.reset_heuristics(&self.front.pace, ResetReason::ClearAll);
+        });
+    }
+    /// Builds what the title used before, so that the game does not wait for it. That is long the first time after an update
+    /// of the driver: `stop` ends it, and the rest comes while the game runs. Without this, `gsp` has it done when the title
+    /// starts to draw.
+    pub fn load_disk_resources(&self, stop: &AtomicBool, progress: LoadProgress<'_>) {
+        self.with_core(|core| {
+            if core.settings.use_disk_shader_cache {
+                core.renderer.rasterizer().load_disk_resources(stop, progress);
+            }
         });
     }
     /// Another renderer for the same game (`RecreateRenderer`). The old one is gone when this returns. `make` runs in

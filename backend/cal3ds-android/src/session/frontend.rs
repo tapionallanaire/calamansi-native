@@ -11,6 +11,7 @@ use cal3ds_common::settings_files::{SettingsFiles, reset_native_execution_once};
 use cal3ds_common::{hitch_tracker, host};
 use cal3ds_core::host_input::GcAdapter;
 use cal3ds_core::{BackendHandle, OpenError, OpenRequest, RunOutcome, bundled_mods, loader, run_ahead_policy};
+use cal3ds_cpu::nce_host::runner_path;
 use cal3ds_fs::LoadError;
 use cal3ds_hle::loader_api::FileType;
 use cal3ds_kernel::perf::PerfResults;
@@ -27,8 +28,6 @@ use crate::host::AndroidHost;
 use crate::runtime::{DebugHooks, DriverChoice, Surfaces, choose_driver, open_driver_redirected};
 
 const LOG: &str = "Frontend";
-/// Android installs, and lets an app run, only what is called like a library.
-const NCE_RUNNER: &str = "libcal3ds-nce-runner.so";
 
 /// Where things are on this device.
 #[derive(Clone, Debug, Default)]
@@ -111,7 +110,7 @@ struct Running {
     settings: Arc<Settings>,
     /// `None` while the title loads.
     handle: Option<BackendHandle>,
-    stop: bool,
+    stop: Arc<AtomicBool>,
     paused: bool,
     /// Whether to go on after an error.
     answer: Option<bool>,
@@ -147,7 +146,7 @@ impl Live {
     fn stop(&mut self) {
         self.stops += 1;
         if let Some(running) = &mut self.running {
-            running.stop = true;
+            running.stop.store(true, Relaxed);
         }
     }
     fn send(&self, command: HostCommand) -> bool {
@@ -365,12 +364,13 @@ impl Frontend {
         let title_id = title.as_mut().filter(|_| !is_artic).and_then(|title| title.program_id().ok()).unwrap_or(0);
         drop(title);
         let settings = self.read_settings(title_id, &host);
-        let (game_card, opened_with) = {
+        let (game_card, opened_with, stop) = {
             let mut live = self.live.lock();
             let given = live.given(&settings);
             let running = live.running.as_mut().expect("put there by `run`");
             (running.title_id, running.settings) = (title_id, settings.clone());
-            (live.game_card.clone(), given)
+            let stop = running.stop.clone();
+            (live.game_card.clone(), given, stop)
         };
         if let Some(slot) = start_state {
             log::info!(target: LOG, "Loading startup save state slot {slot}");
@@ -391,11 +391,13 @@ impl Frontend {
             settings: opened_with.clone(),
             driver,
             start_state,
-            nce_runner: Some(self.places.native_libraries.join(NCE_RUNNER)).filter(|file| file.is_file()),
+            nce_runner: runner_path(),
             room: Some(self.rooms.member.clone()),
             movie: None,
         };
         let mut session = BackendSession::open(request, host.clone(), windows)?;
+        // Before the windows are given to the renderer, as the app would wait for it to have time for them.
+        session.load_shaders(&stop);
         self.surfaces.attach(session.handle().gpu().clone());
 
         let title_id = session.title_id();
@@ -435,7 +437,7 @@ impl Frontend {
             let paused = {
                 let mut live = self.live.lock();
                 let running = live.running.as_mut().expect("there until this returns");
-                if running.stop {
+                if running.stop.load(Relaxed) {
                     return RunResult::Success;
                 }
                 running.title_id = title_id;
@@ -460,11 +462,13 @@ impl Frontend {
                     host.disable_sensors();
                     let mut live = self.live.lock();
                     let wait = |live: &mut Live| {
-                        live.running.as_ref().is_some_and(|running| running.answer.is_none() && !running.stop)
+                        live.running
+                            .as_ref()
+                            .is_some_and(|running| running.answer.is_none() && !running.stop.load(Relaxed))
                     };
                     self.changed.wait_while(&mut live, wait);
                     let running = live.running.as_ref().expect("there until this returns");
-                    if !running.stop && running.answer != Some(true) {
+                    if !running.stop.load(Relaxed) && running.answer != Some(true) {
                         return RunResult::ShutdownRequested;
                     }
                     if !running.paused {

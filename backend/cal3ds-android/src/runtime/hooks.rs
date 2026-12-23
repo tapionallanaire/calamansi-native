@@ -32,6 +32,7 @@ use cal3ds_common::hitch_tracker;
 use cal3ds_common::logging::trace_markers::guest_ticks;
 use cal3ds_common::logging::{PROFILING, diagnostics};
 use cal3ds_core::Backend;
+use cal3ds_cpu::jit_glue::{note_watched_write, set_debug_watch};
 use cal3ds_fs::archive::DEBUG_ROMFS_NS_PER_BYTE;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::process::{CodeSet, Process};
@@ -99,15 +100,19 @@ impl Watched {
         space.set_watchpoint(start, size, true);
         let watched = Self { writes: Arc::default(), space, start, size };
         watched.listen();
+        set_debug_watch(Some(&watched.space));
         watched
     }
     fn listen(&self) {
         let (writes, start, size) = (self.writes.clone(), self.start, self.size);
         self.space.set_watch_handler(Some(Arc::new(move |address, len, kind| {
             // Whole pages are watched.
-            let is_inside = address.0.wrapping_sub(start.0) < size;
+            if kind != AccessKind::Write || address.0.wrapping_sub(start.0) >= size {
+                return;
+            }
+            note_watched_write(address, len);
             let mut writes = writes.lock();
-            if kind == AccessKind::Write && is_inside && writes.len() < MOST_WRITES {
+            if writes.len() < MOST_WRITES {
                 writes.push((address, len));
             }
         })));
@@ -129,6 +134,7 @@ impl Watched {
 }
 impl Drop for Watched {
     fn drop(&mut self) {
+        set_debug_watch(None);
         self.space.set_watchpoint(self.start, self.size, false);
         self.space.set_watch_handler(None);
     }

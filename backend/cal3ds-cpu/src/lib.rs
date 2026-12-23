@@ -3,7 +3,6 @@
 //!
 //! All of them implement [`CpuCore`] and get the kernel through [`CpuEnv`], so none knows about
 //! services. The JIT builds on every host, so that `cargo check` covers it; it runs on arm64 only.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
 
 pub mod fast_decode;
 pub mod fast_exec_arm;

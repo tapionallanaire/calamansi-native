@@ -27,6 +27,23 @@ pub trait CpuEnv {
     fn debugging(&self) -> bool {
         false
     }
+    /// For native execution, whose runner then answers some supervisor calls itself. `None`: they all go to
+    /// [`Self::svc`], which is slower.
+    fn kernel_facts(&self) -> Option<KernelFacts> {
+        None
+    }
+}
+
+/// What the kernel knows of the core that runs.
+#[derive(Clone, Copy, Debug)]
+pub struct KernelFacts {
+    pub ticks: u64,
+    /// Console cycles for a tick that a core reports: a third where a title has asked for the clock of the New 3DS.
+    pub clock_scale: f64,
+    /// 0 for none.
+    pub thread_id: u32,
+    /// Of the handles of the process that runs: a number that changes when one of them closes.
+    pub handle_epoch: Option<u64>,
 }
 
 /// What a run needs besides the registers.
@@ -48,8 +65,8 @@ pub trait CpuCore: Send {
     /// Another process runs from now on. Cores that keep code per process look it up here.
     fn switch_process(&mut self, _process_id: u32, _space: &AddressSpace) {}
     /// Code pages were loaded for the first time: a JIT may translate them ahead on its workers. `read_only`: the
-    /// process cannot write there, so that what is loaded from there is known.
-    fn code_loaded(&mut self, _space: &AddressSpace, _addr: VAddr, _len: u32, _read_only: bool) {}
+    /// process cannot write there, so that what is loaded from there is known. `executable`: not constants only.
+    fn code_loaded(&mut self, _space: &AddressSpace, _addr: VAddr, _len: u32, _read_only: bool, _executable: bool) {}
     /// Run-Ahead was switched on or off while a game runs. It protects pages of the address space, so code that goes
     /// around them must be translated again. `true` if code was dropped, and the next frame is a slow one.
     fn set_run_ahead(&mut self, _on: bool) -> bool {
@@ -65,7 +82,8 @@ pub trait CpuCore: Send {
         false
     }
     /// For profiling: a line for each block of translated code, with the number of this core, the address and size of
-    /// the block's host code, and its location (the guest address in the low 32 bits), all in hexadecimal.
+    /// the block's host code, and its location (the guest address in the low 32 bits), all in hexadecimal. Code that was
+    /// invalidated is still listed until all of it is cleared.
     fn dump_block_locations(&self, _core: usize, _out: &mut dyn io::Write) -> io::Result<()> {
         Ok(())
     }

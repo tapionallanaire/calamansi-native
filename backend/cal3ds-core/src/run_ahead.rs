@@ -239,7 +239,21 @@ impl Backend {
     /// Back to the real frame, before a state, a reset or a settings change.
     pub(crate) fn run_ahead_disengage(&mut self) {
         // A frame that only seemed to do its work must not become the real one.
-        self.stop_and_undo(speculation::take_abort(), false);
+        self.leave_run_ahead(speculation::take_abort());
+    }
+    /// A program stopped with an error. In a frame ahead that can be for what such a frame leaves out: a save that does not
+    /// read back as it was written. So the last real frame comes back, and what follows it is played as real: an error
+    /// that is one comes again. `false` if this was real, or cannot be taken back. (The C++ stops in both cases.)
+    pub(crate) fn take_back_fault(&mut self) -> bool {
+        let can = self.run_ahead.filled() != 0 && self.is_settled();
+        if can {
+            log::info!("[RUNAHEAD] A program stopped in a frame ahead, which is taken back");
+            self.leave_run_ahead(true);
+        }
+        can
+    }
+    fn leave_run_ahead(&mut self, undo: bool) {
+        self.stop_and_undo(undo, false);
         self.machine.with::<Fs, _>(|fs, _| fs.set_run_ahead(false));
         // The process may be gone when Run-Ahead starts again.
         if let Some(ram) = &mut self.run_ahead.ram {

@@ -17,12 +17,13 @@ mod rooms;
 pub use frontend::{Ending, Frontend, Places, RunResult, Touch};
 
 use cal3ds_api::Settings;
-use cal3ds_api::host::NativeWindow;
+use cal3ds_api::host::{Host, HostEvent, NativeWindow};
 use cal3ds_common::logging::checked::{Role, set_role};
 use cal3ds_common::{hitch_tracker, settings_files};
 use cal3ds_core::{Backend, BackendHandle, OpenError, OpenRequest, RunOutcome};
 use cal3ds_kernel::perf::PerfResults;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::host::AndroidHost;
 use crate::runtime::FrameReport;
@@ -34,8 +35,7 @@ pub struct BackendSession {
 }
 
 impl BackendSession {
-    /// On the thread that runs the title. Blocks for the load. Progress of the shader cache comes as
-    /// `HostEvent::ShaderProgress`.
+    /// On the thread that runs the title. Blocks for the load.
     pub fn open(
         request: OpenRequest,
         host: Arc<AndroidHost>,
@@ -44,6 +44,13 @@ impl BackendSession {
         set_role(Role::Emulation);
         let backend = Backend::open(request, host.clone(), windows).inspect_err(|_| host.close())?;
         Ok(Self { backend, host, report: FrameReport::default() })
+    }
+    /// Before the first frame. `stop` ends it early. How far it is comes as [`HostEvent::ShaderProgress`].
+    pub fn load_shaders(&self, stop: &AtomicBool) {
+        let host = &self.host;
+        self.backend.load_shader_cache(stop, &|stage, done, total, _| {
+            host.event(HostEvent::ShaderProgress { stage: stage as u8, done: done as u32, total: total as u32 });
+        });
     }
     /// On the emulation thread. Paces itself; the app must not.
     pub fn step_frame(&mut self) -> RunOutcome {

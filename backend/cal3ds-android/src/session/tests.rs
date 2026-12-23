@@ -7,8 +7,10 @@ use cal3ds_common::files::{UserPath, files_in, scan_tree};
 use cal3ds_core::save_state;
 use cal3ds_fs::archive::MediaType;
 use cal3ds_fs::title_paths::content_folder;
+use cal3ds_pica::rasterizer::LoadStage;
 use serde_json::{Value, json};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -113,6 +115,30 @@ fn a_title_from_start_to_end() {
         assert_eq!(next.join().unwrap(), RunResult::Success.into());
     });
     assert_eq!(app.simple("running"), Value::Null);
+}
+
+#[test]
+fn the_app_hears_how_far_the_shaders_are() {
+    let app = App::new("shaders");
+    app.folder.put("user/config/config.ini", CONFIG.replace("graphics_api = 0", "graphics_api = 2").as_bytes());
+    let game = app.folder.put("game.3dsx", &homebrew());
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| app.frontend.run(&game, false));
+        let stages: Vec<_> = app.wait("load", || {
+            let running = app.simple("running");
+            if !run.is_finished() && running["loaded"] != true {
+                return None;
+            }
+            let events = std::iter::from_fn(|| Some(app.simple("nextEvent")).filter(|event| !event.is_null()));
+            Some(events.filter(|event| event["event"] == "shaders").map(|event| event["stage"].clone()).collect())
+        });
+        app.simple("stop");
+        match run.join().unwrap().result {
+            // Only the last is kept for the app if it does not ask in between.
+            RunResult::Success => assert_eq!(stages.last(), Some(&json!(LoadStage::Complete as u8))),
+            result => eprintln!("not tested, there is no Vulkan here: {result:?}"),
+        }
+    });
 }
 
 #[test]
@@ -472,4 +498,43 @@ fn calls_that_are_wrong() {
     let driver = json!({ "call": "driver", "custom": null, "builtIn": null, "redirect": null, "build": "1" });
     assert_eq!(app.call(driver), "system");
     assert_eq!(app.call(json!({ "call": "playTime", "title": TITLE })), 0);
+}
+
+#[test]
+fn shader_presets_are_downloaded() {
+    let app = App::new("presets");
+    let folder = app.folder.0.join("slang");
+    app.call(json!({ "call": "shaderPresetFolder", "path": folder }));
+    assert_eq!(app.simple("shaderPresets"), Value::Null);
+
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("crt/a.slangp", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"shaders = 1").unwrap();
+    let zip = zip.finish().unwrap().into_inner();
+    let serve = |status: &'static str, body: Vec<u8>| {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        let thread = std::thread::spawn(move || {
+            let (mut client, _) = server.accept().unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                client.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            write!(client, "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+            client.write_all(&body).unwrap();
+        });
+        let result = app.frontend.download_shader_presets(&url);
+        thread.join().unwrap();
+        result
+    };
+    assert!(serve("404 Not Found", Vec::new()).is_err());
+    assert_eq!(app.simple("shaderPresets"), Value::Null);
+    assert_eq!(serve("200 OK", zip).unwrap(), json!(["crt/a.slangp"]));
+    assert_eq!(app.simple("shaderPresets"), json!(["crt/a.slangp"]));
+    // What is no pack leaves the one there.
+    assert!(serve("200 OK", b"no zip".to_vec()).is_err());
+    assert_eq!(app.simple("shaderPresets"), json!(["crt/a.slangp"]));
+    app.call(json!({ "call": "shaderPresetFolder", "path": "" }));
 }

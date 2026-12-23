@@ -9,6 +9,7 @@
 //! out at each of the same places. That makes loops slow, but counts the same time.
 
 use super::Areas;
+use crate::interface::KernelFacts;
 use crate::{CpuEnv, RunContext};
 use cal3ds_api::{CpuState, Halt, SvcExit, VAddr};
 use cal3ds_mem::{AddressSpace, PageTable};
@@ -75,6 +76,9 @@ impl CpuEnv for Shortly<'_> {
     }
     fn debugging(&self) -> bool {
         self.0.debugging()
+    }
+    fn kernel_facts(&self) -> Option<KernelFacts> {
+        self.0.kernel_facts()
     }
 }
 

@@ -370,7 +370,7 @@ impl CpuCore for JitCore {
     fn switch_process(&mut self, _process_id: u32, space: &AddressSpace) {
         self.glue().select(space);
     }
-    fn code_loaded(&mut self, space: &AddressSpace, addr: VAddr, len: u32, read_only: bool) {
+    fn code_loaded(&mut self, space: &AddressSpace, addr: VAddr, len: u32, read_only: bool, _executable: bool) {
         let glue = &mut *self.glue();
         let area = addr.0..addr.0.saturating_add(len & !3);
         let process = glue.select(space);

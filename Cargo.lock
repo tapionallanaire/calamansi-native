@@ -278,11 +278,13 @@ dependencies = [
  "cal3ds-api",
  "cal3ds-common",
  "cal3ds-core",
+ "cal3ds-cpu",
  "cal3ds-fs",
  "cal3ds-hle",
  "cal3ds-kernel",
  "cal3ds-mem",
  "cal3ds-net",
+ "cal3ds-pica",
  "cal3ds-video",
  "cal3ds-vulkan",
  "jni",
@@ -294,6 +296,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+ "ureq",
  "zip",
 ]
 
@@ -460,10 +463,6 @@ dependencies = [
 [[package]]
 name = "cal3ds-nce-runner"
 version = "0.2.0"
-dependencies = [
- "cal3ds-api",
- "libc",
-]
 
 [[package]]
 name = "cal3ds-net"

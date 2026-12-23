@@ -5,12 +5,12 @@
 pub(crate) mod tally;
 
 use cal3ds_api::gpu::GpuWait;
-use cal3ds_api::host::HostEvent;
 use cal3ds_api::{CpuState, Halt, ObjId, SvcExit, VAddr};
 use cal3ds_common::hitch_tracker::note_guest_slice;
-use cal3ds_common::logging::PROFILING;
+use cal3ds_common::logging::{Experiment, PROFILING};
 use cal3ds_cpu::interface::exception::{ExceptionType, Raised, RunningThread};
-use cal3ds_cpu::interface::{CpuEnv, RunContext};
+use cal3ds_cpu::interface::{CpuEnv, KernelFacts, RunContext};
+use cal3ds_cpu::nce_host::tunable;
 use cal3ds_hle::gsp::HiddenFrames;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::objects::{Thread, ThreadStatus};
@@ -24,16 +24,37 @@ use super::events::{VBLANK, VBlankPassed};
 use super::{Backend, GuestFailure};
 use crate::gdbstub::GdbStub;
 
-/// Cores may be this many ticks apart: the recompiler runs a little over the end of a slice, and to bring the others up
-/// to that costs more than it is worth.
-const SYNC_SLACK_TICKS: i64 = 100;
 const SVC_BREAK: u32 = 0x3C;
-const MAX_CORES: usize = 4;
+pub(super) const MAX_CORES: usize = 4;
 const CPSR_THUMB: u32 = 1 << 5;
 
 const SIGILL: i32 = 4;
 const SIGTRAP: i32 = 5;
 const SIGSEGV: i32 = 11;
+
+/// How a round of the cores is cut.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Rounds {
+    /// Cores may be this many ticks apart: the recompiler runs a little over the end of a slice, and to bring the others
+    /// up to that costs more than it is worth. Code that runs natively is timed by the host's clock and ends a slice some
+    /// microseconds late.
+    pub slack: i64,
+    /// The least slice of a round, in ticks. Where code runs natively, a slice costs a hand-over between two processors to
+    /// begin and end, so one that another core's next event would cut very short can be made longer. The core whose event it
+    /// is still stops there, and catches up alone afterwards.
+    pub least: i64,
+}
+impl Rounds {
+    const RECOMPILER: Self = Self { slack: 100, least: 0 };
+
+    /// The two are the same, unless a test of a profiling build sets others.
+    pub fn new(is_native: bool) -> Self {
+        match is_native {
+            true => Self { slack: tunable("sync_ticks", 100), least: tunable("round_ticks", 0) },
+            false => Self::RECOMPILER,
+        }
+    }
+}
 
 /// What the run loop knows of the processes on the cores.
 #[derive(Default)]
@@ -101,7 +122,14 @@ impl CpuEnv for Env<'_> {
         if self.broke { SvcExit::Stop } else { exit }
     }
     fn ticks_left(&self) -> u64 {
-        if self.bad_access.load(Relaxed) != 0 { 0 } else { self.m.timing.instructions_left() }
+        if self.bad_access.load(Relaxed) != 0 {
+            0
+        } else if Experiment::LegacySliceTicks.on() {
+            // Not in the ticks that a core counts, where its clock is not the console's own.
+            self.m.timing.downcount().max(0) as u64
+        } else {
+            self.m.timing.instructions_left()
+        }
     }
     fn add_ticks(&mut self, ticks: u64) {
         self.m.timing.add_instructions(ticks);
@@ -112,6 +140,17 @@ impl CpuEnv for Env<'_> {
     fn debugging(&self) -> bool {
         self.gdb.is_some()
     }
+    fn kernel_facts(&self) -> Option<KernelFacts> {
+        let kernel = &self.m.kernel;
+        let thread = kernel.thread_on(self.core).and_then(|thread| kernel.get::<Thread>(thread));
+        let process = kernel.process_on(self.core).and_then(|process| kernel.get::<Process>(process));
+        Some(KernelFacts {
+            ticks: self.m.timing.ticks_of(self.core) as u64,
+            clock_scale: self.m.timing.clock_scale(self.core),
+            thread_id: thread.map_or(0, |thread| thread.id),
+            handle_epoch: process.map(|process| process.handles.epoch()),
+        })
+    }
 }
 
 impl Backend {
@@ -120,10 +159,12 @@ impl Backend {
         self.exceptions.begin_run();
         self.machine.pump_ports();
         self.tally.report();
-        let behind = self.lag() > SYNC_SLACK_TICKS;
-        let vblank = if behind { self.catch_up(single_step) } else { self.run_round(single_step) };
+        // A test may have the recompiler run such a session for a while.
+        let rounds = if Experiment::NoNativeExecution.on() { Rounds::RECOMPILER } else { self.rounds };
+        let behind = self.lag() > rounds.slack;
+        let vblank = if behind { self.catch_up(single_step) } else { self.run_round(single_step, rounds.least) };
         if let Some(failure) = self.machine.ext.take::<GuestFailure>() {
-            self.fail(failure.0, failure.1);
+            self.failed = Some(*failure);
         }
         self.tell_debugger();
         !vblank
@@ -182,7 +223,7 @@ impl Backend {
     }
 
     /// All cores are at the same time. Each runs up to the next event of any of them. Returns whether a VBlank passed.
-    fn run_round(&mut self, single_step: bool) -> bool {
+    fn run_round(&mut self, single_step: bool, least: i64) -> bool {
         let mut vblank = false;
         let mut busy = [false; MAX_CORES];
         let mut slice = MAX_SLICE;
@@ -202,6 +243,7 @@ impl Backend {
             let next = shortest.and_then(|core| self.machine.timing.next_event(core));
             shortest = shortest.filter(|_| self.tally.note_round(slice, shortest, next));
         }
+        let mut slice = slice.max(least);
         // With commands still on their way through the thread that decodes them and no core with anything to run, the
         // next thing to happen is the interrupt that says they are done. Emulated time is not to run on to whatever
         // comes after it.
@@ -380,8 +422,9 @@ impl Backend {
         let Some(process) = self.machine.kernel.get::<Process>(process) else { return };
         for area in process.vm.areas() {
             let read_only = area.state == VmaState::Code && area.permissions & perm::WRITE == 0;
-            if area.backing.is_some() && (read_only || area.permissions & perm::EXECUTE != 0) {
-                self.cores[core].cpu.code_loaded(&process.vm.space, area.base, area.size, read_only);
+            let executable = area.permissions & perm::EXECUTE != 0;
+            if area.backing.is_some() && (read_only || executable) {
+                self.cores[core].cpu.code_loaded(&process.vm.space, area.base, area.size, read_only, executable);
             }
         }
     }
@@ -449,15 +492,10 @@ impl Backend {
             Raised::AlreadyStopped => false,
             Raised::Stop(report) => {
                 let said = said.map(|said| said.1 + "\n\n").unwrap_or_default();
-                self.fail(None, said + &report);
+                self.failed = Some(GuestFailure(None, said + &report));
                 false
             }
         }
-    }
-
-    fn fail(&mut self, code: Option<u32>, text: String) {
-        self.failed = true;
-        self.machine.host.event(HostEvent::GuestError { code, text });
     }
 
     fn tell_debugger(&mut self) {

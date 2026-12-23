@@ -31,8 +31,9 @@ mod sys;
 mod tests;
 
 pub use session::NceSession;
-pub use support::{native_execution_wanted, runner_path};
+pub use support::{native_execution_wanted, runner_path, tunable};
 
+use crate::interface::KernelFacts;
 use crate::{CpuCore, CpuEnv, RunContext};
 use access::emulate_access;
 use cal3ds_api::{CpuState, Halt, SvcExit, VAddr};
@@ -45,10 +46,8 @@ use session::Patched;
 use shared::stop;
 use std::io;
 use std::ops::Range;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use support::tunable;
 
 /// Guest time for the time the program ran natively. The JIT counts the console's cycles for each instruction it runs (one
 /// for most, seven for a branch taken); how many instructions ran here is not known, only for how long, and how fast the
@@ -121,7 +120,7 @@ pub struct NceCore {
 
 struct Area {
     range: Range<u32>,
-    /// Code was seen to run there, or it is known to be allowed to.
+    /// It is there to be run, or was seen to.
     has_code: bool,
 }
 
@@ -150,25 +149,6 @@ impl Rates {
     }
 }
 
-/// What the kernel knows, for the runner to answer some supervisor calls itself.
-#[derive(Clone, Copy, Debug)]
-struct KernelFacts {
-    /// Of the core that runs.
-    ticks: u64,
-    /// Console cycles for a tick that a core reports: a third where a title has asked for the clock of the New 3DS.
-    clock_scale: f64,
-    /// 0 for none.
-    thread_id: u32,
-    /// Of the handles of the process that runs: a number that changes when one of them closes.
-    handle_epoch: Option<u64>,
-}
-
-/// `None` as long as [`CpuEnv`] does not say: then each `GetSystemTick` and `GetThreadId` comes to the kernel, which is
-/// right too, and slower.
-fn kernel_facts(_env: &dyn CpuEnv) -> Option<KernelFacts> {
-    None
-}
-
 /// `overhead_counts`: what a stop costs at the most, or a tick count that the runner answers would be ahead of what is
 /// counted later.
 fn prepare_answers(facts: Option<KernelFacts>, host: &Host, ticks_per_count: f64, overhead_counts: u32) -> Answers {
@@ -184,12 +164,6 @@ fn prepare_answers(facts: Option<KernelFacts>, host: &Host, ticks_per_count: f64
 }
 
 impl NceCore {
-    /// Always `None`, since the runner needs the guest's memory and serves all cores: see [`Self::with_session`].
-    pub fn new(_runner: &Path, _fallback: Box<dyn CpuCore>) -> Option<Self> {
-        log::warn!("Native code execution: this core was made without a session, the JIT runs the game");
-        None
-    }
-
     /// `fallback` runs what the host's processor cannot.
     pub fn with_session(session: Arc<NceSession>, fallback: Box<dyn CpuCore>) -> Self {
         Self {
@@ -305,7 +279,7 @@ impl NceCore {
                 self.give_up(core, "the runner ended or refused a change of the address space");
                 return self.fallback.run(state, cx);
             }
-            let facts = kernel_facts(&*cx.env);
+            let facts = cx.env.kernel_facts();
             let answers = prepare_answers(facts, host, ticks_per_count, (STOP_OVERHEAD_NS / ns_per_count) as u32);
             store_registers(host.core(core), state);
             self.counts.took(Figure::Prepare, from);
@@ -334,7 +308,7 @@ impl NceCore {
                         // The runner answers for this handle itself from now on, until a handle of the process closes (some
                         // games ask for the id of the same thread by its handle tens of thousands of times a second:
                         // Monster Hunter 4 Ultimate).
-                        if let Some(epoch) = kernel_facts(&*cx.env).and_then(|facts| facts.handle_epoch) {
+                        if let Some(epoch) = cx.env.kernel_facts().and_then(|facts| facts.handle_epoch) {
                             host.note_thread_handle(epoch, handle, state.ctx.r[1]);
                         }
                     }
@@ -453,6 +427,9 @@ impl CpuEnv for Limited<'_> {
     fn debugging(&self) -> bool {
         self.env.debugging()
     }
+    fn kernel_facts(&self) -> Option<KernelFacts> {
+        self.env.kernel_facts()
+    }
 }
 
 impl CpuCore for NceCore {
@@ -494,13 +471,13 @@ impl CpuCore for NceCore {
         self.areas.clear();
         self.prepared_at = None;
     }
-    /// An area that is `read_only` may hold constants only, and nobody says which do. Constants that look like an
-    /// instruction must not be replaced, so such an area counts as code once the program was seen to run there.
-    fn code_loaded(&mut self, space: &AddressSpace, addr: VAddr, len: u32, read_only: bool) {
-        self.fallback.code_loaded(space, addr, len, read_only);
+    /// Constants that look like an instruction must not be replaced. But nothing keeps a program from running in memory that
+    /// is not `executable`, so such an area counts as code too once it was seen to.
+    fn code_loaded(&mut self, space: &AddressSpace, addr: VAddr, len: u32, read_only: bool, executable: bool) {
+        self.fallback.code_loaded(space, addr, len, read_only, executable);
         let range = addr.0..addr.0.saturating_add(len);
         if self.areas.iter().all(|area| area.range != range) {
-            self.areas.push(Area { range, has_code: !read_only });
+            self.areas.push(Area { range, has_code: executable });
             self.prepared_at = None;
         }
     }

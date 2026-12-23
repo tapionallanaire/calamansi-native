@@ -69,6 +69,8 @@ def main():
     ndk = ndk_bin()
     clang = ndk / f"armv7a-linux-androideabi29-clang{'.cmd' if os.name == 'nt' else ''}"
     env = dict(os.environ, CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=str(clang))
+    # Those of the build of the app are for its own processor
+    env.pop("RUSTFLAGS", None)
     root = CRATE.parent.parent
     subprocess.run(
         ["cargo", "rustc", "--release", "-p", CRATE.name, "--bin", CRATE.name, "--target", TARGET, "--", *FLAGS],

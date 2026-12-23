@@ -8,6 +8,7 @@
 //! request may do anything to the console.
 
 use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
+use cal3ds_common::logging::PROFILING;
 use parking_lot::{Condvar, Mutex};
 use std::time::Instant;
 
@@ -51,11 +52,16 @@ impl Backend {
     pub(super) fn has_listener(&self) -> bool {
         self.gdb.is_some() || self.rpc.is_some()
     }
-    /// Without a listener the limiter just sleeps, which is more exact on some hosts.
+    /// Without a listener the limiter just sleeps, which is more exact on some hosts. A profiling build may tell the
+    /// runner of native execution of each wait.
     pub(super) fn listen_in_waits(&mut self) {
-        let callback = self.has_listener().then(|| {
+        let nce = self.nce.clone().filter(|_| PROFILING);
+        let callback = (self.has_listener() || nce.is_some()).then(|| {
             let (work, advance) = (self.work.clone(), self.limiter.frame_advance());
             Box::new(move |deadline: Instant| {
+                if let Some(nce) = &nce {
+                    nce.before_wait(deadline.saturating_duration_since(Instant::now()));
+                }
                 if advance.is_on() {
                     // These waits are short and come again until the user asks for the next frame. Work waits for that.
                     std::thread::sleep(deadline.saturating_duration_since(Instant::now()));

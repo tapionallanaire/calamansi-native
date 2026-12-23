@@ -635,7 +635,7 @@ impl Machine {
     /// The kernel says that code was loaded, whereupon the thread of a [`JitCore`] has something to do.
     pub fn announce(&mut self, area: std::ops::Range<u32>, read_only: bool) {
         if let Engine::Core(core) = &mut self.engine {
-            core.code_loaded(&self.memory.space, VAddr(area.start), area.end - area.start, read_only);
+            core.code_loaded(&self.memory.space, VAddr(area.start), area.end - area.start, read_only, true);
         }
     }
     /// There are other data now, and what an engine made of those of the last program is not to be taken. The interpreters

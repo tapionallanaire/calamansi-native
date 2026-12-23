@@ -21,6 +21,7 @@
 #[cfg(any(target_arch = "arm", test))]
 mod runner;
 #[cfg(any(target_arch = "arm", test))]
+#[path = "../../cal3ds-cpu/src/nce_host/shared.rs"]
 #[allow(dead_code)]
 mod shared;
 

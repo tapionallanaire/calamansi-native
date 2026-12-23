@@ -7,3 +7,4 @@
 /android/app/src/main/assets/
 *.apk
 *.log
+__pycache__/

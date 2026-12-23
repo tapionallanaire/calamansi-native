@@ -284,8 +284,8 @@ impl Rig {
         let log = Arc::<Log>::default();
         let mut core = NceCore::with_session(session.clone(), Box::new(Logged(RefInterpreter::new(), log.clone())));
         core.switch_process(1, &space);
-        core.code_loaded(&space, VAddr(CODE), PAGE_SIZE, true);
-        core.code_loaded(&space, VAddr(CODE + PAGE_SIZE), PAGE_SIZE, true);
+        core.code_loaded(&space, VAddr(CODE), PAGE_SIZE, true, true);
+        core.code_loaded(&space, VAddr(CODE + PAGE_SIZE), PAGE_SIZE, true, false);
         let mut state = CpuState::default();
         state.ctx.cpsr = 0x10;
         state.ctx.r[15] = CODE;
@@ -389,7 +389,7 @@ fn what_the_jit_has_to_run() {
 fn short_vectors_are_the_jits() {
     const VMSR: u32 = 0xEEE1_1A10; // vmsr fpscr, r1
     let mut rig = Rig::new(&[VMSR, svc(1), VMSR, svc(2), 0xEE07_0FBA, svc(3), svc(4)]);
-    // Looks like a barrier, in memory where no code ran.
+    // Looks like a barrier, in memory for constants.
     rig.space.write(VAddr(CODE + PAGE_SIZE), 0xEE07_0FBAu32);
     rig.env.stop_at = Some(2);
     // `svc` adds its number to r1.
@@ -450,8 +450,8 @@ fn all_code_may_have_changed() {
         }
         // The backend announces all areas anew then.
         rig.core.switch_process(1, &rig.space);
-        rig.core.code_loaded(&rig.space, VAddr(CODE), PAGE_SIZE, true);
-        rig.core.code_loaded(&rig.space, other, PAGE_SIZE, true);
+        rig.core.code_loaded(&rig.space, VAddr(CODE), PAGE_SIZE, true, true);
+        rig.core.code_loaded(&rig.space, other, PAGE_SIZE, true, true);
         rig.state.ctx.r[15] = CODE;
         assert_eq!(rig.run(), Halt::Reschedule);
         assert_eq!(rig.state.ctx.r[4], value);
@@ -526,7 +526,8 @@ fn a_report() {
 }
 
 /// The real runner, or the C++ one: its path is in `CAL3DS_NCE_RUNNER`. Needs a processor that runs 32-bit code. Calls
-/// come last, since only a kernel with seccomp hands them over (user-mode QEMU has none).
+/// come last, since only a kernel with seccomp hands them over (user-mode QEMU has none). The emulator must not be
+/// process 1, so in Docker: `--init`.
 #[test]
 #[ignore = "needs a runner"]
 fn a_real_runner() {
@@ -576,7 +577,9 @@ fn a_real_runner() {
     }
     rig.space.write_block(VAddr(CODE), bytemuck::cast_slice(&[svc(0x10), 0xEAFF_FFFD]));
     rig.core.invalidate_code(VAddr(CODE), 8);
-    (rig.state.ctx.r[15], rig.env.used, rig.env.left) = (CODE, 0, 1_000_000);
+    // The stubs of calls use the stack.
+    rig.state.ctx.r[13] = DATA + 0x800;
+    (rig.state.ctx.r[15], rig.env.used, rig.env.left) = (CODE, 0, 100_000_000);
     assert_eq!(rig.run(), Halt::SliceEnd);
     assert!(rig.env.calls.len() > 100 && rig.env.calls.iter().all(|number| *number == 0x10));
     assert_eq!(rig.log(), [""; 0]);

@@ -2,7 +2,6 @@
 //! A whole console: opens a title, runs it frame by frame, saves and loads its state.
 //!
 //! `session` is what the app holds and a contract of wave 0; the other modules belong to units.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
 
 pub mod bundled_mods;
 pub mod cheats;

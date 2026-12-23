@@ -4,7 +4,6 @@
 //! One module per service group. `loader_api` is a contract of wave 0; the other modules belong to units.
 //! The command tables were generated from the C++ `FunctionInfo` tables; ids and names in them are complete, except that
 //! `act:a` had two unimplemented ids twice, of which the first is kept.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
 
 pub mod ac;
 pub mod act;

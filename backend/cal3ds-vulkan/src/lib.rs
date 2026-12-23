@@ -4,7 +4,6 @@
 //! [`Gfx`] has what nearly every part needs. The texture runtime owns it, because the surface cache
 //! calls the runtime in the middle of its own work; the rasterizer reaches it as `runtime.gfx`.
 //! Nothing keeps a reference to a part that owns it, as the C++ does: pass `&mut Gfx`.
-#![allow(unused_variables, dead_code)] // Stubs. The integrator removes this with the last todo!.
 
 pub mod blit_helper;
 pub mod buffers;

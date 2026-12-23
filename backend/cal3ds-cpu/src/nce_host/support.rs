@@ -33,7 +33,7 @@ pub fn runner_path() -> Option<PathBuf> {
 /// A number of native execution's that a profiling build lets a test set without a new build: `adb shell setprop
 /// debug.azahar.nce_NAME N` (0x for hexadecimal), read when asked for. `fallback` everywhere else, and where the property
 /// is not set.
-pub(super) fn tunable(name: &str, fallback: i64) -> i64 {
+pub fn tunable(name: &str, fallback: i64) -> i64 {
     if !PROFILING {
         return fallback;
     }
