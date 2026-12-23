@@ -38,14 +38,15 @@ use cal3ds_hle::am_install::{InstallStatus, install_cia};
 use cal3ds_hle::gsp::HiddenFrames;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::process::{AddressMapping, CodeSet, Process, Segment};
-use cal3ds_kernel::timing::CLOCK_HZ;
+use cal3ds_kernel::timing::{CLOCK_HZ, MAX_SLICE};
 use cal3ds_mem::memory::PageTable;
 use cal3ds_mem::{ArmRequest, GpuUse, GuestMemory};
 use parking_lot::Mutex;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::Duration;
 use testing::Folder;
 
 const TITLE: u64 = 0x0004_0000_0F70_0B00;
@@ -315,7 +316,7 @@ const SAVER: [u32; 115] = [
     0x0000_0004, 0x0000_004C, 0x0010_3004, 0x0000_0000, 0x0802_01C2, 0x0000_0000, 0x0000_0000, 0x0000_0000, 0x0000_0003,
     0x0000_0005, 0x0000_0007, 0x0000_0000, 0x0001_4002, 0x0010_01C4, 0x676F_6C2F, 0xA000_0000,
 ];
-/// Where it counts, then what it read back, and how often that was wrong.
+/// Its three numbers, see [`counts`].
 const COUNTER: VAddr = VAddr(0x10_3000);
 
 #[derive(Default)]
@@ -331,9 +332,27 @@ impl Host for Player {
     }
 }
 
-/// VBlanks that the player was not shown.
+/// What VBlanks say about frames that are played ahead.
 #[derive(Default)]
-struct Hidden(u32);
+struct Ahead {
+    /// Not shown to the player.
+    hidden: u32,
+    /// The program could not read back what it wrote, because a write waits until its frame is real. One that comes too
+    /// early would not show at the end: the real one goes to the same place.
+    left_out: u32,
+}
+impl Ahead {
+    fn note(m: &mut Machine) {
+        let (hidden, [.., wrong]) = (m.ext.get::<HiddenFrames>().is_some(), counts(m));
+        let ahead = m.ext.get_mut::<Self>().unwrap();
+        ahead.hidden += u32::from(hidden);
+        ahead.left_out += u32::from(wrong != 0);
+    }
+}
+/// How often the title counted, what it read back last, and how often that was wrong.
+fn counts(m: &Machine) -> [u32; 3] {
+    m.kernel.all::<Process>().next().unwrap().1.vm.space.read(COUNTER)
+}
 
 struct Console {
     backend: Backend,
@@ -367,6 +386,7 @@ impl Console {
             is_new_3ds: false,
             init_ticks_type: InitTicks::Fixed,
             init_clock: InitClock::FixedTime,
+            deterministic_async_operations: true,
             run_ahead_frames: run_ahead_frames as _,
             ..Settings::default()
         };
@@ -386,11 +406,8 @@ impl Console {
         let mut backend = Backend::open(request, player.clone(), [None, None]).unwrap();
         let m = backend.machine();
         assert_eq!(m.title_id, TITLE);
-        m.ext.insert(Hidden::default());
-        m.hooks.vblank.push(|m| {
-            let hidden = m.ext.get::<HiddenFrames>().is_some();
-            m.ext.get_mut::<Hidden>().unwrap().0 += u32::from(hidden);
-        });
+        m.ext.insert(Ahead::default());
+        m.hooks.vblank.push(Ahead::note);
         let save = title_path(&dirs, MediaType::Sdmc, TITLE).join("data/00000001/log");
         Self { backend, player, save, _folder: folder }
     }
@@ -401,12 +418,6 @@ impl Console {
         self.backend.machine().pacing.stable_frame_time_scale.set(1.0);
         assert_eq!(self.backend.run_frame(), RunOutcome::Frame, "frame {input}");
     }
-    fn hidden(&mut self) -> u32 {
-        self.backend.machine().ext.get::<Hidden>().unwrap().0
-    }
-    fn counts(&mut self) -> [u32; 3] {
-        self.backend.machine().kernel.all::<Process>().next().unwrap().1.vm.space.read(COUNTER)
-    }
     fn saved(&self) -> Vec<u32> {
         let data = std::fs::read(&self.save).unwrap();
         data.chunks(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect()
@@ -414,7 +425,7 @@ impl Console {
 }
 
 /// CIA install, loader, kernel, `srv:`, `fs:USER` and Run-Ahead in one: a frame that is played ahead and thrown away must
-/// leave neither a write in the file nor a wrong count in memory. A write that came twice would be in the file twice.
+/// leave neither a write in the file nor a wrong count in memory.
 #[test]
 fn an_installed_title_saves_once_with_and_without_run_ahead() {
     for depth in 0..=2 {
@@ -426,11 +437,12 @@ fn an_installed_title_saves_once_with_and_without_run_ahead() {
             console.frame(if frame < 60 { 0 } else { frame / 7 });
             frame += 1;
         }
-        assert_eq!(console.hidden() > 0, depth > 0, "depth {depth}");
+        let ahead = console.backend.machine().ext.take::<Ahead>().unwrap();
+        assert_eq!((ahead.hidden > 0, ahead.left_out > 0), (depth > 0, depth > 0), "depth {depth}");
         // Ends what is played ahead.
         let settings = console.backend.machine().settings.clone();
         console.backend.apply_settings(settings);
-        let ([count, read, wrong], saved) = (console.counts(), console.saved());
+        let ([count, read, wrong], saved) = (counts(console.backend.machine()), console.saved());
         assert!((90..=101).contains(&count), "depth {depth}: {count}");
         assert_eq!((read, wrong), (count, 0), "depth {depth}");
         assert_eq!(saved, (1..=count).collect::<Vec<_>>(), "depth {depth}");
@@ -439,6 +451,7 @@ fn an_installed_title_saves_once_with_and_without_run_ahead() {
 
 /// A write in a frame that is played ahead is left out, and the frame is thrown away for it. Until it ends the program
 /// goes on, and one that stops when its save does not read back as written stops there. The player must not hear of that.
+/// The C++ answers such a write in the same way.
 #[test]
 #[ignore = "core-root-run-ahead: a fault in a frame that is thrown away is reported as if it were real"]
 fn a_fault_in_a_frame_that_is_thrown_away_is_not_reported() {
@@ -455,42 +468,52 @@ fn a_fault_in_a_frame_that_is_thrown_away_is_not_reported() {
 /// emulation thread, in the order in which its thread asked for it, while a program runs.
 #[test]
 fn events_of_other_threads_come_once_and_in_order() {
-    const EACH: u64 = 5000;
     #[derive(Default)]
-    struct Seen(Vec<(u64, u64, thread::ThreadId)>);
+    struct Seen {
+        events: Vec<(u64, u64, thread::ThreadId)>,
+        late: usize,
+    }
     let mut console = Console::new("events", &SAVER, 0);
     let m = console.backend.machine();
     m.ext.insert(Seen::default());
     let event = m.register_event("test: from the host", |m, user, late| {
-        assert!(late >= 0);
-        m.ext.get_mut::<Seen>().unwrap().0.push((user >> 32, user & 0xFFFF_FFFF, thread::current().id()));
+        let seen = m.ext.get_mut::<Seen>().unwrap();
+        seen.events.push((user >> 32, user & 0xFFFF_FFFF, thread::current().id()));
+        seen.late += usize::from(late > MAX_SLICE);
     });
     let remote = m.timing.remote();
-    thread::scope(|scope| {
-        let posters: Vec<_> = (0..3u64)
-            .map(|poster| {
-                let remote = remote.clone();
-                scope.spawn(move || {
-                    for i in 0..EACH {
-                        remote.schedule(0, event, poster << 32 | i, 0);
-                        if i % 100 == 0 {
-                            thread::yield_now();
-                        }
+    let running = AtomicBool::new(true);
+    let posted: Vec<u64> = thread::scope(|scope| {
+        let post = |poster: u64| {
+            let (remote, running) = (remote.clone(), &running);
+            move || {
+                let mut posted = 0;
+                // Ends by itself too, or a frame that panics would wait for it for ever.
+                while running.load(Ordering::Relaxed) && posted < 200_000 {
+                    for _ in 0..20 {
+                        remote.schedule(0, event, poster << 32 | posted, 0);
+                        posted += 1;
                     }
-                })
-            })
-            .collect();
-        while posters.iter().any(|poster| !poster.is_finished()) {
-            console.frame(0);
-        }
+                    thread::sleep(Duration::from_micros(50));
+                }
+                posted
+            }
+        };
+        let posters = [0, 1, 2].map(|poster| scope.spawn(post(poster)));
+        (0..60).for_each(|_| console.frame(0));
+        running.store(false, Ordering::Relaxed);
+        posters.into_iter().map(|poster| poster.join().unwrap()).collect()
     });
     // The last ones.
     console.frame(0);
     console.frame(0);
-    let seen = console.backend.machine().ext.take::<Seen>().unwrap().0;
-    assert_eq!(seen.len() as u64, 3 * EACH);
-    assert!(seen.iter().all(|(_, _, thread)| *thread == thread::current().id()));
-    for poster in 0..3 {
-        assert!(seen.iter().filter(|(from, ..)| *from == poster).map(|(_, i, _)| *i).eq(0..EACH), "{poster}");
+    let seen = console.backend.machine().ext.take::<Seen>().unwrap();
+    // They are due two slices after their core last looked at the clock, and it looks once a slice. Only those of a thread
+    // that the host held up between its own look at the clock and the queue come later.
+    assert!(seen.late < seen.events.len() / 4, "{} of {}", seen.late, seen.events.len());
+    assert!(seen.events.iter().all(|(_, _, thread)| *thread == thread::current().id()));
+    for (poster, posted) in (0..).zip(posted) {
+        assert!(posted > 0);
+        assert!(seen.events.iter().filter(|(from, ..)| *from == poster).map(|(_, i, _)| *i).eq(0..posted), "{poster}");
     }
 }
