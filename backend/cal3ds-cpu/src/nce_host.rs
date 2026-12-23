@@ -8,34 +8,7 @@ use crate::{CpuCore, RunContext};
 use cal3ds_api::{CpuState, Halt, VAddr};
 use std::path::Path;
 
-/// Shared memory between host and runner. Both sides compile this module: `repr(C)`, fixed-width fields,
-/// no pointers.
-pub mod shared {
-    use cal3ds_api::ThreadContext;
-
-    pub const MAGIC: u32 = 0x4543_4E43;
-    pub const VERSION: u32 = 1;
-
-    #[repr(C)]
-    pub struct CoreSlot {
-        /// Futex word: who runs, host or guest.
-        pub turn: std::sync::atomic::AtomicU32,
-        /// Why the guest stopped: SVC, fault, slice end.
-        pub reason: u32,
-        pub detail: [u32; 4],
-        pub ticks_left: i64,
-        pub context: ThreadContext,
-        pub tls: u32,
-        pub uprw: u32,
-    }
-
-    #[repr(C)]
-    pub struct SharedArea {
-        pub magic: u32,
-        pub version: u32,
-        pub cores: [CoreSlot; 4],
-    }
-}
+pub mod shared;
 
 /// Runs what the child cannot in `fallback`.
 pub struct NceCore {
