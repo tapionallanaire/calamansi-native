@@ -22,8 +22,8 @@ use cal3ds_common::host::host_memory;
 use cal3ds_pica::shader_gen::{FormatTraits, Profile};
 use cal3ds_video::custom_textures::CustomFormat;
 use cal3ds_video::surface::PixelFormat;
-use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator, AllocatorCreateDesc};
+use gpu_allocator::{AllocationSizes, MemoryLocation};
 use image_memory::{ImageMemory, Place, milliseconds};
 use instance::Host;
 use open::Opened;
@@ -221,7 +221,9 @@ impl Device {
             physical_device: physical,
             debug_settings: Default::default(),
             buffer_device_address: false,
-            allocation_sizes: Default::default(),
+            allocation_sizes: budget
+                .allocator_block
+                .map_or_else(Default::default, |block| AllocationSizes::new(block, block)),
         });
         *device.allocator.get_mut() = Some(allocator.map_err(|error| format!("No allocator of GPU memory: {error}"))?);
 

@@ -6,9 +6,9 @@ use super::*;
 use crate::loader::testing::{Folder, code, exheader, machine, put, put_words, smdh};
 use crate::session::{OpenError, OpenRequest, RunOutcome};
 use crate::system::Backend;
-use cal3ds_api::Settings;
 use cal3ds_api::host::{Host, HostEvent, InputState};
 use cal3ds_api::settings::{GraphicsApi, SinkType};
+use cal3ds_api::{Settings, VAddr};
 use cal3ds_common::files::UserPath;
 use cal3ds_fs::aes_keys::KEYS_FILE;
 use cal3ds_fs::archive::{ArchiveId, ArchivePath, MediaType};
@@ -176,7 +176,7 @@ fn ids_of_ext_save_data() {
         data[0x24F] = attributes;
         put(&mut data, 0x230, &first.to_le_bytes());
         put(&mut data, 0x240, &second.to_le_bytes());
-        ext_data_id(&parse_exheader(&data).unwrap())
+        parse_exheader(&data).unwrap().ext_data_id()
     };
     assert_eq!(of(1, 0x1_2345_6789, 7), Ok(0x1_2345_6789));
     assert_eq!(of(2, 1 << 40 | 2 << 20, 3 << 20 | 4), Ok(3));

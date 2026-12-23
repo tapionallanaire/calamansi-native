@@ -281,6 +281,7 @@ dependencies = [
  "cal3ds-fs",
  "cal3ds-hle",
  "cal3ds-kernel",
+ "cal3ds-mem",
  "cal3ds-net",
  "cal3ds-video",
  "cal3ds-vulkan",
@@ -293,6 +294,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

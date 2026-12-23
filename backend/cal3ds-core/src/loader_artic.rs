@@ -14,8 +14,8 @@
 //! - The setup writes the files of the console once all of them have come, not one by one.
 //! - `code` and `ext_data_id` ask for the extended header themselves. The C++ goes on with an empty one.
 
+use cal3ds_api::KRef;
 use cal3ds_api::regions::PAGE_SIZE;
-use cal3ds_api::{KRef, VAddr};
 use cal3ds_common::files::{self, UserDirs};
 use cal3ds_fs::artic::{ArticRomFs, secure_values};
 use cal3ds_fs::ncch::{ExHeader, parse_exheader};
@@ -34,7 +34,7 @@ use cal3ds_hle::loader_api::{AppLoader, FileType};
 use cal3ds_hle::system_titles;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::objects::{LimitCategory, LimitType, ResourceLimit};
-use cal3ds_kernel::process::{CodeSet, MemoryMode, New3dsCapabilities, New3dsMemoryMode, Process, Segment};
+use cal3ds_kernel::process::{CodeSet, MemoryMode, New3dsCapabilities, New3dsMemoryMode, Process};
 use cal3ds_net::artic::{Callbacks, Client, Request, Response, ServerLog};
 use cal3ds_net::room::GameInfo;
 use cal3ds_net::room_member::RoomMember;
@@ -45,6 +45,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Weak};
 
 use crate::loader::{MAX_IMAGE, register_program, run, set_limit, title_of};
+use crate::loader_ncch::{new_3ds_mode, old_3ds_mode, place_segments};
 
 #[cfg(test)]
 #[path = "../../cal3ds-fs/src/artic/fake_server.rs"]
@@ -223,7 +224,7 @@ impl ArticLoader {
         let product = self.product()?;
         let old_mode = self.memory_mode()?;
 
-        let segments = place_segments(exheader)?;
+        let segments = place_segments(exheader, exheader.bss_size)?;
         let mapped_end = segments[2].offset + segments[2].size as usize;
         if code.len() > MAX_IMAGE {
             return Err(LoadError::InvalidFormat);
@@ -259,7 +260,7 @@ impl ArticLoader {
         let process_id = new.id;
 
         // The console does this with `fs:REG`.
-        register_program(m, &process, program_id, ext_data_id(exheader).unwrap_or(0), Path::new(REGISTERED_PATH));
+        register_program(m, &process, program_id, exheader.ext_data_id().unwrap_or(0), Path::new(REGISTERED_PATH));
         m.with::<Fs, _>(|fs, _| fs.register_product(process_id, product));
         run(m, &process, exheader.priority.into(), exheader.stack_size)?;
         Ok(process)
@@ -435,11 +436,7 @@ impl AppLoader for ArticLoader {
     }
     fn memory_mode(&mut self) -> LoadResult<Option<MemoryMode>> {
         let raw = self.exheader()?.system_mode;
-        let mode = self.memory_mode.or_else(|| MemoryMode::from_raw(raw)).unwrap_or_else(|| {
-            log::error!("The title asks for memory mode {raw}, which does not exist");
-            MemoryMode::Prod
-        });
-        Ok(Some(mode))
+        Ok(Some(self.memory_mode.unwrap_or_else(|| old_3ds_mode(raw))))
     }
     fn set_memory_mode(&mut self, mode: MemoryMode) {
         self.memory_mode = Some(mode);
@@ -460,7 +457,7 @@ impl AppLoader for ArticLoader {
     fn code(&mut self) -> LoadResult<Vec<u8>> {
         const OVERHEAD: usize = 0x100;
         let exheader = self.exheader()?;
-        place_segments(exheader)?;
+        place_segments(exheader, exheader.bss_size)?;
         let pages = exheader.text[1] + exheader.rodata[1] + exheader.data[1];
         let mut code = vec![0; pages as usize * PAGE_SIZE as usize];
         let client = self.client()?;
@@ -493,7 +490,7 @@ impl AppLoader for ArticLoader {
         self.program_id.ok_or(FAILED)
     }
     fn ext_data_id(&mut self) -> LoadResult<u64> {
-        ext_data_id(self.exheader()?)
+        self.exheader()?.ext_data_id()
     }
     fn romfs(&mut self) -> LoadResult<Arc<dyn RomFs>> {
         self.open_romfs(false)
@@ -518,45 +515,4 @@ impl Drop for ArticLoader {
             client.stop();
         }
     }
-}
-
-// The next three are those of `loader_ncch` and `Ncch::ext_data_id`, which cannot be used from here.
-
-/// Text, read-only data, and data with the .bss, one behind the other in the image.
-fn place_segments(exheader: &ExHeader) -> LoadResult<[Segment; 3]> {
-    let bss_pages = u64::from(exheader.bss_size.div_ceil(PAGE_SIZE));
-    let parts = [(exheader.text, 0), (exheader.rodata, 0), (exheader.data, bss_pages)];
-    let mut end = 0u64;
-    let mut segments = [Segment::default(); 3];
-    for (segment, ([address, pages, _], more)) in segments.iter_mut().zip(parts) {
-        let size = (u64::from(pages) + more) * u64::from(PAGE_SIZE);
-        if end + size > MAX_IMAGE as u64 {
-            log::error!("The extended header asks for {size:#X} bytes of memory");
-            return Err(LoadError::InvalidFormat);
-        }
-        *segment = Segment { offset: end as usize, addr: VAddr(address), size: size as u32 };
-        end += size;
-    }
-    Ok(segments)
-}
-fn new_3ds_mode(raw: u8) -> New3dsMemoryMode {
-    match raw {
-        0 => New3dsMemoryMode::Legacy,
-        1 => New3dsMemoryMode::Prod,
-        2 => New3dsMemoryMode::Dev1,
-        3 => New3dsMemoryMode::Dev2,
-        _ => {
-            log::error!("The title asks for New 3DS memory mode {raw}, which does not exist");
-            New3dsMemoryMode::Prod
-        }
-    }
-}
-fn ext_data_id(exheader: &ExHeader) -> LoadResult<u64> {
-    if exheader.other_attributes >> 1 == 0 {
-        return Ok(exheader.ext_save_data_id);
-    }
-    // With extended access there are up to six ids of 20 bits. The best guess is that the first is the main save.
-    let ids = [0x240, 0x230].map(|at| u64::from_le_bytes(*exheader.raw[at..].first_chunk().unwrap()));
-    let ids = ids.into_iter().flat_map(|ids| [40, 20, 0].map(|shift| ids >> shift & 0xF_FFFF));
-    ids.into_iter().find(|id| *id != 0).ok_or(LoadError::NotUsed)
 }

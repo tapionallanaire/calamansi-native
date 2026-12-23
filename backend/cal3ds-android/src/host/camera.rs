@@ -280,14 +280,7 @@ impl Cameras {
     /// A frame for a camera of the console. It asks for the picture and the permission here, and not when the camera is
     /// opened: a game opens all three as it starts the driver, which it may do while it loads, with no capture to follow
     /// (Ridge Racer 3D, a second after its start).
-    pub fn frame(
-        &self,
-        which: u8,
-        width: u32,
-        height: u32,
-        format: OutputFormat,
-        rotation: u8,
-    ) -> Option<Vec<u16>> {
+    pub fn frame(&self, which: u8, width: u32, height: u32, format: OutputFormat, rotation: u8) -> Option<Vec<u16>> {
         let which = usize::from(which);
         let mut state = self.state.lock();
         let setting = state.settings.get(which)?.clone();

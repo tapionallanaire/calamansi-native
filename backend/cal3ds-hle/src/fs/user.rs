@@ -758,18 +758,22 @@ impl Fs {
             },
         )
     }
-    pub(super) fn control_secure_save(&mut self, _m: &mut Machine, r: &mut Request) -> KResult {
+    pub(super) fn control_secure_save(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();
         let [action, in_size, out_size] = args.raw()?;
         let (input, output) = (args.mapped()?, args.mapped()?);
         let input = read_buffer(&input, in_size)?;
         let mut out = output_for(&output, out_size)?;
-        self.secure_values.control(action, &input, &mut out)?;
-        if !out.is_empty() {
-            output.write(0, &out)?;
-        }
-        r.reply_ok();
-        Ok(())
+        let (store, inline) = (self.secure_values.clone(), self.are_secure_values_inline(m));
+        let work = move || (store.control(action, &input, &mut out).map(|()| out), Duration::ZERO);
+        self.run(m, r, inline, work, move |_, _, r, out| {
+            let out = out?;
+            if !out.is_empty() {
+                output.write(0, &out)?;
+            }
+            r.reply_ok();
+            Ok(())
+        })
     }
     pub(super) fn set_this_save_data_secure_value(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let mut args = r.args();

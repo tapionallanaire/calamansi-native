@@ -142,6 +142,18 @@ pub struct ExHeader {
     pub resource_limit_category: u8,
     pub kernel_caps: [u32; 28],
 }
+impl ExHeader {
+    /// The extra save data of the title. [`LoadError::NotUsed`] if there is none that it could be.
+    pub fn ext_data_id(&self) -> LoadResult<u64> {
+        if self.other_attributes >> 1 == 0 {
+            return Ok(self.ext_save_data_id);
+        }
+        // With extended access there are up to six ids of 20 bits. The best guess is that the first is the main save.
+        let ids = [0x240, 0x230].map(|at| u64_at(&self.raw, at));
+        let ids = ids.into_iter().flat_map(|ids| [40, 20, 0].map(|shift| ids >> shift & 0xF_FFFF));
+        ids.into_iter().find(|id| *id != 0).ok_or(LoadError::NotUsed)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodePatchInfo {
@@ -311,14 +323,7 @@ impl Ncch {
     }
     /// The extra save data of the title. [`LoadError::NotUsed`] if there is none that it could be.
     pub fn ext_data_id(&self) -> LoadResult<u64> {
-        let exheader = self.exheader.as_ref().ok_or(LoadError::NotUsed)?;
-        if exheader.other_attributes >> 1 == 0 {
-            return Ok(exheader.ext_save_data_id);
-        }
-        // With extended access there are up to six ids of 20 bits. The best guess is that the first is the main save.
-        let ids = [0x240, 0x230].map(|at| u64_at(&exheader.raw, at));
-        let ids = ids.into_iter().flat_map(|ids| [40, 20, 0].map(|shift| ids >> shift & 0xF_FFFF));
-        ids.into_iter().find(|id| *id != 0).ok_or(LoadError::NotUsed)
+        self.exheader.as_ref().ok_or(LoadError::NotUsed)?.ext_data_id()
     }
 
     /// `.code`, `icon`, `banner` or `logo`, unpacked. [`LoadError::NotUsed`] if the title does not have it.

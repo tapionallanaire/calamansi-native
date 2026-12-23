@@ -471,7 +471,7 @@ impl AppLoader for NcchLoader {
 }
 /// Text, read-only data, data, one behind the other in the image. `bss_size` comes behind the pages of the data: whether
 /// the console adds it to the data's size in bytes is not known.
-fn place_segments(exheader: &ExHeader, bss_size: u32) -> LoadResult<[Segment; 3]> {
+pub(crate) fn place_segments(exheader: &ExHeader, bss_size: u32) -> LoadResult<[Segment; 3]> {
     let bss_pages = u64::from(bss_size.div_ceil(PAGE_SIZE));
     let parts = [(exheader.text, 0), (exheader.rodata, 0), (exheader.data, bss_pages)];
     let mut end = 0u64;
@@ -511,13 +511,13 @@ fn is_gba_virtual_console(code: &[u8]) -> bool {
     code.last_chunk::<0x10>().is_some_and(|footer| footer.starts_with(b".CAA\x01\0\0\0"))
 }
 
-fn old_3ds_mode(raw: u8) -> MemoryMode {
+pub(crate) fn old_3ds_mode(raw: u8) -> MemoryMode {
     MemoryMode::from_raw(raw).unwrap_or_else(|| {
         log::error!("The title asks for memory mode {raw}, which does not exist");
         MemoryMode::Prod
     })
 }
-fn new_3ds_mode(raw: u8) -> New3dsMemoryMode {
+pub(crate) fn new_3ds_mode(raw: u8) -> New3dsMemoryMode {
     match raw {
         0 => New3dsMemoryMode::Legacy,
         1 => New3dsMemoryMode::Prod,

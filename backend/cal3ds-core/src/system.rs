@@ -437,7 +437,8 @@ impl Backend {
         if !self.base_settings.enable_rpc_server {
             self.rpc = None;
         } else if self.rpc.is_none() {
-            self.rpc = RpcServer::listen(self.work.clone()).inspect_err(|error| log::error!("RPC server: {error}")).ok();
+            self.rpc =
+                RpcServer::listen(self.work.clone()).inspect_err(|error| log::error!("RPC server: {error}")).ok();
         }
         self.listen_in_waits();
         Ok(())

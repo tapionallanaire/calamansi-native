@@ -29,6 +29,8 @@ pub struct Budget {
     pub uniform: u64,
     /// One block of memory for images.
     pub image_block: u64,
+    /// The most that the allocator takes from the driver at a time for all else. `None` is what it takes by itself.
+    pub allocator_block: Option<u64>,
 }
 impl Budget {
     const LOW_MAX: u64 = 4608 * MIB;
@@ -41,9 +43,16 @@ impl Budget {
         stream: 64 * MIB,
         uniform: 8 * MIB,
         image_block: 64 * MIB,
+        allocator_block: None,
     };
-    const MID: Self =
-        Self { tier: Tier::Mid, upload: 128 * MIB, stream: 32 * MIB, image_block: 32 * MIB, ..Self::STANDARD };
+    const MID: Self = Self {
+        tier: Tier::Mid,
+        upload: 128 * MIB,
+        stream: 32 * MIB,
+        image_block: 32 * MIB,
+        allocator_block: Some(32 * MIB),
+        ..Self::STANDARD
+    };
     const LOW: Self = Self {
         tier: Tier::Low,
         upload: 64 * MIB,
@@ -51,6 +60,7 @@ impl Budget {
         stream: 16 * MIB,
         uniform: 4 * MIB,
         image_block: 16 * MIB,
+        allocator_block: Some(16 * MIB),
     };
 
     /// `installed` is the usable memory of the host in bytes, 0 if unknown.
@@ -77,6 +87,7 @@ mod tests {
             assert_eq!(budget.tier, Tier::Standard);
             let sizes = [budget.upload, budget.download, budget.stream, budget.uniform, budget.image_block];
             assert_eq!(sizes, [512, 16, 64, 8, 64].map(|size| size * MIB));
+            assert_eq!(budget.allocator_block, None);
         }
     }
     #[test]
@@ -86,6 +97,7 @@ mod tests {
             assert_eq!(budget.tier, Tier::Mid);
             let sizes = [budget.upload, budget.download, budget.stream, budget.uniform, budget.image_block];
             assert_eq!(sizes, [128, 16, 32, 8, 32].map(|size| size * MIB));
+            assert_eq!(budget.allocator_block, Some(32 * MIB));
         }
     }
     #[test]
@@ -96,7 +108,8 @@ mod tests {
             let sizes = [budget.upload, budget.download, budget.stream, budget.uniform, budget.image_block];
             assert_eq!(sizes, [64, 8, 16, 4, 16].map(|size| size * MIB));
             let upfront: u64 = sizes.iter().sum();
-            assert!(upfront <= 160 * MIB);
+            assert_eq!(budget.allocator_block, Some(16 * MIB));
+            assert!(upfront + 16 * MIB <= 160 * MIB);
             let standard = Budget::STANDARD;
             let all = standard.upload + standard.download + standard.stream + standard.uniform + standard.image_block;
             assert!(all - upfront >= 512 * MIB);

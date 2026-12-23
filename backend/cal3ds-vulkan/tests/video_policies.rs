@@ -16,9 +16,6 @@
 //! | `work_rules.cpp` | `cal3ds-video`: `eye_rules`, `work_rules` |
 //!
 //! Below is what those leave out: which small buffer makes room for a new one when they differ in age.
-//!
-//! Missing: `MemoryBudgetPolicy` also limits the blocks of the allocator (16 MiB on low memory, 32 MiB on mid), which
-//! `device::budget` has no value for.
 
 use cal3ds_api::PAddr;
 use cal3ds_pica::policies::BlurBuffer;
