@@ -1,0 +1,21 @@
+# Kid Icarus: Uprising (CTR-P-AKDE, USA)
+
+# ---- Identity ----
+title_id	0004000000030100
+product_code	CTR-P-AKDE
+name	Kid Icarus: Uprising
+region	USA
+status	Supported
+
+# ---- Baseline & Gates ----
+baseline	0
+
+# ---- Tested Defaults ----
+res_scale	2
+anti_aliasing	0
+swap_screens	0
+texture_packs	1
+
+# ---- Build & Discovery ----
+search_tokens	kid icarus
+notes	Not run on a device yet

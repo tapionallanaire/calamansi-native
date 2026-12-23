@@ -85,3 +85,5 @@ Run `python tools/check_profiles.py --gates` after editing `docs/env_switches.ts
 | [Luigi's Mansion](00040000001D1900/game.tsv) | `00040000001D1900` | `CTR-P-BGNE` | USA | 0 | Supported |
 | [Pokemon X Legacy](000400000E4C3100/game.tsv) | `000400000E4C3100` | `CTR-P-EKJA` | USA | 0 | Supported |
 | [Pokemon Y Legacy](000400000E4C3200/game.tsv) | `000400000E4C3200` | `CTR-P-EK2A` | USA | 0 | Supported |
+| [Kid Icarus: Uprising](0004000000030100/game.tsv) | `0004000000030100` | `CTR-P-AKDE` | USA | 0 | Supported |
+| [Monster Hunter Stories](00040000001BC500/game.tsv) | `00040000001BC500` | `CTR-P-AAHE` | USA | 0 | Supported |
