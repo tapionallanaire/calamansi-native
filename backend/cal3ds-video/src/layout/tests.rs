@@ -4,6 +4,7 @@
 //! then touches: the point, the pixel of a press there, and that of a drag to it.
 
 use super::*;
+use cal3ds_api::settings::AppPlace;
 use std::fmt::{Debug, Write};
 use std::sync::Arc;
 
@@ -293,4 +294,42 @@ fn a_tap_between_two_reads_is_seen_once() {
     assert_eq!(reader.read(), Some([3, 4]));
     state.set(None);
     assert_eq!(reader.read(), None);
+}
+
+#[test]
+fn the_app_places_the_screens_itself() {
+    let place = |rect, bottom_screen| AppPlace { rect, bottom_screen };
+    let of = |places: Vec<AppPlace>, render_3d| {
+        let layout = Some(AppLayout { places, opacity: 0.5 });
+        // The options of the files do not count, and neither does the smallest size.
+        let settings = Settings {
+            app_layout: [layout, None],
+            layout_option: LayoutOption::SideScreen,
+            render_3d,
+            render_3d_which_display: StereoWhichDisplay::Both,
+            ..Settings::default()
+        };
+        FramebufferLayout::from_settings(Display::Primary, 200, 100, true, &settings)
+    };
+    let (whole, corner) = ([0.0, 0.0, 1.0, 1.0], [0.5, 0.25, 1.0, 0.75]);
+    let rect = |left, top, right, bottom| Rect { left, top, right, bottom };
+
+    let over = of(vec![place(whole, false), place(corner, true)], StereoRenderOption::Off);
+    assert_eq!((over.width, over.height), (200, 100));
+    assert_eq!((over.top, over.bottom), (Some(rect(0, 0, 200, 100)), Some(rect(100, 25, 200, 75))));
+    assert_eq!((over.top_opacity, over.bottom_opacity, over.bottom_first), (1.0, 0.5, false));
+    assert_eq!(over.touch(150, 50, false), Some([160, 120]));
+
+    let traded = of(vec![place(whole, true), place(corner, false), place(corner, true)], StereoRenderOption::Off);
+    assert_eq!((traded.top_opacity, traded.bottom_opacity, traded.bottom_first), (0.5, 1.0, true));
+    assert_eq!(traded.additional, Some((rect(100, 25, 200, 75), true)));
+
+    // A screen that is not there still says how large to draw.
+    let bottom = of(vec![place(whole, true)], StereoRenderOption::Off);
+    assert_eq!((bottom.top, bottom.additional), (None, None));
+    assert_eq!(bottom.scaling_ratio(), of(vec![], StereoRenderOption::Off).scaling_ratio());
+
+    // Each eye has half of the window.
+    let eyes = of(vec![place(corner, false)], StereoRenderOption::SideBySideFull);
+    assert_eq!((eyes.width, eyes.top), (200, Some(rect(50, 25, 100, 75))));
 }

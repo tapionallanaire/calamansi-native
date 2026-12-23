@@ -3,6 +3,7 @@ package org.calamansi.native3ds
 import android.app.Activity
 import android.app.AlertDialog
 import android.text.InputFilter
+import android.text.InputType
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -34,7 +35,11 @@ class GameKeyboard(private val act: Activity) {
         val last = labels.lastIndex
 
         val edit = EditText(act).apply {
-            setSingleLine()
+            // the last three are of a game in emulation only
+            if (prompt.optBoolean("multiline")) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE else setSingleLine()
+            if (prompt.optBoolean("password")) {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setText(prompt.optString("text", ""))
             if (maxLength > 0) filters = arrayOf(InputFilter.LengthFilter(maxLength))
@@ -71,6 +76,7 @@ class GameKeyboard(private val act: Activity) {
             shown.getButton(place)?.setOnClickListener { answer(button) }
         }
         edit.requestFocus()
+        if (!prompt.isNull("error")) edit.error = prompt.optString("error").ifEmpty { null } // the game's word on the text before
         dialog = shown
     }
 }

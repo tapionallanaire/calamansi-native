@@ -107,7 +107,8 @@ fn keep_open(
             .error_callback(Box::new(move |_, error| drop(lost.send(Command::Lost(number, error)))))
             .open_stream()?;
         if least_buffer != 0 {
-            stream.set_buffer_size_in_frames(least_buffer.max(2 * stream.frames_per_burst()))?;
+            // ndk 0.9 takes the size that the system answers with for an error. The size in use is in the log below.
+            let _ = stream.set_buffer_size_in_frames(least_buffer.max(2 * stream.frames_per_burst()));
         }
         stream.request_start()?;
         Ok::<_, AudioError>(stream)

@@ -51,13 +51,14 @@ class RunStateLog(private val tag: String) {
     }
 }
 
-/** Why the game stopped, until the player has read it. */
+/** Why the game stopped, until the player has read it. [onEmulate] is null where the game can't be played that way instead. */
 fun gameStoppedDialog(
     activity: Activity,
     message: String,
     canRebuild: Boolean,
     onRestart: () -> Unit,
     onRebuild: () -> Unit,
+    onEmulate: (() -> Unit)?,
     onLeave: () -> Unit,
 ): AlertDialog = Sheet(activity)
     .setTitle("Game stopped")
@@ -65,4 +66,5 @@ fun gameStoppedDialog(
     .setCancelable(false)
     .setPositiveButton("Return to library") { _, _ -> onLeave() }
     .setNegativeButton(if (canRebuild) "Build again" else "Restart") { _, _ -> if (canRebuild) onRebuild() else onRestart() }
+    .also { sheet -> if (onEmulate != null) sheet.setNeutralButton("Play with emulation") { _, _ -> onEmulate() } }
     .show()

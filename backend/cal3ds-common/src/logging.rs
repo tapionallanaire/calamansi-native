@@ -482,6 +482,29 @@ impl log::Log for Logger {
 }
 
 static LOGGER: OnceLock<Logger> = OnceLock::new();
+/// The app hands the lines on, so [`init`] leaves its logger installed.
+static HANDED_ON: AtomicBool = AtomicBool::new(false);
+
+/// For an app that has a logger of its own, of which a process has one: it gives this one each line. Call it before
+/// [`init`], until which nothing is logged here.
+pub fn handed_on() -> &'static dyn log::Log {
+    struct HandOn;
+    impl log::Log for HandOn {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            LOGGER.get().is_some_and(|logger| logger.enabled(metadata))
+        }
+        fn log(&self, record: &log::Record) {
+            if let Some(logger) = LOGGER.get() {
+                logger.log(record);
+            }
+        }
+        fn flush(&self) {
+            flush();
+        }
+    }
+    HANDED_ON.store(true, Relaxed);
+    &HandOn
+}
 
 /// Installs the logger. A second call changes the filter, the regular expression and `instant` only.
 ///
@@ -509,7 +532,7 @@ pub fn init(config: LogConfig) {
     errors.extend(logger.set_rules(&config));
     if first {
         logger.start();
-        if log::set_logger(logger).is_err() {
+        if !HANDED_ON.load(Relaxed) && log::set_logger(logger).is_err() {
             errors.push("Another logger is installed. Only critical messages reach this one.".into());
         }
         let previous = std::panic::take_hook();
