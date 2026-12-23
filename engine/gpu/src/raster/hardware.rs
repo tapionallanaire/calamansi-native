@@ -2088,6 +2088,17 @@ fn with_samples(mut keys: Vec<PipelineKey>, samples: u32) -> Vec<PipelineKey> {
     keys
 }
 
+/// the blend, color mask and logic op a draw goes in with. Qualcomm's own driver (the Adreno 740's
+/// 0676.53) keeps no depth from a draw whose mask leaves out every color, so there it writes colors
+/// blended to what they were. Kid Icarus draws Pit's depth alone b4 fading him out near the camera,
+/// w/o it every layer of him showed thru
+fn kept_colors(blend: Option<u32>, mask: u32, logic_op: Option<LogicOp>, loses_depth: bool) -> (Option<u32>, u32, Option<LogicOp>) {
+    // nothing times the source plus one times the target
+    const KEEP: u32 = 0x1010_0000;
+    // a logic op would go b4 the blend
+    if mask == 0 && loses_depth { (Some(KEEP), 0xF, None) } else { (blend, mask, logic_op) }
+}
+
 /// what the PICA's blend function register asks for
 fn blend_equation(config: u32) -> vk::ColorBlendEquationEXT {
     let factor = |raw: u32| {
@@ -2711,6 +2722,8 @@ pub struct Hardware {
     logic_ops: bool,
     /// the state draws set as they go, and what sets it
     dynamic: Dynamic,
+    /// does a draw that writes no color lose its depth too, see kept_colors
+    loses_depth: bool,
     blend_state: Option<ash::ext::extended_dynamic_state3::Device>,
     logic_op_state: Option<ash::ext::extended_dynamic_state2::Device>,
     /// where the batch copied programs, by their fingerprints
@@ -3102,6 +3115,7 @@ impl Hardware {
                 compiler,
                 logic_ops,
                 dynamic,
+                loses_depth: driver_id(&instance, physical) == vk::DriverId::QUALCOMM_PROPRIETARY,
                 blend_state,
                 logic_op_state,
                 programs: QuickMap::default(),
@@ -6758,6 +6772,7 @@ impl Hardware {
             }
             logic_op = None;
         }
+        let (blend, drawn_mask, logic_op) = kept_colors(blend, color_mask, logic_op, self.loses_depth);
         // only the bits the shader reads, so draws that differ elsewhere share a pipeline
         let mut fragment = [0u32; FRAGMENT_CONSTANTS];
         for (i, base) in STAGE_REGISTERS.into_iter().enumerate() {
@@ -6794,7 +6809,7 @@ impl Hardware {
         let key = PipelineKey {
             blend: blend.filter(|_| !dynamic.blend),
             logic_op: logic_op.filter(|_| !dynamic.logic_op),
-            mask: if dynamic.blend { 0xF } else { color_mask },
+            mask: if dynamic.blend { 0xF } else { drawn_mask },
             depth: render_depth.is_some(),
             samples,
             vertex,
@@ -6941,7 +6956,7 @@ impl Hardware {
             writable,
             blend_constants: r[REG_BLEND_COLOR].to_le_bytes().map(|c| c as f32 / 255.0),
             blend,
-            color_mask,
+            color_mask: drawn_mask,
             logic_op,
             views,
             samplers,
@@ -11422,6 +11437,19 @@ mod tests {
         assert!(!shades_on(None, Device::INTEGRATED_GPU, turnip, true));
         assert!(shades_on(None, Device::DISCRETE_GPU, DriverId::NVIDIA_PROPRIETARY, true));
         assert!(!shades_on(Some(false), Device::DISCRETE_GPU, DriverId::NVIDIA_PROPRIETARY, true));
+    }
+
+    #[test]
+    fn a_draw_of_depth_alone_keeps_the_colors_where_the_driver_needs_them_written() {
+        let clear = Some(LogicOp::Clear);
+        assert_eq!(kept_colors(Some(0x0176_0000), 0, clear, false), (Some(0x0176_0000), 0, clear));
+        assert_eq!(kept_colors(Some(0x0176_0000), 7, clear, true), (Some(0x0176_0000), 7, clear));
+        let (blend, mask, logic_op) = kept_colors(None, 0, clear, true);
+        assert_eq!((mask, logic_op), (0xF, None));
+        let kept = blend_equation(blend.unwrap());
+        assert!(kept.color_blend_op == vk::BlendOp::ADD && kept.alpha_blend_op == vk::BlendOp::ADD);
+        assert!(kept.src_color_blend_factor == vk::BlendFactor::ZERO && kept.src_alpha_blend_factor == vk::BlendFactor::ZERO);
+        assert!(kept.dst_color_blend_factor == vk::BlendFactor::ONE && kept.dst_alpha_blend_factor == vk::BlendFactor::ONE);
     }
 
     #[test]
