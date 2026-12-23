@@ -17,6 +17,7 @@ import org.calamansi.native3ds.content.ContentSheet
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.home.GameStart
 import org.calamansi.native3ds.home.Library
+import org.calamansi.native3ds.home.LibraryBridge
 import org.calamansi.native3ds.home.Picks
 import org.calamansi.native3ds.movies.HdMovies
 import org.calamansi.native3ds.movies.HdMoviesSheet
@@ -92,8 +93,11 @@ internal object GameActions {
         "import_save" to forGame { act, tid, _ -> SaveSheet.of(act).bringIn(tid, GameFacts.name(act, tid)) },
         "precompile" to forGame(fits = GameFacts::built) { act, tid, _ -> ShaderPrecompile.show(act, ShaderPrecompile.game(act, tid, GameFacts.name(act, tid))) },
         "clear_shaders" to forGame(
-            { act, tid -> Sizes.text(GameFacts.buildDir(act, tid).listFiles { file -> file.name.startsWith("vk_pipeline_cache.") }.orEmpty().sumOf { it.length() }) },
-            GameFacts::built,
+            { act, tid ->
+                val native = GameFacts.buildDir(act, tid).listFiles { file -> file.name.startsWith("vk_pipeline_cache.") }.orEmpty().sumOf { it.length() }
+                Sizes.text(native + LibraryBridge.shaderCache(act, tid))
+            },
+            { act, tid -> GameFacts.built(act, tid) || LibraryBridge.shaderCache(act, tid) > 0 },
         ) { act, tid, changed -> clearShaders(act, tid, changed) },
         "build" to forGame(
             { act, tid -> GameFacts.of(act, tid).let { if (building(tid)) "Building now" else if (it.outdated.isNotEmpty()) "Out of date" else if (it.built) "Built" else null } },
@@ -163,7 +167,8 @@ internal object GameActions {
         if (GameSession.playing(act)) return toast(act, "Close the game first.")
         // shaders still being made would be written again
         ShaderPrecompile.stopThen {
-            val cleared = NativeBridge.nativeClearShaderCache(GameFacts.buildDir(act, tid).absolutePath) >= 0
+            val native = !GameFacts.built(act, tid) || NativeBridge.nativeClearShaderCache(GameFacts.buildDir(act, tid).absolutePath) >= 0
+            val cleared = LibraryBridge.shaderCache(act, tid, delete = true) == 0L && native
             toast(act, if (cleared) "The shader cache is cleared." else "The shader cache could not be removed.")
             changed()
         }

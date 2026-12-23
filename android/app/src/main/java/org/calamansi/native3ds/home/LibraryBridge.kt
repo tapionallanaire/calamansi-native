@@ -9,6 +9,9 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.ShortBuffer
 
+/** The emulation's folder in a folder of saves (`GameKey.dataDir`): `user_folder` in crates/ctr-android/src/emulated.rs. */
+internal fun emulationDir(saveRoot: File) = File(saveRoot, "emulation")
+
 /**
  * The game files as the emulation reads them, in every format it takes, and the titles installed for it. Only asked
  * while emulation works. Native side: crates/ctr-android/src/library.rs. All but [known] read files: not on the main thread.
@@ -19,7 +22,7 @@ object LibraryBridge {
     }
 
     /** The emulation's own folder with its console and what is installed in it; a ROM hack has one of its own. */
-    fun userDir(context: Context, key: String = ""): File = File(GameKey.dataDir(context, key), "emulation")
+    fun userDir(context: Context, key: String = ""): File = emulationDir(GameKey.dataDir(context, key))
 
     private fun user(context: Context) = userDir(context).path
     private fun cache(context: Context) = File(context.filesDir, "library.bin").path
@@ -50,6 +53,11 @@ object LibraryBridge {
 
     fun uninstall(user: File, titleId: String): Boolean = nativeUninstall(user.path, titleId.toLong(16))
 
+    /** Bytes of the shaders the emulation keeps for a game. */
+    fun shaderCache(context: Context, key: String, delete: Boolean = false): Long =
+        nativeShaderCache(userDir(context, key).path, GameKey.programId(key).toLong(16), delete)
+
+    private external fun nativeShaderCache(user: String, titleId: Long, delete: Boolean): Long
     private external fun nativeScan(user: String, cache: String, paths: String): String
     private external fun nativeRead(user: String, path: String): String?
     private external fun nativeKnown(user: String, cache: String): String

@@ -1,5 +1,8 @@
 package org.calamansi.native3ds
 
+import org.calamansi.native3ds.content.GameKey
+import org.calamansi.native3ds.home.emulationDir
+import org.calamansi.native3ds.settings.Way
 import java.io.File
 
 /**
@@ -31,6 +34,12 @@ class StateFiles(saveRoot: File, val titleId: String) {
     }
 
     companion object {
+        /** Those of one way of playing: the other can't load them. [saveRoot] is `GameKey.dataDir`. */
+        fun of(saveRoot: File, titleId: String, way: Way) = when (way) {
+            Way.NATIVE -> StateFiles(saveRoot, titleId)
+            Way.EMULATION -> StateFiles(emulationDir(saveRoot), GameKey.programId(titleId))
+        }
+
         const val QUICK = 0
         val NUMBERED = 1..9
     }

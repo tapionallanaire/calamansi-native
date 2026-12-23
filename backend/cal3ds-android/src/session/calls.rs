@@ -8,7 +8,7 @@
 
 use cal3ds_api::host::{HostCommand, HostEvent, KeyboardRequest};
 use cal3ds_common::container::{Z3dsMetadata, compress_z3ds_with, decompress_z3ds};
-use cal3ds_common::files::{self, UserPath};
+use cal3ds_common::files::{self, UserDirs, UserPath};
 use cal3ds_common::{hitch_tracker, host, logging};
 use cal3ds_core::cheats::{Cheat, Cheats};
 use cal3ds_core::{loader, save_state};
@@ -473,7 +473,7 @@ impl Frontend {
                 if shader_pack::is_downloaded(&folder) { shader_pack::presets(&folder).into() } else { Value::Null }
             }
             Call::DownloadShaderPresets {} => self.download_shader_presets(shader_pack::URL).map_err(text_of)?,
-            Call::DeleteShaderCache { title } => done(self.delete_shader_cache(title)),
+            Call::DeleteShaderCache { title } => done(delete_shader_cache(&self.dirs, title)),
             Call::Log { level, text } => {
                 match level {
                     LogLevel::Debug => log::debug!(target: LOG, "{text}"),
@@ -660,22 +660,6 @@ impl Frontend {
         match result {
             Err(error) if error.kind() == ErrorKind::Interrupted => Ok(Value::Null),
             result => result.map(Value::from),
-        }
-    }
-
-    fn delete_shader_cache(&self, title: u64) {
-        let folder = self.dirs.path(UserPath::Shader).join("vulkan");
-        let title = format!("{title:016X}");
-        for folder in [folder.join("transferable"), folder.join("pipeline")] {
-            for name in files::list(&folder).unwrap_or_default() {
-                if name.starts_with(&title) {
-                    let path = folder.join(name);
-                    log::info!(target: LOG, "Deleting shader file: {}", path.display());
-                    if let Err(error) = files::delete(&path) {
-                        log::error!(target: LOG, "{} is still there: {error}", path.display());
-                    }
-                }
-            }
         }
     }
 
@@ -918,4 +902,25 @@ fn keyboard_data(request: KeyboardRequest) -> Value {
         "preventProfanity": request.prevent_profanity,
         "error": request.error,
     })
+}
+
+/// The files with the shaders that a title was seen to use.
+pub fn shader_cache(dirs: &UserDirs, title: u64) -> Vec<PathBuf> {
+    let folder = dirs.path(UserPath::Shader).join("vulkan");
+    let title = format!("{title:016X}");
+    let of_title = |folder: PathBuf| {
+        let names = files::list(&folder).unwrap_or_default().into_iter().filter(|name| name.starts_with(&title));
+        names.map(|name| folder.join(name)).collect::<Vec<_>>()
+    };
+    [folder.join("transferable"), folder.join("pipeline")].into_iter().flat_map(of_title).collect()
+}
+
+/// The title must not run.
+pub fn delete_shader_cache(dirs: &UserDirs, title: u64) {
+    for path in shader_cache(dirs, title) {
+        log::info!(target: LOG, "Deleting shader file: {}", path.display());
+        if let Err(error) = files::delete(&path) {
+            log::error!(target: LOG, "{} is still there: {error}", path.display());
+        }
+    }
 }

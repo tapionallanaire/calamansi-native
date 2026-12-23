@@ -53,11 +53,6 @@ const BUTTONS: [(u32, i32); 14] = [
 /// The emulation's log takes the lines of the process. Apart from [`GAME`], whose lock may be held where something logs.
 pub(crate) static LOGS: AtomicBool = AtomicBool::new(false);
 
-/// The folder with the emulation's console, its settings and its shaders, for the saves in `save_root`. Kotlin has the
-/// same one (`EmulatedGame.momentsRoot`).
-pub(crate) fn user_folder(save_root: &Path) -> PathBuf {
-    save_root.join("emulation")
-}
 /// Percent and whether it charges, as the app told it last. Games come after it.
 static BATTERY: Mutex<Option<(u8, bool)>> = Mutex::new(None);
 
@@ -71,6 +66,11 @@ pub(crate) fn set_battery(percent: u8, charging: bool) {
 /// The app's moments of this way of playing. The other way cannot load them, so they are apart from its own.
 fn states(save_root: &Path, title_id: u64) -> StateFiles {
     StateFiles::new(&save_root.join("emulation"), title_id)
+/// The folder with the emulation's console, its settings and its shaders, for the saves in `save_root`. Kotlin has the
+/// same one (`EmulatedGame.momentsRoot`).
+pub(crate) fn user_folder(save_root: &Path) -> PathBuf {
+    save_root.join("emulation")
+}
 }
 
 /// What `EmulatedGame.kt` says.

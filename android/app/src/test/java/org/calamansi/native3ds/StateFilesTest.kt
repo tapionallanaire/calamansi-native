@@ -1,5 +1,6 @@
 package org.calamansi.native3ds
 
+import org.calamansi.native3ds.settings.Way
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,6 +10,20 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class StateFilesTest {
+    /** A moment of one way must never show up in the other, also for a ROM hack, which has a folder of its own. */
+    @Test
+    fun eachWayHasItsOwn() {
+        val tid = "0004000000123400"
+        val (native, emulation) = Way.entries.map { StateFiles.of(temp.root, tid, it) }
+        for ((files, other) in listOf(native to emulation, emulation to native)) {
+            val state = files.slot(1).state
+            state.parentFile!!.mkdirs()
+            state.writeText("x")
+            assertTrue(files.slot(1).exists && !other.slot(1).exists)
+            assertTrue(files.delete(1))
+        }
+    }
+
     @get:Rule val temp = TemporaryFolder()
 
     /** The names `ctr_runtime::states` writes; its tests hold the same ones. */

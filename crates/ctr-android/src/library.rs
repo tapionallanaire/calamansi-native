@@ -3,6 +3,7 @@
 
 use super::{android_log, jstr, ret_jstr};
 use cal3ds_android::game_info::{self, GameInfo, MetadataCache};
+use cal3ds_android::session::calls;
 use cal3ds_common::container::{open_z3ds, TarArchive};
 use cal3ds_common::files::{self, RandomRead, UserDirs};
 use cal3ds_core::loader;
@@ -284,6 +285,22 @@ pub extern "system" fn Java_org_calamansi_native3ds_home_LibraryBridge_nativeUni
     let media = title_paths::media_type(title_id);
     let there = files::exists(&title_paths::content_folder(&dirs, media, title_id));
     (!there || am_install::uninstall(&dirs, media, title_id).is_ok()).into()
+}
+
+/// The bytes of the shaders kept for a title, after they were deleted if `delete` says so.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_home_LibraryBridge_nativeShaderCache(
+    mut env: JNIEnv,
+    _cls: JClass,
+    user: JString,
+    title_id: jlong,
+    delete: jboolean,
+) -> jlong {
+    let (dirs, title_id) = (dirs(&mut env, &user), title_id as u64);
+    if delete != 0 {
+        calls::delete_shader_cache(&dirs, title_id);
+    }
+    calls::shader_cache(&dirs, title_id).iter().filter_map(|file| Some(file.metadata().ok()?.len())).sum::<u64>() as jlong
 }
 
 #[cfg(test)]
