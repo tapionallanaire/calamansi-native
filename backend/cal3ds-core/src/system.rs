@@ -7,11 +7,14 @@
 //! - `schedule` gives the cores their slices.
 //! - `events` is what the console does at a VBlank and at a tick of the DSP.
 //!
+//! - `pending_work` is what GDB and scripts ask while the limiter waits.
+//!
 //! A reset makes a new [`Machine`], but keeps the memory and the GPU, which are put back to how they were before the
-//! first boot: a [`BackendHandle`] has the GPU, and the GPU has the windows of the app. So a session stays the model of
-//! the console it began as, Old or New 3DS, until the app opens the title again.
+//! first boot: a [`BackendHandle`] has the GPU, and the GPU has the windows of the app. The memory is that of a New 3DS
+//! also for an Old one, as in the C++, so that a reset or a state can change the model; see [`regions`].
 
 pub(crate) mod events;
+pub(crate) mod pending_work;
 mod schedule;
 #[cfg(test)]
 mod tests;
@@ -19,6 +22,7 @@ mod tests;
 use cal3ds_api::gpu::{GpuPort, Screenshot};
 use cal3ds_api::host::{Display, Host, HostCommand, HostEvent, NativeWindow};
 use cal3ds_api::pacing::Pacing;
+use cal3ds_api::regions::{FCRAM_PADDR, FCRAM_SIZE, N3DS_EXTRA_RAM_PADDR};
 use cal3ds_api::settings::AudioEmulation;
 use cal3ds_api::{CpuState, KResult, PAddr, Settings, StateMode, StateReader, StateWriter};
 use cal3ds_common::files::{self, UserDirs, UserPath};
@@ -55,7 +59,7 @@ use cal3ds_kernel::perf::{FrameLimiter, PerfResults, PerfStats};
 use cal3ds_kernel::process::{MemoryMode, New3dsCapabilities, New3dsMemoryMode, Process, initial_time};
 use cal3ds_kernel::timing::{Timing, initial_ticks};
 use cal3ds_kernel::{Kernel, Machine};
-use cal3ds_mem::GuestMemory;
+use cal3ds_mem::{GuestMemory, GuestSlice};
 use cal3ds_net::room::GameInfo;
 use cal3ds_net::room_member::RoomMember;
 use cal3ds_video::frame_liveness::FrameLiveness;
@@ -76,6 +80,7 @@ use crate::loader::LOADERS;
 use crate::rpc::RpcServer;
 use crate::run_ahead::RunAhead;
 use crate::session::{BackendHandle, MovieRequest, OpenError, OpenRequest, RunOutcome};
+use pending_work::PendingWork;
 use schedule::tally::SliceTally;
 use schedule::{DebugNotes, Watch};
 
@@ -170,6 +175,8 @@ pub struct Backend {
     pub(crate) gdb: Option<GdbStub>,
     pub(crate) rpc: Option<RpcServer>,
     pub(crate) dumper: Option<Dumper>,
+    /// Tells the wait for the next frame that `gdb` or `rpc` have something to do.
+    pub(crate) work: Arc<PendingWork>,
     pub(crate) paused: bool,
 
     /// After the machine: the modules are gone before the GPU is.
@@ -185,7 +192,7 @@ pub struct Backend {
     /// For checkpoints of Run-Ahead.
     pub(crate) transfer: HostStateTransfer,
     pub(crate) checkpoints: u8,
-    /// Of the host. Those of the machine may have another speed limit.
+    /// Of the host. Those of the machine may have another speed limit, and always have the model that it is.
     base_settings: Arc<Settings>,
     pub(crate) exceptions: ExceptionHandler,
     pub(crate) watch: Watch,
@@ -273,6 +280,7 @@ impl Backend {
             gdb: None,
             rpc: None,
             dumper: None,
+            work: Arc::default(),
             paused: false,
             video,
             video_at_start,
@@ -430,6 +438,7 @@ impl Backend {
         } else if self.rpc.is_none() {
             self.rpc = RpcServer::listen().inspect_err(|error| log::error!("RPC server: {error}")).ok();
         }
+        self.listen_in_waits();
         Ok(())
     }
 
@@ -505,6 +514,7 @@ impl Backend {
                 return if self.over { RunOutcome::Fault } else { RunOutcome::Frame };
             }
             if !goes_on {
+                self.finish_wait();
                 if self.uses_run_ahead() {
                     self.run_ahead_engaged = true;
                     self.run_ahead_boundary();
@@ -515,6 +525,11 @@ impl Backend {
     }
 
     fn wait_for_command(&mut self) -> RunOutcome {
+        if self.has_listener() {
+            // A debugger asks many small things in a row. The commands of the app are looked at right after.
+            self.work.wait_until(Instant::now() + PAUSED_WAIT);
+            return if self.over { RunOutcome::Exited } else { RunOutcome::Paused };
+        }
         match self.commands.recv_timeout(PAUSED_WAIT) {
             Ok(command) => self.handle_command(command),
             Err(RecvTimeoutError::Timeout) => {}
@@ -717,9 +732,12 @@ impl Backend {
         state: Option<LleModules>,
     ) -> Result<(), OpenError> {
         self.stop_dumping();
-        // The console takes back a speed that a program chose.
-        self.machine.settings = self.base_settings.clone();
-        let settings = self.base_settings.clone();
+        // The loader says which title comes next, if that has a name.
+        self.setup.tell_title_is_over();
+        // A state has the model it was saved on. Any other start takes the one of the settings, and takes back the speed
+        // that a program chose.
+        let model = mode.filter(|_| state.is_some()).map_or(self.base_settings.is_new_3ds, MemoryMode::is_new_3ds);
+        let settings = with_model(&self.base_settings, model);
         self.loader = self.setup.open_loader(&self.setup.path, &settings)?;
         let plan = Plan::of(&mut *self.loader, &settings, mode, carried.plugin.as_ref())?;
         let (mem, pacing, video) = (self.machine.mem.clone(), self.machine.pacing.clone(), self.video.clone());
@@ -732,7 +750,7 @@ impl Backend {
         video.load(&mut start).expect("the GPU reads what it wrote");
         video.apply_settings(&settings, plan.program_id);
         mem.reset_for_state_load();
-        clear_memory(&mem);
+        clear_memory(&mem, plan.mode);
         // The recompiler is there once in the process, so the old cores go first.
         self.cores.clear();
         self.cores = self.setup.make_cores(&plan, &settings);
@@ -745,22 +763,17 @@ impl Backend {
     /// Between frames only.
     pub fn apply_settings(&mut self, settings: Arc<Settings>) {
         self.take_back_run_ahead();
-        let is_new_3ds = self.base_settings.is_new_3ds;
-        let settings = if settings.is_new_3ds == is_new_3ds {
-            settings
-        } else {
-            log::warn!("The model of the console changes when the title is opened again");
-            Arc::new(Settings { is_new_3ds, ..Settings::clone(&settings) })
-        };
         let before = std::mem::replace(&mut self.base_settings, settings.clone());
         let m = &mut self.machine;
         if before.frame_limit != settings.frame_limit {
             m.frame_limit_override = None;
         }
-        m.settings = settings;
+        // Another model counts from the next reset on.
+        m.settings = with_model(&settings, m.settings.is_new_3ds);
         self.follow_speed_limit();
 
         self.toggle_debugger();
+        self.listen_in_waits();
         // The handlers for bad accesses follow `enable_exception_handler`.
         self.watch.forget_processes();
         let m = &mut self.machine;
@@ -791,7 +804,7 @@ impl Backend {
         let m = &mut self.machine;
         let limit = m.frame_limit_override.unwrap_or(self.base_settings.frame_limit);
         if m.settings.frame_limit != limit {
-            m.settings = Arc::new(Settings { frame_limit: limit, ..Settings::clone(&self.base_settings) });
+            m.settings = Arc::new(Settings { frame_limit: limit, ..Settings::clone(&m.settings) });
         }
     }
     fn toggle_debugger(&mut self) {
@@ -871,9 +884,7 @@ impl Drop for Backend {
         if let Some(movie) = self.machine.ext.get_mut::<Movie>() {
             movie.stop();
         }
-        if let Some(room) = &self.setup.room {
-            room.send_game(&GameInfo::default());
-        }
+        self.setup.tell_title_is_over();
         // Whoever waits for the next frame by hand waits no more.
         self.limiter.set_frame_advancing(false);
         if self.paused {
@@ -883,6 +894,15 @@ impl Drop for Backend {
 }
 
 impl Setup {
+    /// What others show of the title goes away with it.
+    fn tell_title_is_over(&self) {
+        if let Some(room) = &self.room {
+            room.send_game(&GameInfo::default());
+        }
+        // `mcu` of the next title takes the LED for dark, and only tells of changes.
+        self.host.event(HostEvent::InfoLed([0, 0, 0, 0xFF]));
+    }
+
     fn open_loader(&self, path: &Path, settings: &Settings) -> Result<Box<dyn AppLoader>, OpenError> {
         if !is_address(path) && !files::exists(path) {
             return Err(OpenError::NoDump);
@@ -897,7 +917,7 @@ impl Setup {
         pacing: &Arc<Pacing>,
         window: Option<NativeWindow>,
     ) -> Result<(Arc<GuestMemory>, Arc<Gpu>), OpenError> {
-        let memory = GuestMemory::new(plan.mode.is_new_3ds())?;
+        let memory = GuestMemory::new(true)?;
         // The driver of an Adreno takes no memory whose file is open.
         memory.close_backing_descriptor();
         let liveness = Arc::<FrameLiveness>::default();
@@ -1041,13 +1061,32 @@ fn open_error(error: LoadError) -> OpenError {
     }
 }
 
-/// As after switching the console on.
-fn clear_memory(mem: &GuestMemory) {
+fn with_model(settings: &Arc<Settings>, is_new_3ds: bool) -> Arc<Settings> {
+    if settings.is_new_3ds == is_new_3ds {
+        settings.clone()
+    } else {
+        Arc::new(Settings { is_new_3ds, ..Settings::clone(settings) })
+    }
+}
+
+/// The RAM that a console of this mode has: an Old 3DS has half of the main memory, and not the extra one.
+pub(crate) fn regions(mem: &GuestMemory, mode: MemoryMode) -> Vec<(PAddr, GuestSlice<'_>)> {
+    let all = mem.regions().into_iter();
+    all.filter_map(|(at, region)| match at.0 {
+        _ if mode.is_new_3ds() => Some((at, region)),
+        FCRAM_PADDR => Some((at, region.sub(0, FCRAM_SIZE as usize)?)),
+        N3DS_EXTRA_RAM_PADDR => None,
+        _ => Some((at, region)),
+    })
+    .collect()
+}
+
+/// As after switching the console on. What an Old 3DS does not have is left alone, or it would cost the host memory.
+fn clear_memory(mem: &GuestMemory, mode: MemoryMode) {
     static ZEROES: [u8; 1 << 20] = [0; 1 << 20];
-    let regions: Vec<(PAddr, usize)> = mem.regions().into_iter().map(|(at, region)| (at, region.len())).collect();
-    for (at, len) in regions {
-        for offset in (0..len).step_by(ZEROES.len()) {
-            mem.write_phys(at.offset(offset as u32), &ZEROES[..ZEROES.len().min(len - offset)]);
+    for (at, region) in regions(mem, mode) {
+        for offset in (0..region.len()).step_by(ZEROES.len()) {
+            mem.write_phys(at.offset(offset as u32), &ZEROES[..ZEROES.len().min(region.len() - offset)]);
         }
     }
 }

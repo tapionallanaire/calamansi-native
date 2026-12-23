@@ -8,7 +8,8 @@
 //! It starts with the interpreter, the software renderer, a fixed clock, no sound and no speed limit, so that two runs
 //! give the same pictures; `--set KEY=VALUE` changes a setting. A line of the input file is `<frame> <buttons> [circle=X,Y] [touch=X,Y]`, such as `120 A+UP touch=160,120`
 //! or `130 -`, and counts until the next one. `--round-trip N` checks save states: it saves, runs N frames, loads, runs
-//! them again and compares.
+//! them again and compares. With `--other-model` the console is made an Old 3DS instead of a New one, or the other way
+//! round, before the first load.
 
 use cal3ds_api::host::{Host, HostCommand, HostEvent, InputState, button as buttons};
 use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, SinkType};
@@ -28,7 +29,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 const USAGE: &str = "cal3ds-run <file> [--frames N] [--input FILE] [--screenshot FILE] [--every N] [--user DIR] \
-                     [--set KEY=VALUE]... [--round-trip N]";
+                     [--set KEY=VALUE]... [--round-trip N] [--other-model]";
 
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
@@ -178,6 +179,7 @@ fn run() -> Fallible<bool> {
     let mut args = std::env::args_os().skip(1);
     let (mut dump, mut picture, mut input) = (None, None, None);
     let (mut frames, mut every, mut round_trip) = (60, u64::MAX, 0);
+    let mut other_model = false;
     let mut user_dir = PathBuf::from("cal3ds-user");
     let mut settings = Settings {
         use_cpu_jit: false,
@@ -204,6 +206,7 @@ fn run() -> Fallible<bool> {
             Some("--user") => user_dir = value()?.into(),
             Some("--set") => set(&mut settings, &value()?.to_string_lossy())?,
             Some("--round-trip") => round_trip = value()?.to_string_lossy().parse()?,
+            Some("--other-model") => other_model = true,
             Some(option) if option.starts_with("--") => return Err(USAGE.into()),
             _ if dump.is_none() => dump = Some(PathBuf::from(arg)),
             _ => return Err(USAGE.into()),
@@ -220,7 +223,7 @@ fn run() -> Fallible<bool> {
         cache_dir: user_dir.join("cache"),
         user_dir,
         bundled_mods: None,
-        settings: Arc::new(settings),
+        settings: Arc::new(settings.clone()),
         driver: None,
         start_state: None,
         nce_runner: None,
@@ -242,6 +245,11 @@ fn run() -> Fallible<bool> {
     if good && round_trip > 0 {
         let state = state_of(&mut backend, &host);
         let at = host.frame.load(Relaxed);
+        if other_model {
+            backend.apply_settings(Arc::new(Settings { is_new_3ds: !settings.is_new_3ds, ..settings }));
+            backend.reset()?;
+            run_frames(&mut backend, &host, 1);
+        }
         // Twice the same way: after a load, because that starts the clock of the DSP anew.
         let mut after = || {
             backend.read_state(StateMode::SaveState, &state)?;
