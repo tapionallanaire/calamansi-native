@@ -687,6 +687,10 @@ mod android_aaudio {
     /// Seconds of sound to keep queued, and of silence to start with.
     const NORMAL: (f64, f64) = (0.14, 0.09);
     const LOW_LATENCY: (f64, f64) = (0.07, 0.06);
+    /// The most sound a mixer takes at once, in seconds. Without the fast track AAudio gives half
+    /// the capacity as the burst (175 ms on the AYN Thor, whose mixer takes 40 ms), and the queue
+    /// then seemed about to run dry with plenty left.
+    const MIXER_READ: f64 = 0.04;
     /// Writes in a row that may time out, 100 ms each, before the output counts as lost.
     const MOST_STALLS: u32 = 10;
 
@@ -856,7 +860,7 @@ mod android_aaudio {
         }
 
         fn burst_source_frames(&self) -> f64 {
-            self.burst as f64 * self.step
+            (self.burst as f64).min(self.rate as f64 * MIXER_READ) * self.step
         }
 
         fn low_latency(&self) -> bool {
