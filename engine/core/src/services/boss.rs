@@ -1,7 +1,10 @@
 //! boss:U and boss:P, SpotPass
 //! an offline console keeps the tasks a title registers and its settings, it just never downloads anything
 //! so we answer like that console, no data and nothing new, not a network error the title never sees from it
+//! both outlive the title, in a file each has: Smash asks about SpotPass again at every start when its answer is lost
 //! New Super Mario Bros. 2 unregisters its task when starting w/ a save and stops if that fails
+
+use std::path::PathBuf;
 
 use crate::kernel::ipc::{CommandBuffer, Descriptor, Header};
 use crate::kernel::object::{KObject, ObjectId};
@@ -22,20 +25,54 @@ pub struct BossState {
     optout: u32,
     /// the event a finished task signals, none ever does
     task_finish: Option<ObjectId>,
-    /// tasks registered since the title started, the console keeps them between runs too
-    /// so unregistering one from an earlier run succeeds anyway
+    /// tasks registered, unregistering one never seen succeeds anyway
     tasks: Vec<[u8; TASK_ID_SIZE]>,
+}
+
+impl BossState {
+    /// what's kept of them, the opt out flag then the tasks' ids
+    fn kept(&self) -> Vec<u8> {
+        std::iter::once(self.optout as u8).chain(self.tasks.iter().flatten().copied()).collect()
+    }
+
+    fn restore(&mut self, kept: &[u8]) {
+        if let Some((&optout, tasks)) = kept.split_first() {
+            self.optout = optout as u32;
+            self.tasks = tasks.as_chunks().0.to_vec();
+        }
+    }
+}
+
+/// the file a title's settings are kept in
+fn kept_at(system: &System) -> PathBuf {
+    system.services.fs.user_dir.join("nand/boss").join(format!("{:016X}", system.kernel.program_id))
+}
+
+/// writes a title's settings down after a change
+fn keep(system: &System) {
+    let path = kept_at(system);
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, system.services.boss.kept()));
+    if let Err(error) = written {
+        log::warn!("boss: could not keep the title's SpotPass settings in {path:?}, {error}");
+    }
 }
 
 /// answers a request, false when the command isn't a SpotPass one
 pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bool {
     let command = header.command_id();
     match command {
-        // InitializeSession, SetStorageInfo, UnregisterStorage,
+        // InitializeSession
+        0x0001 => {
+            if let Ok(kept) = std::fs::read(kept_at(system)) {
+                system.services.boss.restore(&kept);
+            }
+            buffer.reply(&mut system.memory, command, &[]);
+        }
+        // SetStorageInfo, UnregisterStorage,
         // RegisterNewArrivalEvent, GetTaskIdList, SendPropertyHandle,
         // DeleteNsData, SetNsDataAdditionalInfo, SetNsDataNewFlag,
         // RegisterStorageEntry, SetStorageOption
-        0x0001 | 0x0002 | 0x0003 | 0x0008 | 0x000E | 0x0015 | 0x0026 | 0x0029 | 0x002B | 0x002F | 0x0031 => {
+        0x0002 | 0x0003 | 0x0008 | 0x000E | 0x0015 | 0x0026 | 0x0029 | 0x002B | 0x002F | 0x0031 => {
             buffer.reply(&mut system.memory, command, &[]);
         }
         // GetStorageInfo, GetNewArrivalFlag, GetNsDataAdditionalInfo,
@@ -46,6 +83,7 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
         // SetOptoutFlag, GetOptoutFlag
         0x0009 => {
             system.services.boss.optout = buffer.get(&mut system.memory, 1) & 0xFF;
+            keep(system);
             buffer.reply(&mut system.memory, command, &[]);
         }
         0x000A => {
@@ -57,13 +95,18 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
             let id = task_id(system, buffer, 1, 5);
             if !system.services.boss.tasks.contains(&id) {
                 system.services.boss.tasks.push(id);
+                keep(system);
             }
             reply_with_buffers(system, buffer, header, &[]);
         }
         // UnregisterTask(size, unknown, task id)
         0x000C => {
             let id = task_id(system, buffer, 1, 4);
+            let before = system.services.boss.tasks.len();
             system.services.boss.tasks.retain(|&task| task != id);
+            if system.services.boss.tasks.len() != before {
+                keep(system);
+            }
             reply_with_buffers(system, buffer, header, &[]);
         }
         // other commands taking a task id or other data in buffers and handing them back
@@ -183,6 +226,8 @@ mod tests {
     #[test]
     fn registered_tasks_are_listed() {
         let (mut system, buffer) = system_with_thread();
+        let folder = std::env::temp_dir().join(format!("zakuro-boss-tasks-{}", std::process::id()));
+        system.services.fs.user_dir = folder.clone();
         let id = buffer.address() + 0x100;
         let list = buffer.address() + 0x110;
         system.memory.write_bytes(id, b"TASK01\0\0");
@@ -213,6 +258,7 @@ mod tests {
         register(&mut system, 0x000C);
         assert_eq!(receive(&mut system, TOTAL_TASKS, 2), [0, 0]);
         register(&mut system, 0x000C);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// each title handle to the finish event is its own, closing one leaves the event for the next
@@ -230,10 +276,12 @@ mod tests {
         assert!(system.kernel.resolve(second).is_some());
     }
 
-    /// the opt out flag reads back as set
+    /// the opt out flag and the tasks read back as set, the next time the title runs too
     #[test]
-    fn the_optout_flag_is_kept() {
+    fn the_settings_outlive_the_title() {
+        let folder = std::env::temp_dir().join(format!("zakuro-boss-{}", std::process::id()));
         let (mut system, buffer) = system_with_thread();
+        system.services.fs.user_dir = folder.clone();
         buffer.set(&mut system.memory, 0, Header::new(0x0009, 1, 0).0);
         buffer.set(&mut system.memory, 1, 0xFFFF_FF01);
         handle_request(&mut system, Target::service("boss:U".into(), 0));
@@ -241,5 +289,14 @@ mod tests {
         handle_request(&mut system, Target::service("boss:U".into(), 0));
         assert_eq!(buffer.get(&mut system.memory, 1), 0);
         assert_eq!(buffer.get(&mut system.memory, 2), 1);
+        system.services.boss.tasks.push(*b"TASK01\0\0");
+        keep(&system);
+
+        let (mut system, buffer) = system_with_thread();
+        system.services.fs.user_dir = folder.clone();
+        buffer.set(&mut system.memory, 0, Header::new(0x0001, 2, 2).0);
+        handle_request(&mut system, Target::service("boss:U".into(), 0));
+        assert_eq!((system.services.boss.optout, &system.services.boss.tasks[..]), (1, &[*b"TASK01\0\0"][..]));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
