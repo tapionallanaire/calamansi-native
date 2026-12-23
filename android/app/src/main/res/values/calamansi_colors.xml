@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The Calamansi theme by day: cream paper with a green cast, lime buttons, leaf-green accent, gold for progress -->
-    <color name="pn_calamansi_bg">#FFF6F7E9</color>
-    <color name="pn_calamansi_card">#FFFEFEF8</color>
-    <color name="pn_calamansi_card_stroke">#FFDCE5C2</color>
-    <color name="pn_calamansi_tint">#FFE9F1CF</color>
-    <color name="pn_calamansi_primary">#FFB3E04A</color>
-    <color name="pn_calamansi_primary_deep">#FFC98A0A</color>
-    <color name="pn_calamansi_on_primary">#FF17260A</color>
-    <color name="pn_calamansi_text">#FF17251B</color>
-    <color name="pn_calamansi_text_2">#FF3D4E3A</color>
-    <color name="pn_calamansi_accent">#FF3A761C</color>
+    <!-- The Pomelo theme by day: pith-white paper with a green cast, pale pomelo-green buttons, the pulp's coral as accent, honey for progress. The quiet text keeps 4.5 : 1 on the grove's pictures (tools/pomelo_art.py) -->
+    <color name="pn_calamansi_bg">#FFF7F8EC</color>
+    <color name="pn_calamansi_card">#FFFFFFFA</color>
+    <color name="pn_calamansi_card_stroke">#FFDCE6C6</color>
+    <color name="pn_calamansi_tint">#FFE9F2D3</color>
+    <color name="pn_calamansi_primary">#FFBFE070</color>
+    <color name="pn_calamansi_primary_deep">#FFC98A1C</color>
+    <color name="pn_calamansi_on_primary">#FF1A2A0C</color>
+    <color name="pn_calamansi_text">#FF15221A</color>
+    <color name="pn_calamansi_text_2">#FF2E3C2C</color>
+    <color name="pn_calamansi_accent">#FFA0213D</color>
     <color name="pn_calamansi_leaf">#FF0F7A52</color>
     <color name="pn_calamansi_on_leaf">#FFF2FBEE</color>
-    <color name="pn_calamansi_danger">#FFB4380F</color>
-    <color name="pn_calamansi_danger_tint">#FFFBE2D8</color>
+    <color name="pn_calamansi_danger">#FFA63A00</color>
+    <color name="pn_calamansi_danger_tint">#FFFBE4D2</color>
     <color name="pn_calamansi_warn_tint">#FFFBEABD</color>
 </resources>

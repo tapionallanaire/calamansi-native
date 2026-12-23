@@ -16,7 +16,7 @@ import android.view.View;
 /**
  * The ring around a starting game's cover (StartView) in the chosen theme: a frame of the theme's own
  * (Aurora's light from green to violet, Contours' two map lines around it, Horizon's sunset, Paper's ink line) in the cover's rounded square, its
- * corners round the cover's in every look, Glass's too. Calamansi's is a cut fruit's edge: green rind, then pith.
+ * corners round the cover's in every look, Glass's too. Pomelo's is a cut fruit's edge: green rind, white pith, coral pulp.
  */
 final class ThemeRing {
     private ThemeRing() {}
@@ -110,13 +110,16 @@ final class ThemeRing {
                     p.setAlpha(alpha * 0xCC / 255);
                     stroke(c, cx, cy, r - 3.5f * d, 1.2f);
                     break;
-                case Themes.CALAMANSI:   // a cut fruit's edge: rind from lime into leaf green, the pale pith inside it
-                    p.setShader(new LinearGradient(0, cy - r, 0, cy + r, new int[] {0xFFC4EE5A, 0xFF7DB32C, 0xFF2F6B35}, new float[] {0, 0.45f, 1}, Shader.TileMode.CLAMP));
-                    stroke(c, cx, cy, r, 3.5f);
+                case Themes.CALAMANSI:   // a cut fruit's edge: rind from pale lime into green, the white pith inside it, then a line of pulp
+                    p.setShader(new LinearGradient(0, cy - r, 0, cy + r, new int[] {0xFFDDF08C, 0xFF9CCB52, 0xFF4F9A4A}, new float[] {0, 0.45f, 1}, Shader.TileMode.CLAMP));
+                    stroke(c, cx, cy, r, 2.4f);
                     p.setShader(null);
-                    p.setColor(0xFFF4F0C8);
+                    p.setColor(0xFFFFFBEE);
                     p.setAlpha(alpha);
-                    stroke(c, cx, cy, r - 3.5f * d, 1.4f);
+                    stroke(c, cx, cy, r - 2.4f * d, 1.6f);
+                    p.setColor(0xFFFF7E7A);
+                    p.setAlpha(alpha);
+                    stroke(c, cx, cy, r - 4f * d, 1f);
                     break;
                 case Themes.CUSTOM:   // the player's accent
                     p.setColor(accent);

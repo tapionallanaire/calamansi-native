@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Draws the app's mark for every theme: android/app/src/main/res/drawable/pn_icon_<theme>.xml.
+"""Draws the app's icon (ic_calamansi*.xml) and its mark for every theme (pn_icon_<theme>.xml), all in android/app/src/main/res/drawable.
 
-The mark is the launcher icon's drawing (ic_calamansi_launcher.xml: a whole fruit with its leaf, a cut slice in front of it) on a disc, in each
-theme's own hand. Change it here and run the script, not in the files:
+The icon is a cut pomelo with its leaves; Pomelo's mark (calamansi, the theme's key) is the same fruit on a disc. The other themes' mark is a whole fruit
+with its leaf, a cut slice in front of it, in each theme's own hand. Change them here and run the script, not in the files:
 
     python tools/theme_marks.py
 """
@@ -10,7 +10,7 @@ import math
 import pathlib
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "android/app/src/main/res/drawable"
-K = 0.29                                       # the launcher icon's 512 units to the mark's 108
+K = 0.29                                       # the other marks' drawing is in 512 units, the mark in 108
 X = lambda x: 54 + (x - 258) * K
 Y = lambda y: 54 + (y - 254) * K
 FRUIT, SLICE, R = (X(217), Y(233)), (X(302), Y(301)), 91 * K
@@ -99,15 +99,49 @@ def lined(line, pulp, width=2.6, leaf=None, glow=None, rib=None, pulp2=None):
     return s + "".join(path(w, pulp2 if pulp2 and i % 2 else pulp) for i, w in enumerate(wedges()))
 
 
-def filled(fruit, leaf, rind, zest, pith, pulp, rib=None, light=None):
-    """The mark in full colour, as on the launcher"""
-    s = path(circle(*FRUIT, R), fruit) + path(LEAF, leaf)
-    if rib:
-        s += path(RIB, stroke=rib, width=1.4)
-    if light:
-        s += path(f"M{n(X(160))},{n(Y(227))} C{n(X(157))},{n(Y(196))} {n(X(176))},{n(Y(175))} {n(X(201))},{n(Y(167))}", stroke=light, width=2.6)
-    s += path(circle(*SLICE, R), rind) + path(circle(*SLICE, R * 0.93), zest) + path(circle(*SLICE, R * 0.85), pith)
-    return s + "".join(path(w, pulp[i % len(pulp)]) for i, w in enumerate(wedges()))
+def segment(i, count, inner, outer, gap, k):
+    """One segment of a cut fruit of radius 1 / k round (54, 58.5), its corners left to a round stroke"""
+    a, b, m = 2 * math.pi * i / count, 2 * math.pi * (i + 1) / count, 2 * math.pi * (i + 0.5) / count
+    p = lambda t, r: f"{n(54 + k * r * math.cos(t))},{n(58.5 + k * r * math.sin(t))}"
+    turn = math.asin(gap / outer)                 # the same gap all along a wall
+    return f"M{p(m, inner)} L{p(a + turn, outer)} A{n(k * outer)},{n(k * outer)} 0 0,1 {p(b - turn, outer)} Z"
+
+
+def leaf(turn, length, wide):
+    """A leaf from the fruit's top (54, 32), turn degrees from straight up: its outline and its rib"""
+    t = math.radians(turn)
+    p = lambda along, side: f"{n(54 + along * math.sin(t) + side * math.cos(t))},{n(33 - along * math.cos(t) + side * math.sin(t))}"
+    at = lambda f, w: p(length * f, wide * w)
+    return (f"M{at(0, 0)} C{at(.18, .85)} {at(.62, 1.1)} {at(1, 0)} C{at(.62, -1.1)} {at(.18, -.85)} {at(0, 0)} Z", f"M{at(0.06, 0)} L{at(0.84, 0)}")
+
+
+SEGMENTS = 9
+
+
+def pomelo(k=27.0):
+    """A cut pomelo, k its radius: two leaves, green rind, thick white pith, coral segments with their juice sacs"""
+    s = ""
+    for turn, length, lit, dark in ((-50, 21, "#FF6DB455", "#FF2F7D3C"), (48, 24, "#FF86C75F", "#FF3B8E43")):
+        shape, rib = leaf(turn, length, length * 0.40)
+        s += path(shape, linear(40, 12, 66, 36, (0, lit), (1, dark))) + path(rib, stroke="#FFC9EBA0", width=0.9, alpha=0.8)
+    disc_ = lambda r, fill: path(circle(54, 58.5, k * r), fill)
+    s += disc_(1, linear(36, 34, 72, 84, (0, "#FFC6E06A"), (0.55, "#FF8FC04A"), (1, "#FF4E9142"))) + disc_(0.925, "#FFE9F0B4") + disc_(0.89, radial(50, 54, 30, (0, "#FFFFFFFF"), (1, "#FFFFF6E6")))
+    pulp = radial(54, 58.5, k * 0.76, (0, "#FFFFA79B"), (0.55, "#FFFF7E7A"), (1, "#FFEE4F62"))
+    for i in range(SEGMENTS):
+        s += path(segment(i, SEGMENTS, 0.20, 0.70, 0.075, k), pulp, stroke=pulp, width=k * 0.075)
+    for i in range(SEGMENTS):
+        m = 2 * math.pi * (i + 0.5) / SEGMENTS
+        for side, a, b in ((-0.15, 0.50, 0.66), (0.0, 0.36, 0.52), (0.15, 0.47, 0.61)):
+            t = m + side
+            s += path(f"M{n(54 + k * a * math.cos(t))},{n(58.5 + k * a * math.sin(t))} L{n(54 + k * b * math.cos(t))},{n(58.5 + k * b * math.sin(t))}", stroke="#FFFFE3DC", width=k * 0.028, alpha=0.75)
+    return s
+
+
+def shade(k=27.0):
+    """The icon in one colour: rind and segments, the pith left out"""
+    s = path(circle(54, 58.5, k * 0.955), stroke="#FF000000", width=k * 0.09)
+    s += "".join(path(leaf(turn, length, length * 0.40)[0], "#FF000000") for turn, length in ((-50, 21), (48, 24)))
+    return s + "".join(path(segment(i, SEGMENTS, 0.20, 0.70, 0.075, k), "#FF000000", stroke="#FF000000", width=k * 0.06) for i in range(SEGMENTS))
 
 
 def stars(*at):
@@ -120,9 +154,8 @@ def rings():
 
 
 MARKS = {
-    "calamansi": ("the launcher icon's fruit in full colour on a deep green disc", lambda:
-        disc(radial(54, 24, 92, (0, "#FF2F6B45"), (1, "#FF10301E")), "#FF8FBF3F") +
-        filled("#FF86B83A", "#FF4FA04A", "#FF3C7A35", "#FFA9CC4A", "#FFFFF4C4", ("#FFF6C445", "#FFEFA92E"), rib="#FFB9E08A", light="#FFC8EC86")),
+    "calamansi": ("the launcher icon's cut pomelo on a deep green disc", lambda:
+        disc(radial(54, 24, 92, (0, "#FF2F6B45"), (1, "#FF10301E")), "#FFA9D46A") + scaled(1.24, 51, pomelo())),
     "black": ("a light line on black, the pulp lit lime, a fine rim", lambda:
         disc(radial(54, 26, 86, (0, "#FF1C211C"), (1, "#FF050605")), "#FF4C584C") + lined("#FFF3F7F0", "#FFA3E635", glow="#FFA3E635")),
     "aurora": ("a line from green to violet on the night sky, bands of light behind it", lambda:
@@ -162,12 +195,31 @@ MARKS = {
         path(circle(*SLICE, R + 2.6), "?attr/pnAccent") + path(circle(*SLICE, R), "?attr/pnBg") + "".join(path(w, "?attr/pnText") for w in wedges())),
 }
 
+
+
+def scaled(by, middle, inside):
+    """inside, larger, its (54, middle) put on the picture's middle"""
+    return f'    <group android:pivotX="54" android:pivotY="{n(middle)}" android:scaleX="{by}" android:scaleY="{by}" android:translateY="{n(54 - middle)}">\n{inside}    </group>\n'
+
+
+ICONS = {   # the drawing fills a circle of 66 of the adaptive icon's 108 units: what every launcher's shape leaves
+    "ic_calamansi_launcher": ("The launcher icon: a cut pomelo", lambda: scaled(0.86, 51, pomelo())),
+    "ic_calamansi_monochrome": ("The launcher icon in the system's colour", lambda: scaled(0.86, 51, shade())),
+}
+
+
+def write(name, what, body):
+    (OUT / f"{name}.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        f"<!-- {what}. Written by tools/theme_marks.py -->\n"
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" '
+        'android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n'
+        f"{body}</vector>\n", encoding="utf-8", newline="\n")
+    print(name)
+
+
 if __name__ == "__main__":
     for name, (what, draw) in MARKS.items():
-        (OUT / f"pn_icon_{name}.xml").write_text(
-            '<?xml version="1.0" encoding="utf-8"?>\n'
-            f"<!-- The app's mark in {name} (Themes.badge): {what}. Written by tools/theme_marks.py -->\n"
-            '<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" '
-            'android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n'
-            f"{draw()}</vector>\n", encoding="utf-8", newline="\n")
-        print(name)
+        write(f"pn_icon_{name}", f"The app's mark in {name} (Themes.badge): {what}", draw())
+    for name, (what, draw) in ICONS.items():
+        write(name, what, draw())

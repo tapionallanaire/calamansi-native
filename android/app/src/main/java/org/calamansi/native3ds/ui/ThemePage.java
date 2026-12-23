@@ -83,7 +83,7 @@ public final class ThemePage extends Activity {
             if (k.equals(now)) first = card;
         }
         PUi.add(content, grid, 12);
-        TextView hint = PUi.small(this, "A tap uses the theme at once; Custom opens its own page. Calamansi is the app's own look and follows Android’s dark mode.");
+        TextView hint = PUi.small(this, "A tap uses the theme at once; Custom opens its own page. Pomelo is the app's own look and follows Android’s dark mode.");
         PUi.add(content, hint, 12);
         View glassRowView = glassCard instanceof ViewGroup && ((ViewGroup) glassCard).getChildCount() > 0 ? ((ViewGroup) glassCard).getChildAt(0) : glassCard;
         if (getIntent().getBooleanExtra("focus_glass", false)) {
@@ -246,7 +246,7 @@ public final class ThemePage extends Activity {
         if (out == 0 || in == 0) return null;
         if (custom) r.addView(fileButton(out, "pack_out", "Export Custom to a file", v -> {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                    .putExtra(Intent.EXTRA_TITLE, "Calamansi Custom theme.zip");
+                    .putExtra(Intent.EXTRA_TITLE, "Pomelo Custom theme.zip");
             pick(i, REQ_EXPORT);
         }));
         r.addView(fileButton(in, "pack_in", "Import a theme from a file", v ->
@@ -439,7 +439,7 @@ public final class ThemePage extends Activity {
                         if (request == REQ_PICTURE) ok = CustomTheme.setPicture(app, in);
                         else ok = CustomTheme.importFrom(app, new java.io.ByteArrayInputStream(CustomTheme.readCapped(in)));
                     }
-                    done = ok ? null : request == REQ_PICTURE ? "That file is not a picture this phone can read." : "That file is not a theme from Calamansi Native.";
+                    done = ok ? null : request == REQ_PICTURE ? "That file is not a picture this phone can read." : "That file is not a theme from Pomelo Native.";
                 }
             } catch (java.io.IOException | SecurityException e) {
                 Log.w(TAG, "Custom " + request + ": " + e);
