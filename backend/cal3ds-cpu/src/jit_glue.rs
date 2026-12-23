@@ -8,7 +8,7 @@
 //! - [`ahead`]: the thread that makes them, and what it goes by.
 //! - [`list`]: where a title's code begins, from one session to the next.
 //! - [`kept_blocks`]: blocks of `jit_ops` on disk.
-//! - [`figures`]: what profiling builds write to the log.
+//! - [`figures`], [`watch`]: what profiling builds write to the log.
 //!
 //! # What the backend has to do
 //!
@@ -30,11 +30,15 @@ mod list;
 mod store;
 #[cfg(test)]
 mod tests;
+mod watch;
+
+pub use watch::{note_watched_write, set_debug_watch};
 
 use crate::jit_asm::Location;
 use crate::jit_direct::{self, Config, Guest, Origin, Region};
+use crate::jit_ir::{self, IrBlock};
 use crate::jit_runtime::{Block, Counters, JitRuntime, TranslateContext, Translated, Tuning, difference, stored};
-use crate::{CpuCore, RunContext, jit_ir, jit_ops, jit_thumb};
+use crate::{CpuCore, RunContext, jit_ops, jit_thumb};
 use ahead::AheadTranslation;
 use cal3ds_api::regions::{PAGE_MASK, PAGE_SIZE};
 use cal3ds_api::{CpuState, Halt, VAddr};
@@ -166,12 +170,18 @@ struct Options {
     alone: bool,
     /// and each is translated again to compare.
     verify: bool,
+    /// [`Experiment::CountGuestInstructions`]: every instruction takes one tick.
+    count: bool,
+    /// [`Experiment::PreciseMemoryHalts`]: every block goes back to the dispatcher.
+    unlinked: bool,
 }
 
 impl Options {
     fn read() -> Self {
         let take = diagnostics::property("debug.azahar.ahead_take").filter(|take| PROFILING && !take.is_empty());
-        let options = Self::parse(Experiment::TranslationWithout.bits() / 256, take.as_deref().unwrap_or(""));
+        let mut options = Self::parse(Experiment::TranslationWithout.bits() / 256, take.as_deref().unwrap_or(""));
+        options.count = Experiment::CountGuestInstructions.on();
+        options.unlinked = Experiment::PreciseMemoryHalts.on();
         if take.is_some() {
             log::info!("Code translated ahead: {options:X?}");
         }
@@ -186,7 +196,13 @@ impl Options {
             u32::from_str_radix(&text[..end], 16).unwrap_or(0)
         };
         let range = take.split_once('-').map_or(0..=u32::MAX, |(first, last)| number(first)..=number(last));
-        Self { without, take: range, alone: take.contains("alone"), verify: take.contains("verify") }
+        let (alone, verify) = (take.contains("alone"), take.contains("verify"));
+        Self { without, take: range, alone, verify, count: false, unlinked: false }
+    }
+    /// Whether code is of use only to who asked for this: it is all made by the IR, as the time a region takes and
+    /// how its blocks go to each other are for the direct translator to say. None of it is kept, or taken from there.
+    fn special_code(&self) -> bool {
+        self.count || self.unlinked
     }
     /// Of what the runtime says.
     fn config(&self, runtime: &Config) -> Config {
@@ -282,6 +298,9 @@ impl Glue {
         };
         let mut enter = |cx: &mut RunContext<'_>| match step {
             true => runtime.step(state, cx, &mut translate),
+            false if PROFILING && watch::is_on(cx.space) => {
+                watch::run(state, cx, [areas, written], |state, cx| runtime.run(state, cx, &mut translate))
+            }
             false => runtime.run(state, cx, &mut translate),
         };
         let halt = if PROFILING { figures.measure(cx, enter) } else { enter(cx) };
@@ -475,14 +494,16 @@ impl Translation<'_> {
         let config = self.options.config(cx.config);
         let guest = GlueGuest { inner: cx.guest, areas: self.areas };
         let cx = TranslateContext { config: &config, guest: &guest, ..*cx };
+        let special = self.options.special_code();
         if cx.fastmem
+            && !special
             && let Some(translated) = self.direct(&cx, location)
         {
             return translated;
         }
 
         // (Blocks of a single step are a debugger's.)
-        let mut kept = self.title.blocks.as_mut().filter(|_| !self.run_ahead && !location.single_step());
+        let mut kept = self.title.blocks.as_mut().filter(|_| !self.run_ahead && !special && !location.single_step());
         if let Some(blocks) = &mut kept {
             let mut index = 0;
             while let Some(bytes) = blocks.lookup(location, index) {
@@ -496,9 +517,16 @@ impl Translation<'_> {
             }
         }
 
-        let mut block = jit_thumb::translate(&cx, location);
+        // (Where it is told of a view, the front end leaves to the direct translator what that can do.)
+        let mut block = jit_thumb::translate(&TranslateContext { fastmem: cx.fastmem && !special, ..cx }, location);
+        if self.options.count {
+            block.ticks = instructions_in(&block, &guest);
+        }
         let constants = jit_ir::optimize_for(&cx, &mut block);
-        let made = Block { constants, ..jit_ops::emit(&cx, &block) };
+        let mut made = Block { constants, ..jit_ops::emit(&cx, &block) };
+        if self.options.unlinked {
+            unlink(&mut made);
+        }
         if PROFILING {
             figures::note_hints(
                 &guest,
@@ -580,6 +608,30 @@ impl Translation<'_> {
         }
         store.figures.finding_ns.fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
         Some(all)
+    }
+}
+
+/// How many of the guest's instructions a block has. (What it costs where its condition does not hold is their number
+/// already.)
+fn instructions_in(block: &IrBlock, guest: &dyn Guest) -> u32 {
+    let bytes: u32 = block.guest.iter().map(|(_, len)| len).sum();
+    if !block.location.thumb() {
+        return bytes / 4;
+    }
+    // Only its last one can have two halfwords: they are branches, and what begins like one and is none ends it too.
+    let end = block.location.pc().0.wrapping_add(bytes);
+    let is_long = bytes >= 4 && {
+        let at = end.wrapping_sub(4);
+        guest.read_code(VAddr(at & !3)).is_some_and(|word| word >> ((at & 2) * 8) & 0xF800 == 0xF000)
+    };
+    bytes / 2 - u32::from(is_long)
+}
+
+/// Every way out of the block goes to the dispatcher, which looks whether the time is up.
+fn unlink(block: &mut Block) {
+    const NOP: u32 = 0xD503_201F;
+    for link in block.links.drain(..) {
+        block.code[link.offset as usize / 4] = NOP;
     }
 }
 
