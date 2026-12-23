@@ -110,6 +110,26 @@ fn shrinking_keeps_what_matters() {
 }
 
 #[test]
+fn what_differs_only_the_first_time_is_found() {
+    let mut pair = Pair::new(Mode::PageTable, &EngineKind::Reference, &EngineKind::Fast, 0).unwrap().for_programs();
+    const OTHER: u32 = 0x20_0000;
+    let mut start = make_start(&mut Rng(1), &PLAIN);
+    start.ctx.r[2] = OTHER;
+    // ldr r0, [r2]; mov r1, #0; str r1, [r2]
+    let program = Program::arm(&[0xE592_0000, 0xE3A0_1000, 0xE582_1000]);
+    for machine in [&mut pair.reference, &mut pair.test] {
+        machine.twice = true;
+        machine.memory.map(OTHER, PAGE_SIZE);
+    }
+    let is_twice = |&rng: &u64| Rng(rng).chance(50);
+    let case = Case { program, start, rng: (0..).find(is_twice).unwrap() };
+    pair.test.memory.write(OTHER, &[1]);
+    let first = pair.compare(&case, &made_up_data(), 3000, false);
+    assert!(matches!(first, Verdict::Different { one_sided: false, .. }), "{first:?}");
+    assert!(matches!(pair.compare(&case, &made_up_data(), 3000, false), Verdict::Same));
+}
+
+#[test]
 fn the_halves_of_a_call_go_together() {
     let program = Program { thumb: true, code: vec![0x3001, 0xF000, 0xF801, 0x46C0] };
     let left = |at| without(&program, at).map(|program| program.code);
@@ -185,6 +205,12 @@ fn what_a_command_says() {
     assert!(one.options.newer && !one.options.modes && one.options.length == 40 && one.time == 9);
     assert_eq!(one.skip, Some(3..=5));
     assert!(plan("ff", 1, 1, "jit", "fast", &[]).is_err());
+    assert_eq!(of("core:folder=a,b"), Ok(EngineKind::Core { folder: Some("a,b".into()) }));
+    assert!(["core:", "core:folder=", "core:ir"].iter().all(|text| of(text).is_err()));
+    assert!(plan("ff", 1, 1, "ref", "core", &[]).is_ok() && plan("pt", 1, 1, "ref", "core", &[]).is_err());
+    assert!(plan("ff", 1, 1, "fast", "core", &[]).is_err());
+    assert!(plan("ff", 1, 1, "core", "core", &[]).is_ok());
+    assert!(plan("ff", 1, 1, "core:folder=a", "core:folder=a", &[]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["thumbs"]).is_err());
     assert!(plan("ff", 1, 1, "jit", "ref", &["5000"]).is_err());
 }
@@ -306,6 +332,76 @@ mod on_arm {
         is_same("ff 2000 42 jit:ir jit:ahead,mixed,fold slice=60");
     }
     #[test]
+    fn programs_while_a_thread_translates_ahead() {
+        is_same("fm 1500 51 ref core");
+        is_same("ff 1500 52 jit:ir core slice=60");
+        is_same("ff 1000 53 core jit:mixed 80");
+        is_same("fm 500 54 ref core thumb");
+        let totals = fuzz_quietly("fm 1000 6 jit:ir core spoil");
+        assert!((3..=20).contains(&(totals.different + totals.one_sided)), "{totals:?}");
+    }
+    #[test]
+    fn data_that_an_earlier_program_ran_excuse_nothing() {
+        let core = EngineKind::Core { folder: None };
+        let mut pair = Pair::new(Mode::View, &EngineKind::Reference, &core, 0).unwrap().for_programs();
+        let (data, mut start) = (made_up_data(), make_start(&mut Rng(1), &PLAIN));
+        start.ctx.r[2] = DATA_BASE;
+        for rng in 0..20 {
+            // bx r2
+            let run = Run { start: &start, data: &data, time: 3000, rng: Rng(rng) };
+            pair.test.run_program(&Program::arm(&[0xE12F_FF12]), &run);
+            assert!(pair.test.has_run_data());
+            let case = Case { program: Program::arm(&[0xE1A0_0000]), start, rng };
+            let verdict = pair.compare(&case, &data, 3000, true);
+            assert!(matches!(verdict, Verdict::Different { .. }), "{verdict:?}");
+        }
+    }
+    #[test]
+    fn constants_are_made() {
+        // ldr r0, [pc]; bx lr; and the word
+        let code = [0xE59F_0000u32, 0xE12F_FF1E, 0x1234_5678];
+        for (kind, is_folded) in [("jit", false), ("jit:fold", true), ("jit:ir,passes,fold", true)] {
+            let mut machine = Machine::new(&kind.parse().unwrap(), Mode::View).unwrap().for_programs();
+            machine.load(&Program::arm(&code).image());
+            machine.state.ctx.cpsr = USER;
+            (machine.state.ctx.r[14], machine.state.ctx.r[15], machine.env.ticks_left) = (0x100, CODE_BASE, 3000);
+            assert_eq!((machine.go().0, machine.state.ctx.r[0]), (Some(0x100), code[2]), "{kind}");
+            assert_eq!(machine.figures().contains("made constants"), is_folded, "{kind}");
+        }
+        for kind in ["jit:fold", "jit:ahead,fold"] {
+            let code = bytemuck::cast_slice(&code);
+            let plan = tools::Kernel { code, which: 0, turns: 1, slice: 0, times: 1, events: &[] };
+            assert_eq!(tools::kernel(&kind.parse().unwrap(), &plan), Ok(vec![0x1234_5678]), "{kind}");
+        }
+    }
+    #[test]
+    fn a_game_while_a_thread_translates_ahead() {
+        // Programs that lead from one to the next, without changes of the modes: vectors are mostly excused.
+        const APART: u32 = 0x100;
+        let mut text = String::new();
+        for number in 0..600 {
+            let start = CODE_BASE + number * APART;
+            let mut code = Case::make(8, number as u64, &Options { modes: false, ..PLAIN }).program.code;
+            code.push(0xEA00_0000 | (APART / 4 - code.len() as u32 - 2));
+            text += &format!("e {start:x}\n");
+            text.extend((start..).step_by(4).zip(code).map(|(at, word)| format!("w {at:x} {word:x}\n")));
+        }
+        let folder = std::env::temp_dir().join(format!("cal3ds-jitfuzz-game-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let corpus = folder.join("corpus.txt");
+        std::fs::write(&corpus, text).unwrap();
+        // The second session begins with what the first came through, all of which the thread translates meanwhile.
+        for (seed, reference) in [(55, "ref"), (56, "jit:ir")] {
+            let [corpus, folder] = [&corpus, &folder].map(|path| path.display());
+            is_same(&format!("ff 1500 {seed} {reference} core:folder={folder} corpus={corpus}"));
+            let list = std::fs::read_dir(folder.to_string())
+                .unwrap()
+                .any(|file| file.unwrap().path().extension().is_some_and(|kind| kind == "list"));
+            assert!(list, "nothing was left for the next session");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+    #[test]
     fn a_spoiled_program() {
         let totals = fuzz_quietly("fm 1000 6 jit:ir jit spoil");
         assert!((3..=20).contains(&(totals.different + totals.one_sided)), "{totals:?}");
@@ -326,7 +422,7 @@ mod on_arm {
     #[test]
     fn a_kernel_translated_ahead() {
         let code = [0xE3A0_0000u32, 0xE080_0002, 0xE253_3001, 0x1AFF_FFFC, 0xE12F_FF1E];
-        for (kind, slice) in [("jit", 0), ("jit:ahead", 0), ("jit:ahead", 77), ("jit:ir", 77)] {
+        for (kind, slice) in [("jit", 0), ("core", 77), ("jit:ahead", 0), ("jit:ahead", 77), ("jit:ir", 77)] {
             let code = bytemuck::cast_slice(&code);
             let plan = tools::Kernel { code, which: 0, turns: 1000, slice, times: 2, events: &[0x8] };
             assert_eq!(tools::kernel(&kind.parse().unwrap(), &plan).unwrap(), [(8u32 << 20).wrapping_mul(1000); 2]);
