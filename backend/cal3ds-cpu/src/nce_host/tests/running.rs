@@ -321,6 +321,7 @@ fn a_core_calls_the_kernel() {
 
     // The slice ends inside of a loop that never stops.
     rig.space.write(VAddr(CODE), SPIN);
+    rig.core.invalidate_code(VAddr(CODE), 4);
     rig.state.ctx.r[15] = CODE;
     (rig.env.used, rig.env.left) = (0, 100_000);
     assert_eq!(rig.run(), Halt::SliceEnd);
@@ -432,6 +433,29 @@ fn short_vectors_are_the_jits() {
     rig.state.ctx.r[15] = CODE + PAGE_SIZE;
     assert_eq!(rig.run(), Halt::Reschedule);
     assert_eq!((rig.state.ctx.r[12], rig.session.host().words_replaced()), (4, 4));
+}
+
+/// Not only those of the area that runs next.
+#[test]
+fn all_code_may_have_changed() {
+    let mut rig = Rig::new(&[0xEA00_03FE]); // b CODE + PAGE_SIZE
+    rig.env.stop_at = Some(1);
+    let other = VAddr(CODE + PAGE_SIZE);
+    for (value, everything) in [(1, true), (2, false), (3, true)] {
+        rig.space.write_block(other, bytemuck::cast_slice(&[mov(4, value), svc(1)]));
+        if everything {
+            rig.core.invalidate_code(VAddr(0), u32::MAX);
+        } else {
+            rig.core.clear_code();
+        }
+        // The backend announces all areas anew then.
+        rig.core.switch_process(1, &rig.space);
+        rig.core.code_loaded(&rig.space, VAddr(CODE), PAGE_SIZE, true);
+        rig.core.code_loaded(&rig.space, other, PAGE_SIZE, true);
+        rig.state.ctx.r[15] = CODE;
+        assert_eq!(rig.run(), Halt::Reschedule);
+        assert_eq!(rig.state.ctx.r[4], value);
+    }
 }
 
 #[test]

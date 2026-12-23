@@ -73,7 +73,13 @@ fn run(control: &File) -> ! {
     ctl.runner_state.store(runner_state::READY, SeqCst);
     wake(&ctl.runner_state);
 
-    let mut runner = Runner { ctl, backing: backing.as_mut_ptr(), pages: HashMap::new(), patches: HashMap::new() };
+    let mut runner = Runner {
+        ctl,
+        backing: backing.as_mut_ptr(),
+        pages: HashMap::new(),
+        copies: HashMap::new(),
+        patches: HashMap::new(),
+    };
     loop {
         runner.serve();
         let command = ctl.hand.command.load(Acquire);
@@ -95,6 +101,9 @@ struct Runner {
     backing: *mut u8,
     /// Place in the backing, and whether it is writable.
     pages: HashMap<u32, (u32, bool)>,
+    /// Pages it made its own, as the real one does with those it puts a word into: what the emulator writes there is not
+    /// seen until it says so.
+    copies: HashMap<u32, Vec<u32>>,
     /// The word there, and what stands in its place: nothing for a write of the FPSCR.
     patches: HashMap<u32, (u32, Option<u32>)>,
 }
@@ -112,6 +121,11 @@ impl Runner {
             let (offset, flags) = (op.backing_offset.load(Relaxed), op.flags.load(Relaxed));
             let pages = address / PAGE..address.saturating_add(length).div_ceil(PAGE);
             match op.kind.load(Relaxed) {
+                op::MAP | op::UNMAP | op::INVALIDATE => self.copies.retain(|page, _| !pages.contains(page)),
+                op::RESET => self.copies.clear(),
+                _ => {}
+            }
+            match op.kind.load(Relaxed) {
                 op::MAP if offset % PAGE != 0 => _ = ctl.ops_failed.fetch_add(1, Relaxed),
                 op::MAP => {
                     let places = pages.zip((offset..).step_by(PAGE as usize));
@@ -122,6 +136,7 @@ impl Runner {
                 op::RESET => self.pages.clear(),
                 op::REPLACE => {
                     let is_fpscr = flags & op_flag::FPSCR_WRITE != 0;
+                    self.make_own(address / PAGE);
                     self.patches.insert(address, (length, (!is_fpscr).then_some(offset)));
                     if is_fpscr { &ctl.fpscr_sites } else { &ctl.words_replaced }.fetch_add(1, Relaxed);
                 }
@@ -139,6 +154,15 @@ impl Runner {
         (writable || !writes).then(|| unsafe { AtomicU32::from_ptr(self.backing.add(at).cast()) })
     }
 
+    fn make_own(&mut self, page: u32) {
+        let words = (0..PAGE).step_by(4).map(|at| Some(self.word(page * PAGE + at, false)?.load(Relaxed)));
+        if !self.copies.contains_key(&page)
+            && let Some(words) = words.collect()
+        {
+            self.copies.insert(page, words);
+        }
+    }
+
     fn execute(&mut self, command: u32) {
         let hand = &self.ctl.hand;
         let core = &self.ctl.cores[hand.core.load(Relaxed) as usize];
@@ -152,7 +176,10 @@ impl Runner {
             }
             let at = pc.load(Relaxed);
             let Some(word) = self.word(at, false) else { break (stop::FAULT, at, 0) };
-            let mut word = word.load(Relaxed);
+            let mut word = match self.copies.get(&(at / PAGE)) {
+                Some(copy) => copy[(at % PAGE / 4) as usize],
+                None => word.load(Relaxed),
+            };
             if let Some((_, patch)) = self.patches.get(&at).filter(|(was, _)| *was == word) {
                 match patch {
                     Some(like) => word = *like,
@@ -167,6 +194,7 @@ impl Runner {
                 // svc
                 _ if word >> 24 == 0xEF => {
                     pc.store(next, Relaxed);
+                    self.make_own(at / PAGE);
                     let number = word & 0xFF_FFFF;
                     if number == SVC_CRASH {
                         std::process::exit(7);
@@ -202,6 +230,7 @@ impl Runner {
                     if load {
                         reg(word >> 12).store(memory.load(Acquire), Relaxed);
                     } else {
+                        self.copies.remove(&(address / PAGE));
                         memory.store(reg(word >> 12).load(Relaxed), Relaxed);
                     }
                 }

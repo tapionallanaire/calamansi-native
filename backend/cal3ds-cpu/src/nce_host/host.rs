@@ -380,12 +380,13 @@ impl Host {
         self.flush_locked(&mut self.pending.lock())
     }
     fn flush_locked(&self, pending: &mut Vec<Change>) -> bool {
-        self.has_pending.store(false, SeqCst);
         if pending.is_empty() {
             return !self.is_dead();
         }
         let done = self.alive() && self.hand_over(pending);
         pending.clear();
+        // Only now: who looks at it without the lock must not start a run while another thread still hands them over.
+        self.has_pending.store(false, SeqCst);
         done
     }
     fn hand_over(&self, changes: &[Change]) -> bool {

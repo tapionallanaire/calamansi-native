@@ -115,8 +115,6 @@ pub struct NceCore {
     areas: Vec<Area>,
     /// [`NceSession::changes`] when the runner was last told of the code in `areas`; `None` if there are new ones.
     prepared_at: Option<u64>,
-    /// The runner's count of the cycles of calls it answered, as last counted here.
-    cycles_mark: u32,
     rates: Rates,
     counts: Counts,
 }
@@ -201,7 +199,6 @@ impl NceCore {
             emulated: false,
             areas: Vec::new(),
             prepared_at: None,
-            cycles_mark: 0,
             rates: Rates::read(),
             counts: Counts::default(),
         }
@@ -213,6 +210,15 @@ impl NceCore {
         let said = if said.is_empty() { said } else { format!("; the runner said: {said}") };
         log::error!("Native code execution stops on core {core}: {why}{said}. The JIT runs the game from here on.");
         self.native = false;
+    }
+
+    /// All code may have changed. The runner has its own copy of any page it put a word into, and shows the old code there
+    /// until it is told, also in areas that are not looked through again before the program gets there.
+    fn drop_code(&self) {
+        for area in &self.areas {
+            self.session.invalidate(area.range.start, area.range.end - area.range.start);
+        }
+        self.session.invalidate_all();
     }
 
     /// Has the runner replace, in its copy of the process's code, what must not run as it is.
@@ -303,6 +309,7 @@ impl NceCore {
             let answers = prepare_answers(facts, host, ticks_per_count, (STOP_OVERHEAD_NS / ns_per_count) as u32);
             store_registers(host.core(core), state);
             self.counts.took(Figure::Prepare, from);
+            let answered_before = host.core(core).answered_cycles.load(Relaxed);
             let Some(stop) = host.run(core, budget_ns, &answers) else {
                 self.give_up(core, "the runner ended");
                 return self.fallback.run(state, cx);
@@ -310,8 +317,7 @@ impl NceCore {
             load_registers(host.core(core), state);
 
             // What the calls the runner answered itself cost, counted as the kernel would have.
-            let answered =
-                stop.answered_cycles.wrapping_sub(std::mem::replace(&mut self.cycles_mark, stop.answered_cycles));
+            let answered = stop.answered_cycles.wrapping_sub(answered_before);
             let ticks = u64::from(answered) + ticks_of(&stop, ns_per_count, ticks_per_count);
             cx.env.add_ticks(ticks);
             self.counts.ran(&stop, ns_per_count, speed, ticks);
@@ -474,14 +480,14 @@ impl CpuCore for NceCore {
     fn invalidate_code(&mut self, addr: VAddr, len: u32) {
         self.fallback.invalidate_code(addr, len);
         if (addr.0, len) == (0, u32::MAX) {
-            self.session.invalidate_all();
+            self.drop_code();
         } else {
             self.session.invalidate(addr.0, len);
         }
     }
     fn clear_code(&mut self) {
         self.fallback.clear_code();
-        self.session.invalidate_all();
+        self.drop_code();
     }
     fn switch_process(&mut self, process_id: u32, space: &AddressSpace) {
         self.fallback.switch_process(process_id, space);
