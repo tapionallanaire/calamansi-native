@@ -178,6 +178,7 @@ permission notice below, as that license requires.
 
 8. The fonts in `backend/cal3ds-fs/src/ncch_archive/shared_font.romfs`, which titles get if the font of the
    console is not there. It has them as pictures of 24 by 24 pixels, made by citra_system_archives (see 2).
+   `tools/complete_shared_font.py` added 22 characters from the same fonts.
 
    ASCII: Montserrat 4.000 (SIL Open Font License, Version 1.1, below)
    Copyright 2011 - 2016 The Montserrat Project Authors (julieta.ulanovsky@gmail.com)
@@ -188,8 +189,8 @@ permission notice below, as that license requires.
    Copyright (C) 1998-2017 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew Miller, et al.
    https://unifoundry.com/unifont
 
-   The symbols of the console: drawn by the authors of citra_system_archives (GNU General Public License,
-   version 2)
+   The symbols of the console: drawn by the authors of citra_system_archives, who gave the whole archive to Citra
+   (GNU General Public License, version 2 or later)
 
    -----------------------------------------------------------
    SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

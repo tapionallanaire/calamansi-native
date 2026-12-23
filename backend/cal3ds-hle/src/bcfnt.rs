@@ -162,13 +162,14 @@ mod tests {
         let mut font = unpack(packed, 1).unwrap();
         assert!(font.len() <= crate::apt::FONT_SIZE as usize);
         relocate(&mut font, BASE).unwrap();
-        // Letters, accents, Greek, Cyrillic, kana, kanji, and the buttons A and L and the directional pad.
-        let codes = "Az09?éñßΩЖあアー漢字円\u{E000}\u{E004}\u{E006}".chars().map(u32::from);
+        // Letters, accents, Greek, Cyrillic, kana, kanji, and the buttons A and L and the directional pad. "~ёん企￥" are not in
+        // that of the C++.
+        let codes = "Az09?~éñßΩЖёあんアー漢字円企￥\u{E000}\u{E004}\u{E006}".chars().map(u32::from);
         let mut glyphs: Vec<u32> =
             codes.map(|code| glyph(&font, BASE, code).unwrap_or_else(|| panic!("{code:X}"))).collect();
         glyphs.sort();
         glyphs.dedup();
-        assert_eq!(glyphs.len(), 19);
+        assert_eq!(glyphs.len(), 24);
         assert_eq!(glyph(&font, BASE, 0xAC00), None);
     }
 

@@ -191,7 +191,8 @@ impl ArchiveFile for WholeFile {
 pub type BundledContent = dyn Fn(MediaType, u64, usize) -> Option<Arc<dyn RandomRead>> + Send + Sync;
 
 /// The open source replacement for the shared font, a RomFS with `cbf_std.bcfnt.lz`. ASCII is from Montserrat, the rest from
-/// GNU Unifont, the symbols of the console are drawn by the authors of `citra_system_archives`.
+/// GNU Unifont, the symbols of the console are drawn by the authors of `citra_system_archives`. That of the C++ lacks 22
+/// characters, "ん" among them; `tools/complete_shared_font.py` added them.
 pub const SHARED_FONT: &[u8] = include_bytes!("ncch_archive/shared_font.romfs");
 
 /// What the NCCH archive has to know of the rest. Its owner keeps it up to date; each file that is opened looks here.
