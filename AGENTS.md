@@ -16,6 +16,7 @@ Calamansi Native uses a Peanuts-style per-game profile and epoch-gated switch sy
    - Each title tracks its verified `baseline <N>` (default `0` for untested titles so they stay safely on pre-epoch `old_default` values until tested on real hardware).
    - If a specific gated switch regresses one title after bumping its `baseline`, keep `baseline <N>` and add `hold<TAB><SWITCH_NAME>` in that title's `game.tsv`.
    - For title-specific non-default behavior (for example `ZAKURO_GPU_SHADERS=1` or `ZAKURO_WAIT_FOR_SHADERS=1`), add `env<TAB>KEY=VALUE` in that title's `game.tsv` rather than adding per-title branches in shared code.
+   - `route<TAB>emulation` sends a title that native play can't run yet to emulation although it has a profile. The default is `route<TAB>native`.
 4. **Validation before commits / builds**:
    - Run `python tools/check_profiles.py --gates` to verify all switches, profile TSVs, LF line endings, and code `env::var` coverage.
    - Run `cargo test -p ctr-runtime` to verify gate precedence and profile parsing.

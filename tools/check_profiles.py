@@ -165,8 +165,8 @@ def parse_game_tsv(path: Path, switches: dict[str, dict], max_epoch: int, errors
             else:
                 data[key] = val == "1"
         elif key == "route":
-            if val != "emulation":
-                errors.append(f"{rel}:{idx}: route can only be emulation, got {val!r}")
+            if val not in ("native", "emulation"):
+                errors.append(f"{rel}:{idx}: route must be native or emulation, got {val!r}")
         elif key == "overrides":
             data["overrides"] = [x for x in val.split() if x]
         elif key == "search_tokens":

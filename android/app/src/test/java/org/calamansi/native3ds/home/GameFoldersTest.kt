@@ -51,6 +51,33 @@ class GameFoldersTest {
     }
 
     @Test
+    fun whatEmulationReadIsAGameOfItsOwn() {
+        val x = "0004000000055D00"
+        val rows = """[
+            {"path":"/r/Pokemon X (Japan).zcci","title_id":"0004000000AAAA00","name":"ポケモン","encrypted":false,"package":false,"installed":false},
+            {"path":"/r/update.cia","game":false},
+            {"path":"/r/home.3dsx","title_id":"0000000000000000","name":"","encrypted":false,"package":false,"installed":false},
+            {"path":"/sd/00000000.app","title_id":"$x","name":"X","encrypted":false,"package":false,"installed":true}]"""
+        val files = listOf("Pokemon X (Japan).zcci", "update.cia", "home.3dsx", "broken.zcxi", "pokemon x.3ds").map { File("/r/$it") }
+        val found = GameFolders.merge(files, org.json.JSONArray(rows.replace("/r/", if (File.separatorChar == '/') "/r/" else "\\\\r\\\\")))
+        // what the reader can't tell is looked at by its header if native play may know it, and nothing else is guessed
+        assertEquals(listOf("Pokemon X (Japan).zcci", "home.3dsx", "pokemon x.3ds", "00000000.app"), found.map { File(it.path).name })
+        val match = GameFolders.match(found, listOf(Known(x, listOf("pokemon", "x"))))
+        assertEquals("another region's copy is no longer taken by its name", listOf("00000000.app", "pokemon x.3ds"), match.known.getValue(x).map { File(it.path).name })
+        assertEquals(setOf("0004000000AAAA00", GameFolders.homebrewId("HOME.3dsx")), match.others.keys)
+        assertTrue(org.calamansi.native3ds.LaunchLink.isTitleId(GameFolders.homebrewId("home.3dsx")))
+    }
+
+    @Test
+    fun theLikeliestCopyIsOneThatPlaysAtOnce() {
+        fun copy(name: String, encrypted: Boolean = false, packed: Boolean = false) = Found("/r/$name", 1, 0, "0004000000055D00", encrypted, told = true, packed = packed)
+        val copies = listOf(copy("a.3ds", encrypted = true), copy("b.cia", packed = true), copy("c.zcci"), copy("d.cci"))
+        fun names(builds: Boolean) = GameFolders.likeliest(copies, builds).joinToString("") { File(it.path).name.take(1) }
+        assertEquals("bdca", names(builds = true))
+        assertEquals("cdba", names(builds = false))
+    }
+
+    @Test
     fun namesAGameByItsFile() {
         assertEquals("Super Game 3D", GameFolders.nameOf("/r/0123 - Super_Game 3D (Europe) (En,Fr) [b].3ds"))
         assertEquals("[x]", GameFolders.nameOf("/r/[x].cia"))
