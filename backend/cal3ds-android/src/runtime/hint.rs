@@ -79,6 +79,8 @@ pub struct PerformanceHint {
     session: Option<(&'static Api, NonNull<c_void>)>,
     target: Duration,
     gpu_reported: bool,
+    /// When the last report was made, on the clock of [`monotonic_now`]: the next frame's work begins then. 0 before the first.
+    reported: i64,
 }
 
 // SAFETY: a session may be used from any thread, by one at a time.
@@ -121,7 +123,7 @@ impl PerformanceHint {
         if api.is_none() {
             log::info!(target: "Frontend", "Performance hint sessions are not available");
         }
-        Self { session, target, gpu_reported: false }
+        Self { session, target, gpu_reported: false, reported: 0 }
     }
 
     /// Whether the system takes the GPU's time with the work, see [`Self::report`].
@@ -140,18 +142,20 @@ impl PerformanceHint {
         }
     }
 
-    /// Work of one frame. `floor` is what Run-Ahead may need at once.
+    /// Work of one frame, once the wait after it is over. `floor` is what Run-Ahead may need at once.
     ///
     /// Where the system takes it (Android 15 and later), the time the GPU worked on the frame goes with it, so that the
     /// system can give the GPU the clock the frame needs as well.
     pub fn report(&mut self, cpu: Duration, gpu: Option<Duration>, floor: Duration) {
         let Some((api, session)) = self.session else { return };
         let work = nanoseconds(cpu.max(floor));
+        let now = monotonic_now();
+        let start = start_of_work(std::mem::replace(&mut self.reported, now), now, work);
         if work == 0 {
             return;
         }
         if let (Some(durations), Some(gpu)) = (&api.durations, gpu.filter(|gpu| !gpu.is_zero()))
-            && report_parts(durations, session, work, nanoseconds(gpu))
+            && report_parts(durations, session, start, work, nanoseconds(gpu))
         {
             if !std::mem::replace(&mut self.gpu_reported, true) {
                 log::info!(target: "Frontend", "Performance hint session: the GPU's time is taken");
@@ -163,15 +167,21 @@ impl PerformanceHint {
     }
 }
 
+/// The limiter's wait lies between a frame's work and its report, so the work did not end now. It began when the wait
+/// before it was over, which is when the last frame was reported. (The C++ reports before the wait.)
+// ponytail: the first frame after a pause gets a start from before it. `PerfStats` would have to tell when a frame begins.
+fn start_of_work(last_report: i64, now: i64, work: i64) -> i64 {
+    let latest = (now - work).max(1);
+    if last_report == 0 { latest } else { last_report.min(latest) }
+}
+
 /// `false` if the system does not take it.
-fn report_parts(api: &Durations, session: NonNull<c_void>, work: i64, gpu: i64) -> bool {
+fn report_parts(api: &Durations, session: NonNull<c_void>, start: i64, work: i64, gpu: i64) -> bool {
     // SAFETY: the duration is used only if it was made, and given back once.
     unsafe {
         let Some(duration) = NonNull::new((api.create)()) else { return false };
         let duration = duration.as_ptr();
-        // ponytail: the work ended before the limiter's wait and not now, so the start is late by that wait. A hook of the
-        // kernel right after `PerfStats::end_system_frame` would mend that.
-        (api.set_start)(duration, (monotonic_now() - work).max(1));
+        (api.set_start)(duration, start);
         (api.set_total)(duration, work);
         (api.set_cpu)(duration, work);
         (api.set_gpu)(duration, gpu);
@@ -310,6 +320,16 @@ mod tests {
         REFUSES.set(true);
         hint.report(ns(90), Some(ns(40)), NONE);
         assert_eq!(calls(), ["total 90", "cpu 90", "gpu 40", "release 0x3", "work 0x2 90"]);
+    }
+
+    #[test]
+    fn work_starts_after_the_wait_before_it() {
+        // 4 of 16 ms are work, the rest is the wait.
+        assert_eq!(start_of_work(100, 116, 4), 100);
+        assert_eq!(start_of_work(0, 116, 4), 112, "nothing is known of the first");
+        // Run-Ahead may report more than there was.
+        assert_eq!(start_of_work(100, 116, 30), 86);
+        assert_eq!(start_of_work(100, 116, 300), 1, "the system takes no other");
     }
 
     #[test]

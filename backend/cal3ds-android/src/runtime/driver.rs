@@ -29,7 +29,8 @@ pub enum DriverChoice {
 
 /// The driver opened last. A process keeps one, as sessions come and go.
 struct Opened {
-    path: PathBuf,
+    /// `None` is the system's.
+    path: Option<PathBuf>,
     redirect: Option<PathBuf>,
     library: Arc<Library>,
 }
@@ -52,11 +53,11 @@ pub fn choose_driver(
     *OPENED.lock() = None;
     choose(custom, built_in, state_dir, build, |path, prove| {
         let hooks = path.parent().unwrap_or(Path::new(""));
-        let Some(library) = open_library(path, hooks, None) else { return false };
+        let Some(library) = open_library(Some(path), hooks, None) else { return false };
         if prove && !proves_itself(path, &library) {
             return false;
         }
-        *OPENED.lock() = Some(Opened { path: path.into(), redirect: None, library });
+        *OPENED.lock() = Some(Opened { path: Some(path.into()), redirect: None, library });
         true
     })
 }
@@ -141,34 +142,40 @@ pub fn open_driver(choice: &DriverChoice, native_library_dir: &Path) -> Option<A
     open_driver_redirected(choice, native_library_dir, None)
 }
 
-/// With `renderer_debug`, the files that the driver opens are looked for in the folder `redirect`, which has to exist.
+/// With `renderer_debug`, the files that the driver opens are looked for in the folder `redirect`, which has to exist. That
+/// goes for the system's driver too, and `None` then only comes back without adrenotools.
 pub fn open_driver_redirected(
     choice: &DriverChoice,
     native_library_dir: &Path,
     redirect: Option<&Path>,
 ) -> Option<Arc<Library>> {
-    let path = match choice {
-        DriverChoice::Custom(path) | DriverChoice::BuiltIn(path) => path,
-        DriverChoice::System => return None,
-    };
+    if let DriverChoice::Custom(path) | DriverChoice::BuiltIn(path) = choice {
+        let library = open_kept(Some(path), native_library_dir, redirect);
+        if library.is_some() {
+            return library;
+        }
+        log::error!(target: LOG, "GPU driver {} does not open, the system's is used", path.display());
+    }
+    // Without a redirection the renderer opens the system's by itself.
+    redirect.and_then(|_| open_kept(None, native_library_dir, redirect))
+}
+fn open_kept(path: Option<&Path>, hooks: &Path, redirect: Option<&Path>) -> Option<Arc<Library>> {
     let mut opened = OPENED.lock();
     if let Some(opened) = &*opened
-        && opened.path == *path
+        && opened.path.as_deref() == path
         && opened.redirect.as_deref() == redirect
     {
         return Some(opened.library.clone());
     }
-    let library = open_library(path, native_library_dir, redirect);
-    if library.is_none() {
-        log::error!(target: LOG, "GPU driver {} does not open, the system's is used", path.display());
-    }
-    *opened = library.map(|library| Opened { path: path.clone(), redirect: redirect.map(Into::into), library });
+    let library = open_library(path, hooks, redirect);
+    *opened = library.map(|library| Opened { path: path.map(Into::into), redirect: redirect.map(Into::into), library });
     opened.as_ref().map(|opened| opened.library.clone())
 }
 
 /// `adrenotools_open_libvulkan`: the system's Vulkan library, in a namespace where it finds this driver for the system's.
+/// Without a driver it is the system's, for `redirect`.
 #[cfg(all(target_os = "android", target_arch = "aarch64"))]
-fn open_library(driver: &Path, hooks: &Path, redirect: Option<&Path>) -> Option<Arc<Library>> {
+fn open_library(driver: Option<&Path>, hooks: &Path, redirect: Option<&Path>) -> Option<Arc<Library>> {
     use std::ffi::{CString, c_char, c_int, c_void};
     use std::ptr::{null, null_mut};
     const CUSTOM: c_int = 1 << 0;
@@ -190,13 +197,17 @@ fn open_library(driver: &Path, hooks: &Path, redirect: Option<&Path>) -> Option<
     let folder = |path: &Path| CString::new(format!("{}/", path.to_str()?)).ok();
     let tools = hooks.join("libadrenotools.so");
     let tools = cal3ds_common::host::open_library(&[tools.to_str()?, "libadrenotools.so"])?;
-    let (hooks, directory) = (folder(hooks)?, folder(driver.parent()?)?);
-    let name = CString::new(driver.file_name()?.to_str()?).ok()?;
+    let hooks = folder(hooks)?;
+    let driver = match driver {
+        Some(path) => Some((folder(path.parent()?)?, CString::new(path.file_name()?.to_str()?).ok()?)),
+        None => None,
+    };
     let redirect = match redirect {
         Some(path) => Some(folder(path)?),
         None => None,
     };
-    let features = CUSTOM | if redirect.is_some() { FILE_REDIRECT } else { 0 };
+    // It refuses a path without its feature.
+    let features = if driver.is_some() { CUSTOM } else { 0 } | if redirect.is_some() { FILE_REDIRECT } else { 0 };
     // SAFETY: the signature is that of `adrenotools/driver.h`, and the strings live through the call. What it gives is a
     // handle of `dlopen` that is ours. The code of adrenotools has to stay, as hooks run whenever the driver is used.
     let handle = unsafe {
@@ -207,8 +218,8 @@ fn open_library(driver: &Path, hooks: &Path, redirect: Option<&Path>) -> Option<
             features,
             null(),
             hooks.as_ptr(),
-            directory.as_ptr(),
-            name.as_ptr(),
+            driver.as_ref().map_or(null(), |(folder, _)| folder.as_ptr()),
+            driver.as_ref().map_or(null(), |(_, name)| name.as_ptr()),
             redirect.as_ref().map_or(null(), |path| path.as_ptr()),
             null_mut(),
         )
@@ -217,7 +228,7 @@ fn open_library(driver: &Path, hooks: &Path, redirect: Option<&Path>) -> Option<
     (!handle.is_null()).then(|| Arc::new(unsafe { libloading::os::unix::Library::from_raw(handle) }.into()))
 }
 #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
-fn open_library(_: &Path, _: &Path, _: Option<&Path>) -> Option<Arc<Library>> {
+fn open_library(_: Option<&Path>, _: &Path, _: Option<&Path>) -> Option<Arc<Library>> {
     None
 }
 
@@ -487,7 +498,9 @@ impl DriverStore {
         }
         let name = package.file_name().ok_or(io::ErrorKind::InvalidInput)?;
         let copy = self.packages.join(name);
-        if copy != package {
+        // It may be there already, also by another path: a copy onto itself would empty it.
+        let is_same = matches!((copy.canonicalize(), package.canonicalize()), (Ok(a), Ok(b)) if a == b);
+        if !is_same {
             fs::copy(package, &copy)?;
         }
         Ok(Some(copy))
@@ -497,7 +510,7 @@ impl DriverStore {
     /// driver, once: the file is removed afterwards. An empty file goes back to the system's driver, one that is no
     /// package to the driver the app comes with, which gets another trial.
     fn install_test_driver(&self, zip: &Path) {
-        let Ok(size) = fs::metadata(zip).map(|data| data.len()) else { return };
+        let Some(size) = fs::metadata(zip).ok().filter(|data| data.is_file()).map(|data| data.len()) else { return };
         let install = || {
             self.install_default()?;
             self.forget_trial()?;
@@ -681,6 +694,11 @@ mod tests {
         let package = rig.package("a.zip", &format!("sub/|\nsub/x.txt|1\nmeta.json|{}\nvulkan.a.so|code\n", meta("A")));
         let package = store.add_package(&package).unwrap().unwrap();
         assert!(store.install(&DriverEntry::Package(package.clone())).unwrap());
+        // Added again from where it is, by another path.
+        let size = fs::metadata(&package).unwrap().len();
+        let detour = store.packages.join("../packages/a.zip");
+        assert!(store.add_package(&detour).unwrap().is_some());
+        assert!(size > 0 && fs::metadata(&package).unwrap().len() == size);
         assert_eq!(rig.candidates(), [Some("vulkan.a.so".into()), None]);
         assert_eq!(fs::read(store.installation().join("vulkan.a.so")).unwrap(), b"code");
         assert_eq!(fs::read(store.installation().join("sub/x.txt")).unwrap(), b"1");
@@ -779,7 +797,12 @@ mod tests {
         }
         // Without a file everything stays.
         fs::write(&trial, "fails 1").unwrap();
-        rig.store.install_test_driver(&rig.folder.0.join("test_driver.zip"));
+        let zip = rig.folder.0.join("test_driver.zip");
+        rig.store.install_test_driver(&zip);
+        assert!(trial.exists());
+        // A folder of that name is none, and could not be removed: the driver would be lost at each start.
+        fs::create_dir(&zip).unwrap();
+        rig.store.install_test_driver(&zip);
         assert!(trial.exists());
     }
 
@@ -798,7 +821,10 @@ mod tests {
     fn nothing_opens_without_the_tools() {
         let folder = Path::new("not-there");
         assert!(open_driver(&DriverChoice::System, folder).is_none());
-        assert!(open_driver(&DriverChoice::Custom("not-there/a.so".into()), folder).is_none());
+        for choice in [DriverChoice::System, DriverChoice::Custom("not-there/a.so".into())] {
+            assert!(open_driver(&choice, folder).is_none());
+            assert!(open_driver_redirected(&choice, folder, Some(folder)).is_none());
+        }
         let state = Folder::new("no-tools");
         assert_eq!(choose_driver(None, Some("not-there/a.so".into()), &state.0, "1"), DriverChoice::System);
         assert_eq!(fs::read_to_string(state.0.join(TRIAL_FILE)).unwrap(), "fails 1");

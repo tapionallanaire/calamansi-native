@@ -23,7 +23,7 @@
 //!
 //! `dump_blocks` of the C++ is not here: the cores of a `Backend` cannot be reached from this crate.
 
-use cal3ds_api::host::HostCommand;
+use cal3ds_api::host::{Host, HostCommand};
 use cal3ds_api::settings::LayoutOption;
 use cal3ds_api::{Settings, VAddr};
 use cal3ds_common::hitch_tracker;
@@ -71,7 +71,8 @@ pub struct DebugHooks {
     layout: i32,
     other_layout: LayoutOption,
     camera_pick: i32,
-    has_camera: bool,
+    /// Who has the camera open.
+    camera: Option<Arc<dyn Host>>,
 }
 
 /// A stretch whose writes are logged. (Functions, because this crate cannot name the types of `cal3ds-mem`.)
@@ -82,6 +83,7 @@ struct Watched {
     log: Box<dyn Fn() + Send>,
     stop: Box<dyn Fn() + Send>,
 }
+const OUTER_CAMERA: u8 = 0;
 /// More in one frame are not logged.
 const MOST_WRITES: usize = 64;
 
@@ -162,7 +164,7 @@ impl DebugHooks {
             layout: 0,
             other_layout: LayoutOption::SingleScreen,
             camera_pick: 0,
-            has_camera: false,
+            camera: None,
         }
     }
 
@@ -174,10 +176,16 @@ impl DebugHooks {
             self.run(backend.machine(), settings).into_iter().for_each(|command| handle.send(command));
         }
     }
-    /// The session is over: lets go of what belongs to its memory.
+    /// The session is over: lets go of what belongs to its memory, and of the camera.
     pub fn end_session(&mut self) {
         self.watched = None;
-        self.has_camera = false;
+        self.close_camera();
+    }
+    fn close_camera(&mut self) {
+        // The host counts who has it open.
+        if let Some(host) = self.camera.take() {
+            host.camera_in_use(OUTER_CAMERA, false);
+        }
     }
 
     /// What is left for the session to do.
@@ -384,22 +392,19 @@ impl DebugHooks {
     /// game's call: for checking that every way out of the chooser lets the game go on, and that a chooser left without a
     /// picture does not come again for the same camera.
     fn camera(&mut self, m: &Machine) {
-        const OUTER: u8 = 0;
         let request = self.number("camera_pick");
         if !changed(&mut self.camera_pick, request) {
             return;
         }
         if request <= 0 {
-            if std::mem::take(&mut self.has_camera) {
-                m.host.camera_in_use(OUTER, false);
-            }
-            return;
+            return self.close_camera();
         }
         log::info!(target: LOG, "Starting a capture on request");
-        if !std::mem::replace(&mut self.has_camera, true) {
-            m.host.camera_in_use(OUTER, true);
+        if self.camera.is_none() {
+            m.host.camera_in_use(OUTER_CAMERA, true);
+            self.camera = Some(m.host.clone());
         }
-        match m.host.camera(OUTER, 640, 480) {
+        match m.host.camera(OUTER_CAMERA, 640, 480) {
             Some(frame) => {
                 let black = if frame.iter().all(|&pixel| pixel == 0) { "all" } else { "not all" };
                 log::info!(target: LOG, "The capture gave a frame of {} pixels, {black} black", frame.len());
@@ -455,7 +460,7 @@ fn write_memory(process: &Process, start: u32, size: u32, path: &Path) -> io::Re
 mod tests {
     use super::*;
     use crate::runtime::surfaces::tests::Folder;
-    use cal3ds_api::host::{Host, HostEvent, InputState};
+    use cal3ds_api::host::{HostEvent, InputState};
     use cal3ds_api::settings::{GraphicsApi, SinkType};
     use cal3ds_core::{OpenRequest, RunOutcome};
     use std::collections::HashMap;
@@ -724,8 +729,11 @@ mod tests {
         for value in ["1", "2", "0", "0", "3"] {
             rig.set("camera_pick", value);
         }
+        // The session ends with the camera open.
+        rig.hooks.end_session();
+        rig.hooks.end_session();
         let heard = std::mem::take(&mut *rig.host.0.lock());
-        assert_eq!(heard, ["0 true", "640x480", "640x480", "0 false", "0 true", "640x480"]);
+        assert_eq!(heard, ["0 true", "640x480", "640x480", "0 false", "0 true", "640x480", "0 false"]);
     }
 
     #[test]
