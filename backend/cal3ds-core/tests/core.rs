@@ -88,7 +88,7 @@ fn addresses_of_a_process_are_valid_once_mapped() {
     let folder = Folder::new("addresses");
     let mut m = testing::machine(&folder, Settings::default());
     let code = CodeSet {
-        name: String::new().into(),
+        name: String::new(),
         program_id: 0,
         segments: [
             Segment { offset: 0, addr: VAddr(PROCESS_IMAGE_VADDR), size: PAGE_SIZE },
