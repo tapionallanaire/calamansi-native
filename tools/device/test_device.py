@@ -1,6 +1,10 @@
 """Tests of the device tools without a device: python -m unittest discover -s tools/device -t tools"""
 
+import contextlib
+import io
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -120,11 +124,13 @@ class Rules(unittest.TestCase):
             "[   1.000000] Render.Vulkan <Error> device.rs:cal3ds_vulkan::device:1: submit: ERROR_DEVICE_LOST",
             "[   1.000000] Debug_Emulated <Error> x.rs:y:1: Emulated program broke execution! Reason: PANIC",
             "Exception Type: Unmapped Read",
+            "E Adreno: submit failed: VK_ERROR_DEVICE_LOST",
             "F libc : Fatal signal 11 (SIGSEGV)",
         ):
             text = rules.judge(scene(), f"{line}\n{LINE.format(any=61, unseen=61)}\n").text
             self.assertEqual(text, f"CRASH LINES IN THE LOG: {line}")
-        for line in ("Kernel <Critical> a.rs:b:1: low memory", "Exception Type of a comment", "MIRROR_ERRORS"):
+        for line in ("Kernel <Critical> a.rs:b:1: low memory", "Exception Type of a comment", "MIRROR_ERRORS",
+                     "Render.Vulkan <Warning> a.rs:b:1: the driver gave no block (ERROR_OUT_OF_DEVICE_MEMORY)"):
             self.assertIsNone(rules.CRASH.search(line))
 
     def test_title_id(self):
@@ -141,7 +147,7 @@ class Rules(unittest.TestCase):
         start = next(command for command in device.said if command.startswith("am start"))
         self.assertEqual(
             start,
-            f"am start -n {PACKAGE}/.MainActivity --es 'action' 'play' --es 'title_id' '0004000000030100' --es 'dump_path' "
+            f"am start -n {PACKAGE}/{PACKAGE}.MainActivity --es 'action' 'play' --es 'title_id' '0004000000030100' --es 'dump_path' "
             "'/sdcard/roms/Kid Icarus - Uprising (USA).3ds' --es 'route' 'it'\\''s'",
         )
         loads = [command for command in device.said if "load_state" in command]
@@ -154,7 +160,7 @@ class Rules(unittest.TestCase):
         self.assertTrue(good)
         self.assertEqual(device.said.count("input -d 0 keyevent KEYCODE_ENTER"), 7)
         self.assertEqual(len(files), 9)
-        launcher = f"Display: mDisplayId=0\n mCurrentFocus={PACKAGE}.MainActivity\nDisplay: mDisplayId=4\n mCurrentFocus={PACKAGE}.GameActivity"
+        launcher = f"Display: mDisplayId=0\n mCurrentFocus={PACKAGE}/{PACKAGE}.MainActivity\nDisplay: mDisplayId=4\n mCurrentFocus={PACKAGE}/{PACKAGE}.GameActivity"
         device = FakeDevice("Fatal signal 6", **{"dumpsys window": launcher})
         good, said, _ = self.play(device, [zelda, scene()])
         self.assertFalse(good)
@@ -180,10 +186,44 @@ class Rules(unittest.TestCase):
         self.assertTrue(good)
         self.assertIn("the device was touched", said)
         device = touched()
-        good, said, _ = self.play(device, [scene()], stop_on_touch=True)
-        self.assertFalse(good)
-        self.assertIn("(game left as is)", said)
+        with self.assertRaises(adb.NotRun):
+            self.play(device, [scene()], stop_on_touch=True)
         self.assertEqual(sum("force-stop" in command for command in device.said), 1)
+        self.assertEqual(device.said[-1], "settings put system screen_off_timeout 120000")
+
+    def test_a_touch_between_two_games(self):
+        times = iter("112")
+        device = FakeDevice(LINE.format(any=61, unseen=61), **{"dumpsys power": lambda: next(times)})
+        with self.assertRaises(adb.NotRun):
+            self.play(device, [scene(), scene()], stop_on_touch=True)
+        self.assertEqual(sum(command.startswith("am start") for command in device.said), 1)
+
+    def test_a_build_with_its_own_id(self):
+        own = "org.example.trial"
+        window = f"Display: mDisplayId=0\n mCurrentFocus=Window{{1 u0 {own}/{PACKAGE}.GameActivity}}"
+        device = FakeDevice(LINE.format(any=0, unseen=61), **{"dumpsys window": window})
+        device.package = own
+        self.assertTrue(self.play(device, [scene("zelda", least=0, rule="unseen work")])[0])
+        self.assertTrue(any(command.startswith(f"am start -n {own}/{PACKAGE}.MainActivity ") for command in device.said))
+
+    def test_status_of_a_test_program(self):
+        """The command is run by a real shell, with a program that dies in the middle of a line."""
+        shell = shutil.which("sh")
+        if not shell:
+            self.skipTest("no sh")
+        said = []
+
+        def sh(command):
+            said.append(command)
+            if "./tests" not in command:
+                return ""
+            command = re.sub(r"^.*timeout 300 \./tests", "sh -c 'printf half; exit 139' x", command)
+            return subprocess.run([shell, "-c", command], capture_output=True, text=True).stdout.strip()
+
+        device = SimpleNamespace(require_battery=lambda: None, push=lambda *_: True, sh=sh)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rules.run_tests(device, __file__, ["it's"]), 139)
+        self.assertIn("./tests 'it'\\''s'", said[-1])
 
     def test_somebody_plays(self):
         device = FakeDevice(**{"dumpsys activity": f"* Hist  #0: ActivityRecord{{1 u0 {PACKAGE}/.GameActivity t1}}"})
@@ -205,11 +245,11 @@ class Census(unittest.TestCase):
 
     def test_thresholds(self):
         text = (
-            "/// How long\n/// it holds.\n#[allow(x)]\npub(crate) const HOLD: u32 = 4 * 60;\nconst N: [u8; 2] = [1, 2];\n"
+            "/// How long\n/// it holds.\n#[allow(x)]\npub(crate) const HOLD: u32 = 4 * 60;\nconst N: [u8; 2] = [0; 2]; // none\n"
             "const fn f() {}\n    const LONG: u8 =\n 1;\n#[cfg(test)]\nmod tests {\n    const T: u8 = 1;\n}\n"
         )
         self.assertEqual(
-            list(census.thresholds(text)), [(4, "HOLD", "4 * 60", "How long it holds."), (5, "N", "[1, 2]", "")]
+            list(census.thresholds(text)), [(4, "HOLD", "4 * 60", "How long it holds."), (5, "N", "[0; 2]", "")]
         )
 
     def test_switches(self):

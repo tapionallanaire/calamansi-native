@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .adb import NotRun, quote
+from .adb import PACKAGE, NotRun, quote
 
 TABLE = Path(__file__).with_name("rule_coverage.txt")
 # Enter and the pad are 3DS buttons whatever the user has mapped (`Controls.FIXED` of the app). Any other name is taken
@@ -17,7 +17,9 @@ WRONG_GUESS = "turned out to be needed"
 # A native crash or one of Java, a panic of ours (as the hook in `cal3ds_common::logging` writes it), an error of Vulkan,
 # and the two ways in which the game itself fails.
 CRASH = re.compile(
-    r"Fatal signal|FATAL EXCEPTION|<Critical> \S+:panic:\d+:|\bERROR_[A-Z]+_|device has been lost"
+    r"Fatal signal|FATAL EXCEPTION|<Critical> \S+:panic:\d+:|device has been lost"
+    # Not in a warning: those tell of a refusal that the renderer has an answer to.
+    r"|^(?!.*<Warning>).*\b(?:VK_)?ERROR_[A-Z]+_"
     r"|Emulated program broke execution|^Exception Type: ",
     re.M,
 )
@@ -78,7 +80,7 @@ def judge(scene, log):
         return verdict(True, "as expected")
     draws = re.match(r"(\d+) draws", line)
     got = re.search(rf"'{re.escape(scene.rule)}' (\d+) draws", line)
-    # A rule that left out nothing is not in the line.
+    # A rule that is not in the line left out nothing.
     share = int(got[1] if got else 0) * 100 // int(draws[1]) if draws and int(draws[1]) else None
     if share is None or share < scene.least:
         of = f"{got[1] if got else 'none'} of {draws[1] if draws else '?'} draws"
@@ -116,6 +118,8 @@ class Runner:
         self.device, self.roms, self.out, self.log_file = device, roms.rstrip("/"), Path(out), log_file
         self.run_seconds, self.extras, self.stop_on_touch, self.clock = run_seconds, extras, stop_on_touch, clock
         self.pid = ""
+        # When the device was last touched, as far as this run has looked.
+        self.mark = None
 
     def run(self, scenes, say=print):
         """Plays the scenes one after the other. Whether all were as expected."""
@@ -127,11 +131,13 @@ class Runner:
         names = device.sh(f"ls {quote(self.roms)}").splitlines()
         timeout = device.sh("settings get system screen_off_timeout")
         good = 0
-        stopped = ""
+        stopped, touched = "", False
         try:
             device.sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
             device.sh("settings put system screen_off_timeout 1800000")
             for scene in scenes:
+                if self.stop_on_touch and self.mark is not None and self.mark != self.last_touch():
+                    raise Touched
                 rom = next((name for name in names if scene.word.lower() in name.lower()), None)
                 if not rom:
                     say(f"== {scene.name}: NO ROM matching '{scene.word}' in {self.roms}")
@@ -153,7 +159,7 @@ class Runner:
             self.end_app()
         except Touched:
             say(f"== {scene.name}: device was touched, stopping (game left as is)")
-            stopped = " before stopping"
+            stopped, touched = " before stopping", True
         except BaseException:
             self.end_app()
             raise
@@ -162,6 +168,8 @@ class Runner:
             if timeout.isdigit():
                 device.sh(f"settings put system screen_off_timeout {timeout}")
         say(f"== {good} of {len(scenes)} as expected{stopped}")
+        if touched:
+            raise NotRun("somebody uses the device")
         return good == len(scenes)
 
     def play(self, scene, rom, title):
@@ -174,7 +182,8 @@ class Runner:
         since, self.pid = device.sh("date +%s"), ""
         extras = {"action": "play", "title_id": title, "dump_path": f"{self.roms}/{rom}"} | dict(self.extras)
         words = " ".join(f"--es {quote(name)} {quote(value)}" for name, value in extras.items())
-        device.sh(f"am start -n {device.package}/.MainActivity {words}")
+        # A build with an application ID of its own still has the classes of the package they were written in.
+        device.sh(f"am start -n {device.package}/{PACKAGE}.MainActivity {words}")
         note = ""
         try:
             sleep(scene.boot)
@@ -185,17 +194,17 @@ class Runner:
             for number, (key, wait) in enumerate(scene.presses, 1):
                 # So that it can be seen afterwards what each press met.
                 self.screenshot(folder / f"press-{number}.png")
-                focus = f"{device.package}.GameActivity"
+                focus = f"{device.package}/{PACKAGE}.GameActivity"
                 if not focused_on_main_display(device.sh("dumpsys window displays"), focus):
                     raise Ended
                 device.sh(f"input -d 0 keyevent KEYCODE_{KEYS.get(key, key)}")
                 sleep(wait)
-            mark, end = self.last_touch(), self.clock.monotonic() + self.run_seconds
+            self.mark, end = self.last_touch(), self.clock.monotonic() + self.run_seconds
             while self.clock.monotonic() < end:
                 sleep(3)
                 self.check_alive()
             self.screenshot(folder / "shot.png")
-            if mark != self.last_touch():
+            if self.mark != self.last_touch():
                 if self.stop_on_touch:
                     raise Touched
                 # The scene may be another one then. The screenshot tells.
@@ -258,7 +267,8 @@ def run_tests(device, binary, args, timeout=300):
     words = " ".join(map(quote, args))
     out = device.sh(
         f"chmod 755 {folder}/tests; cd {folder} && HOME={folder} TMPDIR={folder} timeout {timeout} ./tests {words}; "
-        'echo "tests exit $?"'
+        # On a line of its own, also where the program died in the middle of one.
+        'printf "\\ntests exit %d\\n" $?'
     )
     print("\n".join(out.splitlines()[-25:]))
     status = re.findall(r"^tests exit (\d+)$", out, re.M)

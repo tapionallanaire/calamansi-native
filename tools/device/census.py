@@ -80,7 +80,7 @@ THRESHOLDS = [
     f"{VULKAN}/stand_in.rs",
 ]
 
-CONST = re.compile(r"^\s*(?:pub(?:\(\w+\))? )?const ([A-Z][A-Z0-9_]*): ([^=]+?) = ([^;]+);")
+CONST = re.compile(r"^\s*(?:pub(?:\(\w+\))? )?const ([A-Z][A-Z0-9_]*): ([^=]+?) = (.+?);\s*(?://.*)?$")
 TESTS = re.compile(r"^#\[cfg\(test\)\]\n(?:pub(?:\(\w+\))? )?mod \w+ \{", re.M)
 
 

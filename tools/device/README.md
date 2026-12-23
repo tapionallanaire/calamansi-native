@@ -39,15 +39,15 @@ table names. The run stops when a game ends by itself.
   `--extra NAME=VALUE` adds to the intent what it takes to choose the backend.
 - The run ends the app between games, so it refuses to start while a game is open. In some scenes it presses A on the
   title screen and goes on with the save that is there. Back up saves that matter.
-- A touch during a run is noted beside the verdict. With `--stop-on-touch` the run gives the device up instead.
+- A touch during a run is noted beside the verdict. With `--stop-on-touch` the run gives the device up instead, and ends
+  with 2.
 - The log is `files/log/azahar_log.txt` in the app's folder on the shared storage, or `--log`. If this run did not write it, what
   Android's log has of the process is taken.
 
 **Save states** of the C++ emulator do not load. Eight lines want one. Make it once for each game: play to the scene that
 the line describes, then, with 2 instead of 1 for `lmdm`:
 
-    adb shell setprop debug.azahar.save_state 1
-    adb shell setprop debug.azahar.save_state 0
+    adb shell "setprop debug.azahar.save_state 1; sleep 1; setprop debug.azahar.save_state 0"
 
 ## The profiling build
 
@@ -160,7 +160,8 @@ waits points at latency: readbacks, `Finish`, or too little work under way for t
 
 - **Counters and render stages:** `trace --gpu` uses the producer of Android GPU Inspector (AGI). Install that once with its
   desktop app. The counters differ from GPU to GPU: `gpu list` shows them, `CAL3DS_GPU_COUNTERS=id,id,...` picks. On Adreno
-  the game has to be started after the producer for its render stages to arrive.
+  the game has to be started after the producer for its render stages to arrive. In the C++ emulator they stopped once a save
+  state was loaded. If they do here, use the counters and a timed frame dump for such a scene.
 - **What a frame costs:** divide the rates by the frame rate of the game. Memory read and written per frame, beside the shares
   of time stalled on memory, stalled on textures and with the shaders at work, tell a frame that is short of arithmetic
   from one that is short of bandwidth. At high scales it is often bandwidth: every pass over the screen reads and writes the
