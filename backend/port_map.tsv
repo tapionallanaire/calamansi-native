@@ -506,8 +506,8 @@ src/core/file_sys/archive_extsavedata.cpp	fs-writable-archives	backend/cal3ds-fs
 src/core/file_sys/archive_extsavedata.h	fs-writable-archives	backend/cal3ds-fs/src/ext_save.rs	done	
 src/core/file_sys/archive_nand.cpp	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	done	
 src/core/file_sys/archive_nand.h	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	done	
-src/core/file_sys/archive_ncch.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
-src/core/file_sys/archive_ncch.h	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
+src/core/file_sys/archive_ncch.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	done	
+src/core/file_sys/archive_ncch.h	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	done	
 src/core/file_sys/archive_other_savedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	done	
 src/core/file_sys/archive_other_savedata.h	fs-writable-archives	backend/cal3ds-fs/src/save.rs	done	
 src/core/file_sys/archive_savedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	done	
@@ -516,8 +516,8 @@ src/core/file_sys/archive_sdmc.cpp	fs-writable-archives	backend/cal3ds-fs/src/sd
 src/core/file_sys/archive_sdmc.h	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	done	
 src/core/file_sys/archive_sdmcwriteonly.cpp	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	done	
 src/core/file_sys/archive_sdmcwriteonly.h	fs-writable-archives	backend/cal3ds-fs/src/sdmc.rs	done	
-src/core/file_sys/archive_selfncch.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
-src/core/file_sys/archive_selfncch.h	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	todo	
+src/core/file_sys/archive_selfncch.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	done	
+src/core/file_sys/archive_selfncch.h	fs-ncch-container	backend/cal3ds-fs/src/ncch_archive.rs	done	
 src/core/file_sys/archive_source_sd_savedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/save.rs	done	
 src/core/file_sys/archive_source_sd_savedata.h	fs-writable-archives	backend/cal3ds-fs/src/save.rs	done	
 src/core/file_sys/archive_systemsavedata.cpp	fs-writable-archives	backend/cal3ds-fs/src/system_save.rs	done	
@@ -541,8 +541,8 @@ src/core/file_sys/ivfc_archive.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/
 src/core/file_sys/ivfc_archive.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/romfs.rs	todo	
 src/core/file_sys/layered_fs.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/layered.rs	todo	
 src/core/file_sys/layered_fs.h	fs-romfs-layered-patch	backend/cal3ds-fs/src/layered.rs	todo	
-src/core/file_sys/ncch_container.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	todo	
-src/core/file_sys/ncch_container.h	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	todo	
+src/core/file_sys/ncch_container.cpp	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	done	
+src/core/file_sys/ncch_container.h	fs-ncch-container	backend/cal3ds-fs/src/ncch.rs	done	
 src/core/file_sys/otp.cpp	fs-title-formats	backend/cal3ds-fs/src/title/otp.rs	done	
 src/core/file_sys/otp.h	fs-title-formats	backend/cal3ds-fs/src/title/otp.rs	done	
 src/core/file_sys/patch.cpp	fs-romfs-layered-patch	backend/cal3ds-fs/src/patch.rs	todo	
@@ -954,8 +954,8 @@ src/core/loader/loader.cpp	fs-app-loaders	backend/cal3ds-core/src/loader.rs back
 src/core/loader/loader.h	fs-app-loaders	backend/cal3ds-core/src/loader.rs backend/cal3ds-hle/src/loader_api.rs	done	
 src/core/loader/ncch.cpp	fs-app-loaders	backend/cal3ds-core/src/loader_ncch.rs	done	
 src/core/loader/ncch.h	fs-app-loaders	backend/cal3ds-core/src/loader_ncch.rs	done	
-src/core/loader/smdh.cpp	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	todo	
-src/core/loader/smdh.h	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	todo	
+src/core/loader/smdh.cpp	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	done	
+src/core/loader/smdh.h	fs-ncch-container	backend/cal3ds-fs/src/smdh.rs	done	
 src/core/memory.cpp	core-root-memory	backend/cal3ds-mem/src/memory.rs	done	
 src/core/memory.h	core-root-memory	backend/cal3ds-mem/src/memory.rs	done	
 src/core/memory/cell_marks.h	core-root-gpu-guard	backend/cal3ds-mem/src/gpu_guard.rs	done	

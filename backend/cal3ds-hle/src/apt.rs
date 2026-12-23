@@ -23,6 +23,7 @@ use cal3ds_api::{
 use cal3ds_common::files::UserPath;
 use cal3ds_fs::aes_keys::{self, CCM_MAC_SIZE, ccm_decrypt, ccm_encrypt, slot};
 use cal3ds_fs::archive::MediaType;
+use cal3ds_fs::ncch_archive::SHARED_FONT;
 use cal3ds_fs::{romfs_file, title_paths};
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
@@ -108,7 +109,7 @@ impl Apt {
     }
 
     /// From the title of the NAND that has the font of the region, or from `shared_font.bin`, a dump of the shared memory.
-    /// Without both a title gets a font that is drawn here. (The C++ has one built in, and nothing else is left if that fails.)
+    /// Without both a title gets the open source replacement. (The C++ takes that one before the dump, which is of no use then.)
     ///
     /// The console does this when it boots. Here the region may follow the title, so it waits until somebody asks.
     fn load_font(&mut self, m: &mut Machine) {
@@ -121,21 +122,23 @@ impl Apt {
         // As `fs` sees the NAND: with bundled titles, and with a replacement of the host. `fs` can be the console's own.
         let sources = m.with::<Fs, _>(|fs, _| fs.archives().ncch_sources().clone()).unwrap_or_default();
         *sources.settings.write() = m.settings.clone();
-        let romfs = sources.read_shared_romfs(&m.dirs, 0x0004_009B_0001_4002 | (font as u64) << 8).ok();
-        let packed = romfs
-            .as_ref()
-            .and_then(|romfs| romfs_file::find(romfs, &[NAMES[font]]).or_else(|| romfs_file::find(romfs, &[NAMES[0]])));
-        let unpacked = packed.and_then(|packed| bcfnt::unpack(packed, font as u32 + 1));
-        let data = unpacked.or_else(|| {
-            let dump = std::fs::read(m.dirs.path(UserPath::SysData).join("shared_font.bin")).ok()?;
+        let unpack = |romfs: &[u8]| {
+            let packed = romfs_file::find(romfs, &[NAMES[font]]).or_else(|| romfs_file::find(romfs, &[NAMES[0]]))?;
+            bcfnt::unpack(packed, font as u32 + 1)
+        };
+        let fits = |data: &Vec<u8>| data.len() <= FONT_SIZE as usize;
+        let installed = sources.read_installed_romfs(&m.dirs, 0x0004_009B_0001_4002 | (font as u64) << 8);
+        let data = installed.ok().and_then(|romfs| unpack(&romfs)).filter(fits);
+        let data = data.or_else(|| {
+            let dump = std::fs::read(m.dirs.path(UserPath::SysData).join("shared_font.bin")).ok().filter(fits)?;
             log::warn!("Loaded shared font by legacy method");
             Some(dump)
         });
-        let data = data.filter(|data| data.len() <= FONT_SIZE as usize).unwrap_or_else(|| {
-            log::error!("The shared font of the console is missing. Only ASCII is shown; dump the font from a 3DS");
-            bcfnt::stand_in::build()
+        let data = data.or_else(|| {
+            log::warn!("The shared font of the console is missing. An open source replacement is used");
+            unpack(SHARED_FONT)
         });
-        m.kernel.write_shared(self.font.id(), 0, &data);
+        m.kernel.write_shared(self.font.id(), 0, &data.expect("the replacement is whole"));
     }
 }
 

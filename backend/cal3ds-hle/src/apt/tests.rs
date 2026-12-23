@@ -400,6 +400,21 @@ fn romfs(name: &str, data: &[u8]) -> Vec<u8> {
     out.resize(data_at as usize, 0);
     [out, data.to_vec()].concat()
 }
+/// A title that has only this RomFS, not encrypted.
+fn title_with(title_id: u64, romfs: &[u8]) -> Vec<u8> {
+    let mut out = vec![0; 0x1200];
+    let units = (0x1000 + romfs.len()).div_ceil(0x200) as u32;
+    out[0x100..0x104].copy_from_slice(b"NCCH");
+    out[0x104..0x108].copy_from_slice(&(units + 1).to_le_bytes());
+    out[0x118..0x120].copy_from_slice(&title_id.to_le_bytes());
+    // Only data, without encryption.
+    (out[0x18D], out[0x18F]) = (1, 4);
+    out[0x1B0] = 1;
+    out[0x1B4..0x1B8].copy_from_slice(&units.to_le_bytes());
+    out.extend(romfs);
+    out.resize(0x200 * (units as usize + 1), 0);
+    out
+}
 /// Without any compression.
 fn packed(data: &[u8]) -> Vec<u8> {
     let mut out = (0x11 | (data.len() as u32) << 8).to_le_bytes().to_vec();
@@ -410,17 +425,19 @@ fn packed(data: &[u8]) -> Vec<u8> {
 #[test]
 fn the_shared_font_is_for_one_address() {
     let word = |font: &[u8], at: usize| u32::from_le_bytes(*font[at..].first_chunk().unwrap());
-    let drawn = bcfnt::stand_in::build();
+    let built_in =
+        romfs_file::find(SHARED_FONT, &["cbf_std.bcfnt.lz"]).and_then(|font| bcfnt::unpack(font, 1)).unwrap();
     // Marked, to know it again.
     let marked = |mark: u8| {
-        let mut font = drawn.clone();
+        let mut font = built_in.clone();
         font[0x100] = mark;
         font
     };
     let folder = Folder::new("font");
     let sysdata = folder.dirs().path(UserPath::SysData);
     std::fs::create_dir_all(&sysdata).unwrap();
-    // Where it comes from: nothing, a dump, one that is too big, the title of the region, and the one of another region.
+    // Where it comes from: nothing, a dump, one that is too big, the title of the region, one with the font of another region,
+    // and one without a font.
     let archive = |name: &str, mark: u8| Some(romfs(name, &packed(&marked(mark)[0x80..])));
     let cases = [
         (None, None, 1, (0, 1)),
@@ -430,23 +447,26 @@ fn the_shared_font_is_for_one_address() {
         (None, archive("cbf_zh-Hans-CN.bcfnt.lz", 2), 4, (2, 2)),
         (None, archive("cbf_std.bcfnt.lz", 2), 5, (2, 3)),
         (Some(marked(1)), archive("another", 2), 1, (1, 1)),
+        (None, archive("another", 2), 6, (0, 4)),
     ];
     for (dump, archive, region, (mark, of)) in cases {
         let _ = std::fs::remove_file(sysdata.join("shared_font.bin"));
         if let Some(dump) = &dump {
             std::fs::write(sysdata.join("shared_font.bin"), dump).unwrap();
         }
+        let title_id = 0x0004_009B_0001_4002 | if region < 4 { 0 } else { u64::from(region as u32 - 3) << 8 };
+        let installed = title_paths::content_path(&folder.dirs(), MediaType::Nand, title_id, 0, false);
+        let _ = std::fs::remove_file(&installed);
+        let has_archive = archive.is_some();
+        if let Some(archive) = archive {
+            std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+            std::fs::write(&installed, title_with(title_id, &archive)).unwrap();
+        }
         let mut program = Program::new();
         program.rig.m.dirs = folder.dirs();
         program.rig.m.settings = Settings { region_value: region, ..Settings::default() }.into();
         install::<Fs>(&mut program.rig.m);
         install::<Cfg>(&mut program.rig.m);
-        let has_archive = archive.is_some();
-        if let Some(archive) = archive {
-            program.rig.m.with::<Fs, _>(|fs, _| {
-                *fs.archives().ncch_sources().shared_font.write() = Some(Arc::new(archive));
-            });
-        }
         let reply = program.ok(0x44, &[], &[]);
         assert_eq!((reply[0], reply[3]), (header(0x44, 2, 2), copy_handles(1)));
         let address = reply[2];
@@ -459,9 +479,9 @@ fn the_shared_font_is_for_one_address() {
         };
         let font = read(&program);
         assert_eq!((font[0x100], word(&font, 0), word(&font, 4)), (mark, 2, of), "{region} {has_archive}");
-        assert_eq!((word(&font, 8) as usize, &font[0x80..0x84]), (drawn.len() - 0x80, &b"CFNU"[..]));
-        // The pointer of FINF to TGLP.
-        assert_eq!(word(&font, 0x94 + 0x10), word(&drawn, 0x94 + 0x10) + address);
+        assert_eq!((word(&font, 8) as usize, &font[0x80..0x84]), (built_in.len() - 0x80, &b"CFNU"[..]));
+        // The pointer of FINF to TGLP. In the file it counts from behind the header.
+        assert_eq!(word(&font, 0x94 + 0x10), word(&built_in, 0x94 + 0x10) + 0x80 + address);
         // Once is enough.
         assert_eq!(program.ok(0x44, &[], &[])[2], address);
         assert!(read(&program) == font);

@@ -6,9 +6,6 @@
 //! The shared font: unpacks it into the layout of the shared memory and moves its pointers to where the guest maps it.
 //! What is damaged gives `None`; the C++ reads and writes outside of its buffers then.
 
-mod glyphs;
-pub mod stand_in;
-
 /// Before the font in the shared memory: status, region, size.
 const HEADER: usize = 0x80;
 /// The status.
@@ -128,6 +125,51 @@ mod tests {
         assert_eq!(unpack_lz11(&[0x10, 1, 0, 0, 0, 0]), None);
         // Before the start.
         assert_eq!(unpack_lz11(&[0x11, 9, 0, 0, 0x80, 0x20, 0]), None);
+    }
+
+    /// The way the SDK finds a glyph.
+    fn glyph(font: &[u8], base: u32, code: u32) -> Option<u32> {
+        let word = |at: u32| u32::from_le_bytes(*font[at as usize..].first_chunk().unwrap());
+        let half = |at: u32| word(at) & 0xFFFF;
+        let mut next = word(HEADER as u32 + 0x14 + 0x18);
+        while next != 0 {
+            let at = next - base - 8;
+            assert_eq!(font[at as usize..][..4], *b"CMAP");
+            let (first, last, method) = (half(at + 8), half(at + 10), half(at + 12));
+            if (first..=last).contains(&code) {
+                let found = match method {
+                    0 => Some(half(at + 0x14) + code - first),
+                    1 => Some(half(at + 0x14 + 2 * (code - first))),
+                    _ => (0..half(at + 0x14))
+                        .map(|i| at + 0x16 + 4 * i)
+                        .find(|at| half(*at) == code)
+                        .map(|at| half(at + 2)),
+                };
+                if found.is_some_and(|glyph| glyph != 0xFFFF) {
+                    return found;
+                }
+            }
+            next = word(at + 0x10);
+        }
+        None
+    }
+
+    #[test]
+    fn the_replacement_has_the_letters_of_the_console() {
+        const BASE: u32 = 0x1423_0000;
+        let romfs = cal3ds_fs::ncch_archive::SHARED_FONT;
+        let packed = cal3ds_fs::romfs_file::find(romfs, &["cbf_std.bcfnt.lz"]).unwrap();
+        let mut font = unpack(packed, 1).unwrap();
+        assert!(font.len() <= crate::apt::FONT_SIZE as usize);
+        relocate(&mut font, BASE).unwrap();
+        // Letters, accents, Greek, Cyrillic, kana, kanji, and the buttons A and L and the directional pad.
+        let codes = "Az09?éñßΩЖあアー漢字円\u{E000}\u{E004}\u{E006}".chars().map(u32::from);
+        let mut glyphs: Vec<u32> =
+            codes.map(|code| glyph(&font, BASE, code).unwrap_or_else(|| panic!("{code:X}"))).collect();
+        glyphs.sort();
+        glyphs.dedup();
+        assert_eq!(glyphs.len(), 19);
+        assert_eq!(glyph(&font, BASE, 0xAC00), None);
     }
 
     #[test]

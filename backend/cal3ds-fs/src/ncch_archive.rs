@@ -190,6 +190,10 @@ impl ArchiveFile for WholeFile {
 /// Content of a title that came in one file with the game: `BundledCias::open_content`.
 pub type BundledContent = dyn Fn(MediaType, u64, usize) -> Option<Arc<dyn RandomRead>> + Send + Sync;
 
+/// The open source replacement for the shared font, a RomFS with `cbf_std.bcfnt.lz`. ASCII is from Montserrat, the rest from
+/// GNU Unifont, the symbols of the console are drawn by the authors of `citra_system_archives`.
+pub const SHARED_FONT: &[u8] = include_bytes!("ncch_archive/shared_font.romfs");
+
 /// What the NCCH archive has to know of the rest. Its owner keeps it up to date; each file that is opened looks here.
 pub struct NcchSources {
     /// For `is_new_3ds`, `apply_region_free_patch` and `external_mods`.
@@ -197,9 +201,6 @@ pub struct NcchSources {
     /// The card in the slot.
     pub game_card: RwLock<Option<PathBuf>>,
     pub bundled: RwLock<Option<Box<BundledContent>>>,
-    /// The open source replacement for the shared font (`shared_font.app.romfs` of `citra_system_archives`). It does not come
-    /// with this crate, because no fonts are kept in the repository.
-    pub shared_font: RwLock<Option<Arc<dyn RomFs>>>,
 }
 impl Default for NcchSources {
     fn default() -> Self {
@@ -207,7 +208,6 @@ impl Default for NcchSources {
             settings: RwLock::new(Arc::new(Settings::default())),
             game_card: RwLock::default(),
             bundled: RwLock::default(),
-            shared_font: RwLock::default(),
         }
     }
 }
@@ -226,10 +226,21 @@ impl NcchSources {
     pub fn read_shared_romfs(self: &Arc<Self>, dirs: &UserDirs, title_id: u64) -> KResult<Vec<u8>> {
         Titles::new(dirs, self, Arc::default()).read_shared_romfs(title_id)
     }
+    /// The same, without the replacements.
+    pub fn read_installed_romfs(self: &Arc<Self>, dirs: &UserDirs, title_id: u64) -> LoadResult<Vec<u8>> {
+        let content = Content { media: Some(MediaType::Nand), title_id, index: 0 };
+        read_whole(&*Titles::new(dirs, self, Arc::default()).installed_romfs(content)?)
+    }
+}
+fn read_whole(romfs: &dyn RomFs) -> LoadResult<Vec<u8>> {
+    let mut data = vec![0; usize::try_from(romfs.size()).map_err(|_| LoadError::Error)?];
+    let read = romfs.read(0, &mut data);
+    data.truncate(read);
+    Ok(data)
 }
 
-/// Serves the open source replacements for system archives (Mii data, bad words, country list, and the font if there is
-/// one in [`NcchSources`]) if the title is not installed. `game_card_timing` as for [`SelfNcch::new`].
+/// Serves the open source replacements for system archives (Mii data, bad words, country list, shared font)
+/// if the title is not installed. `game_card_timing` as for [`SelfNcch::new`].
 ///
 /// With the default settings, no card and no bundle. The emulator itself uses [`NcchSources::factory`].
 pub fn ncch(dirs: &UserDirs, artic: Option<Arc<Client>>, game_card_timing: Arc<AtomicBool>) -> Arc<dyn ArchiveFactory> {
@@ -340,10 +351,13 @@ impl Titles {
         Ok((ncch, mods))
     }
 
-    fn romfs(&self, content: Content) -> KResult<Arc<dyn RomFs>> {
+    fn installed_romfs(&self, content: Content) -> LoadResult<Arc<dyn RomFs>> {
         let settings = self.sources.settings.read().clone();
-        let romfs = self.open(content, &settings).and_then(|(ncch, mods)| ncch.romfs(Some(&mods)));
-        romfs.or_else(|_| self.replacement(content))
+        let (ncch, mods) = self.open(content, &settings)?;
+        ncch.romfs(Some(&mods))
+    }
+    fn romfs(&self, content: Content) -> KResult<Arc<dyn RomFs>> {
+        self.installed_romfs(content).or_else(|_| self.replacement(content))
     }
     fn section(&self, content: Content, name: &str) -> LoadResult<Vec<u8>> {
         let settings = self.sources.settings.read().clone();
@@ -372,9 +386,7 @@ impl Titles {
             }
             // The general one, and those of China, Korea and Taiwan, whose text the replacement cannot show.
             0x0004_009B_0001_4002 | 0x0004_009B_0001_4102 | 0x0004_009B_0001_4202 | 0x0004_009B_0001_4302 => {
-                let font = self.sources.shared_font.read().clone();
-                log::warn!("the shared font {title_id:016X} is not installed. Replacement: {}", font.is_some());
-                font.ok_or(errors::NOT_FOUND)
+                embedded("the shared font", SHARED_FONT)
             }
             _ => Err(errors::NOT_FOUND),
         }
@@ -382,10 +394,7 @@ impl Titles {
 
     fn read_shared_romfs(&self, title_id: u64) -> KResult<Vec<u8>> {
         let romfs = self.romfs(Content { media: Some(MediaType::Nand), title_id, index: 0 })?;
-        let mut data = vec![0; usize::try_from(romfs.size()).map_err(|_| errors::NOT_FOUND)?];
-        let read = romfs.read(0, &mut data);
-        data.truncate(read);
-        Ok(data)
+        read_whole(&*romfs).map_err(|_| errors::NOT_FOUND)
     }
 }
 

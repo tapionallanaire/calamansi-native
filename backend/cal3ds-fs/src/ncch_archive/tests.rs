@@ -185,10 +185,7 @@ fn replacements() {
         assert!(whole(&*file) == mii, "{kind}");
     }
     for title in [0x0004_009B_0001_4002, 0x0004_009B_0001_4102, 0x0004_009B_0001_4202, 0x0004_009B_0001_4302] {
-        assert_eq!(code(open(title, None)), errors::NOT_FOUND);
-        *sources.shared_font.write() = Some(Arc::new(vec![1, 2]));
-        assert_eq!(whole(&*open(title, None).unwrap()), [1, 2]);
-        *sources.shared_font.write() = None;
+        assert!(whole(&*open(title, None).unwrap()) == SHARED_FONT, "{title:X}");
     }
     assert_eq!(code(open(0x0004_009B_0001_5302, None)), errors::NOT_FOUND);
 
