@@ -13,7 +13,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub use fault::{FaultClient, add_fault_client, remove_fault_client};
+pub use fault::{FaultClient, add_fault_client, add_fault_client_first, remove_fault_client};
 pub use rules::WriteGuardLayout;
 pub use table::{PageKind, PageTable, ViewMirror};
 

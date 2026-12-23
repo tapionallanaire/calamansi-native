@@ -101,7 +101,7 @@ impl Console {
         // Only now, or it would take the usual port, which another test may have. A reset keeps the server with it.
         let settings = Settings::clone(&backend.machine.settings);
         backend.apply_settings(Arc::new(Settings { enable_rpc_server: true, ..settings }));
-        let server = RpcServer::listen_on(0).unwrap();
+        let server = RpcServer::listen_on(0, backend.work.clone()).unwrap();
         let client = Client::of(&server);
         backend.rpc = Some(server);
         Self { backend, client, folder }
@@ -208,7 +208,7 @@ fn requests_are_checked() {
 
 #[test]
 fn wrong_datagrams() {
-    let server = RpcServer::listen_on(0).unwrap();
+    let server = RpcServer::listen_on(0, Arc::default()).unwrap();
     assert!(server.link.socket.local_addr().unwrap().ip().is_loopback());
     let mut client = Client::of(&server);
     // Without a reply: too short, and another size than the header says.
@@ -400,7 +400,7 @@ fn screenshots() {
 
 #[test]
 fn a_picture_loses_its_alpha() {
-    let mut server = RpcServer::listen_on(0).unwrap();
+    let mut server = RpcServer::listen_on(0, Arc::default()).unwrap();
     let mut client = Client::of(&server);
     client.send(5, &[0, 0], &[]);
     let (envelope, _) = server.requests.recv_timeout(Duration::from_secs(5)).unwrap();

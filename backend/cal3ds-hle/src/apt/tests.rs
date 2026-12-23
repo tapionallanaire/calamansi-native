@@ -667,7 +667,6 @@ fn the_events_of_apt_go_on_between_commands() {
 
 /// Nothing runs events while a module is out, but for a test. If something ever does, HOME must still work after it.
 #[test]
-#[ignore = "applet_manager.rs drops an event that finds Apt taken out"]
 fn an_event_that_finds_apt_taken_out_comes_again() {
     let mut program = Program::new();
     program.ok(2, &[APPLICATION, 0], &[]);

@@ -7,18 +7,22 @@
 //! plugin, a page with a program that starts it, and its heap. That program gets control from a jump in place of the
 //! first two instructions of the game. It checks the plugin, puts the instructions back, calls the plugin and then
 //! starts the game.
+//!
+//! Version 3 of the format is that of azahar-rf's `master` (#2833): the plugin finds a session on data in its own file.
 
 mod bootloader;
 
 use cal3ds_api::regions::{FCRAM_PADDR, PAGE_SIZE};
-use cal3ds_api::{ObjId, VAddr};
+use cal3ds_api::{Handle, ObjId, VAddr};
 use cal3ds_common::files;
 use cal3ds_fs::{LoadError, LoadResult};
 use cal3ds_kernel::Machine;
+use cal3ds_kernel::errors::NOT_FOUND;
 use cal3ds_kernel::process::{CodeSet, MemoryMode, Process, RegionId, VmaState, perm};
 use std::path::Path;
 
-use crate::plgldr::{MemoryStrategy, PluginContext};
+use crate::fs::Fs;
+use crate::plgldr::{MemoryStrategy, PluginContext, guest_path};
 use bootloader::BOOTLOADER;
 
 pub const EXE_ADDRESS: u32 = 0x0700_0000;
@@ -27,9 +31,14 @@ const BOOTLOADER_ADDRESS: u32 = EXE_ADDRESS - PAGE_SIZE;
 /// A word that the bootloader sets to 1 if the plugin is as its checksum says. `plgldr` reads it.
 pub const LAUNCH_STATUS_ADDRESS: u32 = EXE_ADDRESS - 0xC;
 
-const MAGIC: &[u8] = b"3GX$0002";
-/// In the file.
+const MAGIC: &[u8] = b"3GX$0003";
+const MAGIC_2: &[u8] = b"3GX$0002";
+/// In a file of version 2. A later one says how large its header is, and has at least this much.
 const HEADER_WORDS: usize = 0x94 / 4;
+/// With the data that is built in.
+const HEADER_3_WORDS: usize = HEADER_WORDS + 2;
+/// In the header in memory: the session on the data that is built in, or 0.
+const BUILTIN_DATA_WORD: usize = 0x30 / 4;
 /// In memory, before the code.
 const PLUGIN_HEADER_SIZE: u32 = 0x100;
 const NOP: u32 = 0xE320_F000;
@@ -50,6 +59,8 @@ struct Plugin {
     /// Empty if the plugin has none of its own.
     function: Vec<u32>,
     function_args: [u32; 4],
+    /// Offset and size of data that the plugin reads from its file. It is not looked at here.
+    builtin_data: Option<(u32, u32)>,
 }
 
 /// Maps the plugin and its bootloader, and has the process start with the bootloader.
@@ -96,6 +107,20 @@ pub fn load(m: &mut Machine, context: &mut PluginContext, process: ObjId) -> Loa
     let (exe_size, heap_offset) = (exe_size as u32, heap_offset as u32);
     let heap_size = plugin.block_size - heap_offset;
 
+    let mut builtin_data: Handle = 0;
+    if let Some((offset, size)) = plugin.builtin_data {
+        let path = guest_path(&context.path, &m.dirs);
+        let session = m.with::<Fs, _>(|fs, m| fs.open_sdmc_part(m, path, offset.into(), size.into()));
+        let handle = session.unwrap_or(Err(NOT_FOUND)).and_then(|session| m.kernel.open_handle(process, session));
+        builtin_data = handle.map_err(|_| refuse("No session on its built-in data"))?;
+    }
+    let close_builtin_data = |m: &mut Machine| {
+        if builtin_data != 0 {
+            // It was opened just now.
+            let _ = m.kernel.close_handle(process, builtin_data);
+        }
+    };
+
     let from_application =
         m.kernel.memory.mode == MemoryMode::NewProd || user.is_some_and(|user| user.strategy == MemoryStrategy::Mode3);
     let region_id = if from_application { RegionId::Application } else { RegionId::System };
@@ -108,6 +133,7 @@ pub fn load(m: &mut Machine, context: &mut PluginContext, process: ObjId) -> Loa
     let region_size = region.size;
     let Some(block) = block else {
         refuse("Not enough memory");
+        close_builtin_data(m);
         return Err(LoadError::MemoryAllocationFailed);
     };
 
@@ -129,6 +155,7 @@ pub fn load(m: &mut Machine, context: &mut PluginContext, process: ObjId) -> Loa
             let _ = target.vm.unmap(at, size);
         }
         m.kernel.region_mut(region_id).free(block, plugin.block_size);
+        close_builtin_data(m);
         return Err(refuse("Its memory cannot be mapped"));
     }
     // If the size that is reported is that of the region, the title must not count on the plugin's part.
@@ -149,6 +176,7 @@ pub fn load(m: &mut Machine, context: &mut PluginContext, process: ObjId) -> Loa
         context.event,
         context.reply,
     ]);
+    header[BUILTIN_DATA_WORD] = builtin_data;
     if let Some(user) = user {
         header[32..].copy_from_slice(&user.config);
     }
@@ -174,10 +202,19 @@ impl Plugin {
             let bytes = section(file, at, u32::try_from(count).ok()?.checked_mul(4)?)?;
             Some(bytes.as_chunks().0.iter().map(|word| u32::from_le_bytes(*word)).collect::<Vec<_>>())
         };
-        let header = words(0, HEADER_WORDS).ok_or(CORRUPTED)?;
-        if !file.starts_with(MAGIC) {
+        let mut header = words(0, HEADER_WORDS).ok_or(CORRUPTED)?;
+        if file.starts_with(MAGIC) {
+            let size = header[3] as usize & 0xFFFF;
+            if size < 4 * HEADER_WORDS {
+                return Err("Invalid 3GX header");
+            }
+            // What a smaller header does not have is zero.
+            let more = file.get(4 * HEADER_WORDS..size.min(4 * HEADER_3_WORDS)).ok_or(CORRUPTED)?;
+            header.extend(more.as_chunks().0.iter().map(|word| u32::from_le_bytes(*word)));
+        } else if !file.starts_with(MAGIC_2) {
             return Err("Outdated or invalid 3GX plugin");
         }
+        header.resize(HEADER_3_WORDS, 0);
         let flags = header[12];
         // 0 is the console only, 1 Citra only, 2 both.
         if flags >> 4 & 3 == 0 {
@@ -204,6 +241,10 @@ impl Plugin {
         for i in 0..3 {
             sections.extend_from_slice(section(file, header[22 + i], header[25 + i]).ok_or(CORRUPTED)?);
         }
+        let builtin_data = Some((header[37], header[38])).filter(|(offset, _)| *offset != 0);
+        if builtin_data.is_some_and(|(offset, size)| u64::from(offset) + u64::from(size) > file.len() as u64) {
+            return Err("Invalid built-in data");
+        }
         Ok(Self {
             version: header[2],
             private_memory: flags >> 8 & 1 != 0,
@@ -214,6 +255,7 @@ impl Plugin {
             checksum: header[13],
             function,
             function_args: [header[14], header[15], header[16], header[17]],
+            builtin_data,
         })
     }
 }

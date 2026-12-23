@@ -10,6 +10,7 @@ use cal3ds_api::{KRef, Settings, StateMode};
 use cal3ds_fs::{LoadError, LoadResult};
 use cal3ds_hle::loader_api::{AppLoader, FileType, Loaders};
 use cal3ds_hle::services::LleModules;
+use cal3ds_kernel::Machine;
 use cal3ds_kernel::objects::{LimitCategory, NewThread};
 use cal3ds_kernel::process::{Segment, VmaState, perm};
 use std::fs;

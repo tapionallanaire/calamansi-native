@@ -23,7 +23,6 @@ mod tests;
 mod watch;
 
 use cal3ds_api::{ObjId, ThreadContext, VAddr};
-use cal3ds_kernel::Machine;
 use cal3ds_kernel::machine::ShutdownRequest;
 use cal3ds_kernel::objects::{Thread, ThreadStatus, unschedule};
 use cal3ds_kernel::process::{CodeSet, Process};
@@ -33,10 +32,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write;
 use std::io;
 use std::sync::Arc;
-use std::thread;
-use std::time::Instant;
 
 use crate::system::Backend;
+use crate::system::pending_work::PendingWork;
 use features::TARGET_XML;
 use hio::{HioReply, HioRequest};
 use server::{Client, Event, MAX_PAYLOAD, Server, nibble};
@@ -108,10 +106,6 @@ struct Stop {
     is_ours: bool,
 }
 
-/// In [`Machine::ext`]: requests of `svcOutputDebugString`.
-#[derive(Default)]
-struct HostIoRequests(Vec<(ObjId, VAddr)>);
-
 /// What to do with a command.
 enum Answer {
     Reply(Cow<'static, str>),
@@ -166,18 +160,6 @@ fn words_from_hex(words: &mut [u32], digits: &[u8]) {
     for (word, bytes) in words.iter_mut().zip(bytes.as_chunks().0) {
         *word = u32::from_le_bytes(*bytes);
     }
-}
-
-/// `Hooks::debug_io`. The program must not go on before it has its answer, so its core gives up the slice.
-fn request_host_io(m: &mut Machine, request: VAddr) {
-    let Some(process) = m.kernel.current_process() else { return };
-    if m.ext.get::<HostIoRequests>().is_none() {
-        m.ext.insert(HostIoRequests::default());
-    }
-    if let Some(requests) = m.ext.get_mut::<HostIoRequests>() {
-        requests.0.push((process, request));
-    }
-    m.kernel.reschedule = true;
 }
 
 /// Changes which threads of a process may run: all, or those in `only`. The registers of threads that are taken off a core
@@ -320,8 +302,8 @@ impl Target {
 }
 
 impl GdbStub {
-    pub fn listen(port: u16) -> io::Result<Self> {
-        Ok(Self { server: Server::listen(port)?, session: None, watches: Arc::default() })
+    pub(crate) fn listen(port: u16, work: Arc<PendingWork>) -> io::Result<Self> {
+        Ok(Self { server: Server::listen(port, work)?, session: None, watches: Arc::default() })
     }
     fn target(&self) -> Option<&Target> {
         self.session.as_ref()?.target.as_ref()
@@ -380,8 +362,7 @@ impl GdbStub {
         // The stop at a breakpoint of another thread counts instead.
         target.stop.get_or_insert(stop);
     }
-    /// A file request of the guest. `poll_gdb` puts a hook of its own in place of the one that leads here, because the
-    /// program must stop at once.
+    /// A file request of the guest.
     pub fn set_host_io(&mut self, process: ObjId, request: VAddr) {
         match self.target_mut().filter(|target| target.process == process) {
             Some(target) => target.host_io.push_back(request),
@@ -391,10 +372,6 @@ impl GdbStub {
 
     /// Handles what came since the last call. `false` if the client ends the emulation.
     fn poll(&mut self, b: &mut Backend) -> bool {
-        b.machine.hooks.debug_io = Some(request_host_io);
-        for (process, request) in b.machine.ext.take::<HostIoRequests>().unwrap_or_default().0 {
-            self.set_host_io(process, request);
-        }
         if self.target().is_some_and(|target| !target.exists(b)) {
             log::warn!("GDB stub: the console started again, so the client has to connect again");
             self.detach(b);
@@ -402,13 +379,10 @@ impl GdbStub {
         // First, because the stop at the end of a step has to wait for the answer.
         self.next_host_io(b);
         self.report_stop(b);
-        // Before the events are taken, or one could be missed.
-        self.server.work.reset();
         while let Ok(event) = self.server.events.try_recv() {
             if let Event::Connected(client) = event {
                 self.detach(b);
                 self.session = Some(Session::new(client));
-                self.wake_limiter(b);
                 continue;
             }
             if self.session.is_none() {
@@ -437,15 +411,6 @@ impl GdbStub {
             }
         }
         true
-    }
-    /// A packet ends the wait for the next frame, or each would take a frame. The frame that comes too early is made up
-    /// for by the next ones.
-    fn wake_limiter(&self, b: &mut Backend) {
-        let work = Arc::downgrade(&self.server.work);
-        b.limiter.set_wait_callback(Some(Box::new(move |deadline| match work.upgrade() {
-            Some(work) => _ = work.wait_until(deadline),
-            None => thread::sleep(deadline.saturating_duration_since(Instant::now())),
-        })));
     }
 
     fn reply(&self, text: &str) {
@@ -949,25 +914,20 @@ fn change_breakpoint(target: &mut Target, b: &mut Backend, watches: &Watches, on
 }
 
 impl Backend {
-    /// Handles what GDB sent. Always `true`: only the threads of one process stop, and the console goes on without
-    /// them.
-    pub(crate) fn poll_gdb(&mut self) -> bool {
-        let Some(mut gdb) = self.gdb.take() else { return true };
+    /// Handles what GDB sent. Only the threads of one process stop, and the console goes on without them.
+    pub(crate) fn poll_gdb(&mut self) {
+        let Some(mut gdb) = self.gdb.take() else { return };
         let goes_on = gdb.poll(self);
         self.gdb = Some(gdb);
         if !goes_on {
             self.close_gdb();
             self.machine.ext.insert(ShutdownRequest);
         }
-        true
     }
     /// Ends the server. What GDB did to the process is taken back, and it goes on.
     pub(crate) fn close_gdb(&mut self) {
         if let Some(mut gdb) = self.gdb.take() {
             gdb.detach(self);
-            // Nobody takes the requests from now on.
-            self.machine.hooks.debug_io = None;
-            self.machine.ext.take::<HostIoRequests>();
         }
     }
 }

@@ -266,12 +266,15 @@ impl Backend {
     /// Whether everything that the title uses can be taken back.
     fn can_run_ahead(&mut self) -> bool {
         let m = &mut self.machine;
-        let is_native = m.settings.use_native_execution;
+        let is_native = self.cores.iter().any(|core| core.cpu.is_native());
+        // Even one that only reads would see frames that do not count.
+        let is_debugged = self.gdb.as_ref().is_some_and(|gdb| gdb.is_connected());
         let has_hle_dsp = !self.has_lle_dsp && m.settings.audio_emulation == AudioEmulation::Hle;
         let is_fast_forwarded = m.ext.get::<BundledMods>().is_some_and(|mods| mods.refresh_multiplier() > 1);
         let has_movie = m.ext.get::<Movie>().is_some_and(|movie| movie.mode() != PlayMode::None);
         let is_in_room = m.ext.get::<Arc<RoomMember>>().is_some_and(|room| room.is_connected());
         if is_native
+            || is_debugged
             || !has_hle_dsp
             || is_fast_forwarded
             || has_movie
@@ -527,6 +530,8 @@ impl Backend {
             for (addr, len) in restore_areas(&mut self.machine, &checkpoint.areas, &pages) {
                 self.cores.iter_mut().for_each(|core| core.cpu.invalidate_code(addr, len));
             }
+            // A program can switch the plugin loader, which is a setting and so is not rolled back.
+            self.apply_plugin_settings();
         }
         self.machine.mem.set_checkpoint_mode(false);
         self.run_ahead.checkpoints[0] = checkpoint;

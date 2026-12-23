@@ -60,6 +60,10 @@ pub trait CpuCore: Send {
     fn exact_breaks(&self) -> bool {
         false
     }
+    /// Whether the game runs on the processor of the host, in a process of its own. Its memory cannot be taken back.
+    fn is_native(&self) -> bool {
+        false
+    }
     /// For profiling: a line for each block of translated code, with the number of this core, the address and size of
     /// the block's host code, and its location (the guest address in the low 32 bits), all in hexadecimal.
     fn dump_block_locations(&self, _core: usize, _out: &mut dyn io::Write) -> io::Result<()> {

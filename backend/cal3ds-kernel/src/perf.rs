@@ -605,6 +605,16 @@ impl FrameLimiter {
         self.previous_emulated_us = emulated_us;
         self.previous_wall = now;
     }
+    /// After the wait callback broke off a wait and the caller waited for the rest: the next interval starts now.
+    /// [`Self::last_interval`] and the pacing stay those of the frame.
+    pub fn finish_wait(&mut self) {
+        let now = now();
+        if !self.low_latency {
+            self.ahead_us -= to_us(now - self.previous_wall);
+        }
+        self.previous_wall = now;
+        self.previous_cpu_us = thread_cpu_us();
+    }
     /// The next interval starts at this emulated time: after a rollback, a loaded state, or a frame of Run-Ahead that
     /// was not shown, so that the next one counts as a single VBlank. The real time that passed still counts.
     pub fn sync(&mut self, emulated_us: i64) {

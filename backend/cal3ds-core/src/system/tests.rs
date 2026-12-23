@@ -402,7 +402,11 @@ fn a_request_breaks_off_the_wait_for_a_frame() {
             noted.lock().push((deadline, Instant::now() < deadline));
         })));
         let mut broke_off = 0;
-        for _ in 0..20 {
+        // On a busy computer the console may be late for a while, and then it does not wait.
+        for _ in 0..2_000 {
+            if broke_off == 5 {
+                break;
+            }
             work.notify();
             console.frames(1);
             // The renderer sees nothing of it.
@@ -411,11 +415,11 @@ fn a_request_breaks_off_the_wait_for_a_frame() {
             if let Some(&(deadline, true)) = waits.first() {
                 // The frame took its time all the same, and not twice.
                 assert!(Instant::now() >= deadline && waits.len() == 1, "{waits:?}");
-                assert_eq!(console.backend.limiter.last_interval().0, Duration::ZERO);
+                assert!(console.backend.limiter.last_interval().0 > Duration::from_millis(10));
                 broke_off += 1;
             }
         }
-        assert!(broke_off > 0);
+        assert_eq!(broke_off, 5);
     }
 }
 

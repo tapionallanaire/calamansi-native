@@ -11,7 +11,7 @@
 
 use cal3ds_api::VAddr;
 use cal3ds_api::gpu::Screenshot;
-use cal3ds_api::host::{Display, HostCommand};
+use cal3ds_api::host::Display;
 use cal3ds_api::regions::{
     HEAP_VADDR, HEAP_VADDR_END, LINEAR_HEAP_VADDR, LINEAR_HEAP_VADDR_END, N3DS_EXTRA_RAM_VADDR,
     N3DS_EXTRA_RAM_VADDR_END, PROCESS_IMAGE_VADDR, PROCESS_IMAGE_VADDR_END,
@@ -31,7 +31,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::system::Backend;
+use crate::system::pending_work::PendingWork;
+use crate::system::{Backend, StateOp};
 use packet::{Envelope, HEADER_SIZE, InputInfo, MAX_DATA, Packet, ScreenshotResult, perf_info, screenshot_flag};
 
 mod packet;
@@ -43,9 +44,9 @@ const SCREENSHOT_PATIENCE: Duration = Duration::from_secs(10);
 /// How soon the thread that waits for a picture sees that the server closes.
 const STOP_INTERVAL: Duration = Duration::from_millis(50);
 
-/// A script sends its next request once it has the reply to the last. The C++ answers while it waits for the time of the
-/// next frame; here the emulation thread looks for the next request for this long after each, or a script could do one
-/// thing per frame.
+/// A script sends its next request once it has the reply to the last. Without a speed limit there is no wait in which the
+/// emulation could answer, so it looks for the next request for this long after each, or a script could do one thing per
+/// frame.
 const LINGER: Duration = Duration::from_micros(500);
 /// The most that takes of a frame.
 const BUDGET: Duration = Duration::from_millis(4);
@@ -70,8 +71,6 @@ pub struct RpcServer {
     requests: Receiver<(Envelope, Packet)>,
     /// Whose memory is read and written. `None`: of the one that runs.
     selected: Option<u32>,
-    /// A state was asked for at the last poll. It is saved or loaded right after the next one.
-    waits_for_state: bool,
     listener: Option<JoinHandle<()>>,
     encoder: Option<JoinHandle<()>>,
 }
@@ -81,10 +80,10 @@ struct Served;
 
 impl RpcServer {
     /// On the loopback address only.
-    pub fn listen() -> io::Result<Self> {
-        Self::listen_on(PORT)
+    pub(crate) fn listen(work: Arc<PendingWork>) -> io::Result<Self> {
+        Self::listen_on(PORT, work)
     }
-    fn listen_on(port: u16) -> io::Result<Self> {
+    fn listen_on(port: u16, work: Arc<PendingWork>) -> io::Result<Self> {
         // ponytail: buffers of the system's size, which hold a request of any size or two. The C++ asks for four; that
         // takes `socket2`, and matters only for a client that does not wait for replies.
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, port))?;
@@ -92,10 +91,10 @@ impl RpcServer {
         let (sender, requests) = channel();
         let listener = thread::Builder::new().name("RPC".into()).spawn({
             let link = link.clone();
-            move || link.receive(&sender)
+            move || link.receive(&sender, &work)
         })?;
         log::info!("RPC server started");
-        Ok(Self { link, requests, selected: None, waits_for_state: false, listener: Some(listener), encoder: None })
+        Ok(Self { link, requests, selected: None, listener: Some(listener), encoder: None })
     }
 
     fn space(&self, kernel: &Kernel, cores: usize) -> Option<AddressSpace> {
@@ -142,7 +141,7 @@ impl Drop for RpcServer {
 }
 
 impl Link {
-    fn receive(&self, requests: &Sender<(Envelope, Packet)>) {
+    fn receive(&self, requests: &Sender<(Envelope, Packet)>, work: &PendingWork) {
         // One more, so that a longer datagram is not taken for one of the largest size.
         let mut buffer = vec![0; HEADER_SIZE + MAX_DATA + 1];
         loop {
@@ -169,7 +168,10 @@ impl Link {
                     let data = picture.data.get(offset as usize..).filter(|_| !picture.pending).unwrap_or_default();
                     self.reply(&envelope, &data[..data.len().min(len as usize)]);
                 }
-                Some(packet) => _ = requests.send((envelope, packet)),
+                Some(packet) => {
+                    _ = requests.send((envelope, packet));
+                    work.notify();
+                }
             }
         }
     }
@@ -252,15 +254,14 @@ fn process_list(kernel: &Kernel, start: u32, max: u32) -> Vec<u8> {
 impl Backend {
     /// Between frames.
     pub(crate) fn poll_rpc(&mut self) {
+        // What comes after a state is served once that is done: a load would undo it, and a save would have it in it.
+        if self.pending_state.is_some() {
+            return;
+        }
         let Some(mut rpc) = self.rpc.take() else { return };
         if self.machine.ext.get::<Served>().is_none() {
             self.machine.ext.insert(Served);
             rpc.selected = None;
-        }
-        // What comes after a state is served once that is done: a load would undo it, and a save would have it in it.
-        if std::mem::take(&mut rpc.waits_for_state) {
-            self.rpc = Some(rpc);
-            return;
         }
         let start = Instant::now();
         let mut last: Option<Instant> = None;
@@ -274,7 +275,7 @@ impl Backend {
                 // Not a sleep, which can take a whole frame on Windows.
                 thread::yield_now();
             }
-            if rpc.waits_for_state || start.elapsed() > BUDGET {
+            if self.pending_state.is_some() || start.elapsed() > BUDGET {
                 break;
             }
         }
@@ -327,9 +328,7 @@ impl Backend {
             Packet::State { load, slot } => {
                 let accepted = slot < 11;
                 if accepted {
-                    let command = if load { HostCommand::LoadState } else { HostCommand::SaveState };
-                    _ = self.sender.send(command(slot));
-                    rpc.waits_for_state = true;
+                    self.ask_for_state(if load { StateOp::Load } else { StateOp::Save }, slot);
                 }
                 u32::from(accepted).to_le_bytes().into()
             }

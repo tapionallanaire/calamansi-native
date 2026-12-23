@@ -10,5 +10,6 @@ pub mod run_ahead_ram;
 pub use gpu_guard::{ArmRequest, ArmedReads, GpuGuard, GpuUse, WriteCounts};
 pub use memory::{
     AccessKind, AddressSpace, FaultClient, GuestMemory, GuestSlice, GuestWrite, HostView, PageKind, PageMark,
-    PageTable, ViewMirror, WriteGuardLayout, WriteLog, add_fault_client, remove_fault_client,
+    PageTable, ViewMirror, WriteGuardLayout, WriteLog, add_fault_client, add_fault_client_first,
+    remove_fault_client,
 };

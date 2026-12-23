@@ -2,6 +2,7 @@
 //! Unit `svc-d-plgldr`: tests. The C++ has none.
 
 use super::*;
+use crate::fs::Fs;
 use crate::services::testing::Rig;
 use cal3ds_api::{CpuState, KRef, Settings, StateMode};
 use cal3ds_kernel::ipc::{COMMAND_WORDS, header, mapped_buffer};
@@ -37,6 +38,7 @@ impl Console {
         let mut rig = Rig::new();
         rig.m.dirs = UserDirs::new(folder.into());
         cal3ds_kernel::framework::install::<Plgldr>(&mut rig.m);
+        cal3ds_kernel::framework::install::<Fs>(&mut rig.m);
         let plugins = rig.connect("plg:ldr").unwrap();
         Self { rig, folder: folder.into(), plugins }
     }
@@ -199,6 +201,38 @@ fn a_program_cannot_leave_the_sd_card() {
 }
 
 #[test]
+fn a_plugin_of_format_3_gets_its_own_data() {
+    // Of the header, the data's offset and size, and whether the plugin loads.
+    let cases = [(0x9C, 0xA8, 4, true), (0x9C, 0xA8, 5, false), (0x9C, u32::MAX, 2, false), (0x93, 0xA8, 4, false)];
+    for (i, (header, offset, size, loads)) in cases.into_iter().enumerate() {
+        let mut console = Console::new(&format!("format-3-{i}"));
+        console.add(LUMA, 7, 0);
+        let path = console.folder.join("sdmc").join(LUMA);
+        let mut words: Vec<u32> = bytemuck::pod_collect_to_vec(&std::fs::read(&path).unwrap());
+        words[1] = 0x3330_3030;
+        words[3] = header;
+        words.splice(0x94 / 4.., [offset, size, BX_LR, 0xE320_F000, 0]);
+        // Code and checksum function have moved. The data comes last.
+        (words[22], words[29]) = (0x9C, 0x9C);
+        words.push(0x4433_2211);
+        std::fs::write(&path, bytemuck::cast_slice(&words)).unwrap();
+        let process = console.start(TITLE);
+        assert_eq!(console.context(|context| context.loaded), loads, "{i}");
+        if !loads {
+            continue;
+        }
+        let kernel = &console.rig.m.kernel;
+        let space = kernel.get::<Process>(process).unwrap().vm.space.clone();
+        let handle: Handle = space.read(VAddr(plugin_3gx::EXE_ADDRESS + 0x30));
+        let session = kernel.resolve(process, handle).unwrap();
+        let part = console.rig.m.with::<Fs, _>(|fs, m| fs.session_file(m, session.id())).unwrap().unwrap();
+        let mut data = [0; 4];
+        part.file.read(part.offset, &mut data).unwrap();
+        assert_eq!((part.offset, part.size, data), (0xA8, 4, [0x11, 0x22, 0x33, 0x44]));
+    }
+}
+
+#[test]
 fn the_path_is_written_like_strncpy() {
     let mut console = Console::new("path");
     assert_eq!(console.path(0x20), "/");
@@ -234,7 +268,7 @@ fn the_user_can_keep_programs_from_switching_it() {
 #[test]
 fn the_other_commands_answer() {
     let mut console = Console::new("others");
-    assert_eq!(console.call(&[header(8, 0, 0)])[..3], [0x0008_0080, 0, 0x0100_0200]);
+    assert_eq!(console.call(&[header(8, 0, 0)])[..3], [0x0008_0080, 0, 0x0100_0300]);
     assert_eq!(console.call(&[header(9, 0, 0)])[..2], [0x0009_0040, 0xE0E0_1BF4]);
     let at = console.rig.memory().0;
     let text = mapped_buffer(0x10, 1);

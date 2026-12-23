@@ -4,7 +4,6 @@
 //! Unit `applets-misc-gdbstub`: the connection. A thread takes in the client and cuts what it sends into packets, which
 //! the emulation thread handles.
 
-use cal3ds_common::host::Event as Signal;
 use parking_lot::Mutex;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -13,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+
+use crate::system::pending_work::PendingWork;
 
 /// Of a packet, without `$`, `#` and the checksum.
 pub(super) const MAX_PAYLOAD: usize = 10_000 - 4;
@@ -148,8 +149,6 @@ impl Parser {
 /// Serves one client after the other. (The C++ stops listening while it has one, and listens anew after it.)
 pub(super) struct Server {
     pub events: Receiver<Event>,
-    /// Set with each event, to wake an emulation that waits for its next frame.
-    pub work: Arc<Signal>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     #[cfg(test)]
@@ -157,7 +156,8 @@ pub(super) struct Server {
 }
 
 impl Server {
-    pub fn listen(port: u16) -> io::Result<Self> {
+    /// `work` hears of each event, to wake an emulation that waits for its next frame.
+    pub fn listen(port: u16, work: Arc<PendingWork>) -> io::Result<Self> {
         // A game on a handheld is debugged from a PC. (Tests stay on this one, or the firewall asks.)
         let address = if cfg!(test) { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
         let listener = TcpListener::bind((address, port))?;
@@ -165,13 +165,12 @@ impl Server {
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let (sender, events) = channel();
-        let (work, stop) = (Arc::new(Signal::new()), Arc::new(AtomicBool::new(false)));
-        let reader = Reader { listener, sender, work: work.clone(), stop: stop.clone() };
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = Reader { listener, sender, work, stop: stop.clone() };
         let thread = thread::Builder::new().name("GDBStub".into()).spawn(move || reader.run())?;
         log::info!("GDB stub: listening on port {port}");
         Ok(Self {
             events,
-            work,
             stop,
             thread: Some(thread),
             #[cfg(test)]
@@ -193,7 +192,7 @@ impl Drop for Server {
 struct Reader {
     listener: TcpListener,
     sender: Sender<Event>,
-    work: Arc<Signal>,
+    work: Arc<PendingWork>,
     stop: Arc<AtomicBool>,
 }
 
@@ -218,7 +217,7 @@ impl Reader {
     /// If the emulation is gone, `stop` is set as well.
     fn send(&self, event: Event) {
         _ = self.sender.send(event);
-        self.work.set();
+        self.work.notify();
     }
     fn serve(&self, mut stream: TcpStream) -> io::Result<()> {
         // On some systems it has this from the listener.

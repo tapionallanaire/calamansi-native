@@ -89,8 +89,10 @@ pub(super) struct WatchedPage {
 impl PageTable {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            ptrs: (0..PAGE_COUNT).map(|_| AtomicPtr::new(null_mut())).collect(),
-            kinds: (0..PAGE_COUNT).map(|_| AtomicU8::new(PageKind::Unmapped as u8)).collect(),
+            // SAFETY: all zeros are null pointers and `Unmapped`. A rollback of Run-Ahead makes a table each time, so the
+            // host gives its 9 MiB only where they are written.
+            ptrs: unsafe { Box::new_zeroed_slice(PAGE_COUNT).assume_init() },
+            kinds: unsafe { Box::new_zeroed_slice(PAGE_COUNT).assume_init() },
             state: Mutex::default(),
             watch_handler: RwLock::default(),
         })

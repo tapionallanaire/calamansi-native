@@ -996,13 +996,20 @@ fn faults_go_to_the_client_that_knows_them() {
         add_fault_client(handle.clone());
         client.protect(false);
     }
+    // Knows the page of the first one too, and is asked before it.
+    let early = Arc::new(Opener { page: page(0), faults: AtomicUsize::new(0), writes: AtomicUsize::new(0) });
+    let early_handle: Arc<dyn FaultClient> = early.clone();
     unsafe {
         (clients[2].page as *mut u32).write_volatile(9);
         assert_eq!((clients[0].page as *const u32).read_volatile(), 0);
     }
     let count = |n: usize| (clients[n].faults.load(Ordering::Relaxed), clients[n].writes.load(Ordering::Relaxed));
     assert_eq!([count(0), count(1), count(2)], [(1, 0), (0, 0), (1, 1)]);
-    for handle in &handles {
+    add_fault_client_first(early_handle.clone());
+    clients[0].protect(false);
+    assert_eq!(unsafe { (clients[0].page as *const u32).read_volatile() }, 0);
+    assert_eq!((count(0), early.faults.load(Ordering::Relaxed)), ((1, 0), 1));
+    for handle in handles.iter().chain([&early_handle]) {
         remove_fault_client(handle);
     }
     drop(handles);

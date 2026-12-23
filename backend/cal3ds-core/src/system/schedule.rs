@@ -56,7 +56,7 @@ impl Watch {
 pub(super) struct DebugNotes {
     processes: Vec<u32>,
     threads: Vec<u32>,
-    host_io: Option<(ObjId, VAddr)>,
+    host_io: Vec<(ObjId, VAddr)>,
 }
 
 pub(super) fn hook_debugger(m: &mut Machine) {
@@ -75,7 +75,9 @@ pub(super) fn hook_debugger(m: &mut Machine) {
     m.hooks.debug_io = Some(|m, request| {
         let process = m.kernel.process_on(m.kernel.running_core());
         if let Some(notes) = m.ext.get_mut::<DebugNotes>() {
-            notes.host_io = process.map(|process| (process, request));
+            notes.host_io.extend(process.map(|process| (process, request)));
+            // The program must not go on before it has its answer.
+            m.kernel.reschedule = true;
         }
     });
 }
@@ -386,7 +388,7 @@ impl Backend {
 
     /// Without the exception handler an access to an unmapped page is only logged, and reads zero.
     fn watch_accesses(&self, space: &AddressSpace) {
-        if self.gdb.is_some() {
+        if self.gdb.as_ref().is_some_and(|gdb| gdb.is_connected()) {
             // The debugger has a handler of its own there.
             return;
         }
@@ -463,9 +465,7 @@ impl Backend {
         let DebugNotes { processes, threads, host_io } = std::mem::take(notes);
         threads.into_iter().for_each(|thread| gdb.thread_exited(thread));
         processes.into_iter().for_each(|process| gdb.process_exited(process));
-        if let Some((process, request)) = host_io {
-            gdb.set_host_io(process, request);
-        }
+        host_io.into_iter().for_each(|(process, request)| gdb.set_host_io(process, request));
     }
 }
 

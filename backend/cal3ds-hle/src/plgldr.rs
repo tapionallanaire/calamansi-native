@@ -39,9 +39,8 @@ use cal3ds_kernel::process::{CodeSet, Process, RegionId};
 use cal3ds_kernel::svc::MemoryChangedHandle;
 use std::sync::Arc;
 
-/// 1.0.2, as `svcGetSystemInfo` writes versions. The version after it has plugins of format 3, which `plugin_3gx` does
-/// not read.
-const VERSION: u32 = 1 << 24 | 2 << 8;
+/// 1.0.3, as `svcGetSystemInfo` writes versions. It is the first with plugins of format 3.
+const VERSION: u32 = 1 << 24 | 3 << 8;
 /// With the NUL.
 const MAX_PATH: u32 = 256;
 
@@ -300,14 +299,14 @@ impl Plgldr {
         }
         Ok(self.context.memory_changed)
     }
+}
 
-    /// The path of the last plugin as programs on the console have it.
-    fn guest_path(&self, dirs: &UserDirs) -> String {
-        let slashes = |path: &str| path.replace('\\', "/");
-        let (path, root) = (slashes(&self.context.path), slashes(&dirs.path(UserPath::Sdmc).to_string_lossy()));
-        let path = path.strip_prefix(&root).unwrap_or(&path);
-        format!("/{}", path.strip_prefix('/').unwrap_or(path))
-    }
+/// The path of a plugin as programs on the console have it (`GetPluginSDMCPath`).
+pub(crate) fn guest_path(path: &str, dirs: &UserDirs) -> String {
+    let slashes = |path: &str| path.replace('\\', "/");
+    let (path, root) = (slashes(path), slashes(&dirs.path(UserPath::Sdmc).to_string_lossy()));
+    let path = path.strip_prefix(&root).unwrap_or(&path);
+    format!("/{}", path.strip_prefix('/').unwrap_or(path))
 }
 
 impl PluginContext {
@@ -417,7 +416,7 @@ impl Plgldr {
     /// Without the NUL if the buffer has no room for it, like `strncpy`.
     fn get_plugin_path(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         let buffer = r.args().mapped()?;
-        let mut path = self.guest_path(&m.dirs).into_bytes();
+        let mut path = guest_path(&self.context.path, &m.dirs).into_bytes();
         path.push(0);
         path.truncate(buffer.len() as usize);
         buffer.write(0, &path)?;

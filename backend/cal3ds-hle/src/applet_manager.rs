@@ -82,6 +82,19 @@ const UPDATE_INTERVAL_US: i64 = 16_666;
 /// console's region and not of the title's.
 pub struct InitialSetup;
 
+/// In `Machine::ext`: the timing events, for when `Apt` is not in the machine.
+#[derive(Clone, Copy)]
+struct UpdateEvents {
+    applet: EventId,
+    button: EventId,
+}
+/// An event came while a call into `Apt` was on the stack. It must not be the last one.
+fn try_again(m: &mut Machine, which: fn(&UpdateEvents) -> EventId, data: u64, late: i64) {
+    if let Some(event) = m.ext.get::<UpdateEvents>().map(which) {
+        m.timing.schedule(us_to_cycles(UPDATE_INTERVAL_US) - late, event, data, None);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(u32)]
 pub enum SignalType {
@@ -487,11 +500,16 @@ impl AppletManager {
     /// Also starts the two timing events: HLE applets, and the HOME and power buttons.
     pub fn new(m: &mut Machine) -> Self {
         let applet_event = m.register_event("HLE Applet Update Event", |m, id, late| {
-            m.with::<Apt, _>(|apt, m| apt.manager().update_applet(m, AppletId(id as u32), late));
+            if m.with::<Apt, _>(|apt, m| apt.manager().update_applet(m, AppletId(id as u32), late)).is_none() {
+                try_again(m, |events| events.applet, id, late);
+            }
         });
         let button_event = m.register_event("APT Button Update Event", |m, _, late| {
-            m.with::<Apt, _>(|apt, m| apt.manager().update_buttons(m, late));
+            if m.with::<Apt, _>(|apt, m| apt.manager().update_buttons(m, late)).is_none() {
+                try_again(m, |events| events.button, 0, late);
+            }
         });
+        m.ext.insert(UpdateEvents { applet: applet_event, button: button_event });
         m.timing.schedule(us_to_cycles(UPDATE_INTERVAL_US), button_event, 0, None);
         Self {
             lock: m.kernel.create_mutex(None, "APT_U:Lock"),

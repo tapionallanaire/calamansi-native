@@ -65,6 +65,7 @@ use cal3ds_net::room_member::RoomMember;
 use cal3ds_video::frame_liveness::FrameLiveness;
 use cal3ds_video::frame_output::create_renderer;
 use cal3ds_video::gpu::{Decoder, Gpu};
+use cal3ds_video::layout::FramebufferLayout;
 use cal3ds_vulkan::renderer::{VulkanParts, VulkanRenderer};
 use parking_lot::Mutex;
 use std::io;
@@ -147,7 +148,7 @@ struct Carried {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StateOp {
+pub(crate) enum StateOp {
     Save,
     Load,
 }
@@ -200,7 +201,7 @@ pub struct Backend {
     recorded: Arc<Mutex<Recorded>>,
     /// Run-Ahead had a turn since it was last taken back. Until then nobody asks it anything.
     pub(crate) run_ahead_engaged: bool,
-    pending_state: Option<(StateOp, u32, Instant)>,
+    pub(crate) pending_state: Option<(StateOp, u32, Instant)>,
     home_vblanks: u8,
     /// The error of a program was reported in this slice.
     failed: bool,
@@ -436,7 +437,7 @@ impl Backend {
         if !self.base_settings.enable_rpc_server {
             self.rpc = None;
         } else if self.rpc.is_none() {
-            self.rpc = RpcServer::listen().inspect_err(|error| log::error!("RPC server: {error}")).ok();
+            self.rpc = RpcServer::listen(self.work.clone()).inspect_err(|error| log::error!("RPC server: {error}")).ok();
         }
         self.listen_in_waits();
         Ok(())
@@ -480,21 +481,18 @@ impl Backend {
         while let Ok(command) = self.commands.try_recv() {
             self.handle_command(command);
         }
-        if self.rpc.is_some() && !self.over {
-            self.poll_rpc();
-        }
         if self.over {
             return RunOutcome::Exited;
         }
+        self.poll_rpc();
         if self.paused {
+            self.poll_gdb();
             self.handle_pending_state();
             return self.wait_for_command();
         }
         self.follow_speed_limit();
         loop {
-            if self.gdb.is_some() && !self.poll_gdb() {
-                return self.wait_for_command();
-            }
+            self.poll_gdb();
             self.handle_pending_state();
             let goes_on = self.run_slice(false);
             // What the slice left, before more events.
@@ -626,7 +624,7 @@ impl Backend {
         self.machine.host.event(HostEvent::Exited);
     }
 
-    fn ask_for_state(&mut self, what: StateOp, slot: u32) {
+    pub(crate) fn ask_for_state(&mut self, what: StateOp, slot: u32) {
         if self.pending_state.is_some() {
             self.tell("A pending save state operation has not finished yet".into());
         } else {
@@ -734,6 +732,11 @@ impl Backend {
         self.stop_dumping();
         // The loader says which title comes next, if that has a name.
         self.setup.tell_title_is_over();
+        // A program can switch the plugin loader for good.
+        let plugins = self.machine.settings.plugin_loader_enabled;
+        if self.base_settings.plugin_loader_enabled != plugins {
+            Arc::make_mut(&mut self.base_settings).plugin_loader_enabled = plugins;
+        }
         // A state has the model it was saved on. Any other start takes the one of the settings, and takes back the speed
         // that a program chose.
         let model = mode.filter(|_| state.is_some()).map_or(self.base_settings.is_new_3ds, MemoryMode::is_new_3ds);
@@ -810,11 +813,11 @@ impl Backend {
     fn toggle_debugger(&mut self) {
         let settings = &self.base_settings;
         if !settings.use_gdbstub {
-            self.gdb = None;
+            self.close_gdb();
             self.machine.ext.take::<DebugNotes>();
         } else if self.gdb.is_none() {
-            self.gdb =
-                GdbStub::listen(settings.gdbstub_port).inspect_err(|error| log::error!("GDB stub: {error}")).ok();
+            let gdb = GdbStub::listen(settings.gdbstub_port, self.work.clone());
+            self.gdb = gdb.inspect_err(|error| log::error!("GDB stub: {error}")).ok();
             if self.gdb.is_some() {
                 self.machine.ext.insert(DebugNotes::default());
             }
@@ -834,8 +837,16 @@ impl Backend {
     pub fn start_dumping(&mut self, path: &Path) -> Result<(), String> {
         self.stop_dumping();
         let m = &mut self.machine;
-        let size = m.gpu.screenshot().ok_or("the renderer gives no pictures")?;
-        self.dumper = Some(Dumper::start(path, &m.settings.video_encoder, size.width, size.height)?);
+        // Vulkan draws them for the file, in a size of its own.
+        let layout = self.video.with_core(|core| {
+            let scale = core.renderer.frame_state()?.resolution_scale(&m.settings).rounded_up().max(1);
+            Some(FramebufferLayout::from_scale(scale, false, false, &m.settings))
+        });
+        let (width, height) = match layout {
+            Some(layout) => (layout.width, layout.height),
+            None => m.gpu.screenshot().map(|shot| (shot.width, shot.height)).ok_or("the renderer gives no pictures")?,
+        };
+        self.dumper = Some(Dumper::start(path, &m.settings.video_encoder, width, height)?);
         let recorded = self.recorded.clone();
         m.dsp.set_recording(Some(Box::new(move |samples| recorded.lock().samples.extend_from_slice(samples))));
         let recorded = self.recorded.clone();
@@ -878,7 +889,7 @@ impl Drop for Backend {
     fn drop(&mut self) {
         self.take_back_run_ahead();
         self.rpc = None;
-        self.gdb = None;
+        self.close_gdb();
         self.stop_dumping();
         // A recording is saved.
         if let Some(movie) = self.machine.ext.get_mut::<Movie>() {

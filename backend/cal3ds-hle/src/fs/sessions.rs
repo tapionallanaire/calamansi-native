@@ -9,7 +9,7 @@ use super::user::HostTime;
 use cal3ds_api::{KRef, KResult, ObjId, ResultCode, StateError, StateReader, StateWriter};
 use cal3ds_common::logging::PROFILING;
 use cal3ds_common::speculation;
-use cal3ds_fs::archive::{ArchiveDirectory, ArchiveFile, ArchivePath, DirEntry, Mode};
+use cal3ds_fs::archive::{ArchiveDirectory, ArchiveFile, ArchiveId, ArchivePath, DirEntry, Mode};
 use cal3ds_fs::errors;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::errors::{INVALID_BUFFER_DESCRIPTOR, INVALID_HANDLE};
@@ -161,6 +161,21 @@ impl Fs {
         let (object, size) = (self.new_object(), file.file.size());
         self.files.insert(object, file);
         self.connect_file(m, module, Slot { object, priority: 0, offset: 0, size, subfile: false })
+    }
+    pub(super) fn serve_sdmc_part(
+        &mut self,
+        m: &mut Machine,
+        module: ModuleId,
+        path: ArchivePath,
+        offset: u64,
+        size: u64,
+    ) -> KResult<KRef> {
+        let archive = Source { id: ArchiveId::Sdmc, path: ArchivePath::Empty, program_id: 0 };
+        let origin = Origin { archive, path, mode: Mode::READ_ONLY, attributes: 0 };
+        let file = File::new(self.reopen_file(Some(&origin))?, Some(origin));
+        let object = self.new_object();
+        self.files.insert(object, file);
+        Ok(self.connect_file(m, module, Slot { object, priority: 0, offset, size, subfile: true }))
     }
     fn connect_file(&mut self, m: &mut Machine, module: ModuleId, slot: Slot) -> KRef {
         let client = m.connect_hle(Target { module, port: FILE_PORT, object: slot.object });

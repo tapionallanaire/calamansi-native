@@ -18,7 +18,7 @@
 //!   during a replay too.
 
 use crate::memory::WriteLog;
-use crate::{AddressSpace, FaultClient, GuestMemory, PageTable, add_fault_client, remove_fault_client};
+use crate::{AddressSpace, FaultClient, GuestMemory, PageTable, add_fault_client_first, remove_fault_client};
 use cal3ds_api::regions::{AXI_WRAM_PADDR, DSP_RAM_PADDR, FCRAM_PADDR, PAGE_BITS, PAGE_COUNT, PAGE_SIZE, VRAM_PADDR};
 use cal3ds_api::{PAddr, VAddr};
 use memmap2::{MmapMut, MmapRaw};
@@ -406,7 +406,7 @@ impl RamDelta {
         self.runs = runs_of(0..PAGE_COUNT as u32, |at| space.is_mapped(VAddr(at << PAGE_BITS), PAGE_SIZE));
         if self.client.is_none() {
             let client: Arc<dyn FaultClient> = self.log.clone();
-            add_fault_client(client.clone());
+            add_fault_client_first(client.clone());
             self.client = Some(client);
         }
     }

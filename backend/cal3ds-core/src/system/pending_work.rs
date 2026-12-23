@@ -9,7 +9,6 @@
 
 use cal3ds_common::hitch_tracker::{Category, ScopeMode, hitch_scope};
 use parking_lot::{Condvar, Mutex};
-use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
 use super::Backend;
@@ -74,27 +73,15 @@ impl Backend {
         // As in the limiter: this is no hitch of the game.
         let _scope = hitch_scope(Category::Limiter, ScopeMode::Absorb);
         let work = self.work.clone();
-        let time = self.machine.timing.global_time_us();
         loop {
-            if self.rpc.is_some() {
-                self.poll_rpc();
-            }
-            let stands_still = self.gdb.is_some() && !self.poll_gdb();
-            if stands_still || self.over || self.paused || !work.wait_until(deadline) {
+            self.poll_rpc();
+            self.poll_gdb();
+            if !work.wait_until(deadline) {
                 break;
             }
         }
-        // To the limiter this is a frame in which no time passed. Else the wait counted as work of the next one.
-        if let Some(shown) = self.machine.perf.last_presented_us()
-            // Not if a request put another console here.
-            && self.machine.timing.global_time_us() == time
-        {
-            let pacing = self.machine.pacing.clone();
-            let times = [&pacing.emulated_us, &pacing.work_us].map(|of_frame| (of_frame, of_frame.load(Relaxed)));
-            self.limiter.limit(shown, self.machine.settings.frame_limit);
-            // The renderer goes by those of the frame.
-            times.into_iter().for_each(|(of_frame, time)| of_frame.store(time, Relaxed));
-        }
+        // Else the wait counted as work of the next frame.
+        self.limiter.finish_wait();
         self.machine.perf.begin_system_frame();
     }
 }

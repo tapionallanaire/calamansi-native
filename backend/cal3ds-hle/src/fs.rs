@@ -30,7 +30,7 @@ pub use sessions::SessionFile;
 
 use cal3ds_api::{KRef, KResult, ObjId, State, StateError, StateReader, StateWriter};
 use cal3ds_common::files::{UserDirs, UserPath};
-use cal3ds_fs::archive::{ArchiveFile, MediaType};
+use cal3ds_fs::archive::{ArchiveFile, ArchivePath, MediaType};
 use cal3ds_fs::save::{SecureValueBackend, default_secure_values};
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::errors::{INVALID_HANDLE, SESSION_CLOSED};
@@ -226,6 +226,11 @@ impl Fs {
     pub fn open_file_session(&mut self, m: &mut Machine, file: Box<dyn ArchiveFile>) -> KResult<KRef> {
         let module = m.module_id::<Self>().ok_or(INVALID_HANDLE)?;
         Ok(self.serve_file(m, module, File::new(file.into(), None)))
+    }
+    /// A session on a part of a file of the SD card, for reading (`ConnectSubFile`). A state opens it again.
+    pub(crate) fn open_sdmc_part(&mut self, m: &mut Machine, path: String, offset: u64, size: u64) -> KResult<KRef> {
+        let module = m.module_id::<Self>().ok_or(INVALID_HANDLE)?;
+        self.serve_sdmc_part(m, module, ArchivePath::Char(path), offset, size)
     }
     /// Takes back a file from the session a guest passed in. Fails while a worker uses the file;
     /// [`session_file`](Self::session_file) does not, and tells which part of the file the session has.

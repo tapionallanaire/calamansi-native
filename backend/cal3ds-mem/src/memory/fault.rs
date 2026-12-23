@@ -30,8 +30,7 @@ static INSTALL: Once = Once::new();
 ///
 /// A client stays until [`remove_fault_client`], also when everything else has dropped it.
 pub fn add_fault_client(client: Arc<dyn FaultClient>) {
-    let client = Box::into_raw(Box::new(client));
-    let node = Box::into_raw(Box::new(Node { client: AtomicPtr::new(client), next: AtomicPtr::new(null_mut()) }));
+    let node = new_node(client);
     let mut link = &FIRST;
     // The end of the list, so that the order is the order of the calls.
     while let Err(next) = link.compare_exchange(null_mut(), node, Ordering::SeqCst, Ordering::SeqCst) {
@@ -39,6 +38,26 @@ pub fn add_fault_client(client: Arc<dyn FaultClient>) {
         link = unsafe { &(*next).next };
     }
     INSTALL.call_once(host::install);
+}
+
+/// As [`add_fault_client`], but this one is asked before all that are there. Run-Ahead opens a page that it has shut
+/// itself; the recompiler would take that for an access it has to make in another way from then on.
+pub fn add_fault_client_first(client: Arc<dyn FaultClient>) {
+    let node = new_node(client);
+    let mut first = FIRST.load(Ordering::SeqCst);
+    loop {
+        // SAFETY: nodes are never freed.
+        unsafe { (*node).next.store(first, Ordering::SeqCst) };
+        match FIRST.compare_exchange(first, node, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => break,
+            Err(now) => first = now,
+        }
+    }
+    INSTALL.call_once(host::install);
+}
+fn new_node(client: Arc<dyn FaultClient>) -> *mut Node {
+    let client = AtomicPtr::new(Box::into_raw(Box::new(client)));
+    Box::into_raw(Box::new(Node { client, next: AtomicPtr::new(null_mut()) }))
 }
 
 /// Returns once no handler uses the client any more. Never call it from a handler.

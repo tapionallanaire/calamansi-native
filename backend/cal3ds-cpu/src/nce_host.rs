@@ -58,6 +58,9 @@ impl CpuCore for NceCore {
     fn invalidate_code(&mut self, addr: VAddr, len: u32) {
         todo!("arm-nce-host")
     }
+    fn is_native(&self) -> bool {
+        true
+    }
     fn clear_code(&mut self) {
         todo!("arm-nce-host")
     }
