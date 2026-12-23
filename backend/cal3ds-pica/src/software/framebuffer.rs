@@ -22,6 +22,8 @@ pub(super) struct Framebuffer<'a> {
     pub depth_format: DepthFormat,
     /// 0 for a format that does not exist. Depth is neither tested nor written then.
     depth_bytes: u32,
+    /// Address and bytes per pixel of both.
+    buffers: [(PAddr, u32); 2],
     shadow: &'a FragmentShadow,
 }
 
@@ -45,6 +47,7 @@ impl<'a> Framebuffer<'a> {
             error_once!("Unimplemented depth format {}", depth_format.0);
             0
         };
+        let written_color_bytes = if regs.is_shadow_rendering() { 4 } else { color_bytes };
         let framebuffer = Self {
             color: Window::new(memory, target.color_buffer_physical_address()),
             depth: Window::new(memory, target.depth_buffer_physical_address()),
@@ -54,6 +57,10 @@ impl<'a> Framebuffer<'a> {
             color_bytes,
             depth_format,
             depth_bytes,
+            buffers: [
+                (target.color_buffer_physical_address(), written_color_bytes),
+                (target.depth_buffer_physical_address(), depth_bytes),
+            ],
             shadow: regs.shadow(),
         };
         // Pixels are written past the functions of the memory, so tell the log of Run-Ahead here.
@@ -64,13 +71,16 @@ impl<'a> Framebuffer<'a> {
                 memory.log_write(addr, size as u32);
             }
         };
-        log(
-            &framebuffer.color,
-            target.color_buffer_physical_address(),
-            if regs.is_shadow_rendering() { 4 } else { color_bytes },
-        );
+        log(&framebuffer.color, target.color_buffer_physical_address(), written_color_bytes);
         log(&framebuffer.depth, target.depth_buffer_physical_address(), depth_bytes);
         framebuffer
+    }
+
+    /// Whether the colours or the depth lie in this memory.
+    pub fn overlaps(&self, addr: PAddr, len: u32) -> bool {
+        let pixels = self.width * (self.height_minus_1 + 1).next_multiple_of(8);
+        let meets = |(start, bytes): (PAddr, u32)| addr.0 < start.0 + pixels * bytes && start.0 < addr.0 + len;
+        self.buffers.into_iter().any(meets)
     }
 
     /// Similarly to textures, the render framebuffer is laid out from bottom to top, too.

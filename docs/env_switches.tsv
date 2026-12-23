@@ -1,6 +1,7 @@
 name	class	epoch	old_default	meaning
 APPDATA	path			Set by Windows: the backend's data goes into `Azahar` below it if no folder `user` lies beside the program (`cal3ds_common::files::UserDirs::platform_default`)
 CAL3DS_CPP_SHADERS	test			Folder `src/video_core/host_shaders` of the C++ emulator, for the test that compiles its shaders with naga (`cal3ds_vulkan::pipelines::glsl` tests)
+CAL3DS_GDB	test			Which of its programs the ignored test `serve_gdb` offers to a real GDB, a number (`cal3ds_core::gdbstub` tests)
 CALAMANSI_AA	player			Presentation anti-aliasing filter: `0` Off (Linear), `1` FXAA, `2` FXAA High, `3` Sharp-Bilinear; set from per-game profile `anti_aliasing`, Game Settings, or SidePanel Display
 CALAMANSI_BG_PAUSE	switch			`0` keeps emulation stepping while Android moves `GameActivity` to the background; default `1` pauses on `onPause()` and resumes cleanly on `onResume()` without catch-up bursts
 CALAMANSI_FRAME_PACE	switch	2	sleep	Frame pacer strategy for the 59.8312 Hz 3DS VBlank cadence (`GameActivity.kt`): `hybrid` (default at epoch >= 2: sleep + spin-yield with catch-up clamp) or `sleep` (legacy coarse `Thread.sleep`)

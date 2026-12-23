@@ -8,11 +8,12 @@ use super::{Window, error_once, lighting, proctex};
 use crate::F24;
 use crate::core::Luts;
 use crate::regs::{
-    BlendFactor, CompareFunc, CullMode, DepthBuffering, DepthFormat, FogMode, FragmentOperationMode, FullTextureConfig,
-    RegsInternal, ScissorMode, Semantic, StencilAction, TevOperation, TevSource, TextureType, WrapMode,
+    BlendFactor, CompareFunc, CubeFace, CullMode, DepthBuffering, DepthFormat, FogMode, FragmentOperationMode,
+    FullTextureConfig, RegsInternal, ScissorMode, Semantic, StencilAction, TevOperation, TevSource, TextureType,
+    WrapMode,
 };
 use crate::shader::OutputVertex;
-use crate::texture::{TextureInfo, lookup_in};
+use crate::texture::{TextureInfo, lookup_in, tile_size};
 use cal3ds_common::math::{Quaternion, vector};
 use cal3ds_mem::GuestMemory;
 use rayon::prelude::*;
@@ -31,14 +32,17 @@ pub(super) fn draw(memory: &GuestMemory, regs: &RegsInternal, luts: &Luts, trian
         return;
     }
     let textures = regs.texturing.textures();
-    let draw = Draw {
-        memory,
-        regs,
-        luts,
-        target: Framebuffer::new(memory, &regs.framebuffer),
-        textures,
-        texture_infos: [0, 1, 2].map(|unit| TextureInfo::of_unit(&regs.texturing, unit)),
-    };
+    let target = Framebuffer::new(memory, &regs.framebuffer);
+    let texture_infos = [0, 1, 2].map(|unit| TextureInfo::of_unit(&regs.texturing, unit));
+    let samples_target = (0..).zip(textures.iter().zip(&texture_infos)).any(|(unit, (texture, info))| {
+        let is_cube =
+            unit == 0 && matches!(texture.config.texture_type(), TextureType::TEXTURE_CUBE | TextureType::SHADOW_CUBE);
+        let faces =
+            if is_cube { CubeFace::ALL.map(|face| regs.texturing.cube_physical_address(face)) } else { [info.addr; 6] };
+        let size = tile_size(info.format) as u32 * (info.width / 8) * (info.height / 8);
+        texture.enabled && faces.iter().any(|&face| target.overlaps(face, size))
+    });
+    let draw = Draw { memory, regs, luts, target, textures, texture_infos, samples_target };
     for triangle in triangles.as_chunks::<3>().0 {
         clip_triangle(&regs.rasterizer, triangle, |vertices| draw.triangle(vertices));
     }
@@ -52,6 +56,8 @@ struct Draw<'a> {
     target: Framebuffer<'a>,
     textures: [FullTextureConfig<'a>; 3],
     texture_infos: [TextureInfo; 3],
+    /// A texture lies where the draw goes to, whole or in part.
+    samples_target: bool,
 }
 
 fn compare(func: CompareFunc, value: u32, reference: u32) -> bool {
@@ -128,9 +134,9 @@ impl Draw<'_> {
             }
         };
         // Rows have no pixel in common, unless they are longer than the target: what is past its width lies in the next
-        // tiles. A row that samples what another one draws is a race here as in the C++.
+        // tiles. The C++ also has several threads where a row samples what another one draws, and no two pictures the same.
         let is_too_wide = u32::from(max_x >> 4) > self.target.width;
-        if is_too_wide || columns.len() * rows.len() < PARALLEL {
+        if is_too_wide || self.samples_target || columns.len() * rows.len() < PARALLEL {
             rows.for_each(row);
         } else {
             rows.collect::<Vec<_>>().into_par_iter().for_each(row);
