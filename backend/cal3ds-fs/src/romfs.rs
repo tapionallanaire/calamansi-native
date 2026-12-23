@@ -288,9 +288,14 @@ impl ArchiveDirectory for IvfcDirectory {
 }
 
 #[cfg(test)]
+#[path = "artic/fake_server.rs"]
+mod fake_server;
+#[cfg(test)]
 mod tests {
+    use super::fake_server::{FakeServer, Reply};
     use super::*;
     use cal3ds_api::code_of;
+    use cal3ds_net::artic::{Callbacks, Client, Parameter};
     use std::io;
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::sync::mpsc;
@@ -436,6 +441,71 @@ mod tests {
             assert_eq!(romfs.read(0, &mut [0]), 1);
             go.send(()).unwrap();
         });
+    }
+
+    /// As `fs:USER` reads the RomFS of a console: several sessions at once, each with a file of the IVFC archive.
+    #[test]
+    fn sessions_share_a_romfs_over_artic() {
+        const TOTAL: usize = 0x2_0123;
+        // Reads of more than 0x1000 bytes take several requests.
+        const MAX_REQUEST: usize = 0x1100;
+        let truth = pattern(TOTAL);
+        let content = truth.clone();
+        let server = FakeServer::start(MAX_REQUEST, move |request| match &request.method[..] {
+            "FSUSER_OpenFileDirectly" => Reply::value(3i32),
+            "FSFILE_GetSize" => Reply::value(TOTAL as u64),
+            "FSFILE_Read" => {
+                let [Parameter::I32(3), Parameter::I64(at), Parameter::I32(len)] = request.parameters[..] else {
+                    panic!("{request:?}")
+                };
+                assert!(len as usize <= MAX_REQUEST - 0x100);
+                let mut out = vec![0; len as usize];
+                let len = read_slice(&content, at as u64, &mut out);
+                out.truncate(len);
+                Reply::Done(0, vec![out])
+            }
+            _ => Reply::Done(0, Vec::new()),
+        });
+        let client = Client::connect(&server.address, Callbacks::default()).unwrap();
+        let archive = archive(crate::artic::romfs(&client, false).unwrap(), romfs_delays(false));
+        std::thread::scope(|scope| {
+            for thread in 1..=4u32 {
+                let file = archive.open_file(&ArchivePath::Empty, Mode::READ_ONLY, 0).unwrap();
+                assert!(file.is_slow() && file.size() == TOTAL as u64);
+                let truth = &truth;
+                scope.spawn(move || {
+                    let mut out = vec![0; 0x5000];
+                    let mut random = 0x1001 * thread;
+                    let mut next = || {
+                        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        (random >> 8) as usize
+                    };
+                    for i in 0..150 {
+                        let len = 1 + next() % if i % 5 == 0 { 0x5000 } else { 0x2000 };
+                        let offset = next() % TOTAL;
+                        let expected = len.min(TOTAL - offset);
+                        assert_eq!(file.read(offset as u64, &mut out[..len]), Ok(expected));
+                        assert!(out[..expected] == truth[offset..offset + expected], "{offset:#x} {len:#x}");
+                    }
+                });
+            }
+        });
+        // All of it fits in the pages, so what one session read is there for the next.
+        let file = archive.open_file(&ArchivePath::Empty, Mode::READ_ONLY, 0).unwrap();
+        file.read(0x1FF0, &mut [0; 0x20]).unwrap();
+        drop(file);
+        server.take_requests();
+        let file = archive.open_file(&ArchivePath::Empty, Mode::READ_ONLY, 0).unwrap();
+        let mut out = [0; 0x20];
+        assert!(file.is_cached(0x1FF0, 0x20) && !file.is_cached(0, 0x2001));
+        assert_eq!(file.read(0x1FF0, &mut out), Ok(0x20));
+        assert_eq!(out, truth[0x1FF0..0x2010]);
+        assert!(server.take_requests().is_empty());
+        // The last one that lets go closes the file of the console.
+        drop(archive);
+        assert!(server.take_requests().is_empty());
+        drop(file);
+        assert_eq!(server.take_methods(), ["FSFILE_Close"]);
     }
 
     #[test]
