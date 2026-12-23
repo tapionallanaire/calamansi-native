@@ -238,6 +238,26 @@ pub fn bundled(program_id: u64, hash: u64) -> Vec<u32> {
     section(BUNDLED, program_id, hash)
 }
 
+/// all the list has for a title, headers included, whatever the version of its code
+pub fn bundled_for(program_id: u64) -> String {
+    title_part(BUNDLED, program_id)
+}
+
+fn title_part(list: &str, program_id: u64) -> String {
+    let mut taking = false;
+    let mut part = String::new();
+    for line in list.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        if let Some(header) = line.strip_prefix('=') {
+            taking = header.split_whitespace().next().and_then(|field| u64::from_str_radix(field, 16).ok()) == Some(program_id);
+        }
+        if taking {
+            part.push_str(line);
+            part.push('\n');
+        }
+    }
+    part
+}
+
 /// addrs under a list's header for a title's code
 fn section(list: &str, program_id: u64, hash: u64) -> Vec<u32> {
     let mut taking = false;
@@ -307,6 +327,12 @@ mod tests {
         assert_eq!(section(list, 0x0004_0000_0003_3500, 0xAC), [0x0020_0000]);
         assert!(section(list, 0x0004_0000_0003_3600, 0xAB).is_empty());
         assert!(section(list, 0x0004_0000_0003_3500, 0xAD).is_empty());
+        // a title's part has every version of its code, and nothing of the other titles
+        assert_eq!(title_part(list, 0x0004_0000_0003_3600), "");
+        let part = title_part(list, 0x0004_0000_0003_3500);
+        assert_eq!(section(&part, 0x0004_0000_0003_3500, 0xAC), [0x0020_0000]);
+        let grown = format!("{list}\n= 0004000000033700 AB\n0x00300000\n");
+        assert_eq!(title_part(&grown, 0x0004_0000_0003_3500), part);
     }
 
     #[test]

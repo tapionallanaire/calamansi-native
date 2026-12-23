@@ -65,7 +65,9 @@ fn recompiler_hash(root: &Path) -> String {
         gather(&recompiler.join(folder), &mut files);
     }
     files.retain(|file| !NOT_GENERATING.contains(&name(file).as_str()));
-    files.extend(["hints.txt", "abi/recomp.h"].map(|file| recompiler.join(file)));
+    // hints.txt is left out: a game's identity takes its own part of it, so one game's hints leave
+    // the builds of all others good
+    files.push(recompiler.join("abi/recomp.h"));
     let mut hash = Sha256::new();
     for file in files {
         println!("cargo:rerun-if-changed={}", file.display());

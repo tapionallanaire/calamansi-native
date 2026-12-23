@@ -52,11 +52,12 @@ impl CodeSources {
         }
     }
 
-    /// Everything that decides the game's code, as 64 hex digits: the recompiler, the overrides for
+    /// Everything that decides the game's code, as 64 hex digits: the recompiler, its hints for the title, the overrides for
     /// this build of the title, how the code reaches memory, the update and the mods.
     pub fn identity(&self, title_id: u64, memory: Memory) -> String {
         let mut hash = Sha256::new();
         field(&mut hash, title_code::RECOMPILER.as_bytes());
+        field(&mut hash, recomp3ds::build::bundled_for(title_id).as_bytes());
         field(&mut hash, ANDROID_FLAGS.as_bytes());
         field(&mut hash, format!("{memory:?}").as_bytes());
         let update = self.update.as_ref().map(|u| format!("{:016X} {} {} {}", u.title_id, u.version, u.remaster_version, u.code_hash));
