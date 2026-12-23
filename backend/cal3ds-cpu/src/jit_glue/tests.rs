@@ -103,7 +103,7 @@ fn areas() {
 
 #[test]
 fn options() {
-    let all = Options { without: 0, take: 0..=u32::MAX, alone: false, verify: false };
+    let all = Options { without: 0, take: 0..=u32::MAX, alone: false, verify: false, count: false, unlinked: false };
     assert_eq!(Options::parse(0, ""), all);
     assert_eq!(Options::parse(0, "100000-1fFffc"), Options { take: 0x10_0000..=0x1F_FFFC, ..all.clone() });
     assert_eq!(Options::parse(0, "0x10-0X20"), Options { take: 0x10..=0x20, ..all.clone() });
@@ -111,6 +111,68 @@ fn options() {
     assert_eq!(Options::parse(0, "10-20 alone verify"), both);
     let config = Options { without: 2 | 8, ..both }.config(&config());
     assert!(!config.literal_constants && config.literal_addresses && !config.merge_time && config.cold_apart);
+}
+
+/// Of a program at 0x1000, which is one block.
+fn translate_ir(code: &[u32], location: Location, use_it: impl FnOnce(&IrBlock, &dyn Guest)) {
+    struct Program<'a>(&'a [u32]);
+    impl Guest for Program<'_> {
+        fn read_code(&self, addr: VAddr) -> Option<u32> {
+            self.0.get((addr.0.checked_sub(0x1000)? / 4) as usize).copied()
+        }
+        fn read_only_word(&self, _: VAddr) -> Option<u32> {
+            None
+        }
+        fn is_known(&self, _: Location) -> bool {
+            false
+        }
+        fn is_checked(&self, _: VAddr) -> bool {
+            false
+        }
+    }
+    let (_memory, space) = guest_memory();
+    let (config, guest, slow) = (config(), Program(code), Default::default());
+    let cx = TranslateContext { config: &config, guest: &guest, space: &space, fastmem: false, slow_accesses: &slow };
+    use_it(&jit_thumb::translate(&cx, location), &guest);
+}
+
+#[test]
+fn instructions_are_counted() {
+    let count = |code: &[u32], thumb: bool, offset: u32| {
+        let mut count = 0;
+        let at = location(0x1000 + offset).with_thumb(thumb);
+        translate_ir(code, at, |block, guest| count = instructions_in(block, guest));
+        count
+    };
+    // add r0, r0, #1; ldm r1, {r2-r9}, which takes more than one tick; bx lr
+    assert_eq!(count(&[0xE280_0001, 0xE891_03FC, BX_LR], false, 0), 3);
+    // adds r0, #1; adds r0, #1; bl
+    assert_eq!(count(&[0x3001_3001, 0xF800_F000], true, 0), 3);
+    // The same, with the bl over the end of a word.
+    assert_eq!(count(&[0x3001_3001, 0xF000_3001, 0xF800], true, 0), 4);
+    assert_eq!(count(&[0xF800_F000], true, 0), 1);
+    // The first half of a bl without the second; bx lr; nothing is mapped.
+    assert_eq!(count(&[0xF000_3001, 0x3001], true, 0), 2);
+    assert_eq!(count(&[0x4770_3001], true, 2), 1);
+    assert_eq!(count(&[], true, 0), 1);
+    assert_eq!(count(&[], false, 0), 1);
+}
+
+#[test]
+fn a_block_without_links() {
+    // b to itself
+    translate_ir(&[0xEAFF_FFFE], location(0x1000), |block, guest| {
+        let (_memory, space) = guest_memory();
+        let (config, slow) = (config(), Default::default());
+        let cx = TranslateContext { config: &config, guest, space: &space, fastmem: false, slow_accesses: &slow };
+        let linked = jit_ops::emit(&cx, block);
+        let mut made = linked.clone();
+        unlink(&mut made);
+        let [link] = linked.links[..] else { panic!("{:?}", linked.links) };
+        assert!(made.links.is_empty());
+        assert_eq!(made.code[link.offset as usize / 4], 0xD503_201F);
+        assert_eq!(made.calls, linked.calls, "the way to the dispatcher is there");
+    });
 }
 
 #[test]
@@ -124,6 +186,35 @@ fn words_in_memory() {
     assert!(!holds(&space, 0x0400_0000, &[0]), "nothing is mapped there");
     assert!(holds(&space, CODE + 0x1F_FFFC, &[0]));
     assert!(!holds(&space, CODE + 0x1F_FFFC, &[0, 0]), "the second is not mapped");
+}
+
+#[test]
+fn calls_on_a_stack() {
+    let (_memory, space) = guest_memory();
+    let mut code = Areas::default();
+    code.add(CODE..CODE + 0x100);
+    // bl; blx r3; blx to Thumb; mov r0, r0
+    write(&space, CODE, &[0xEB00_0000, 0xE12F_FF33, 0xFA00_0000, 0xE1A0_0000]);
+    write(&space, CODE + 0x100, &[0xEB00_0000, 0]);
+    let sp = CODE + 0x1F_FFC0;
+    let words = [7, CODE + 4, CODE, CODE + 8, CODE + 6, CODE + 12, CODE + 16, CODE + 0x104];
+    write(&space, sp, &words);
+    let line = |sp| {
+        let mut state = CpuState::default();
+        (state.ctx.r[13], state.ctx.r[15]) = (sp, CODE + 0x20);
+        watch::line(&state, &space, [&Areas::default(), &code], VAddr(CODE + 4), 2)
+    };
+    let found = line(sp);
+    assert!(found.starts_with(&format!(
+        "Watched write {:08X} = 0000FF33: stopped at pc {:08X} ",
+        CODE + 4,
+        CODE + 0x20
+    )));
+    let calls = format!("calls on the stack: {:08X} {:08X} {:08X}", CODE + 4, CODE + 8, CODE + 12);
+    assert!(found.ends_with(&calls), "{found}");
+    write(&space, sp - 0x100, &[CODE + 4; 20]);
+    assert_eq!(line(sp - 0x100).split("stack:").nth(1).unwrap().split_whitespace().count(), 14);
+    assert!(line(0x0400_0000).ends_with("stack:"), "it is not mapped");
 }
 
 #[test]
@@ -427,6 +518,113 @@ mod runs {
         let mut state = state;
         assert_eq!(core.step(&mut state, &mut cx), Halt::SliceEnd);
         assert_eq!((state.ctx.r[15], state.ctx.r[0]), (CODE + 0x28, 2));
+    }
+
+    #[test]
+    fn every_instruction_takes_a_tick() {
+        // The function of a chain, with a load of many registers and an instruction whose condition does not hold.
+        let mut program = chain(4);
+        program.extend([0xE891_03FC, 0xE350_0000, 0x0280_0001, 0xE280_0001, BX_LR]);
+        program[24] = 0xE280_0001;
+        program[25] = 0xEA00_0005; // b to what was added
+        let folder = TempDir::new();
+        let mut machine = Machine::titled(Some(&folder.0), &program);
+        machine.core.glue().options.count = true;
+        machine.announce();
+        let mut start = machine.state(1);
+        start.ctx.r[1] = LITERALS;
+        // By single steps of the interpreter: one more for the svc.
+        let (mut state, mut steps, mut reference) = (start.clone(), 0, RefInterpreter::new());
+        machine.env.left = 1_000_000;
+        let mut cx = RunContext { core: 0, space: &machine.space, monitor: &machine.monitor, env: &mut machine.env };
+        loop {
+            steps += 1;
+            if reference.step(&mut state, &mut cx) != Halt::SliceEnd {
+                break;
+            }
+        }
+        let mut core = machine.core.clone();
+        for _ in 0..2 {
+            let (halt, found, ran) = machine.call_on(&mut core, start.clone());
+            assert_eq!((halt, ran, found.ctx.r), (Halt::Reschedule, steps, state.ctx.r));
+            core.clear_code();
+        }
+        assert_eq!(machine.figures(), [0; 4], "nothing is taken or kept");
+        let mut glue = machine.core.glue();
+        assert!(glue.title.blocks.as_mut().unwrap().lookup(location(CODE), 0).is_none());
+    }
+
+    /// (All in one test: there is one watch.)
+    #[test]
+    fn a_watched_write_is_reported_where_it_was_made() {
+        const DATA: u32 = CODE + 0x8000;
+        #[rustfmt::skip]
+        let program = [
+            0xE52D_E004, // 00 push {lr}
+            0xEB00_0001, // 04 bl 10
+            0xE280_0001, // 08 add r0, r0, #1
+            0xE49D_F004, // 0C pop {pc}
+            0xE3A0_2003, // 10 mov r2, #3
+            0xE581_0000, // 14 str r0, [r1]
+            0xE252_2001, // 18 subs r2, r2, #1
+            0xE280_0001, // 1C add r0, r0, #1
+            0x1AFF_FFFB, // 20 bne 14
+            0xEA00_0000, // 24 b 2C
+            0xE7F0_00F0, // 28
+            0xE5C1_0004, // 2C strb r0, [r1, #4]
+            BX_LR,       // 30
+        ];
+        for (unlinked, debugging) in [(false, false), (true, false), (false, true)] {
+            let mut machine = Machine::titled(None, &program);
+            machine.env.breakpoint = debugging.then_some(0);
+            machine.core.glue().options.unlinked = unlinked;
+            machine.announce();
+            let space = machine.space.clone();
+            space.set_watchpoint(VAddr(DATA), 8, true);
+            space.set_watch_handler(Some(Arc::new(|addr, len, kind| {
+                if kind == cal3ds_mem::AccessKind::Write && (DATA..DATA + 8).contains(&addr.0) {
+                    note_watched_write(addr, len);
+                }
+            })));
+            let mut start = machine.state(0x1234_5678);
+            start.ctx.r[1] = DATA;
+            let mut core = machine.core.clone();
+            let plain = machine.call_on(&mut core, start.clone());
+            set_debug_watch(None); // What was noted without a watch is forgotten.
+            assert!(watch::LINES.lock().is_empty(), "nobody asked");
+
+            set_debug_watch(Some(&space));
+            let watched = machine.call_on(&mut core, start);
+            set_debug_watch(None);
+            space.set_watch_handler(None);
+            assert_eq!(watched, plain, "the same comes of it, in the same time");
+            let lines = std::mem::take(&mut *watch::LINES.lock());
+            let has = |line: &String, what: &str| assert!(line.contains(what), "{what} in {lines:#?}");
+            if debugging {
+                // It goes instruction by instruction, and each write is reported right behind its store.
+                let stores = [0x18, 0x18, 0x18, 0x30];
+                assert_eq!(lines.len(), stores.len(), "{lines:#?}");
+                for (line, pc) in lines.iter().zip(stores) {
+                    has(line, &format!("stopped at pc {:08X} ", CODE + pc));
+                }
+                has(&lines[1], &format!("Watched write {DATA:08X} = 12345679: "));
+                has(&lines[1], &format!("r0 12345679 r1 {DATA:08X} r2 00000002"));
+                continue;
+            }
+            // Linked blocks do not look at the time on the way forward: the last one of the loop is missed for the next.
+            let of_loop = if unlinked { 3 } else { 2 };
+            assert_eq!(lines.len(), of_loop + 1, "{lines:#?}");
+            for (n, line) in lines[..of_loop].iter().enumerate() {
+                has(line, &format!("Watched write {DATA:08X} = {:08X}: ", 0x1234_5678 + n));
+                has(line, &format!("r0 {:08X} r1 {DATA:08X} r2 {:08X}", 0x1234_5679 + n, 2 - n));
+            }
+            has(&lines[0], &format!("stopped at pc {:08X} lr {:08X} sp {:08X}", CODE + 0x14, CODE + 8, STACK - 4));
+            has(&lines[of_loop], &format!("Watched write {:08X} = 0000007B: ", DATA + 4));
+            if unlinked {
+                has(&lines[2], &format!("stopped at pc {:08X} ", CODE + 0x24));
+                has(&lines[3], &format!("stopped at pc {:08X} ", CODE + 8));
+            }
+        }
     }
 
     #[test]
