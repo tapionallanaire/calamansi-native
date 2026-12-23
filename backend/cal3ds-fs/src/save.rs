@@ -5,9 +5,9 @@
 //!
 //! Save data of the running title and of others, and secure values.
 //!
-//! Save data is a folder on the SD card, `title/<high>/<low>/data/00000001`, with the sizes it was formatted for in
-//! `00000001.metadata` beside it. A title without the folder has save data that was never formatted, and the game then
-//! formats it.
+//! Save data is the folder `savedata/<title id>`, with the sizes it was formatted for in `<title id>.format` beside it. A
+//! title without the folder has save data that was never formatted, and the game then formats it. Not Azahar's place on
+//! the SD card: native play has the same save, `HostArchive` of `engine/core`.
 
 use crate::archive::{Archive, ArchiveFactory, ArchiveId, ArchivePath, Delays, FormatInfo, MediaType};
 use crate::artic::{self, Caches};
@@ -31,7 +31,7 @@ const ARTIC_EVENT: u32 = 1 << 0;
 /// Use this instead of [`save_data`] and [`other_save_data`] with Artic: the three share what was read of the files, so that
 /// a title does not get old data after it wrote its own save data through another id.
 pub fn factories(dirs: &UserDirs, artic: Option<Arc<Client>>) -> [(ArchiveId, Arc<dyn ArchiveFactory>); 3] {
-    let source = Arc::new(Source { titles: titles(&dirs.get(UserPath::Sdmc)), artic, caches: Arc::default() });
+    let source = Arc::new(Source { saves: dirs.path(UserPath::Saves), artic, caches: Arc::default() });
     [ArchiveId::SaveData, ArchiveId::OtherSaveDataPermitted, ArchiveId::OtherSaveDataGeneral]
         .map(|id| (id, Arc::new(SaveData { id, source: source.clone() }) as Arc<dyn ArchiveFactory>))
 }
@@ -46,22 +46,21 @@ pub fn other_save_data(dirs: &UserDirs, permitted: bool) -> Arc<dyn ArchiveFacto
     if permitted { of_permitted } else { general }
 }
 pub fn save_data_path(dirs: &UserDirs, program_id: u64) -> PathBuf {
-    folder(&titles(&dirs.path(UserPath::Sdmc)), program_id)
+    folder(&dirs.path(UserPath::Saves), program_id)
 }
 
-fn titles(sdmc: &Path) -> PathBuf {
-    sdmc.join(format!("Nintendo 3DS/{SYSTEM_ID}/{SDCARD_ID}/title"))
+fn folder(saves: &Path, program_id: u64) -> PathBuf {
+    saves.join(format!("savedata/{program_id:016X}"))
 }
-fn folder(titles: &Path, program_id: u64) -> PathBuf {
-    titles.join(format!("{:08x}/{:08x}/data/00000001", program_id >> 32, program_id as u32))
-}
-fn metadata(titles: &Path, program_id: u64) -> PathBuf {
-    folder(titles, program_id).with_extension("metadata")
+/// Beside the folder of save data or ext save data: its [`FormatInfo`].
+pub(crate) fn format_file(folder: &Path) -> PathBuf {
+    folder.with_extension("format")
 }
 
 /// `ArchiveSource_SDSaveData`.
 struct Source {
-    titles: PathBuf,
+    /// [`UserPath::Saves`].
+    saves: PathBuf,
     artic: Option<Arc<Client>>,
     caches: Arc<Caches>,
 }
@@ -119,7 +118,7 @@ impl ArchiveFactory for SaveData {
             let clear_on_close = self.id != ArchiveId::SaveData;
             return artic::open_archive(client, self.id, path, ARTIC_EVENT, &self.source.caches, clear_on_close);
         }
-        let folder = folder(&self.source.titles, title);
+        let folder = folder(&self.source.saves, title);
         if !files::exists(&folder) {
             // The game then makes the files and folders that it expects.
             return Err(errors::NOT_FORMATTED);
@@ -136,7 +135,7 @@ impl ArchiveFactory for SaveData {
             self.source.caches.clear();
             return artic_done(client.send(format_request(self.artic_id(), path, info, buckets)));
         }
-        let folder = folder(&self.source.titles, title);
+        let folder = folder(&self.source.saves, title);
         if files::exists(&folder)
             && let Err(error) = files::delete_dir_all(&folder)
         {
@@ -146,7 +145,7 @@ impl ArchiveFactory for SaveData {
             log::error!("could not create {}: {error}", folder.display());
         }
         // In one step: the app may be killed at any time, and with half a file the save data has no sizes.
-        let metadata = metadata(&self.source.titles, title);
+        let metadata = format_file(&folder);
         files::write_atomic(&metadata, bytemuck::bytes_of(info)).map_err(|error| {
             log::error!("could not write {}: {error}", metadata.display());
             errors::INSUFFICIENT_SPACE
@@ -156,7 +155,7 @@ impl ArchiveFactory for SaveData {
         let title = self.title(path, program_id)?;
         match &self.source.artic {
             Some(client) => artic_format_info(client.send(format_info_request(self.artic_id(), path))),
-            None => read_format_info(&metadata(&self.source.titles, title)),
+            None => read_format_info(&folder(&self.source.saves, title)),
         }
     }
     /// The C++ forgot the general one, which then waited for the network on the emulation thread.
@@ -170,12 +169,17 @@ pub(crate) fn words<const N: usize>(bytes: &[u8]) -> Option<[u32; N]> {
     let words = bytes.as_chunks().0.get(..N)?;
     Some(std::array::from_fn(|i| u32::from_le_bytes(words[i])))
 }
-/// What is missing in a file that is too short is 0.
-pub(crate) fn read_format_info(path: &Path) -> KResult<FormatInfo> {
-    let data = files::read(path).map_err(|error| {
+/// Of the data in `folder`. What is missing in a file that is too short is 0, and all of it if there is no file, as in
+/// native play: told that its save was never formatted, the game would format it, and lose it.
+pub(crate) fn read_format_info(folder: &Path) -> KResult<FormatInfo> {
+    if !files::exists(folder) {
+        return Err(errors::NOT_FORMATTED);
+    }
+    let path = format_file(folder);
+    let data = files::read(&path).unwrap_or_else(|error| {
         log::error!("could not read {}: {error}", path.display());
-        errors::NOT_FORMATTED
-    })?;
+        Vec::new()
+    });
     let mut info = FormatInfo::zeroed();
     let len = data.len().min(size_of::<FormatInfo>());
     bytemuck::bytes_of_mut(&mut info)[..len].copy_from_slice(&data[..len]);
@@ -291,7 +295,8 @@ mod tests {
     use cal3ds_net::artic::Parameter;
 
     const TITLE: u64 = 0x0004_0000_0F70_0A00;
-    const DATA: &str = "sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/title/00040000/0f700a00/data";
+    const DATA: &str = "user/savedata";
+    const NAME: &str = "000400000F700A00";
     const INFO: FormatInfo =
         FormatInfo { total_size: 0x8_0000, directories: 10, files: 0x1_0002, duplicate_data: 1, padding: [0; 3] };
 
@@ -307,14 +312,14 @@ mod tests {
         let dirs = TestDirs::new("save");
         let factory = save_data(&dirs.1, None);
         let path = ArchivePath::Empty;
-        assert_eq!(save_data_path(&dirs.1, TITLE), dirs.0.join(DATA).join("00000001"));
+        assert_eq!(save_data_path(&dirs.1, TITLE), dirs.0.join(DATA).join(NAME));
         assert_eq!(error(factory.open(&path, TITLE)), errors::NOT_FORMATTED);
         assert_eq!(error(factory.format_info(&path, TITLE)), errors::NOT_FORMATTED);
 
         factory.format(&path, &INFO, TITLE, (1, 2)).unwrap();
-        // As Azahar has it: numbers in little endian, and nothing else in the folder.
+        // Numbers in little endian, and nothing else in the folder.
         assert_eq!(
-            std::fs::read(dirs.0.join(DATA).join("00000001.metadata")).unwrap(),
+            std::fs::read(dirs.0.join(DATA).join(NAME.to_owned() + ".format")).unwrap(),
             [0, 0, 8, 0, 10, 0, 0, 0, 2, 0, 1, 0, 1, 0, 0, 0]
         );
         assert_eq!(std::fs::read_dir(dirs.0.join(DATA)).unwrap().count(), 2);
@@ -326,12 +331,12 @@ mod tests {
         assert_eq!(file.delays(), Delays::SAVE_DATA);
         file.write(0, b"save", true, false).unwrap();
         file.close();
-        assert_eq!(std::fs::read(dirs.0.join(DATA).join("00000001/main")).unwrap(), b"save");
+        assert_eq!(std::fs::read(dirs.0.join(DATA).join(NAME).join("main")).unwrap(), b"save");
         assert_eq!(error(factory.open(&path, TITLE + 0x100)), errors::NOT_FORMATTED);
 
         // Formatting again empties it.
         factory.format(&path, &FormatInfo::zeroed(), TITLE, (0, 0)).unwrap();
-        assert!(!dirs.0.join(DATA).join("00000001/main").exists());
+        assert!(!dirs.0.join(DATA).join(NAME).join("main").exists());
         assert_eq!(factory.format_info(&path, TITLE), Ok(FormatInfo::zeroed()));
         assert!(!factory.is_slow());
     }
@@ -342,23 +347,26 @@ mod tests {
         let dirs = TestDirs::new("metadata");
         let factory = save_data(&dirs.1, None);
         factory.format(&ArchivePath::Empty, &INFO, TITLE, (1, 2)).unwrap();
-        let metadata = dirs.0.join(DATA).join("00000001.metadata");
-        std::fs::write(metadata.with_extension("metadata.cal3ds_tmp"), [9; 5]).unwrap();
-        std::fs::write(metadata.with_extension("metadata.azahar_tmp"), [9; 5]).unwrap();
+        let metadata = dirs.0.join(DATA).join(NAME.to_owned() + ".format");
+        std::fs::write(metadata.with_extension("format.cal3ds_tmp"), [9; 5]).unwrap();
         assert_eq!(factory.format_info(&ArchivePath::Empty, TITLE), Ok(INFO));
         factory.format(&ArchivePath::Empty, &INFO, TITLE, (1, 2)).unwrap();
-        assert!(!metadata.with_extension("metadata.cal3ds_tmp").exists());
+        assert!(!metadata.with_extension("format.cal3ds_tmp").exists());
 
         std::fs::write(&metadata, [0, 0, 8, 0, 10]).unwrap();
         let short = FormatInfo { total_size: 0x8_0000, directories: 10, ..FormatInfo::zeroed() };
         assert_eq!(factory.format_info(&ArchivePath::Empty, TITLE), Ok(short));
 
-        // A folder in its place is an error, and nothing stays.
+        // Without the file the save is still there, not one to format.
         std::fs::remove_file(&metadata).unwrap();
+        assert_eq!(factory.format_info(&ArchivePath::Empty, TITLE), Ok(FormatInfo::zeroed()));
+        assert!(factory.open(&ArchivePath::Empty, TITLE).is_ok());
+
+        // A folder in its place is an error, and nothing stays.
         std::fs::create_dir_all(metadata.join("x")).unwrap();
         let result = factory.format(&ArchivePath::Empty, &INFO, TITLE, (1, 2));
         assert_eq!(result, Err(errors::INSUFFICIENT_SPACE));
-        assert!(!metadata.with_extension("metadata.cal3ds_tmp").exists());
+        assert!(!metadata.with_extension("format.cal3ds_tmp").exists());
     }
 
     #[test]

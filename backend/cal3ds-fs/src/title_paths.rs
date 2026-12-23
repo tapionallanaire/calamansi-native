@@ -142,25 +142,25 @@ mod tests {
 
     #[test]
     fn folders_are_those_of_the_cpp() {
-        let dirs = UserDirs::new("/user".into());
+        let dirs = UserDirs::new("/data".into());
         let text = |path: PathBuf| path.to_string_lossy().replace('\\', "/");
         let id = "0".repeat(32);
         assert_eq!(
             text(title_path(&dirs, MediaType::Sdmc, GAME)),
-            format!("/user/sdmc/Nintendo 3DS/{id}/{id}/title/00040000/0f700a00")
+            format!("/data/user/sdmc/Nintendo 3DS/{id}/{id}/title/00040000/0f700a00")
         );
         let title = 0x0004_0130_0000_1A02;
         assert_eq!(
             text(metadata_path(&dirs, MediaType::Nand, title, false)),
-            format!("/user/nand/{id}/title/00040130/00001a02/content/00000000.tmd")
+            format!("/data/user/nand/{id}/title/00040130/00001a02/content/00000000.tmd")
         );
         assert_eq!(
             text(content_path(&dirs, MediaType::Nand, title, 3, false)),
-            format!("/user/nand/{id}/title/00040130/00001a02/content/00000000.app")
+            format!("/data/user/nand/{id}/title/00040130/00001a02/content/00000000.app")
         );
         assert_eq!(
             text(ticket_path(&dirs, 0x0004_0000_0F70_0A00, 0xAB)),
-            "/user/nand/dbs/ticket.db/000400000F700A00.00000000000000AB.tik"
+            "/data/user/nand/dbs/ticket.db/000400000F700A00.00000000000000AB.tik"
         );
         assert_eq!(content_path(&dirs, MediaType::GameCard, GAME, 0, false), PathBuf::new());
     }

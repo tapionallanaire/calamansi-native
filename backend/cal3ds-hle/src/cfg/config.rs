@@ -28,6 +28,9 @@ pub(super) const NOT_AUTHORIZED: ResultCode = error(ErrorDescription::NotAuthori
 /// 0xD90103EC
 pub(super) const INVALID_SIZE: ResultCode = error(ErrorDescription::InvalidSize);
 
+/// `Config::console_id` of `engine/core`: what native play is until the player asks for another console number.
+pub const DEFAULT_CONSOLE_ID: u64 = 0x5A4B_0000_0000_0001;
+
 pub(super) const FILE_SIZE: usize = 0x8000;
 const FILE: &str = "/config";
 /// Behind the header, which is as long as this. The same on every console.
@@ -137,7 +140,7 @@ impl Config {
         let _ = file.write(0, &self.data, true, false);
         Ok(())
     }
-    /// A new configuration with a new console id.
+    /// A new configuration. Its console is the one that native play is.
     pub fn format(&mut self) -> KResult {
         self.check_loaded()?;
         match self.archive()?.delete_file(&FILE.into()) {
@@ -149,8 +152,7 @@ impl Config {
         for block in DEFAULT_BLOCKS {
             self.create_block(block)?;
         }
-        let (random, id) = self.generate_console_id();
-        self.set_console_id(random, id);
+        self.set_console_id(0, DEFAULT_CONSOLE_ID);
         self.store()
     }
 
@@ -483,10 +485,17 @@ fn parse_mac(text: &[u8]) -> Option<[u8; 6]> {
     (mac_text(mac) == text).then_some(mac)
 }
 
-/// What multiplayer rooms know this console by.
+/// What multiplayer rooms know this console by. A room takes no two of the same, and the console number is
+/// [`DEFAULT_CONSOLE_ID`] for most players, so the MAC address, which is random, is in it too.
 pub fn console_id_hash(config: &Config) -> String {
     let (_, id) = config.console_id();
-    Sha256::digest(id.to_le_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    Sha256::new()
+        .chain_update(id.to_le_bytes())
+        .chain_update(config.mac())
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn console_id_of(friend_code_seed: u64) -> (u32, u64) {

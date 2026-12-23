@@ -28,7 +28,7 @@ impl Folder {
         Config::open(&self.dirs())
     }
     fn save(&self) -> PathBuf {
-        self.0.join("nand/data/00000000000000000000000000000000/sysdata/00010017/00000000/config")
+        self.0.join("user/nand/system-save/0000000000010017/config")
     }
     fn write(&self, path: &str, data: &[u8]) {
         let path = self.0.join(path);
@@ -41,10 +41,10 @@ impl Folder {
         secure_info[0x100] = region;
         secure_info[0x101] = 0x5A;
         secure_info[0x102..].copy_from_slice(b"XYZ000000001\0\0\0");
-        self.write("nand/rw/sys/SecureInfo_A", &secure_info);
+        self.write("user/nand/rw/sys/SecureInfo_A", &secure_info);
         let mut friend_code_seed = vec![0x77; 0x110];
         friend_code_seed[0x108..].copy_from_slice(&seed.to_le_bytes());
-        self.write("nand/rw/sys/LocalFriendCodeSeed_B", &friend_code_seed);
+        self.write("user/nand/rw/sys/LocalFriendCodeSeed_B", &friend_code_seed);
     }
 }
 impl Drop for Folder {
@@ -74,7 +74,7 @@ fn a_new_configuration_has_the_default_blocks() {
     let stored = blocks(&file);
     assert_eq!(stored.len(), 28);
     let (random, id) = config.console_id();
-    assert!(random <= 0xFFFF && id >> 48 == u64::from(random) && id << 16 >> 50 == 0 && id != 0);
+    assert_eq!((random, id), (0, DEFAULT_CONSOLE_ID));
     for ((id, access, data), default) in stored.iter().zip(tables::DEFAULT_BLOCKS) {
         assert_eq!((*id, *access), (default.id, default.access));
         match *id {
@@ -96,7 +96,8 @@ fn a_new_configuration_has_the_default_blocks() {
 fn settings_come_back() {
     let folder = Folder::new("settings");
     let mut config = folder.open();
-    let ids = config.console_id();
+    let ids = (0x12, 0x0012_3456_789A_BCDE);
+    config.set_console_id(ids.0, ids.1);
     config.set_username("Ten letters and more");
     config.set_birthday(2, 29);
     config.set_language(3);
@@ -123,7 +124,7 @@ fn settings_come_back() {
 
     config.format().unwrap();
     assert_eq!(config.username(), "AZAHAR");
-    assert_ne!(config.console_id(), ids);
+    assert_eq!(config.console_id(), (0, DEFAULT_CONSOLE_ID));
 }
 
 #[test]
@@ -245,7 +246,7 @@ fn a_damaged_file_does_no_harm() {
 #[test]
 fn without_a_folder_every_block_fails() {
     let folder = Folder::new("no-folder");
-    folder.write("nand/data", b"in the way");
+    folder.write("user/nand/system-save", b"in the way");
     let mut config = folder.open();
     assert!(config.loaded.is_error());
     assert_eq!(config.get_block(block::LANGUAGE, 1, access::USER_READ), Err(config.loaded));
@@ -289,12 +290,18 @@ fn the_console_id_has_the_friend_code_seed() {
     let folder = Folder::new("seed");
     folder.add_console(2, 0xFFFF_FFFF_1234_5678);
     let mut config = folder.open();
-    let (random, id) = config.console_id();
+    // Only when the player asks for a new one: saves are tied to the one of native play.
+    assert_eq!(config.console_id(), (0, DEFAULT_CONSOLE_ID));
+    let (random, id) = config.generate_console_id();
     assert_eq!(id, 0x3_1234_5678 | u64::from(random) << 48);
     assert_eq!(config.console_region(), Some(2));
     config.set_console_id(1, 0x0102_0304_0506_0708);
-    // SHA-256 of 08 07 06 05 04 03 02 01.
-    assert_eq!(console_id_hash(&config), "380b980886b7a3e726b5c2776160d7842b8f139eaea1e6acf7442cdf890e6287");
+    config.store().unwrap();
+    // Two players with the same number are two consoles in a room.
+    let known_by = console_id_hash(&config);
+    assert_eq!((known_by.len(), &known_by), (64, &console_id_hash(&folder.open())));
+    config.set_mac([0x40, 0xF4, 0x07, 1, 2, 3]);
+    assert_ne!(console_id_hash(&config), known_by);
 }
 
 /// A program and `cfg` with its files in `folder`.
@@ -396,7 +403,15 @@ fn transferable_id() {
     let mut rig = rig(&folder);
     let user = rig.connect("cfg:u").unwrap();
     rig.m.with::<Cfg, _>(|cfg, _| cfg.config().set_console_id(0, 0x0102_0304_0506_0708));
-    // The end of the SHA-256 of 08 07 06 05 04 03 02 01 45 23 01 00. The upper twelve bits of the salt do not count.
+    // That of native play, whatever number and salt are.
+    let reply = call(&mut rig, &user, 3, &[0xFFF1_2345], &[]);
+    assert_eq!(reply[..4], [header(3, 3, 0), 0, 0x3341_5A55, 0x5255]);
+
+    // On the console of an Artic server, the end of the SHA-256 of 08 07 06 05 04 03 02 01 45 23 01 00. The upper twelve
+    // bits of the salt do not count.
+    let console = serve(vec![(0, vec![8, 7, 6, 5, 4, 3, 2, 1])]);
+    let client = Client::connect(&console, Callbacks::default()).unwrap();
+    rig.m.with::<Cfg, _>(|cfg, _| cfg.config().artic = Some(client));
     let reply = call(&mut rig, &user, 3, &[0xFFF1_2345], &[]);
     assert_eq!(reply[..4], [header(3, 3, 0), 0, 0x3321_1E85, 0x156A_8FD1]);
 }

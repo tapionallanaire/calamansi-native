@@ -123,15 +123,18 @@ impl ArchiveFile for DiskFile {
             errors::FILE_NOT_FOUND
         })
     }
-    /// `flush` has nothing to do: `HostFile` holds nothing back.
-    fn write(&self, offset: u64, data: &[u8], _flush: bool, _update_time: bool) -> KResult<usize> {
+    /// With `flush` it is on the storage before the game goes on, as in native play: the app may be killed at any time.
+    fn write(&self, offset: u64, data: &[u8], flush: bool, _update_time: bool) -> KResult<usize> {
         if self.mode.write() == 0 {
             return Err(errors::INVALID_OPEN_FLAGS);
         }
         speculation::note_abort();
         let mut file = self.file.write();
         let written = match file.as_mut() {
-            Some(file) => file.seek(SeekFrom::Start(offset)).and_then(|_| file.write_all(data)),
+            Some(file) => file
+                .seek(SeekFrom::Start(offset))
+                .and_then(|_| file.write_all(data))
+                .and_then(|()| if flush { file.sync() } else { Ok(()) }),
             None => Err(io::Error::other("it is closed")),
         };
         written.map_err(|error| {
@@ -159,6 +162,11 @@ impl ArchiveFile for DiskFile {
             log::error!("could not set the size of {} to {size}: {error}", self.path.display());
         }
         resized.is_ok()
+    }
+    fn flush(&self) {
+        if let Some(Err(error)) = self.file.read().as_ref().map(HostFile::sync) {
+            log::error!("could not flush {}: {error}", self.path.display());
+        }
     }
     fn close(&self) {
         // The checkpoint has it open. One that was opened in the same frame is not in there.
@@ -320,6 +328,14 @@ fn create_sized(path: &Path, size: u64) -> io::Result<()> {
     file.write_all(&[0])
 }
 
+/// Files, and folders for the names in them.
+fn sync_tree(folder: &Path) -> io::Result<()> {
+    for entry in files::scan_tree(folder, 0, None)? {
+        if entry.is_dir { sync_tree(&entry.path)? } else { HostFile::open(&entry.path, OpenMode::ReadWrite)?.sync()? }
+    }
+    files::sync_directory(folder)
+}
+
 impl Archive for SaveDataArchive {
     fn name(&self) -> String {
         format!("SaveDataArchive: {}", self.mount.display())
@@ -451,6 +467,19 @@ impl Archive for SaveDataArchive {
     /// 32 MiB, whatever there is.
     fn free_bytes(&self) -> u64 {
         32 << 20
+    }
+    /// The one action that games use is to commit the save: all that was written is on the storage before they go on. An
+    /// error is one for the game too, so that it does not take the save as kept.
+    fn control(&self, action: u32, _input: &[u8], _output: &mut [u8]) -> KResult {
+        const COMMIT_SAVE_DATA: u32 = 0;
+        if action != COMMIT_SAVE_DATA {
+            log::warn!("{}: control {action:#010x} is not implemented", self.name());
+            return Ok(());
+        }
+        sync_tree(&self.mount).map_err(|error| {
+            log::error!("could not commit {}: {error}", self.mount.display());
+            errors::INSUFFICIENT_SPACE
+        })
     }
 }
 

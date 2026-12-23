@@ -688,8 +688,8 @@ fn the_setup_of_the_console_starts_applets_of_its_region() {
     // Of a console from Korea. The setting says USA.
     let mut secure_info = vec![1; 0x111];
     secure_info[0x100] = 5;
-    std::fs::create_dir_all(folder.0.join("nand/rw/sys")).unwrap();
-    std::fs::write(folder.0.join("nand/rw/sys/SecureInfo_A"), secure_info).unwrap();
+    std::fs::create_dir_all(folder.0.join("user/nand/rw/sys")).unwrap();
+    std::fs::write(folder.0.join("user/nand/rw/sys/SecureInfo_A"), secure_info).unwrap();
     install::<Cfg>(&mut console.rig.m);
 
     for (is_setup, keyboard, home) in

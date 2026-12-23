@@ -36,3 +36,5 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 [dev-dependencies]
 # A test that runs a program on the services.
 cal3ds-cpu.workspace = true
+# The save files of native play, which have to be the same.
+zakuro-core.workspace = true

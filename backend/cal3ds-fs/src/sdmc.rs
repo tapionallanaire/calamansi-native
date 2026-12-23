@@ -244,11 +244,11 @@ mod tests {
         let dirs = TestDirs::new("fat");
         let unimplemented = ResultCode::unimplemented(ErrorModule::FS);
         let expected = [
-            ("sdmc", "SDMC", OK, ResultCode::UNKNOWN, 269_082),
-            ("sdmc", "SDMCWriteOnly", ResultCode::UNKNOWN, ResultCode::UNKNOWN, 269_082),
-            ("nand/rw", "NAND RW", unimplemented, unimplemented, 9_438_006),
-            ("nand/ro", "NAND RO", unimplemented, unimplemented, 9_438_006),
-            ("nand/ro", "NAND RO W", unimplemented, unimplemented, 9_438_006),
+            ("user/sdmc", "SDMC", OK, ResultCode::UNKNOWN, 269_082),
+            ("user/sdmc", "SDMCWriteOnly", ResultCode::UNKNOWN, ResultCode::UNKNOWN, 269_082),
+            ("user/nand/rw", "NAND RW", unimplemented, unimplemented, 9_438_006),
+            ("user/nand/ro", "NAND RO", unimplemented, unimplemented, 9_438_006),
+            ("user/nand/ro", "NAND RO W", unimplemented, unimplemented, 9_438_006),
         ];
         for (which, (folder, name, format, info, delay)) in ALL.into_iter().zip(expected) {
             let factory = available_factory(&dirs.1, which, true).unwrap();
@@ -259,11 +259,11 @@ mod tests {
             assert_eq!(code_of(&factory.format_info(&path, 0)), info, "{name}");
             let archive = factory.open(&path, 0).unwrap();
             assert_eq!((archive.open_delay_ns(), archive.free_bytes()), (delay, 0x4000_0000));
-            let is_sd = folder == "sdmc";
+            let is_sd = folder == "user/sdmc";
             assert_eq!(available_factory(&dirs.1, which, false).is_none(), is_sd);
         }
-        std::fs::remove_dir_all(dirs.0.join("nand/ro")).unwrap();
-        std::fs::write(dirs.0.join("nand/ro"), []).unwrap();
+        std::fs::remove_dir_all(dirs.0.join("user/nand/ro")).unwrap();
+        std::fs::write(dirs.0.join("user/nand/ro"), []).unwrap();
         assert!(available_factory(&dirs.1, ArchiveId::NandRo, true).is_none());
     }
 

@@ -60,9 +60,17 @@ impl HostArchive {
     }
 
     /// extra data, titles keep it outside their save (caches, downloaded content, data shared between versions of a game)
+    ///
+    /// titles give the high word of a shared id as they like (a console puts 0x48000 there), so shared data is the folder
+    /// that's there, whichever of them it was made under. emulated play looks for the same ones (`Target::folder` in
+    /// backend/cal3ds-fs/src/ext_save.rs)
     pub fn ext_data(base: &Path, id: u64, shared: bool) -> HostArchive {
-        let dir = if shared { "extdata/shared" } else { "extdata" };
-        HostArchive::at(base.join(dir).join(format!("{id:016X}")))
+        if !shared {
+            return HostArchive::at(base.join("extdata").join(format!("{id:016X}")));
+        }
+        let low = id & 0xFFFF_FFFF;
+        let folder = |id: u64| HostArchive::at(base.join("extdata/shared").join(format!("{id:016X}")));
+        [id, low, 0x0004_8000 << 32 | low].map(folder).into_iter().find(HostArchive::exists).unwrap_or_else(|| folder(id))
     }
 
     pub fn system_save_data(base: &Path, id: u64) -> HostArchive {
@@ -433,6 +441,18 @@ mod tests {
         assert_eq!(listing, vec![DirectoryEntry { name: "data.bin".into(), is_directory: false, size: 6 }]);
         assert_eq!(archive.delete_directory("/dir", false), Err(errors::FS_DIRECTORY_NOT_EMPTY));
         archive.delete_directory("/dir", true).unwrap();
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn shared_extra_data_is_one_folder_whatever_the_high_word() {
+        let base = scratch("shared");
+        let (given, console) = (0xF000_000B, 0x0004_8000_F000_000B);
+        HostArchive::ext_data(&base, console, true).format(FormatInfo::default()).unwrap();
+        assert_eq!(HostArchive::ext_data(&base, given, true), HostArchive::ext_data(&base, console, true));
+        // a player who has both keeps both
+        std::fs::create_dir_all(base.join("extdata/shared/00000000F000000B")).unwrap();
+        assert_ne!(HostArchive::ext_data(&base, given, true), HostArchive::ext_data(&base, console, true));
         let _ = std::fs::remove_dir_all(base);
     }
 

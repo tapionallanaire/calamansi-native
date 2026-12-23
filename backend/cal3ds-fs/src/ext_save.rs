@@ -4,8 +4,9 @@
 //!
 //! Extra data of titles on the SD card, the shared one, and the one of BOSS.
 //!
-//! Each is a folder `extdata/<high>/<low>` with the folders `user` and `boss` and the files `metadata` and `icon`. The
-//! shared one is in the NAND folder.
+//! Each is a folder `extdata/<id>`, the shared one `extdata/shared/<id>`. Beside it are the sizes it was made with,
+//! `<id>.format`, what BOSS has for it, `<id>.boss`, and its icon, `<id>.icon`. Not Azahar's places: native play has the
+//! same data, `HostArchive` of `engine/core`.
 
 use crate::archive::{
     Archive, ArchiveDirectory, ArchiveFactory, ArchiveFile, ArchiveId, ArchivePath, Delays, FormatInfo, MediaType, Mode,
@@ -13,7 +14,7 @@ use crate::archive::{
 use crate::artic::{self, Caches};
 use crate::disk::{ParsedPath, SaveDataArchive};
 use crate::errors;
-use crate::save::{SDCARD_ID, SYSTEM_ID, artic_done, artic_format_info, format_info_request, read_format_info, words};
+use crate::save::{artic_done, artic_format_info, format_file, format_info_request, read_format_info, words};
 use cal3ds_api::{KResult, ResultCode, StateError, StateReader, StateWriter};
 use cal3ds_common::files::{self, HostFile, OpenMode, UserDirs, UserPath};
 use cal3ds_net::artic::{Client, Request};
@@ -21,7 +22,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The FS module puts this into each id of shared ext save data.
+/// What a console has for the high word of each shared id, whatever the game gives.
 const SHARED_HIGH: u32 = 0x48000;
 
 /// Reading is that of save data: nobody measured it here. Opening is the average of a New 3DS, measured with
@@ -31,16 +32,16 @@ const DELAYS: Delays = Delays { open_ns: 3_085_068, ..Delays::SAVE_DATA };
 /// `which` is one of the three ext save data ids.
 pub fn factory(dirs: &UserDirs, which: ArchiveId, artic: Option<Arc<Client>>) -> Arc<dyn ArchiveFactory> {
     let shared = which == ArchiveId::SharedExtSaveData;
-    Arc::new(ExtSaveData { which, container: container(dirs, shared), artic, caches: Arc::default() })
+    Arc::new(ExtSaveData { which, shared, saves: dirs.path(UserPath::Saves), artic, caches: Arc::default() })
 }
 pub fn binary_path(media: MediaType, id: u64) -> ArchivePath {
     let words = [media as u32, id as u32, (id >> 32) as u32];
     ArchivePath::Binary(words.iter().flat_map(|word| word.to_le_bytes()).collect())
 }
-/// The folder of all that belongs to `id`. Shared ext save data is that of [`MediaType::Nand`].
+/// The folder with the files of `id`. Shared ext save data is that of [`MediaType::Nand`].
 pub fn path(dirs: &UserDirs, media: MediaType, id: u64) -> PathBuf {
     Target { media: media as u32, low: id as u32, high: (id >> 32) as u32 }
-        .folder(&container(dirs, media == MediaType::Nand))
+        .folder(&dirs.path(UserPath::Saves), media == MediaType::Nand)
 }
 /// `Format` of ext save data also stores the icon.
 pub fn format_with_icon(
@@ -74,21 +75,20 @@ pub fn create(
         return artic_done(client.send(create_request(target, info, unknown, total_size, icon)));
     }
     let shared = target.media == MediaType::Nand as u32;
-    let container = container(dirs, shared);
-    let folder = target.corrected(shared).folder(&container);
-    for part in ["user", "boss"] {
-        if let Err(error) = files::create_dir_all(&folder.join(part)) {
-            log::error!("could not create {part} in {}: {error}", folder.display());
-        }
+    let folder = target.folder(&dirs.path(UserPath::Saves), shared);
+    let is_new = !files::exists(&folder);
+    if let Err(error) = files::create_dir_all(&folder) {
+        log::error!("could not create {}: {error}", folder.display());
     }
-    // In place in the C++, which made only the metadata of save data safe from a kill in the middle.
-    files::write_atomic(&folder.join("metadata"), bytemuck::bytes_of(info)).map_err(|error| {
-        log::error!("could not write the format of {}: {error}", folder.display());
-        ResultCode::UNKNOWN
-    })?;
+    // Data that is there keeps its sizes as well, unlike in the C++ and as in native play.
+    if is_new {
+        files::write_atomic(&format_file(&folder), bytemuck::bytes_of(info)).map_err(|error| {
+            log::error!("could not write the format of {}: {error}", folder.display());
+            ResultCode::UNKNOWN
+        })?;
+    }
     if let Some(icon) = icon {
-        // Under the id as it was given, also for shared data. If that folder does not exist, there is no icon.
-        let icon_file = target.folder(&container).join("icon");
+        let icon_file = folder.with_extension("icon");
         if let Err(error) = HostFile::open(&icon_file, OpenMode::Write).and_then(|mut file| file.write_all(icon)) {
             log::error!("could not write {}: {error}", icon_file.display());
         }
@@ -112,15 +112,12 @@ pub fn delete(dirs: &UserDirs, artic: Option<&Client>, media: MediaType, unknown
     files::delete_dir_all(&path).map_err(|error| {
         log::error!("could not delete {}: {error}", path.display());
         ResultCode::UNKNOWN
-    })
-}
-
-fn container(dirs: &UserDirs, shared: bool) -> PathBuf {
-    if shared {
-        dirs.path(UserPath::Nand).join(format!("data/{SYSTEM_ID}/extdata"))
-    } else {
-        dirs.path(UserPath::Sdmc).join(format!("Nintendo 3DS/{SYSTEM_ID}/{SDCARD_ID}/extdata"))
-    }
+    })?;
+    // Whichever of these there are.
+    let _ = files::delete_dir_all(&path.with_extension("boss"));
+    let _ = files::delete(&format_file(&path));
+    let _ = files::delete(&path.with_extension("icon"));
+    Ok(())
 }
 
 /// `ExtSaveDataArchivePath`.
@@ -139,12 +136,19 @@ impl Target {
         })?;
         Ok(Self { media, low, high })
     }
-    /// `GetCorrectedPath`.
-    fn corrected(self, shared: bool) -> Self {
-        if shared { Self { high: SHARED_HIGH, ..self } } else { self }
-    }
-    fn folder(self, container: &Path) -> PathBuf {
-        container.join(format!("{:08X}/{:08X}", self.high, self.low))
+    /// Games give the high word of a shared id as they like, and there is one folder for all: the one that is there, or
+    /// else the one with the word as given. `HostArchive::ext_data` of native play finds the same one.
+    fn folder(self, saves: &Path, shared: bool) -> PathBuf {
+        let extdata = saves.join("extdata");
+        if !shared {
+            return extdata.join(format!("{:08X}{:08X}", self.high, self.low));
+        }
+        let folder = |high: u32| extdata.join("shared").join(format!("{high:08X}{:08X}", self.low));
+        [self.high, 0, SHARED_HIGH]
+            .map(folder)
+            .into_iter()
+            .find(|f| files::exists(f))
+            .unwrap_or_else(|| folder(self.high))
     }
     /// `ExtSaveDataInfo` of `fs:USER`.
     fn for_artic(self, unknown: u8) -> Vec<u8> {
@@ -165,7 +169,9 @@ fn delete_request(target: Target, unknown: u8) -> Request {
 
 struct ExtSaveData {
     which: ArchiveId,
-    container: PathBuf,
+    shared: bool,
+    /// [`UserPath::Saves`].
+    saves: PathBuf,
     artic: Option<Arc<Client>>,
     caches: Arc<Caches>,
 }
@@ -188,11 +194,16 @@ impl ArchiveFactory for ExtSaveData {
             let clear_on_close = self.which != ArchiveId::ExtSaveData;
             return artic::open_archive(client, self.which, path, self.artic_event(), &self.caches, clear_on_close);
         }
-        let shared = self.which == ArchiveId::SharedExtSaveData;
-        let part = if self.which == ArchiveId::BossExtSaveData { "boss" } else { "user" };
-        let mount = Target::new(path)?.corrected(shared).folder(&self.container).join(part);
+        let mut mount = Target::new(path)?.folder(&self.saves, self.shared);
         if !files::exists(&mount) {
-            return Err(if shared { errors::NOT_FORMATTED } else { errors::NOT_FOUND_INVALID_STATE });
+            return Err(if self.shared { errors::NOT_FORMATTED } else { errors::NOT_FOUND_INVALID_STATE });
+        }
+        if self.which == ArchiveId::BossExtSaveData {
+            // Data that native play made has none yet.
+            mount.set_extension("boss");
+            if let Err(error) = files::create_dir_all(&mount) {
+                log::error!("could not create {}: {error}", mount.display());
+            }
         }
         Ok(Box::new(ExtSaveDataArchive(SaveDataArchive { mount, delays: DELAYS, allow_zero_size_create: false })))
     }
@@ -200,11 +211,10 @@ impl ArchiveFactory for ExtSaveData {
     fn format(&self, _path: &ArchivePath, _info: &FormatInfo, _program_id: u64, _buckets: (u32, u32)) -> KResult {
         Err(ResultCode::unimplemented(cal3ds_api::ErrorModule::FS))
     }
-    /// Under the id as it was given: unlike `open`, the C++ does not correct that of shared data here.
     fn format_info(&self, path: &ArchivePath, _program_id: u64) -> KResult<FormatInfo> {
         match &self.artic {
             Some(client) => artic_format_info(client.send(format_info_request(self.which, path))),
-            None => read_format_info(&Target::new(path)?.folder(&self.container).join("metadata")),
+            None => read_format_info(&Target::new(path)?.folder(&self.saves, self.shared)),
         }
     }
     fn is_slow(&self) -> bool {
@@ -251,6 +261,9 @@ impl Archive for ExtSaveDataArchive {
     }
     fn free_bytes(&self) -> u64 {
         self.0.free_bytes()
+    }
+    fn control(&self, action: u32, input: &[u8], output: &mut [u8]) -> KResult {
+        self.0.control(action, input, output)
     }
     fn open_delay_ns(&self) -> u64 {
         DELAYS.open_ns
@@ -317,8 +330,7 @@ mod tests {
     const INFO: FormatInfo =
         FormatInfo { total_size: 0, directories: 10, files: 0xABCD, duplicate_data: 0, padding: [0; 3] };
     const ID: u64 = 0x0000_00AB_0000_0C5A;
-    const EXT: &str = "sdmc/Nintendo 3DS/00000000000000000000000000000000/00000000000000000000000000000000/extdata";
-    const SHARED: &str = "nand/data/00000000000000000000000000000000/extdata";
+    const EXT: &str = "user/extdata";
 
     #[test]
     fn ext_save_data_is_created_and_deleted() {
@@ -327,7 +339,7 @@ mod tests {
             [ArchiveId::ExtSaveData, ArchiveId::BossExtSaveData].map(|which| factory(&dirs.1, which, None));
         let id = binary_path(MediaType::Sdmc, ID);
         assert_eq!(id, ArchivePath::Binary(vec![1, 0, 0, 0, 0x5A, 0x0C, 0, 0, 0xAB, 0, 0, 0]));
-        let folder = dirs.0.join(EXT).join("000000AB/00000C5A");
+        let folder = dirs.0.join(EXT).join("000000AB00000C5A");
         assert_eq!(path(&dirs.1, MediaType::Sdmc, ID), folder);
         assert_eq!(ext.open(&id, 0).err(), Some(NOT_FOUND_INVALID_STATE));
         assert_eq!(boss.open(&id, 0).err(), Some(NOT_FOUND_INVALID_STATE));
@@ -335,25 +347,26 @@ mod tests {
         assert_eq!(ext.format(&id, &INFO, 0, (0, 0)), Err(ResultCode(0xD8C0_47F4)));
 
         format_with_icon(&dirs.1, &id, &INFO, 0, 0, b"SMDH").unwrap();
-        assert_eq!(std::fs::read(folder.join("icon")).unwrap(), b"SMDH");
-        assert_eq!(std::fs::read(folder.join("metadata")).unwrap(), bytemuck::bytes_of(&INFO));
+        assert_eq!(std::fs::read(folder.with_extension("icon")).unwrap(), b"SMDH");
+        assert_eq!(std::fs::read(folder.with_extension("format")).unwrap(), bytemuck::bytes_of(&INFO));
         assert_eq!((ext.format_info(&id, 0), boss.format_info(&id, 0)), (Ok(INFO), Ok(INFO)));
 
-        for (factory, part) in [(&ext, "user"), (&boss, "boss")] {
+        for (factory, folder) in [(&ext, folder.clone()), (&boss, folder.with_extension("boss"))] {
             let archive = factory.open(&id, 0).unwrap();
             archive.create_file(&"/f".into(), 2, 0).unwrap();
-            assert!(folder.join(part).join("f").exists());
+            assert!(folder.join("f").exists());
             assert_eq!((archive.open_delay_ns(), archive.free_bytes()), (3_085_068, 32 << 20));
         }
-        // Once more: the files stay.
+        // Once more: files and sizes stay.
         create(&dirs.1, None, &id, &FormatInfo::default(), 0, 0, None).unwrap();
-        assert!(folder.join("user/f").exists() && folder.join("icon").exists());
+        assert!(folder.join("f").exists() && folder.with_extension("icon").exists());
+        assert_eq!(ext.format_info(&id, 0), Ok(INFO));
 
         assert_eq!(delete(&dirs.1, None, MediaType::GameCard, 0, ID), Err(ResultCode::UNKNOWN));
         assert_eq!(delete(&dirs.1, None, MediaType::Nand, 0, ID), Ok(()));
         assert!(folder.exists());
         assert_eq!(delete(&dirs.1, None, MediaType::Sdmc, 0, ID), Ok(()));
-        assert!(!folder.exists());
+        assert_eq!(std::fs::read_dir(dirs.0.join(EXT)).unwrap().count(), 0);
 
         let short = ArchivePath::Binary(vec![1; 11]);
         assert_eq!(ext.open(&short, 0).err(), Some(INVALID_PATH));
@@ -365,20 +378,20 @@ mod tests {
     fn shared_ext_save_data() {
         let dirs = TestDirs::new("shared");
         let shared = factory(&dirs.1, ArchiveId::SharedExtSaveData, None);
-        // The high word that games give is not looked at, but for the sizes and the icon.
         let given = binary_path(MediaType::Nand, 0xF000_000B);
         let right = binary_path(MediaType::Nand, 0x0004_8000_F000_000B);
         assert_eq!(shared.open(&given, 0).err(), Some(NOT_FORMATTED));
         format_with_icon(&dirs.1, &given, &INFO, 0, 0, b"SMDH").unwrap();
-        let folder = dirs.0.join(SHARED).join("00048000/F000000B");
-        assert_eq!(path(&dirs.1, MediaType::Nand, 0x0004_8000_F000_000B), folder);
-        assert!(folder.join("user").is_dir() && folder.join("boss").is_dir() && !folder.join("icon").exists());
-        assert!(!dirs.0.join(SHARED).join("00000000").exists());
+        let folder = dirs.0.join(EXT).join("shared/00000000F000000B");
+        // One folder, whatever the high word.
+        for id in [0xF000_000B, 0x0004_8000_F000_000B, 0x7_F000_000B] {
+            assert_eq!(path(&dirs.1, MediaType::Nand, id), folder);
+        }
+        assert!(folder.is_dir() && folder.with_extension("icon").exists());
         assert!(shared.open(&given, 0).is_ok() && shared.open(&right, 0).is_ok());
-        assert_eq!(shared.format_info(&given, 0), Err(NOT_FORMATTED));
-        assert_eq!(shared.format_info(&right, 0), Ok(INFO));
-        format_with_icon(&dirs.1, &right, &INFO, 0, 0, b"SMDH").unwrap();
-        assert!(folder.join("icon").exists());
+        assert_eq!((shared.format_info(&given, 0), shared.format_info(&right, 0)), (Ok(INFO), Ok(INFO)));
+        std::fs::rename(&folder, folder.with_file_name("00048000F000000B")).unwrap();
+        assert!(shared.open(&given, 0).is_ok(), "one that was made under the other word");
     }
 
     #[test]
@@ -419,7 +432,7 @@ mod tests {
         let mut state = Vec::new();
         file.save(&mut StateWriter::new(&mut state, StateMode::SaveState));
         file.close();
-        std::fs::write(path(&dirs.1, MediaType::Sdmc, ID).join("user/f"), [5; 20]).unwrap();
+        std::fs::write(path(&dirs.1, MediaType::Sdmc, ID).join("f"), [5; 20]).unwrap();
         let mut file = archive.open_file(&"/f".into(), Mode(1), 0).unwrap();
         file.load(&mut StateReader::new(&state, StateMode::SaveState)).unwrap();
         assert_eq!(file.write(9, &[1], true, false), Err(WRITE_BEYOND_END));

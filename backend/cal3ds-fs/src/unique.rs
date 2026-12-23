@@ -707,11 +707,7 @@ mod tests {
         open_unique_crypto(file).unwrap().read_exact_at(0, &mut out).unwrap();
         assert_eq!(&out, b"NCCH");
 
-        let save = path(&dirs, UniqueFile::SecureInfo)
-            .ancestors()
-            .nth(3)
-            .unwrap()
-            .join("data/00000000000000000000000000000000/sysdata/0001002C/00000000");
+        let save = path(&dirs, UniqueFile::SecureInfo).ancestors().nth(3).unwrap().join("system-save/000000000001002C");
         fs::create_dir_all(&save).unwrap();
         unlink_console(&dirs).unwrap();
         assert!(!save.exists());

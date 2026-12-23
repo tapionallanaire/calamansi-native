@@ -34,7 +34,7 @@ use cal3ds_common::logging::checked::{Role, set_role};
 use cal3ds_core::{Backend, OpenRequest, RunOutcome};
 use cal3ds_fs::archive::{ArchiveFile, MediaType};
 use cal3ds_fs::errors::UNSUPPORTED_OPEN_FLAGS;
-use cal3ds_fs::title_paths::{content_path, title_path};
+use cal3ds_fs::title_paths::content_path;
 use cal3ds_hle::am_install::{InstallStatus, install_cia};
 use cal3ds_hle::fs::Fs;
 use cal3ds_hle::gsp::HiddenFrames;
@@ -481,7 +481,7 @@ impl Console {
         assert_eq!(m.title_id, TITLE);
         m.ext.insert(Ahead::default());
         m.hooks.vblank.push(Ahead::note);
-        let save = title_path(&dirs, MediaType::Sdmc, TITLE).join("data/00000001/log");
+        let save = cal3ds_fs::save::save_data_path(&dirs, TITLE).join("log");
         Self { backend, player, save, _folder: folder }
     }
     /// The input changes with each number.

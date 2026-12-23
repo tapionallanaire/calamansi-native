@@ -584,7 +584,7 @@ fn ext_and_system_save_data() {
     assert_eq!(create(&mut game, 1), 0);
     let dirs = game.with(|fs, _| fs.archives.dirs.clone());
     let path = |media, id| cal3ds_fs::ext_save::path(&dirs, media, id);
-    assert_eq!(std::fs::read(path(MediaType::Sdmc, 0x77).join("icon")).unwrap(), b"icon");
+    assert_eq!(std::fs::read(path(MediaType::Sdmc, 0x77).with_extension("icon")).unwrap(), b"icon");
     // The format of an ext save data can be asked for.
     game.put(NAME, bytemuck::cast_slice(&[1u32, 0x77, 0]));
     let name = [static_buffer(12, 0), game.at(NAME).0];
@@ -600,10 +600,11 @@ fn ext_and_system_save_data() {
     let reply = game.user(0x0830, &[0, 0x78, 0, 4, 1, 2], &icon);
     assert_eq!(reply[..4], [header(0x0830, 1, 2), 0, icon[0], icon[1]]);
     let shared = path(MediaType::Nand, 0x0004_8000_0000_0078);
-    assert!(shared.exists(), "shared data has a high id of its own");
+    assert!(shared.exists(), "shared data is found under any high id");
     assert_ne!(game.user(0x0830, &[0, 0x79, 0, 5, 1, 2], &icon)[1], 0);
     assert_eq!(game.user(0x0835, &[0, 0x78], &[])[..2], [header(0x0835, 1, 0), 0]);
-    assert!(shared.exists(), "the command has no high id");
+    assert!(!shared.exists(), "the command has no high id either");
+    assert_eq!(game.user(0x0830, &[0, 0x78, 0, 4, 1, 2], &icon)[1], 0);
     assert_eq!(game.user(0x0852, &[0, 0x78, 0x4_8000, 0], &[])[1], 0);
     assert!(!shared.exists());
 
