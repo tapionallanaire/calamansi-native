@@ -554,12 +554,9 @@ mod runs {
         assert!(glue.title.blocks.as_mut().unwrap().lookup(location(CODE), 0).is_none());
     }
 
-    /// (All in one test: there is one watch.) Only in profiling builds: `--features cal3ds-common/profiling`.
+    /// (All in one test: there is one watch.)
     #[test]
     fn a_watched_write_is_reported_where_it_was_made() {
-        if !PROFILING {
-            return;
-        }
         const DATA: u32 = CODE + 0x8000;
         #[rustfmt::skip]
         let program = [
@@ -577,8 +574,9 @@ mod runs {
             0xE5C1_0004, // 2C strb r0, [r1, #4]
             BX_LR,       // 30
         ];
-        for unlinked in [false, true] {
+        for (unlinked, debugging) in [(false, false), (true, false), (false, true)] {
             let mut machine = Machine::titled(None, &program);
+            machine.env.breakpoint = debugging.then_some(0);
             machine.core.glue().options.unlinked = unlinked;
             machine.announce();
             let space = machine.space.clone();
@@ -602,6 +600,17 @@ mod runs {
             assert_eq!(watched, plain, "the same comes of it, in the same time");
             let lines = std::mem::take(&mut *watch::LINES.lock());
             let has = |line: &String, what: &str| assert!(line.contains(what), "{what} in {lines:#?}");
+            if debugging {
+                // It goes instruction by instruction, and each write is reported right behind its store.
+                let stores = [0x18, 0x18, 0x18, 0x30];
+                assert_eq!(lines.len(), stores.len(), "{lines:#?}");
+                for (line, pc) in lines.iter().zip(stores) {
+                    has(line, &format!("stopped at pc {:08X} ", CODE + pc));
+                }
+                has(&lines[1], &format!("Watched write {DATA:08X} = 12345679: "));
+                has(&lines[1], &format!("r0 12345679 r1 {DATA:08X} r2 00000002"));
+                continue;
+            }
             // Linked blocks do not look at the time on the way forward: the last one of the loop is missed for the next.
             let of_loop = if unlinked { 3 } else { 2 };
             assert_eq!(lines.len(), of_loop + 1, "{lines:#?}");

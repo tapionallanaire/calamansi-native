@@ -59,6 +59,8 @@ use store::Kept;
 
 /// What dynarmic takes for each core. It is only used as it is needed.
 const CODE_BYTES: usize = 128 << 20;
+/// Whether [`watch`] is looked at. The tests do that in any build.
+const WATCHES: bool = PROFILING || cfg!(test);
 
 /// `ARM_Dynarmic`: the runtime and translators per process, translation ahead of time on workers and the
 /// code cache on disk.
@@ -297,8 +299,14 @@ impl Glue {
             Translation { title, areas, written, kind, options, run_ahead: *run_ahead }.make(cx, location)
         };
         let mut enter = |cx: &mut RunContext<'_>| match step {
-            true => runtime.step(state, cx, &mut translate),
-            false if PROFILING && watch::is_on(cx.space) => {
+            true => {
+                let halt = runtime.step(state, cx, &mut translate);
+                if WATCHES && watch::is_on(cx.space) {
+                    watch::report(state, cx.space, [areas, written]);
+                }
+                halt
+            }
+            false if WATCHES && watch::is_on(cx.space) => {
                 watch::run(state, cx, [areas, written], |state, cx| runtime.run(state, cx, &mut translate))
             }
             false => runtime.run(state, cx, &mut translate),

@@ -79,7 +79,7 @@ impl CpuEnv for Shortly<'_> {
 }
 
 /// If there was a write, logs it with the registers, which are the program's near the store.
-fn report(state: &CpuState, space: &AddressSpace, code: [&Areas; 2]) {
+pub fn report(state: &CpuState, space: &AddressSpace, code: [&Areas; 2]) {
     let hit = HIT.swap(0, Relaxed);
     if hit == 0 {
         return;
