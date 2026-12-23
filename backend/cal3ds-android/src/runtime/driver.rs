@@ -12,7 +12,7 @@ use libloading::Library;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -291,7 +291,7 @@ impl DriverMetadata {
         File::open(path).and_then(Self::read).unwrap_or_default()
     }
     /// Of the first JSON file in a package. Empty for a file that is no package.
-    pub fn from_package(package: &Path, read: PackageReader) -> Self {
+    fn from_package(package: &Path, read: PackageReader) -> Self {
         let mut data = Self::default();
         let result = read(package, &mut |name, content| {
             let is_it = !name.ends_with('/') && name.to_lowercase().contains(".json");
@@ -316,7 +316,19 @@ impl DriverMetadata {
 
 /// Goes through the entries of a zip file in order, with their names and contents, until the visitor says `false`. Names
 /// of folders end with `/`.
-pub type PackageReader = fn(&Path, &mut dyn FnMut(&str, &mut dyn Read) -> io::Result<bool>) -> io::Result<()>;
+type PackageReader = fn(&Path, &mut dyn FnMut(&str, &mut dyn Read) -> io::Result<bool>) -> io::Result<()>;
+
+fn read_zip(package: &Path, visit: &mut dyn FnMut(&str, &mut dyn Read) -> io::Result<bool>) -> io::Result<()> {
+    let mut zip = zip::ZipArchive::new(BufReader::new(File::open(package)?))?;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        let name = entry.name().to_owned();
+        if !visit(&name, &mut entry)? {
+            break;
+        }
+    }
+    Ok(())
+}
 
 /// In the list of drivers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -353,12 +365,11 @@ impl DriverStore {
         native_library_dir: PathBuf,
         packaged: Option<&[u8]>,
         api_level: i32,
-        read: PackageReader,
     ) -> Self {
         let packaged =
             packaged.map(DriverMetadata::parse).filter(|data| data.name.is_some() && data.library_name.is_some());
         let supported = supports_custom_drivers(api_level) && is_adreno();
-        Self { files_dir, packages, native_library_dir, packaged, api_level, supported, read }
+        Self { files_dir, packages, native_library_dir, packaged, api_level, supported, read: read_zip }
     }
 
     fn installation(&self) -> PathBuf {
@@ -574,8 +585,8 @@ mod tests {
                 place("lib"),
                 Some(meta("Own").replace("vulkan.a", "vulkan.own").as_bytes()),
                 30,
-                read_lines,
             );
+            store.read = read_lines;
             store.supported = true;
             fs::create_dir_all(place("lib")).unwrap();
             fs::write(place("lib").join("vulkan.own.so"), "").unwrap();
@@ -614,6 +625,35 @@ mod tests {
         }
         let long = format!("{META}{}", " ".repeat(500_001));
         assert_eq!(DriverMetadata::read(long.as_bytes()).unwrap(), DriverMetadata::default());
+    }
+
+    #[test]
+    fn a_zip_file_is_a_package() {
+        let mut rig = Rig::new("zip");
+        rig.store.read = read_zip;
+        let path = rig.folder.0.join("a.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for (name, content) in [("libs/", None), ("libs/vulkan.b.so", Some("b")), ("vulkan.a.so", Some("driver"))] {
+            match content {
+                None => zip.add_directory(name, zip::write::SimpleFileOptions::default()).unwrap(),
+                Some(content) => {
+                    zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                    zip.write_all(content.as_bytes()).unwrap();
+                }
+            }
+        }
+        zip.start_file("meta.json", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(META.as_bytes()).unwrap();
+        zip.finish().unwrap();
+
+        let package = rig.store.add_package(&path).unwrap().unwrap();
+        rig.store.install(&DriverEntry::Package(package)).unwrap();
+        assert_eq!(rig.candidates(), [Some("vulkan.a.so".into()), None]);
+        assert_eq!(fs::read(rig.store.installation().join("vulkan.a.so")).unwrap(), b"driver");
+        assert_eq!(fs::read(rig.store.installation().join("libs/vulkan.b.so")).unwrap(), b"b");
+        // No package at all.
+        fs::write(&path, "text").unwrap();
+        assert_eq!(rig.store.add_package(&path).unwrap(), None);
     }
 
     #[test]

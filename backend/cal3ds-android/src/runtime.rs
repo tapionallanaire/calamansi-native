@@ -12,7 +12,7 @@ mod surfaces;
 
 pub use display::{menu_refresh_rate, pick_refresh_rate, report_display};
 pub use driver::{
-    DriverChoice, DriverEntry, DriverMetadata, DriverStore, PackageReader, choose_driver, is_adreno, open_driver,
+    DriverChoice, DriverEntry, DriverMetadata, DriverStore, choose_driver, is_adreno, open_driver,
     open_driver_redirected,
 };
 pub use hint::PerformanceHint;

@@ -12,6 +12,7 @@ cal3ds-core.workspace = true
 cal3ds-fs.workspace = true
 cal3ds-hle.workspace = true
 cal3ds-kernel.workspace = true
+cal3ds-mem.workspace = true
 cal3ds-net.workspace = true
 cal3ds-video.workspace = true
 cal3ds-vulkan.workspace = true
@@ -22,6 +23,8 @@ log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Packages of GPU drivers.
+zip.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"

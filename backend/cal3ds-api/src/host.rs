@@ -186,6 +186,15 @@ pub enum HostCommand {
     Stop,
 }
 
+/// Of the pictures of `cam`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum OutputFormat {
+    /// Y, U, Y, V for two pixels, in the order of memory. ITU-R BT.601 in the full range of a byte.
+    Yuv422,
+    Rgb565,
+}
+
 /// Implemented by the app. Called from backend threads, so it must not call back into the backend and
 /// must return quickly.
 pub trait Host: Send + Sync {
@@ -196,9 +205,12 @@ pub trait Host: Send + Sync {
     /// the host may keep the device open, or the picture that the user chose. Count the calls: one camera is opened before
     /// the one it replaces is closed.
     fn camera_in_use(&self, _which: u8, _in_use: bool) {}
-    /// One RGB565 frame of a camera, of the device or a still picture as the settings say. `None` is a black frame. On a
+    /// A game starts or stops to take pictures with a camera that is in use. In between the device may go off. One that is
+    /// no longer in use takes none.
+    fn camera_captures(&self, _which: u8, _on: bool) {}
+    /// One frame of a camera, of the device or a still picture as the settings say. `None` is a black frame. On a
     /// worker, so it may wait, for the user to choose a picture for one.
-    fn camera(&self, _which: u8, _width: u32, _height: u32) -> Option<Vec<u16>> {
+    fn camera(&self, _which: u8, _width: u32, _height: u32, _format: OutputFormat) -> Option<Vec<u16>> {
         None
     }
     /// Signed 16-bit mono; returns the samples written.

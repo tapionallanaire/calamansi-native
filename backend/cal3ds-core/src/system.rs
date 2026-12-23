@@ -875,6 +875,15 @@ impl Backend {
         }
     }
 
+    /// For profiling: what `CpuCore::dump_block_locations` and `dump_translated_code` say of each core.
+    pub fn dump_translated_code(&self, blocks: &mut dyn io::Write, code: &mut dyn io::Write) -> io::Result<()> {
+        for (index, core) in self.cores.iter().enumerate() {
+            core.cpu.dump_block_locations(index, blocks)?;
+            core.cpu.dump_translated_code(index, code)?;
+        }
+        Ok(())
+    }
+
     /// Every translated block of every core is out of date: a state was loaded.
     pub(crate) fn clear_code(&mut self) {
         for core in &mut self.cores {

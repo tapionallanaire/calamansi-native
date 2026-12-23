@@ -14,6 +14,7 @@ mod tests;
 
 use crate::frontend_camera::{self, Camera};
 use crate::y2r::{Numbered, choose};
+pub use cal3ds_api::host::OutputFormat;
 use cal3ds_api::{KRef, KResult, ObjId, ResultCode, State, StateError, StateReader, StateWriter, VAddr};
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::framework::{Command, Module, Port, PortKind, RunAheadPolicy};
@@ -45,13 +46,6 @@ pub enum Effect {
     Negative,
     Negafilm,
     Sepia01,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
-pub enum OutputFormat {
-    Yuv422,
-    Rgb565,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

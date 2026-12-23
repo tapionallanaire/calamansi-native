@@ -3,6 +3,8 @@
 // steps of `scale` are those of libyuv (BSD 3-Clause), which the C++ calls.
 //! Unit `rf-delta-host-devices`: from the picture of a camera or of the user to the pixels a game asks for.
 
+use cal3ds_api::host::OutputFormat;
+
 /// A frame of a device's camera in `YUV_420_888`, which stands for several layouts: the chroma planes may be interleaved.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
@@ -89,6 +91,11 @@ fn rgb565(r: u8, g: u8, b: u8) -> u16 {
     u16::from(r >> 3) << 11 | u16::from(g >> 2) << 5 | u16::from(b >> 3)
 }
 
+/// A picture without gaps from the pixel at each place: Y, and U on the left of two pixels or V on the right.
+fn yuv422(y: u8, u: u8, v: u8, x: usize) -> u16 {
+    u16::from(y) | u16::from(if x.is_multiple_of(2) { u } else { v }) << 8
+}
+
 /// The degrees that turn the picture of a camera upright. `rotation` is the turn of the display in quarters, which is
 /// opposite to that of the device.
 pub fn upright(sensor: i32, front: bool, rotation: u8) -> u32 {
@@ -99,10 +106,9 @@ pub fn upright(sensor: i32, front: bool, rotation: u8) -> u32 {
 impl Frame {
     /// Turned by `degrees` clockwise, cut to the shape of the result and scaled. `None` for a frame without pixels.
     ///
-    /// Android's frames use all of a byte (JFIF), and so does this, because `cal3ds_hle::frontend_camera` makes YUV of the
-    /// result in that range again. The C++ passes YUV on as it is, and for RGB565 reads it in the narrow range of video,
-    /// which gives a picture with more contrast than the camera's.
-    pub fn to_rgb565(&self, degrees: u32, width: usize, height: usize) -> Option<Vec<u16>> {
+    /// Android's frames use all of a byte (JFIF), and YUV goes to the game as it is. For RGB565 the C++ reads it in the
+    /// narrow range of video, which gives a picture with more contrast than the camera's; this does not.
+    pub fn convert(&self, degrees: u32, width: usize, height: usize, format: OutputFormat) -> Option<Vec<u16>> {
         // One value of chroma for two by two pixels.
         let chroma_size = [self.width / 2, self.height / 2];
         if chroma_size.contains(&0) || width == 0 || height == 0 {
@@ -125,6 +131,9 @@ impl Frame {
         });
         let pixel = |(i, &y): (usize, &u8)| {
             let at = i / width / 2 * small[0] + i % width / 2;
+            if format == OutputFormat::Yuv422 {
+                return yuv422(y, chroma[0][at], chroma[1][at], i % width);
+            }
             let (y, u, v) = (i32::from(y), i32::from(chroma[0][at]) - 128, i32::from(chroma[1][at]) - 128);
             // ITU-R BT.601 in 1/65536, rounded.
             let byte = |colour: i32| (y + ((colour + 0x8000) >> 16)).clamp(0, 255) as u8;
@@ -149,7 +158,7 @@ impl Picture {
     }
 
     /// Stretched to the size, as the C++ app does, whatever its shape is.
-    pub fn to_rgb565(&self, width: usize, height: usize) -> Option<Vec<u16>> {
+    pub fn convert(&self, width: usize, height: usize, format: OutputFormat) -> Option<Vec<u16>> {
         if width == 0 || height == 0 {
             return None;
         }
@@ -168,16 +177,35 @@ impl Picture {
                 }));
             }
         });
-        Some(r.iter().zip(&g).zip(&b).map(|((&r, &g), &b)| rgb565(r, g, b)).collect())
+        if format == OutputFormat::Rgb565 {
+            return Some(r.iter().zip(&g).zip(&b).map(|((&r, &g), &b)| rgb565(r, g, b)).collect());
+        }
+        // ITU-R BT.601 in 1/65536, rounded, in the full range of a byte.
+        let yuv = |i: usize| {
+            let [r, g, b] = [r[i], g[i], b[i]].map(i32::from);
+            [
+                19595 * r + 38470 * g + 7471 * b + 0x8000,
+                -11059 * r - 21709 * g + 32768 * b + 0x80_8000,
+                32768 * r - 27439 * g - 5329 * b + 0x80_8000,
+            ]
+            .map(|value| value >> 16)
+        };
+        let pixel = |i: usize| {
+            // Two pixels of a row share the mean of their colours.
+            let x = i % width;
+            let other = if x.is_multiple_of(2) { (x + 1).min(width - 1) } else { x - 1 };
+            let (own, other) = (yuv(i), yuv(i - x + other));
+            let byte = |value: i32| value.clamp(0, 255) as u8;
+            yuv422(byte(own[0]), byte((own[1] + other[1]) / 2), byte((own[2] + other[2]) / 2), x)
+        };
+        Some((0..width * height).map(pixel).collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cal3ds_api::host::{Host, HostEvent, InputState};
-    use cal3ds_hle::cam::{Flip, OutputFormat, Resolution};
-    use std::sync::Arc;
+    use cal3ds_api::host::OutputFormat::{Rgb565, Yuv422};
 
     /// A frame with the value of `at` for each plane, in one of the layouts that phones have.
     fn frame(width: usize, height: usize, chroma_step: usize, at: impl Fn(usize, usize, usize) -> u8) -> Frame {
@@ -238,39 +266,33 @@ mod tests {
     }
 
     #[test]
-    fn colours_of_a_camera_come_back() {
-        /// Shows the game what `Frame` made, the way `cam` does.
-        struct Device(Vec<u16>);
-        impl Host for Device {
-            fn input(&self) -> InputState {
-                InputState::default()
-            }
-            fn event(&self, _: HostEvent) {}
-            fn camera(&self, _: u8, _: u32, _: u32) -> Option<Vec<u16>> {
-                Some(self.0.clone())
-            }
-        }
-        // Black, white, grey, skin, sky and leaf, in both layouts.
+    fn colours_of_a_camera() {
+        // Black, white, grey, skin, sky and leaf, in both layouts. A game that takes YUV gets it as it is.
         for (index, yuv) in
             [[0, 128, 128], [255, 128, 128], [100, 128, 128], [180, 110, 150], [150, 170, 100], [90, 100, 110]]
                 .into_iter()
                 .enumerate()
         {
             let frame = frame(8, 8, 1 + index % 2, |plane, _, _| yuv[plane]);
-            let picture = frame.to_rgb565(0, 4, 4).unwrap();
-            let host: Arc<dyn Host> = Arc::new(Device(picture));
-            let mut camera = cal3ds_hle::frontend_camera::open(&host, 0, "ndk", Flip::None);
-            camera.set_resolution(Resolution { width: 4, height: 4, crop_from: (0, 0), crop_to: (3, 3) });
-            camera.set_format(OutputFormat::Yuv422);
-            let [first, second] = camera.frame()[..2] else { unreachable!() };
-            let back = [first & 0xFF, first >> 8, second >> 8].map(i32::from);
-            for (value, back) in yuv.into_iter().zip(back) {
-                // RGB565 keeps five bits of red and blue.
-                assert!((i32::from(value) - back).abs() <= 7, "{yuv:?} came back as {back}");
-            }
+            let [y, u, v] = yuv.map(u16::from);
+            assert_eq!(frame.convert(0, 4, 2, Yuv422).unwrap(), [y | u << 8, y | v << 8].repeat(4));
         }
-        let red = frame(4, 4, 2, |plane, _, _| [76, 85, 255][plane]).to_rgb565(0, 2, 2).unwrap();
+        let red = frame(4, 4, 2, |plane, _, _| [76, 85, 255][plane]).convert(0, 2, 2, Rgb565).unwrap();
         assert_eq!(red, [0xF800; 4]);
+    }
+
+    #[test]
+    fn colours_of_a_picture_in_yuv() {
+        let (black, white, red, green, blue) = ([0; 3], [255; 3], [255, 0, 0], [0, 255, 0], [0, 0, 255]);
+        let pixels = [black, white, red, red, green, green, blue, blue];
+        let rgba: Vec<u8> = pixels.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect();
+        let picture = Picture::from_rgba(4, 2, &rgba).unwrap().convert(4, 2, Yuv422).unwrap();
+        let bytes: Vec<u8> = picture.iter().flat_map(|pixel| pixel.to_le_bytes()).collect();
+        // Y U Y V, as BT.601 has them for the full range.
+        assert_eq!(bytes[..4], [0, 128, 255, 128]);
+        assert_eq!(bytes[4..8], [76, 85, 76, 255]);
+        assert_eq!(bytes[8..12], [150, 44, 150, 21]);
+        assert_eq!(bytes[12..], [29, 255, 29, 107]);
     }
 
     #[test]
@@ -280,25 +302,25 @@ mod tests {
             0 => u8::from(x < 8) * 255,
             _ => 128,
         });
-        let picture = frame.to_rgb565(90, 8, 16).unwrap();
+        let picture = frame.convert(90, 8, 16, Rgb565).unwrap();
         assert!(picture[..56].iter().all(|&pixel| pixel == 0xFFFF) && picture[72..].iter().all(|&pixel| pixel == 0));
-        assert_eq!(frame.to_rgb565(0, 0, 4), None);
-        assert_eq!(Frame::default().to_rgb565(0, 4, 4), None);
+        assert_eq!(frame.convert(0, 0, 4, Rgb565), None);
+        assert_eq!(Frame::default().convert(0, 4, 4, Rgb565), None);
         // Planes that are too short are dark, and no reason to stop.
-        assert_eq!(Frame { planes: Default::default(), ..frame }.to_rgb565(0, 4, 2).unwrap().len(), 8);
+        assert_eq!(Frame { planes: Default::default(), ..frame }.convert(0, 4, 2, Rgb565).unwrap().len(), 8);
     }
 
     #[test]
     fn a_picture_of_the_user() {
         let rgba = [0xFF, 0, 0, 0, 0, 0xFF, 0, 9, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 1];
         let picture = Picture::from_rgba(2, 2, &rgba).unwrap();
-        assert_eq!(picture.to_rgb565(2, 2).unwrap(), [0xF800, 0x07E0, 0x001F, 0xFFFF]);
-        assert_eq!(picture.to_rgb565(2, 0), None);
+        assert_eq!(picture.convert(2, 2, Rgb565).unwrap(), [0xF800, 0x07E0, 0x001F, 0xFFFF]);
+        assert_eq!(picture.convert(2, 0, Rgb565), None);
         assert!(Picture::from_rgba(2, 3, &rgba).is_none() && Picture::from_rgba(0, 2, &rgba).is_none());
         assert!(Picture::from_rgba(u32::MAX, u32::MAX, &rgba).is_none());
         // A fine pattern becomes grey when it gets smaller, not black or white.
         let checks: Vec<u8> = (0..64 * 64).flat_map(|i| [((i + i / 64) % 2 * 255) as u8; 4]).collect();
-        let small = Picture::from_rgba(64, 64, &checks).unwrap().to_rgb565(4, 4).unwrap();
+        let small = Picture::from_rgba(64, 64, &checks).unwrap().convert(4, 4, Rgb565).unwrap();
         assert_eq!(small, [rgb565(128, 128, 128); 16]);
     }
 }

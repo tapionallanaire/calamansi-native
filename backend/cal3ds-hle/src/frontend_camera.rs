@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit `applets-misc-frontend-surface`: Screen layouts, touch mapping, camera interface and image interface.
 //!
-//! Where the pictures of `cam` come from. `Host` delivers raw frames of a device or a still picture; this turns them
-//! round and converts them. The other source is a blank one.
+//! Where the pictures of `cam` come from. `Host` delivers frames of a device or a still picture; this turns them round.
+//! The other source is a blank one.
 //!
 //! The C++ has a registry that frontends put their cameras in. Here every camera that is not blank is the host's.
 
 use cal3ds_api::host::Host;
-use cal3ds_common::math::color::decode_rgb565;
 use log::{error, warn};
 use std::sync::Arc;
 
@@ -77,8 +76,16 @@ impl Drop for FrontendCamera {
 }
 
 impl Camera for FrontendCamera {
-    fn start(&mut self) {}
-    fn stop(&mut self) {}
+    fn start(&mut self) {
+        if let Some(host) = &self.host {
+            host.camera_captures(self.which, true);
+        }
+    }
+    fn stop(&mut self) {
+        if let Some(host) = &self.host {
+            host.camera_captures(self.which, false);
+        }
+    }
     fn set_resolution(&mut self, resolution: Resolution) {
         (self.width, self.height) = (resolution.width, resolution.height);
     }
@@ -99,7 +106,7 @@ impl Camera for FrontendCamera {
     fn frame(&mut self) -> Vec<u16> {
         let size = usize::from(self.width) * usize::from(self.height);
         let picture = self.host.as_ref().and_then(|host| {
-            let picture = host.camera(self.which, self.width.into(), self.height.into())?;
+            let picture = host.camera(self.which, self.width.into(), self.height.into(), self.format)?;
             if picture.len() != size {
                 error!("The camera gave {} pixels instead of {size}", picture.len());
                 return None;
@@ -118,32 +125,13 @@ impl Camera for FrontendCamera {
         if horizontal != vertical {
             picture.chunks_exact_mut(self.width.into()).for_each(<[u16]>::reverse);
         }
-        if self.format == OutputFormat::Yuv422 {
-            to_yuv422(&mut picture);
+        if horizontal && self.format == OutputFormat::Yuv422 {
+            // Two pixels share their colour: U is still with the left one, and V with the right one.
+            for [left, right] in picture.as_chunks_mut().0 {
+                (*left, *right) = (*left & 0xFF | *right & 0xFF00, *right & 0xFF | *left & 0xFF00);
+            }
         }
         picture
-    }
-}
-
-/// Two pixels of RGB565 to Y, U, Y, V in memory, in place. ITU-R BT.601 in the full range of a byte, which `y2r` turns
-/// back; the frames of a phone's camera have that range too.
-fn to_yuv422(picture: &mut [u16]) {
-    for pair in picture.as_chunks_mut::<2>().0 {
-        let yuv = [pair[0], pair[1]].map(|pixel| {
-            let [r, g, b, _] = decode_rgb565(pixel).map(i32::from);
-            // In 1/65536, rounded.
-            [
-                19595 * r + 38470 * g + 7471 * b + 0x8000,
-                -11059 * r - 21709 * g + 32768 * b + 0x80_8000,
-                32768 * r - 27439 * g - 5329 * b + 0x80_8000,
-            ]
-            .map(|value| value >> 16)
-        });
-        let byte = |value: i32| value.clamp(0, 255) as u16;
-        // The colour of a pair is the mean of both.
-        let [u, v] = [1, 2].map(|i| byte((yuv[0][i] + yuv[1][i]) / 2));
-        pair[0] = byte(yuv[0][0]) | u << 8;
-        pair[1] = byte(yuv[1][0]) | v << 8;
     }
 }
 
@@ -159,7 +147,7 @@ mod tests {
             InputState::default()
         }
         fn event(&self, _: HostEvent) {}
-        fn camera(&self, which: u8, width: u32, height: u32) -> Option<Vec<u16>> {
+        fn camera(&self, which: u8, width: u32, height: u32, _: OutputFormat) -> Option<Vec<u16>> {
             match which {
                 0 => Some((1..=(width * height) as u16).collect()),
                 1 => self.0.clone(),
@@ -179,7 +167,7 @@ mod tests {
     #[test]
     fn the_host_hears_which_cameras_are_in_use() {
         #[derive(Default)]
-        struct Listener(std::sync::Mutex<Vec<(u8, bool)>>);
+        struct Listener(std::sync::Mutex<Vec<(u8, bool)>>, std::sync::Mutex<Vec<(u8, bool)>>);
         impl Host for Listener {
             fn input(&self) -> InputState {
                 InputState::default()
@@ -188,13 +176,19 @@ mod tests {
             fn camera_in_use(&self, which: u8, in_use: bool) {
                 self.0.lock().unwrap().push((which, in_use));
             }
+            fn camera_captures(&self, which: u8, on: bool) {
+                self.1.lock().unwrap().push((which, on));
+            }
         }
         let listener = Arc::new(Listener::default());
         let host: Arc<dyn Host> = listener.clone();
         let camera = open(&host, 1, "image", Flip::None);
         // The new one before the old one goes, so a host that counts keeps its picture.
-        let next = open(&host, 1, "image", Flip::Vertical);
+        let mut next = open(&host, 1, "image", Flip::Vertical);
         drop(camera);
+        next.start();
+        next.stop();
+        assert_eq!(*listener.1.lock().unwrap(), [(1, true), (1, false)]);
         drop(open(&host, 0, "blank", Flip::None));
         drop(next);
         assert_eq!(*listener.0.lock().unwrap(), [(1, true), (1, true), (1, false), (1, false)]);
@@ -236,18 +230,18 @@ mod tests {
             assert_eq!(camera.frame(), expected, "{setting:?} {game:?}");
         }
     }
-
     #[test]
-    fn colours_in_yuv() {
-        let (black, white, red, green, blue) = (0, 0xFFFF, 0xF800, 0x07E0, 0x001F);
-        let picture = vec![black, white, red, red, green, green, blue, blue];
-        let mut camera = camera(1, "ndk", Flip::None, Some(picture), (4, 2));
-        camera.set_format(OutputFormat::Yuv422);
-        let bytes: Vec<u8> = camera.frame().iter().flat_map(|pixel| pixel.to_le_bytes()).collect();
-        // Y U Y V, as BT.601 has them for the full range.
-        assert_eq!(bytes[..4], [0, 128, 255, 128]);
-        assert_eq!(bytes[4..8], [76, 85, 76, 255]);
-        assert_eq!(bytes[8..12], [150, 44, 150, 21]);
-        assert_eq!(bytes[12..], [29, 255, 29, 107]);
+    fn a_mirrored_picture_in_yuv() {
+        // Y0 to Y3, with U1 V1 for the first two and U2 V2 for the others, in two rows.
+        let picture = vec![0xA110, 0xB111, 0xA212, 0xB213, 0xA320, 0xB321, 0xA422, 0xB423];
+        let frame = |flip| {
+            let mut camera = camera(1, "ndk", flip, Some(picture.clone()), (4, 2));
+            camera.set_format(OutputFormat::Yuv422);
+            camera.frame()
+        };
+        assert_eq!(frame(Flip::None), picture);
+        assert_eq!(frame(Flip::Horizontal)[..4], [0xA213, 0xB212, 0xA111, 0xB110]);
+        assert_eq!(frame(Flip::Vertical), [&picture[4..], &picture[..4]].concat());
+        assert_eq!(frame(Flip::Reverse)[..4], [0xA423, 0xB422, 0xA321, 0xB320]);
     }
 }

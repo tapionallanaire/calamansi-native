@@ -13,26 +13,30 @@
 //! | `watch` | `ADDR:SIZE` | logs writes of the game into this stretch, empty for none |
 //! | `peek` | `COUNT:ADDR,...` | logs these words for so many frames |
 //! | `memdump` | `ADDR:SIZE:LABEL` | writes memory to `mem-LABEL-ADDR.bin`. `data:0:LABEL` is the data segment with its zeroed part, and `maps` logs the memory areas |
+//! | `dump_blocks` | number | writes where the recompiler has the code of the game: `recompiler-blocks.txt`, `recompiler-code.bin` |
 //! | `reapply`, `reload_settings` | number | applies the settings again, or reads their files first |
 //! | `layout` | number | switches the layout between the single screen and what it was |
 //! | `camera_pick` | number | takes a picture with the outer camera, 0 closes it |
 //!
-//! Numbers are decimal in `load_state`, `save_state`, `wait_trace`, `read_slope`, `reapply`, `reload_settings`, `layout`
-//! and `camera_pick`, and hexadecimal elsewhere. `emu_cores` is read by `place_emulation_thread`. Files go to the app's
+//! Numbers are decimal in `load_state`, `save_state`, `wait_trace`, `read_slope`, `dump_blocks`, `reapply`,
+//! `reload_settings`, `layout` and `camera_pick`, and hexadecimal elsewhere. `emu_cores` is read by `place_emulation_thread`. Files go to the app's
 //! folder on the shared storage.
 //!
-//! `dump_blocks` of the C++ is not here: the cores of a `Backend` cannot be reached from this crate.
+//! `watch` of the C++ logs the registers at the write, too, which here are out of reach. A trace point at the code that
+//! writes has them.
 
-use cal3ds_api::host::{Host, HostCommand};
+use cal3ds_api::host::{Host, HostCommand, OutputFormat};
 use cal3ds_api::settings::LayoutOption;
 use cal3ds_api::{Settings, VAddr};
 use cal3ds_common::hitch_tracker;
+use cal3ds_common::logging::trace_markers::guest_ticks;
 use cal3ds_common::logging::{PROFILING, diagnostics};
 use cal3ds_core::Backend;
 use cal3ds_fs::archive::DEBUG_ROMFS_NS_PER_BYTE;
 use cal3ds_kernel::Machine;
 use cal3ds_kernel::process::{CodeSet, Process};
 use cal3ds_kernel::svc::wait_trace;
+use cal3ds_mem::{AccessKind, AddressSpace};
 use parking_lot::Mutex;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -66,6 +70,7 @@ pub struct DebugHooks {
     peeks_left: u32,
     peeked: Vec<VAddr>,
     memdump: String,
+    dump_blocks: i32,
     reapply: i32,
     reload_settings: i32,
     layout: i32,
@@ -75,65 +80,57 @@ pub struct DebugHooks {
     camera: Option<Arc<dyn Host>>,
 }
 
-/// A stretch whose writes are logged. (Functions, because this crate cannot name the types of `cal3ds-mem`.)
+/// A stretch whose writes are logged.
 struct Watched {
     /// Address and size of the writes since the last frame.
     writes: Arc<Mutex<Vec<(VAddr, u32)>>>,
-    /// Logs the writes since the last call.
-    log: Box<dyn Fn() + Send>,
-    stop: Box<dyn Fn() + Send>,
+    space: AddressSpace,
+    start: VAddr,
+    size: u32,
 }
 const OUTER_CAMERA: u8 = 0;
 /// More in one frame are not logged.
 const MOST_WRITES: usize = 64;
 
 impl Watched {
-    // The C++ logs the registers at the write, too. Here they are out of reach.
     // ponytail: the handlers of `enable_exception_handler` and of the debugger are deaf meanwhile.
     fn new(process: &Process, start: VAddr, size: u32) -> Self {
         let space = process.vm.space.clone();
         space.set_watchpoint(start, size, true);
-        let writes: Arc<Mutex<Vec<(VAddr, u32)>>> = Arc::default();
-        let listen = {
-            let (space, writes) = (space.clone(), writes.clone());
-            move || {
-                let writes = writes.clone();
-                space.set_watch_handler(Some(Arc::new(move |address, len, kind| {
-                    let is_write = kind as u8 == 1;
-                    // Whole pages are watched.
-                    let is_inside = address.0.wrapping_sub(start.0) < size;
-                    let mut writes = writes.lock();
-                    if is_write && is_inside && writes.len() < MOST_WRITES {
-                        writes.push((address, len));
-                    }
-                })));
+        let watched = Self { writes: Arc::default(), space, start, size };
+        watched.listen();
+        watched
+    }
+    fn listen(&self) {
+        let (writes, start, size) = (self.writes.clone(), self.start, self.size);
+        self.space.set_watch_handler(Some(Arc::new(move |address, len, kind| {
+            // Whole pages are watched.
+            let is_inside = address.0.wrapping_sub(start.0) < size;
+            let mut writes = writes.lock();
+            if kind == AccessKind::Write && is_inside && writes.len() < MOST_WRITES {
+                writes.push((address, len));
             }
-        };
-        listen();
-        let (watched, written) = (space.clone(), writes.clone());
-        let log = move || {
-            // The reads below come to the handler as well, so the lock must be free again.
-            let written = std::mem::take(&mut *written.lock());
-            for (address, len) in written {
-                let word: u32 = watched.read(address);
-                log::info!(
-                    target: LOG,
-                    "Watched write of {len} bytes at {:08X}, which has {word:08X} at the end of the frame", address.0
-                );
-            }
-            // Again in each frame, because the run loop puts its own handler there when settings were applied.
-            listen();
-        };
-        let stop = move || {
-            space.set_watchpoint(start, size, false);
-            space.set_watch_handler(None);
-        };
-        Self { writes, log: Box::new(log), stop: Box::new(stop) }
+        })));
+    }
+    /// Logs the writes since the last call.
+    fn log(&self) {
+        // The reads below come to the handler as well, so the lock must be free again.
+        let written = std::mem::take(&mut *self.writes.lock());
+        for (address, len) in written {
+            let word: u32 = self.space.read(address);
+            log::info!(
+                target: LOG,
+                "Watched write of {len} bytes at {:08X}, which has {word:08X} at the end of the frame", address.0
+            );
+        }
+        // Again in each frame, because the run loop puts its own handler there when settings were applied.
+        self.listen();
     }
 }
 impl Drop for Watched {
     fn drop(&mut self) {
-        (self.stop)();
+        self.space.set_watchpoint(self.start, self.size, false);
+        self.space.set_watch_handler(None);
     }
 }
 
@@ -159,6 +156,7 @@ impl DebugHooks {
             peeks_left: 0,
             peeked: Vec::new(),
             memdump: String::new(),
+            dump_blocks: 0,
             reapply: 0,
             reload_settings: 0,
             layout: 0,
@@ -173,7 +171,30 @@ impl DebugHooks {
     pub fn poll(&mut self, backend: &mut Backend, settings: &mut Arc<Settings>) {
         if PROFILING {
             let handle = backend.handle();
+            self.block_dump(backend);
             self.run(backend.machine(), settings).into_iter().for_each(|command| handle.send(command));
+        }
+    }
+    /// For telling the samples that a CPU profile has in recompiled code apart by the game's own code.
+    fn block_dump(&mut self, backend: &Backend) {
+        let request = self.number("dump_blocks");
+        if !changed(&mut self.dump_blocks, request) || request <= 0 {
+            return;
+        }
+        let write = || {
+            let file = |name| File::create(self.folder.join(name)).map(BufWriter::new);
+            let (mut blocks, mut code) = (file("recompiler-blocks.txt")?, file("recompiler-code.bin")?);
+            backend.dump_translated_code(&mut blocks, &mut code)?;
+            blocks.flush()?;
+            code.flush()
+        };
+        match write() {
+            // The ticks are for a count of what ran between two of these.
+            Ok(()) => log::info!(
+                target: LOG, "Wrote the recompiler's blocks to {} after {} guest ticks (request {request})",
+                self.folder.display(), guest_ticks()
+            ),
+            Err(error) => log::error!(target: LOG, "Could not write the recompiler's blocks: {error}"),
         }
     }
     /// The session is over: lets go of what belongs to its memory, and of the camera.
@@ -283,7 +304,7 @@ impl DebugHooks {
 
     fn watches(&mut self, m: &mut Machine) {
         if let Some(watched) = &self.watched {
-            (watched.log)();
+            watched.log();
         }
         let request = self.text("watch");
         if !changed(&mut self.watch, request.clone()) {
@@ -402,9 +423,10 @@ impl DebugHooks {
         log::info!(target: LOG, "Starting a capture on request");
         if self.camera.is_none() {
             m.host.camera_in_use(OUTER_CAMERA, true);
+            m.host.camera_captures(OUTER_CAMERA, true);
             self.camera = Some(m.host.clone());
         }
-        match m.host.camera(OUTER_CAMERA, 640, 480) {
+        match m.host.camera(OUTER_CAMERA, 640, 480, OutputFormat::Rgb565) {
             Some(frame) => {
                 let black = if frame.iter().all(|&pixel| pixel == 0) { "all" } else { "not all" };
                 log::info!(target: LOG, "The capture gave a frame of {} pixels, {black} black", frame.len());
@@ -476,7 +498,7 @@ mod tests {
         fn camera_in_use(&self, which: u8, in_use: bool) {
             self.0.lock().push(format!("{which} {in_use}"));
         }
-        fn camera(&self, _: u8, width: u32, height: u32) -> Option<Vec<u16>> {
+        fn camera(&self, _: u8, width: u32, height: u32, _: OutputFormat) -> Option<Vec<u16>> {
             self.0.lock().push(format!("{width}x{height}"));
             None
         }
@@ -683,6 +705,10 @@ mod tests {
         let data = read(&rig, &format!("mem-x-{DATA:08X}.bin"));
         assert!(data.len() >= 40);
         assert_eq!(data[..8], [100, 0, 0, 0, 7, 0, 0, 0]);
+        rig.properties.lock().insert("dump_blocks".into(), "1".into());
+        rig.hooks.block_dump(&rig.backend);
+        // An interpreter has no code.
+        assert_eq!((read(&rig, "recompiler-blocks.txt"), read(&rig, "recompiler-code.bin")), (vec![], vec![]));
         rig.set("memdump", "maps");
         rig.set("memdump", "nothing");
         assert_eq!(read(&rig, &format!("mem-x-{DATA:08X}.bin")), data);

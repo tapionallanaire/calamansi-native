@@ -23,7 +23,7 @@ pub use camera::CameraRequest;
 pub use pad::{StickDpadSwap, code};
 
 use cal3ds_api::Settings;
-use cal3ds_api::host::{Host, HostEvent, InputState, KeyboardRequest};
+use cal3ds_api::host::{Host, HostEvent, InputState, KeyboardRequest, OutputFormat};
 use cal3ds_common::math::ParamPackage;
 use cal3ds_core::host_input::{GcAdapter, HostInput, MotionDevice};
 use cal3ds_hle::applets::{self, ValidationError};
@@ -223,7 +223,6 @@ impl AndroidHost {
 
 impl Host for AndroidHost {
     fn input(&self) -> InputState {
-        self.cameras.close_unused(camera::IDLE); // Here because it is called again and again.
         let touch = self.touch_reader.lock().read();
         let devices = self.devices.lock();
         let mut input = devices.input.state(touch);
@@ -258,8 +257,11 @@ impl Host for AndroidHost {
     fn camera_in_use(&self, which: u8, in_use: bool) {
         self.cameras.in_use(which, in_use);
     }
-    fn camera(&self, which: u8, width: u32, height: u32) -> Option<Vec<u16>> {
-        self.cameras.frame(which, width, height, self.motion.rotation())
+    fn camera_captures(&self, which: u8, on: bool) {
+        self.cameras.captures(which, on);
+    }
+    fn camera(&self, which: u8, width: u32, height: u32, format: OutputFormat) -> Option<Vec<u16>> {
+        self.cameras.frame(which, width, height, format, self.motion.rotation())
     }
     fn battery(&self) -> Option<(u8, bool)> {
         *self.battery.lock()
@@ -367,7 +369,7 @@ mod tests {
         host.camera_in_use(1, true);
         let worker = std::thread::spawn({
             let host = host.clone();
-            move || [host.camera(1, 1, 1), host.camera(1, 2, 1)]
+            move || [(1, 1), (2, 1)].map(|(width, height)| host.camera(1, width, height, OutputFormat::Rgb565))
         });
         while host.next_camera_request() != Some(CameraRequest::Picture) {
             std::thread::yield_now();
@@ -377,6 +379,6 @@ mod tests {
         host.camera_in_use(1, false);
         host.close();
         host.camera_in_use(1, true);
-        assert_eq!(host.camera(1, 1, 1), None);
+        assert_eq!(host.camera(1, 1, 1, OutputFormat::Rgb565), None);
     }
 }

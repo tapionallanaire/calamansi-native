@@ -25,7 +25,7 @@ impl Host for TestHost {
     fn camera_in_use(&self, which: u8, in_use: bool) {
         self.opened.lock().push((which, in_use));
     }
-    fn camera(&self, which: u8, width: u32, height: u32) -> Option<Vec<u16>> {
+    fn camera(&self, which: u8, width: u32, height: u32, _: OutputFormat) -> Option<Vec<u16>> {
         thread::sleep(*self.slow.lock());
         let mut pictures = self.pictures.lock();
         pictures.push((which, width, height));

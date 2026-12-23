@@ -490,6 +490,7 @@ impl Drop for CaptureSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cal3ds_api::host::OutputFormat;
 
     #[test]
     #[ignore = "needs a device with a camera, and the permission to use it"]
@@ -504,7 +505,7 @@ mod tests {
                 let (frame, (orientation, front)) = (open.frame(), open.mounting());
                 println!("{}: {}x{}, {orientation} degrees", camera.id, frame.width, frame.height);
                 assert_eq!(front, camera.facing == Facing::Front);
-                let picture = frame.to_rgb565(orientation as u32, 640, 480).unwrap();
+                let picture = frame.convert(orientation as u32, 640, 480, OutputFormat::Rgb565).unwrap();
                 println!("the first pixel is {:04x}", picture[0]);
             }
         }

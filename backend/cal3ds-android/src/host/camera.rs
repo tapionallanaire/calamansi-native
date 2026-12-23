@@ -5,12 +5,12 @@
 //! stands in for one, and what the app has to be asked for.
 
 use super::picture::{Frame, Picture, upright};
+use cal3ds_api::host::OutputFormat;
 use cal3ds_api::settings::CameraSettings;
 use parking_lot::{Condvar, Mutex};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Facing {
@@ -65,15 +65,14 @@ enum Answer<T> {
 struct Chosen {
     picture: Picture,
     /// For the size that was asked for last, since a game asks for the same one again and again.
-    scaled: Mutex<(u32, u32, Vec<u16>)>,
+    scaled: Mutex<Option<((u32, u32, OutputFormat), Vec<u16>)>>,
 }
 
 enum Opened {
     NotYet,
     /// Not tried again before the app comes back to the foreground.
     Failed,
-    /// And when the last frame was taken.
-    Yes(Box<dyn OpenCamera>, Instant),
+    Yes(Box<dyn OpenCamera>),
 }
 
 struct Device {
@@ -85,6 +84,8 @@ struct State {
     settings: [CameraSettings; 3],
     /// How often each camera of the console is open.
     open: [u32; 3],
+    /// Whether the game takes pictures with it.
+    captures: [bool; 3],
     /// Cameras of the device, by their id. Two of the console can share one, which could not be opened twice.
     devices: HashMap<String, Arc<Device>>,
     /// Looked up at the first frame. Whoever has none gives a picture of the user instead.
@@ -101,6 +102,16 @@ impl State {
     fn wants_picture(&self) -> bool {
         (0..3).any(|which| self.open[which] != 0 && self.gives_picture(which))
     }
+    /// The devices that nobody takes pictures with. Two cameras may use the same one, so ask what each has.
+    fn take_unused(&mut self) -> Vec<Arc<Device>> {
+        let list = self.list.as_ref().and_then(|list| list.as_deref().ok()).unwrap_or_default();
+        let used: Vec<_> = (0..3)
+            .filter(|&which| self.captures[which] && !self.gives_picture(which) && !list.is_empty())
+            .filter_map(|which| choose(&self.settings[which].config, list))
+            .map(|camera| camera.id.clone())
+            .collect();
+        self.devices.extract_if(|id, _| !used.contains(id)).map(|(_, device)| device).collect()
+    }
 }
 
 pub struct Cameras {
@@ -110,10 +121,6 @@ pub struct Cameras {
     /// The session ends, and nobody will answer any more.
     closed: AtomicBool,
 }
-
-/// How long a camera of the device stays on after the last frame. The C++ closes it when the capture stops, which the
-/// host does not hear. The slowest rate of a game is 5 frames per second.
-pub const IDLE: Duration = Duration::from_secs(3);
 
 /// The settings for "any camera on this side".
 const FRONT: &str = "_front";
@@ -154,6 +161,7 @@ impl Cameras {
         let state = State {
             settings: [camera(BACK), camera(FRONT), camera(BACK)],
             open: [0; 3],
+            captures: [false; 3],
             devices: HashMap::new(),
             list: None,
             picture: Answer::None,
@@ -174,6 +182,9 @@ impl Cameras {
         if in_use {
             return;
         }
+        if *open == 0 {
+            state.captures[usize::from(which)] = false;
+        }
         if !state.wants_picture() {
             // The game is through with the camera: the next time it starts one, the user is asked anew. While one camera
             // stands in for another, as when the driver is started again or the settings change, the choice stays.
@@ -184,34 +195,20 @@ impl Cameras {
                 self.answered.notify_all();
             }
         }
-        let unused = if state.open == [0; 3] {
+        let unused = state.take_unused();
+        if state.open == [0; 3] {
             state.list = None;
-            std::mem::take(&mut state.devices)
-        } else {
-            // One of the others may use the same device, so ask what each has.
-            let Some(Ok(list)) = &state.list else { return };
-            let used: Vec<_> = (0..3)
-                .filter(|&which| state.open[which] != 0 && !state.gives_picture(which))
-                .filter_map(|which| choose(&state.settings[which].config, list))
-                .map(|camera| camera.id.clone())
-                .collect();
-            state.devices.extract_if(|id, _| !used.contains(id)).collect()
-        };
+        }
         drop(state);
         drop(unused); // Closes them, which takes its time.
     }
 
-    /// Closes the cameras of the device that gave no frame for `idle`. The next frame opens them again.
-    pub fn close_unused(&self, idle: Duration) {
-        let state = self.state.lock();
-        let is_idle = |camera: &Opened| matches!(camera, Opened::Yes(_, used) if used.elapsed() >= idle);
-        let unused: Vec<_> = state
-            .devices
-            .values()
-            .filter_map(|device| device.camera.try_lock()) // A worker is at the others.
-            .filter(|camera| is_idle(camera))
-            .map(|mut camera| std::mem::replace(&mut *camera, Opened::NotYet))
-            .collect();
+    /// A device goes on with the first frame, and off when none of its cameras takes pictures any more.
+    pub fn captures(&self, which: u8, on: bool) {
+        let mut state = self.state.lock();
+        let Some(captures) = state.captures.get_mut(usize::from(which)) else { return };
+        *captures = on;
+        let unused = state.take_unused();
         drop(state);
         drop(unused);
     }
@@ -283,7 +280,14 @@ impl Cameras {
     /// A frame for a camera of the console. It asks for the picture and the permission here, and not when the camera is
     /// opened: a game opens all three as it starts the driver, which it may do while it loads, with no capture to follow
     /// (Ridge Racer 3D, a second after its start).
-    pub fn frame(&self, which: u8, width: u32, height: u32, rotation: u8) -> Option<Vec<u16>> {
+    pub fn frame(
+        &self,
+        which: u8,
+        width: u32,
+        height: u32,
+        format: OutputFormat,
+        rotation: u8,
+    ) -> Option<Vec<u16>> {
         let which = usize::from(which);
         let mut state = self.state.lock();
         let setting = state.settings.get(which)?.clone();
@@ -302,20 +306,24 @@ impl Cameras {
             drop(state);
             let chosen = self.ask(which, |state| &mut state.picture)?;
             let mut scaled = chosen.scaled.lock();
-            if (scaled.0, scaled.1) != (width, height) || scaled.2.is_empty() {
-                *scaled = (width, height, chosen.picture.to_rgb565(width as usize, height as usize)?);
+            let kind = (width, height, format);
+            if let Some((_, picture)) = scaled.as_ref().filter(|(last, _)| *last == kind) {
+                return Some(picture.clone());
             }
-            return Some(scaled.2.clone());
+            let picture = chosen.picture.convert(width as usize, height as usize, format)?;
+            *scaled = Some((kind, picture.clone()));
+            return Some(picture);
         }
         let camera = choose(&setting.config, state.list.as_ref()?.as_ref().ok()?).cloned();
         drop(state);
         self.ask(which, |state| &mut state.permission)?;
-        self.device_frame(which, &camera?.id, width, height, rotation)
+        let (frame, degrees) = self.device_frame(which, &camera?.id, rotation)?;
+        frame.convert(degrees, width as usize, height as usize, format)
     }
 
-    fn device_frame(&self, which: usize, id: &str, width: u32, height: u32, rotation: u8) -> Option<Vec<u16>> {
+    fn device_frame(&self, which: usize, id: &str, rotation: u8) -> Option<(Arc<Frame>, u32)> {
         let mut state = self.state.lock();
-        if state.open[which] == 0 {
+        if !state.captures[which] {
             return None; // Closed while the user was asked. Nobody would close the device after this.
         }
         let device = state
@@ -329,7 +337,7 @@ impl Cameras {
             let is_gone = match &*camera {
                 Opened::NotYet => false,
                 Opened::Failed => true,
-                Opened::Yes(camera, _) => camera.is_disconnected(),
+                Opened::Yes(camera) => camera.is_disconnected(),
             };
             if is_gone {
                 log::info!("Reloading camera session");
@@ -337,14 +345,11 @@ impl Cameras {
             }
         }
         if matches!(*camera, Opened::NotYet) {
-            *camera =
-                self.system.open(id, &self.closed).map_or(Opened::Failed, |open| Opened::Yes(open, Instant::now()));
+            *camera = self.system.open(id, &self.closed).map_or(Opened::Failed, Opened::Yes);
         }
-        let Opened::Yes(open, used) = &mut *camera else { return None };
-        *used = Instant::now();
-        let (frame, (sensor, front)) = (open.frame(), open.mounting());
-        drop(camera);
-        frame.to_rgb565(upright(sensor, front, rotation), width as usize, height as usize)
+        let Opened::Yes(open) = &*camera else { return None };
+        let (sensor, front) = open.mounting();
+        Some((open.frame(), upright(sensor, front, rotation)))
     }
 }
 
@@ -364,6 +369,8 @@ impl DeviceCameras for NoCameras {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cal3ds_api::host::OutputFormat::Rgb565;
+    use std::time::{Duration, Instant};
 
     /// What happens to the cameras of a made-up phone.
     #[derive(Default)]
@@ -416,6 +423,11 @@ mod tests {
         let phone = Arc::new(phone);
         (Arc::new(Cameras::new(Box::new(System(phone.clone())))), phone)
     }
+    /// The game opens a camera and starts to take pictures.
+    fn start(cameras: &Cameras, which: u8) {
+        cameras.in_use(which, true);
+        cameras.captures(which, true);
+    }
     fn red() -> Option<Picture> {
         Picture::from_rgba(1, 1, &[255, 0, 0, 255])
     }
@@ -423,7 +435,7 @@ mod tests {
     fn frame_with(cameras: &Arc<Cameras>, which: u8, answer: impl Fn(CameraRequest)) -> (Option<Vec<u16>>, usize) {
         let worker = std::thread::spawn({
             let cameras = cameras.clone();
-            move || cameras.frame(which, 2, 1, 0)
+            move || cameras.frame(which, 2, 1, Rgb565, 0)
         });
         let start = Instant::now();
         let mut asked = 0;
@@ -463,7 +475,7 @@ mod tests {
     fn the_picture_is_asked_for_at_the_first_frame_and_kept_until_the_last_camera_goes() {
         let (cameras, _) = cameras(Phone::default()); // Without a camera the picture stands in for `ndk`.
         for which in 0..3 {
-            cameras.in_use(which, true);
+            start(&cameras, which);
         }
         assert_eq!(cameras.next_request(), None);
         let choose = |request| {
@@ -472,15 +484,15 @@ mod tests {
         };
         assert_eq!(frame_with(&cameras, 0, choose), (Some(vec![0xF800; 2]), 1));
         assert_eq!(frame_with(&cameras, 1, choose), (Some(vec![0xF800; 2]), 0));
-        assert_eq!(cameras.frame(1, 3, 2, 0), Some(vec![0xF800; 6]));
+        assert_eq!(cameras.frame(1, 3, 2, Rgb565, 0), Some(vec![0xF800; 6]));
         // One camera for another: the new one opens first.
-        cameras.in_use(0, true);
+        start(&cameras, 0);
         for which in 0..3 {
             cameras.in_use(which, false);
         }
         assert_eq!(frame_with(&cameras, 0, choose).1, 0);
         cameras.in_use(0, false);
-        cameras.in_use(0, true);
+        start(&cameras, 0);
         assert_eq!(frame_with(&cameras, 0, choose).1, 1);
     }
 
@@ -489,24 +501,24 @@ mod tests {
         let (cameras, _) = cameras(phone());
         let setting = CameraSettings { name: "image".into(), ..Default::default() };
         cameras.configure(&[setting.clone(), CameraSettings { name: "ndk".into(), ..Default::default() }, setting]);
-        cameras.in_use(0, true);
-        cameras.in_use(1, true);
+        start(&cameras, 0);
+        start(&cameras, 1);
         assert_eq!(frame_with(&cameras, 0, |_| cameras.picture(None)), (None, 1));
         assert_eq!(frame_with(&cameras, 0, |_| cameras.picture(None)), (None, 0));
         // The camera of the device does not keep the answer.
         cameras.in_use(0, false);
-        cameras.in_use(2, true);
+        start(&cameras, 2);
         assert_eq!(frame_with(&cameras, 2, |_| cameras.picture(red())), (Some(vec![0xF800; 2]), 1));
     }
 
     #[test]
     fn an_answer_that_comes_late() {
         let (cameras, _) = cameras(Phone::default());
-        cameras.in_use(0, true);
+        start(&cameras, 0);
         let (mut frame, _) = frame_with(&cameras, 0, |_| {
             // The game is through with the camera while the chooser is there, and starts it again.
             cameras.in_use(0, false);
-            cameras.in_use(0, true);
+            start(&cameras, 0);
             assert_eq!(cameras.next_request(), None);
             cameras.picture(red());
         });
@@ -514,7 +526,7 @@ mod tests {
         // Nobody wants it.
         cameras.in_use(0, false);
         cameras.picture(red());
-        cameras.in_use(0, true);
+        start(&cameras, 0);
         assert_eq!(frame_with(&cameras, 0, |_| cameras.picture(None)), (None, 1));
     }
 
@@ -524,16 +536,16 @@ mod tests {
         let setting = |name: &str| CameraSettings { name: name.into(), ..Default::default() };
         cameras.configure(&[setting("image"), setting("ndk"), setting("image")]);
         cameras.permission(true);
-        cameras.in_use(0, true);
-        cameras.in_use(1, true);
-        assert!(cameras.frame(1, 2, 1, 0).is_some());
+        start(&cameras, 0);
+        start(&cameras, 1);
+        assert!(cameras.frame(1, 2, 1, Rgb565, 0).is_some());
         // Closed while the chooser is there. The worker gets its end and does not ask once more.
         let answer = |_| {
             cameras.in_use(0, false);
             cameras.picture(red());
         };
         assert_eq!(frame_with(&cameras, 0, answer), (None, 1));
-        cameras.in_use(0, true);
+        start(&cameras, 0);
         assert_eq!(frame_with(&cameras, 0, |_| cameras.picture(None)), (None, 1));
     }
 
@@ -542,11 +554,11 @@ mod tests {
         let (cameras, _) = cameras(phone());
         let setting = |name: &str| CameraSettings { name: name.into(), ..Default::default() };
         cameras.configure(&[setting("image"), setting("image"), setting("image")]);
-        cameras.in_use(0, true);
-        cameras.in_use(1, true);
+        start(&cameras, 0);
+        start(&cameras, 1);
         let worker = std::thread::spawn({
             let cameras = cameras.clone();
-            move || cameras.frame(0, 2, 1, 0)
+            move || cameras.frame(0, 2, 1, Rgb565, 0)
         });
         while !matches!(cameras.state.lock().picture, Answer::Asked(false)) {
             std::thread::yield_now();
@@ -566,37 +578,38 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_goes_off_when_no_frame_is_taken() {
+    fn a_camera_goes_off_when_the_capture_stops() {
         let (cameras, phone) = cameras(phone());
         cameras.permission(true);
-        cameras.in_use(0, true);
-        assert!(cameras.frame(0, 2, 1, 0).is_some());
-        cameras.close_unused(Duration::from_secs(1000));
+        start(&cameras, 0);
+        assert!(cameras.frame(0, 2, 1, Rgb565, 0).is_some());
         assert_eq!(*phone.log.lock(), ["open 0"]);
-        cameras.close_unused(Duration::ZERO);
-        cameras.close_unused(Duration::ZERO);
+        cameras.captures(0, false);
+        // Nor does a frame that comes after that turn it on.
+        assert_eq!(cameras.frame(0, 2, 1, Rgb565, 0), None);
         assert_eq!(*phone.log.lock(), ["open 0", "close 0"]);
-        assert!(cameras.frame(0, 2, 1, 0).is_some());
+        cameras.captures(0, true);
+        assert!(cameras.frame(0, 2, 1, Rgb565, 0).is_some());
         assert_eq!(*phone.log.lock(), ["open 0", "close 0", "open 0"]);
         // A frame that comes after the end does not turn it on.
         cameras.in_use(0, false);
-        assert_eq!(cameras.frame(0, 2, 1, 0), None);
+        assert_eq!(cameras.frame(0, 2, 1, Rgb565, 0), None);
         assert_eq!(phone.log.lock().len(), 4);
     }
 
     #[test]
     fn the_end_of_the_session_ends_the_wait() {
         let (cameras, _) = cameras(Phone::default());
-        cameras.in_use(0, true);
+        start(&cameras, 0);
         assert_eq!(frame_with(&cameras, 0, |_| cameras.close()), (None, 1));
-        assert_eq!(cameras.frame(0, 2, 1, 0), None);
+        assert_eq!(cameras.frame(0, 2, 1, Rgb565, 0), None);
     }
 
     #[test]
     fn two_cameras_share_a_device() {
         let (cameras, phone) = cameras(phone());
         for which in 0..3 {
-            cameras.in_use(which, true);
+            start(&cameras, which);
         }
         let allow = |request| {
             assert_eq!(request, CameraRequest::Permission);
@@ -612,12 +625,12 @@ mod tests {
         assert_eq!(*phone.log.lock(), ["open 0", "open 1", "close 1"]);
         // Taken away: the last picture stays until the app is back.
         phone.disconnected.store(true, Ordering::Relaxed);
-        assert_eq!(cameras.frame(2, 2, 1, 0), white);
+        assert_eq!(cameras.frame(2, 2, 1, Rgb565, 0), white);
         cameras.reload();
-        assert_eq!(cameras.frame(2, 2, 1, 0), white);
+        assert_eq!(cameras.frame(2, 2, 1, Rgb565, 0), white);
         assert_eq!(phone.log.lock()[3..], ["close 0", "open 0"]);
         cameras.reload(); // It is there.
-        assert_eq!(cameras.frame(2, 2, 1, 0), white);
+        assert_eq!(cameras.frame(2, 2, 1, Rgb565, 0), white);
         cameras.in_use(2, false);
         assert_eq!(phone.log.lock()[3..], ["close 0", "open 0", "close 0"]);
     }
@@ -626,26 +639,26 @@ mod tests {
     fn without_a_usable_camera_frames_are_missing() {
         // The user says no, once.
         let (denied, log) = cameras(phone());
-        denied.in_use(0, true);
+        start(&denied, 0);
         assert_eq!(frame_with(&denied, 0, |_| denied.permission(false)), (None, 1));
         denied.in_use(0, false);
-        denied.in_use(0, true);
+        start(&denied, 0);
         assert_eq!(frame_with(&denied, 0, |_| panic!("asked twice")), (None, 0));
         assert!(log.log.lock().is_empty());
         // The system has an error: no picture stands in.
         let (failing, _) = cameras(Phone { error: Some(-10_000), ..phone() });
-        failing.in_use(0, true);
+        start(&failing, 0);
         assert_eq!(frame_with(&failing, 0, |_| panic!("asked")), (None, 0));
-        assert_eq!(failing.frame(3, 2, 1, 0), None);
+        assert_eq!(failing.frame(3, 2, 1, Rgb565, 0), None);
         // One that does not open is tried again when the app comes back.
         let (broken, log) = cameras(phone());
         broken.permission(true);
-        broken.in_use(0, true);
+        start(&broken, 0);
         log.broken.store(true, Ordering::Relaxed);
-        assert_eq!((broken.frame(0, 2, 1, 0), broken.frame(0, 2, 1, 0)), (None, None));
+        assert_eq!((broken.frame(0, 2, 1, Rgb565, 0), broken.frame(0, 2, 1, Rgb565, 0)), (None, None));
         log.broken.store(false, Ordering::Relaxed);
         broken.reload();
-        assert!(broken.frame(0, 2, 1, 0).is_some());
+        assert!(broken.frame(0, 2, 1, Rgb565, 0).is_some());
         assert_eq!(*log.log.lock(), ["open 0", "open 0"]);
     }
 }
