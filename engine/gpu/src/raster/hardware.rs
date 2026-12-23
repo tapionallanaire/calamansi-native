@@ -220,6 +220,8 @@ pub(super) struct Draw<'a> {
     pub(super) proctex_tables: &'a proctex::Tables,
     /// whether the fog is on, and its table
     pub(super) fog: bool,
+    pub(super) gas: Option<crate::gas::Accumulate>,
+    pub(super) gas_shade: Option<crate::gas::Shade>,
     pub(super) fog_table: &'a fog::Table,
 }
 
@@ -6674,8 +6676,8 @@ impl Hardware {
         for source in direct_sources.into_iter().flatten() {
             self.ready_to_sample(source);
         }
-        let read = Read { light: draw.lighting.map_or(0, Lighting::tables_read), procedural: draw.proctex, fog: draw.fog };
-        let tables = match draw.lighting.is_some() || draw.proctex || draw.fog {
+        let read = Read { light: draw.lighting.map_or(0, Lighting::tables_read), procedural: draw.proctex, fog: draw.fog || draw.gas_shade.is_some() };
+        let tables = match draw.lighting.is_some() || draw.proctex || read.fog {
             true => self.tables(draw.tables, draw.proctex_tables, draw.fog_table, read)?,
             false => 0,
         };
@@ -6717,7 +6719,10 @@ impl Hardware {
         for (unit, base) in TEXTURE_UNIT_BASES.into_iter().enumerate() {
             words.extend([r[base + 2], r[base], u_scales[unit], direct[unit]]);
         }
-        let depth_flags = depth_map.w_buffer as u32 | (shaded.is_some() as u32) << 1;
+        // gas, see GAS_* in raster.frag
+        let gas_flags = draw.gas.map_or(0, |gas| 16 | gas.function << 8 | (enabled >> 2 & 1) << 7)
+            | draw.gas_shade.map_or(0, |shade| 32 | (shade.cut as u32) << 6 | (shade.unit as u32) << 10);
+        let depth_flags = depth_map.w_buffer as u32 | (shaded.is_some() as u32) << 1 | gas_flags;
         // the depth map goes thru the viewport where it fits,
         // and what the CPU placed carries its depth in its position,
         // so the fragment shader leaves depth alone and the GPU skips what's hidden b4 shading it
@@ -6744,7 +6749,11 @@ impl Hardware {
         ];
         words.extend(procedural.map(|register| r[register]));
         words.extend([0, 0]);
-        words.extend([r[fog::REG_COLOR], 0, 0, 0]);
+        let gas_factor = draw.gas.map(|gas| gas.scale).or(draw.gas_shade.map(|shade| shade.attenuation)).unwrap_or(0.0);
+        // how big the target is, for a gas draw to find its pixel in the depth buffer's copy, and how much of it lies above that
+        let across = draw.width * self.surfaces[color].scale_x(self.surface_scale(color), self.gpu_tile_ops);
+        let down = draw.height * self.surface_scale(color);
+        words.extend([r[fog::REG_COLOR], gas_factor.to_bits(), across | down << 16, raise as u32 * self.surface_scale(color)]);
         let uniform_offset = self.stage_block(&mut block, UNIFORM_SIZE, self.uniform_alignment);
         self.uniforms = block;
         let uniform_offset = uniform_offset?;
@@ -11536,6 +11545,8 @@ mod tests {
                 proctex: false,
                 proctex_tables: &procedural,
                 fog: false,
+                gas: None,
+                gas_shade: None,
                 fog_table: &fog,
             };
             let may = may_replace(&draw);

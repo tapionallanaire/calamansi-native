@@ -107,7 +107,8 @@ layout(std140, set = 0, binding = 3) uniform Draw {
     Light lights[8];
     // the procedural texture's registers, the config, the noise's u and v and its frequencies, then its table's config and offset
     uvec4 proctex[2];
-    // x, the fog's color
+    // x, the fog's color, y, what gas scales by (float bits), z, the target's width and height in pixels, a half each,
+    // w, the rows of the target's image above it
     uvec4 fog;
 };
 
@@ -751,6 +752,30 @@ float fragment_depth() {
 }
 #endif
 
+// gas, in the depth mode's bits, see gas.rs: 4 the draw adds up a density, 5 it turns one into an alpha, 6 from the sum
+// w/ what surfaces cut off left out, 7 texture 2 is the depth buffer, 8 and 9 which side of it counts, 10 and 11 the unit
+// holding the sums
+const uint GAS_ADDS = 16u;
+const uint GAS_SHADES = 32u;
+
+// the density a fragment adds to the pixel's plain sum (the low half, blue and alpha), and to the one surfaces cut off
+// (the high half, red and green), by how far the surface lies from it
+vec4 gas_density(float density, uint mode) {
+    float cut = 1.0;
+    if ((mode & 128u) != 0u) {
+        vec2 size = vec2(fog.z & 0xFFFFu, fog.z >> 16);
+        vec2 at = vec2(gl_FragCoord.x, size.y + float(fog.w) - gl_FragCoord.y) / size;
+        // d24s8 as rgba8, the stencil in red
+        uvec3 bytes = uvec3(round(textureLod(texture2, at, 0.0).abg * 255.0));
+        float stored = float(bytes.x | bytes.y << 8 | bytes.z << 16) / 16777215.0;
+        float depth = fragment_depth();
+        uint function = (mode >> 8) & 3u;
+        bool counts = function == 1u || (function == 2u && depth > stored) || (function == 3u && depth < stored);
+        cut = counts ? clamp(abs(stored - depth) * uintBitsToFloat(fog.y), 0.0, 1.0) : 0.0;
+    }
+    return vec4(0.0, floor(density * cut), 0.0, density);
+}
+
 void main() {
     vec4 primary = clamp(in_color, 0.0, 1.0);
 
@@ -834,6 +859,18 @@ void main() {
         precise float factor = clamp(lookup.x + lookup.y * (index - entry), 0.0, 1.0);
         vec3 fog_color = vec3(fog.x & 0xFFu, (fog.x >> 8) & 0xFFu, (fog.x >> 16) & 0xFFu);
         color.rgb = floor(factor * color.rgb + (1.0 - factor) * fog_color);
+    }
+    uint gas_mode = DYNAMIC != 0u ? flags.x : DEPTH_MODE;
+    if ((gas_mode & GAS_SHADES) != 0u) {
+        uvec4 sums = uvec4(round(textures[(gas_mode >> 10) & 3u] * 255.0));
+        uint sum = (gas_mode & 64u) != 0u ? sums.r << 8 | sums.g : sums.b << 8 | sums.a;
+        precise float index = float(sum) / 255.0 * uintBitsToFloat(fog.y) * 128.0;
+        precise float entry = clamp(floor(index), 0.0, 127.0);
+        vec2 lookup = tables[FOG_TABLE + uint(entry)];
+        color.a = floor(clamp(lookup.x + lookup.y * (index - entry), 0.0, 1.0) * 255.0);
+    }
+    if ((gas_mode & GAS_ADDS) != 0u) {
+        color = gas_density(color.r, gas_mode);
     }
     precise vec4 written = color / 255.0;
     out_color = written;

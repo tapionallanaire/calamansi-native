@@ -3150,6 +3150,9 @@ struct DrawState<'a> {
     proctex_tables: &'a crate::proctex::Tables,
     fog: Option<crate::fog::Fog<'a>>,
     fog_table: &'a crate::fog::Table,
+    /// adds up a density instead of a color, or turns one into an alpha, see gas.rs
+    gas: Option<crate::gas::Accumulate>,
+    gas_shade: Option<crate::gas::Shade>,
 }
 
 #[cfg(feature = "vulkan")]
@@ -3173,6 +3176,8 @@ impl DrawState<'_> {
             proctex: self.proctex.is_some(),
             proctex_tables: self.proctex_tables,
             fog: self.fog.is_some(),
+            gas: self.gas,
+            gas_shade: self.gas_shade,
             fog_table: self.fog_table,
         }
     }
@@ -3349,6 +3354,12 @@ fn fill_triangle(
             }
             if let Some(fog) = &state.fog {
                 fog.apply(&mut rgba, depth);
+            }
+            if let Some(shade) = &state.gas_shade {
+                rgba[3] = shade.alpha(samples[shade.unit], state.fog_table);
+            }
+            if let Some(gas) = &state.gas {
+                rgba = gas.density(rgba[0], depth, stored.map(|(depth, _)| depth));
             }
 
             if let (Some(buffer), Some((stored_depth, stored_stencil)), Some(surface)) =
@@ -3830,6 +3841,12 @@ fn rasterize_with_sample<M: GpuMemory, const CAPTURE: bool>(
     let Some(viewport) = viewport(registers) else {
         return Some(0);
     };
+    #[cfg(feature = "vulkan")]
+    let gpu = resources.hardware.is_some();
+    #[cfg(not(feature = "vulkan"))]
+    let gpu = false;
+    let gas = crate::gas::accumulating(registers, buffer_size(registers, viewport), gpu);
+    let registers = gas.as_deref().unwrap_or(registers);
     let (viewport_x, viewport_y, viewport_width, viewport_height) = viewport;
 
     let color_buffer_raw = loc_register(registers, REG_COLOR_BUFFER_ADDRESS);
@@ -3929,6 +3946,8 @@ fn rasterize_with_sample<M: GpuMemory, const CAPTURE: bool>(
         proctex_tables: &resources.proctex_tables,
         fog: crate::fog::Fog::read(registers, &resources.fog_table),
         fog_table: &resources.fog_table,
+        gas: crate::gas::Accumulate::read(registers),
+        gas_shade: crate::gas::Shade::read(registers),
     };
     // what the draw writes, the textures of later draws in the list may be that
     let pixels = buffer_width * buffer_height;
@@ -5429,6 +5448,88 @@ mod tests {
             rasterize_shaded(&registers, &mut gpu, &mut resources, &cover(-0.5, RED));
             resources.hardware.as_mut().unwrap().flush(&mut gpu).unwrap();
             assert!(pixels(&mut gpu).iter().all(|&p| p == [143, 32, 64, 255]), "{:?}", pixels(&mut gpu)[0]);
+        }
+    }
+
+    /// gas adds up a density and how much of it the depth behind it lets thru, which a later draw looks up in the fog's
+    /// table for its alpha, on the GPU like in software, at every scale
+    #[test]
+    fn gas_makes_an_alpha_of_the_depth_behind_it() {
+        // a pixel's depth, three quarters on the left half of the buffer and a quarter on the right
+        let depth_at = |x: u32| if x < 4 { 0xC0_0000u32 } else { 0x40_0000 };
+        let run = |mut resources: Resources| {
+            let mut memory = ConsoleMemory::default();
+            for y in 0..8 {
+                for x in 0..8 {
+                    // the stencil byte isn't depth
+                    let sample = 0x5A00_0000 | depth_at(x);
+                    memory.write(DEPTH + crate::format::morton_offset(x, y, 8, 4), &sample.to_le_bytes());
+                }
+            }
+            let mut registers = target_registers();
+            registers[REG_DEPTHMAP_ENABLE] = 1;
+            registers[REG_VIEWPORT_DEPTH_RANGE] = float24(-1.0);
+            registers[REG_VIEWPORT_DEPTH_NEAR] = float24(0.0);
+            // a scale of 1, what lies in front of the surface counts
+            registers[REG_COLOR_OPERATION] = 0x101;
+            registers[0x126] = 3 << 24 | 0x100;
+            rasterize_shaded(&registers, &mut memory, &mut resources, &cover(-0.25, [0.5, 0.0, 0.0, 1.0]));
+            #[cfg(feature = "vulkan")]
+            if let Some(hardware) = resources.hardware.as_mut() {
+                hardware.flush(&mut memory).unwrap();
+            }
+            let sums = pixels(&mut memory);
+
+            // the sums as texture 0, into a table falling from 1 to 0
+            const SHADED: u32 = 0x5000;
+            registers[REG_COLOR_OPERATION] = 0x100;
+            registers[REG_BLEND_FUNC] = 0x0101_0000;
+            registers[REG_COLOR_BUFFER_ADDRESS] = SHADED >> 3;
+            registers[REG_TEXTURE_CONFIG] = 1;
+            registers[REG_TEXTURE0_DIMENSIONS] = 8 << 16 | 8;
+            registers[REG_TEXTURE0_ADDRESS] = COLOR >> 3;
+            registers[0x0F8] = 0x030E_030E;
+            registers[0x0FB] = 0xFFFF_FFFF;
+            // times a half, which leaves the alpha between two bytes where the GPU's last bit of precision cannot tell
+            registers[0x0E4] = 0x3800;
+            registers[crate::fog::REG_MODE] = 0xF;
+            for entry in 0..crate::fog::ENTRIES as u32 {
+                resources.fog_table.write(&mut registers, ((2048 - entry * 16).min(2047) << 13) | (0x2000 - 16));
+            }
+            let mut corners = cover(-0.25, RED);
+            for vertex in &mut corners {
+                vertex.texcoords[0] = [vertex.clip[0] * 0.5 + 0.5, vertex.clip[1] * 0.5 + 0.5];
+            }
+            rasterize_shaded(&registers, &mut memory, &mut resources, &corners);
+            #[cfg(feature = "vulkan")]
+            if let Some(hardware) = resources.hardware.as_mut() {
+                hardware.flush(&mut memory).unwrap();
+            }
+            let shaded: Vec<[u8; 4]> = (0..64)
+                .map(|i| {
+                    let mut raw = [0u8; 4];
+                    memory.read(SHADED + i * 4, &mut raw);
+                    ColorFormat::Rgba8.decode(&raw)
+                })
+                .collect();
+            (sums, shaded)
+        };
+
+        let (sums, shaded) = run(Resources::default());
+        for x in 0..8 {
+            let at = crate::format::morton_offset(x, 3, 8, 1) as usize;
+            // half a density, half of which the surface a half behind it lets thru, one a hair behind it next to nothing
+            let expected = if x < 4 { ([0, 63, 0, 127], 223) } else { ([0, 0, 0, 127], 254) };
+            assert_eq!((sums[at], shaded[at][3]), expected, "{x}");
+        }
+
+        #[cfg(feature = "vulkan")]
+        for scale in 1..=3 {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            hardware.set_scale(scale);
+            let mut resources = Resources::default();
+            resources.hardware = Some(hardware.into());
+            assert_eq!(run(resources), (sums.clone(), shaded.clone()), "scale {scale}");
         }
     }
 

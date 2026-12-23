@@ -11,8 +11,9 @@ pub const REG_TABLE_DATA_END: usize = 0x0EF;
 
 /// entries in the table
 pub const ENTRIES: usize = 128;
-/// the mode that mixes the fog in, the other one (7) is gas
-const MODE_FOG: u32 = 5;
+/// the mode that mixes the fog in, the other one (7) shades gas, see gas.rs
+pub(crate) const MODE_FOG: u32 = 5;
+pub(crate) const MODE_GAS: u32 = 7;
 
 /// the table, each entry the fog's factor at it and the step to the next
 pub struct Table {
@@ -55,6 +56,14 @@ impl Table {
         registers[REG_TABLE_INDEX] = index.wrapping_add(1);
     }
 
+    /// the factor at a place from 0 to 1 along the table
+    pub(crate) fn factor(&self, at: f32) -> f32 {
+        let index = at * ENTRIES as f32;
+        let entry = index.floor().clamp(0.0, (ENTRIES - 1) as f32);
+        let [factor, step] = self.entries[entry as usize];
+        (factor + step * (index - entry)).clamp(0.0, 1.0)
+    }
+
     pub(crate) fn entries(&self) -> &[[f32; 2]; ENTRIES] {
         &self.entries
     }
@@ -80,10 +89,7 @@ impl<'a> Fog<'a> {
 
     /// mixes the fog into a fragment's color at a depth from 0 to 1, the table's factor of the color and the rest of the fog's
     pub fn apply(&self, rgba: &mut [u8; 4], depth: f32) {
-        let index = if self.flip { 1.0 - depth } else { depth } * ENTRIES as f32;
-        let entry = index.floor().clamp(0.0, (ENTRIES - 1) as f32);
-        let [factor, step] = self.table.entries[entry as usize];
-        let factor = (factor + step * (index - entry)).clamp(0.0, 1.0);
+        let factor = self.table.factor(if self.flip { 1.0 - depth } else { depth });
         for (channel, fog) in rgba[..3].iter_mut().zip(self.color) {
             *channel = (factor * *channel as f32 + (1.0 - factor) * fog) as u8;
         }

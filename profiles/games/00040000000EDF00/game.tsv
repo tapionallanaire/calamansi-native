@@ -19,4 +19,4 @@ texture_packs	1
 
 # ---- Build & Discovery ----
 search_tokens	super smash
-notes	16:9. Needs New 3DS mode, the runtime's default: it reads the C-stick only as one; a full match checked on the PC with the native library, not run on a device yet
+notes	16:9. Needs New 3DS mode, the runtime's default: it reads the C-stick only as one; three matches played natively on an AYN Thor at 60 fps

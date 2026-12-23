@@ -9,6 +9,7 @@ mod instance;
 mod pattern;
 pub mod proctex;
 pub mod fog;
+mod gas;
 pub mod format;
 mod frame_skip;
 mod interpolation;
