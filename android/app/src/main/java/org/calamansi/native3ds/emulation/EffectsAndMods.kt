@@ -26,8 +26,8 @@ internal object EffectsSheet {
     /** "crt/shaders/crt-royale.slangp" is "crt-royale" to a player. */
     internal fun name(preset: String) = preset.substringAfterLast('/').removeSuffix(".slangp")
 
-    /** By the kind that the pack sorts them in, both in its order. */
-    internal fun kinds(presets: List<String>): Map<String, List<String>> = presets.groupBy { it.substringBefore('/', "Others") }
+    /** By the kind that the pack sorts them in, both in its order, those of no kind last. */
+    internal fun kinds(presets: List<String>): Map<String, List<String>> = presets.sortedBy { '/' !in it }.groupBy { it.substringBefore('/', "Others") }
 
     fun show(act: Activity, tid: String?, changed: () -> Unit) {
         val store = SettingsStore.of(act)

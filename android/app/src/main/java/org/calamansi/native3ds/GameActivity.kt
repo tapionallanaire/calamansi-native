@@ -899,8 +899,14 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
                 sheet.setMessage(
                     "Records everything you press, from the start of the game, and plays it back. A recording fits only the save you had when you made it. " +
                         "Both start the game again, and unsaved progress is lost.",
-                ).setPositiveButton(if (recording.saved.isFile) "Record anew" else "Start recording") { _, _ -> restart(ButtonRecording.Mode.RECORDING) }
-                if (recording.saved.isFile) sheet.setNeutralButton("Play the recording") { _, _ -> restart(ButtonRecording.Mode.PLAYING) }
+                )
+                // the button a pad starts on doesn't replace a recording
+                if (recording.saved.isFile) {
+                    sheet.setPositiveButton("Play the recording") { _, _ -> restart(ButtonRecording.Mode.PLAYING) }
+                        .setNeutralButton("Record anew") { _, _ -> restart(ButtonRecording.Mode.RECORDING) }
+                } else {
+                    sheet.setPositiveButton("Start recording") { _, _ -> restart(ButtonRecording.Mode.RECORDING) }
+                }
             }
         }
         showSafely(sheet)

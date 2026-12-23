@@ -24,6 +24,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import org.calamansi.native3ds.R;
+import org.calamansi.native3ds.TouchControls;
 import org.calamansi.native3ds.ingame.MenuKeys;
 
 import java.util.Map;
@@ -150,7 +151,7 @@ public class Sheet extends AlertDialog.Builder {
         }
         View f = d.getCurrentFocus();
         if (f != null && !f.isInTouchMode()) f.requestFocus();   // the frame shows on what the dialog focused first
-        if (w != null && game(getContext()) != null) startForPad(d, w.getDecorView());
+        if (w != null && game(getContext()) != null && TouchControls.controllerConnected()) startForPad(d, w.getDecorView());
         return d;
     }
 

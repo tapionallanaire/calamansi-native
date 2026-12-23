@@ -2,6 +2,7 @@ package org.calamansi.native3ds
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Typeface
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
@@ -41,6 +42,7 @@ class GameKeyboard(private val act: Activity) {
             if (prompt.optBoolean("multiline")) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE else setSingleLine()
             if (prompt.optBoolean("password")) {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                typeface = Typeface.DEFAULT // a password's is another
             }
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setText(prompt.optString("text", ""))

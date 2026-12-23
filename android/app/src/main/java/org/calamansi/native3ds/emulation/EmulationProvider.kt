@@ -47,11 +47,17 @@ class EmulationProvider : DocumentsProvider() {
         } else {
             file(parent).listFiles().orEmpty().forEach { add(result, "$parent/${it.name}") }
         }
+        result.setNotificationUri(context!!.contentResolver, children(parent))
         return result
     }
 
     /** Also for the file managers that take a whole folder. */
     override fun isChildDocument(parent: String, id: String) = parent == ROOT || id == parent || id.startsWith("$parent/")
+
+    /** What a file manager watches while it shows the folder. */
+    private fun children(parent: String) = DocumentsContract.buildChildDocumentsUri("${context!!.packageName}.files", parent)
+
+    private fun changed(parent: String) = context!!.contentResolver.notifyChange(children(parent), null)
 
     private fun file(id: String): File {
         val place = id.substringBefore('/')
@@ -87,11 +93,13 @@ class EmulationProvider : DocumentsProvider() {
             .first { !below(folder, it).exists() }
         val made = below(folder, free)
         if (!(if (type == Document.MIME_TYPE_DIR) made.mkdir() else made.createNewFile())) throw FileNotFoundException("$free can't be made")
+        changed(parent)
         return "$parent/$free"
     }
 
     override fun deleteDocument(id: String) {
         if ('/' !in id || !file(id).deleteRecursively()) throw FileNotFoundException("$id can't be deleted")
+        changed(id.substringBeforeLast('/'))
     }
 
     override fun renameDocument(id: String, name: String): String {
@@ -99,6 +107,7 @@ class EmulationProvider : DocumentsProvider() {
         if (parent.isEmpty()) throw FileNotFoundException("$id keeps its name")
         val to = below(file(parent), name)
         if (to.exists() || !file(id).renameTo(to)) throw FileNotFoundException("$id can't be renamed")
+        changed(parent)
         return "$parent/$name"
     }
 
@@ -106,8 +115,8 @@ class EmulationProvider : DocumentsProvider() {
         private const val ROOT = "root"
         private const val TITLE = BuildConfig.APP_NAME + " files"
 
-        /** What a file manager calls them, and where they are in the emulation's folder (`UserPath` in backend/cal3ds-common). */
-        private val FOLDERS = linkedMapOf("plugins" to ("Plugins" to "sdmc/luma/plugins"), "textures" to ("Saved textures" to "dump/textures"))
+        /** What a file manager calls them, and where they are in a folder of saves: "User folder" in backend/DESIGN.md. */
+        private val FOLDERS = linkedMapOf("plugins" to ("Plugins" to "user/sdmc/luma/plugins"), "textures" to ("Saved textures" to "emulation/dump/textures"))
 
         private val ROOT_COLUMNS = arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_FLAGS, Root.COLUMN_TITLE, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_ICON)
         private val DOCUMENT_COLUMNS = arrayOf(
@@ -119,7 +128,7 @@ class EmulationProvider : DocumentsProvider() {
             val key = place.substringAfter('@', "")
             val path = FOLDERS[place.substringBefore('@')]?.second
             if (path == null || key.isNotEmpty() && !GameKey.isKey(key)) throw FileNotFoundException("There is no $place")
-            return File(LibraryBridge.userDir(context, key), path)
+            return File(GameKey.dataDir(context, key), path)
         }
 
         /** [path] in [folder]. Fails for one that leads out of it, by its dots or by a link. */
