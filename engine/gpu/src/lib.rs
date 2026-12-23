@@ -861,6 +861,7 @@ impl Gpu {
         // tiles of a buffer the GPU keeps whole into others of it, see Hardware::set_held
         #[cfg(feature = "vulkan")]
         if let Some(hardware) = self.resources.hardware.as_mut() {
+            hardware.copied((input, span(input_width, input_skip)), (output, span(output_width, output_skip)));
             let lines = match (input_width, output_width) {
                 (0, _) | (_, 0) => Some((0, 0, 0)),
                 (a, b) if a == b => Some((a, input_skip, output_skip)),

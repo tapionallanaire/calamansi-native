@@ -8039,6 +8039,170 @@ mod tests {
         assert!(colors.len() > 8, "only {} colors", colors.len());
     }
 
+    /// models get smooth edges in the buffer they are drawn into also where that isn't the one a screen is transferred
+    /// from: made smaller or copied into it, or drawn over it as a picture. one models read, a shadow map, stays exact.
+    /// the scene's buffer is cleared by a fill, or by one of half of it and a rectangle drawn over it all.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn models_are_smoothed_in_buffers_that_reach_a_screen_by_way_of_another() {
+        const SCREEN: u32 = 0x10_0000;
+        const LINEAR: u32 = 0x20_0000;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Way {
+            Transferred { wide: bool },
+            Drawn,
+            ReadByModels,
+        }
+        let ways = [Way::Transferred { wide: true }, Way::Transferred { wide: false }, Way::Drawn, Way::ReadByModels];
+        for (way, by_rectangle, reuse) in ways.into_iter().flat_map(|way| [(way, false, true), (way, true, true), (way, true, false)]) {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            hardware.samples = 4;
+            (hardware.surface_reuse, hardware.overwrite_discard) = (reuse, reuse);
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            let width = if way == (Way::Transferred { wide: true }) { 64 } else { 32 };
+            let mut scene = target_registers();
+            sized(&mut scene, width, 32);
+            // depth always written
+            scene[REG_DEPTH_COLOR_MASK] |= 1 << 12;
+            scene[REG_DEPTH_BUFFER_ADDRESS] = 0x8000 >> 3;
+            // depth without a stencil, which the rectangle would leave
+            scene[REG_DEPTH_BUFFER_FORMAT] = 2;
+            let mut rectangle = scene.clone();
+            rectangle[REG_DEPTH_COLOR_MASK] |= 1 | 1 << 4;
+            let mut picture = target_registers();
+            sized(&mut picture, 32, 32);
+            picture[REG_COLOR_BUFFER_ADDRESS] = SCREEN >> 3;
+            picture[REG_DEPTH_BUFFER_ADDRESS] = 0xC000 >> 3;
+            picture[REG_TEXTURE_CONFIG] = 1;
+            picture[REG_TEXTURE0_DIMENSIONS] = 32 | (32 << 16);
+            picture[REG_TEXTURE0_ADDRESS] = COLOR >> 3;
+            picture[0x0C0] = 0x3 | (0x3 << 16);
+            for stage in [0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8] {
+                picture[stage] = 0xF | (0xF << 16);
+            }
+            let mut model = cover(-0.5, RED);
+            for (vertex, [x, y, z]) in model.iter_mut().zip([[-0.9, -0.8, -0.3], [0.9, -0.5, -0.5], [-0.2, 0.9, -0.7]]) {
+                vertex.clip = [x, y, z, 1.0];
+            }
+            let mut over = cover(-0.5, RED);
+            if way == Way::ReadByModels {
+                picture[REG_DEPTH_COLOR_MASK] |= 1 << 12;
+                over[1].clip[2] = -0.6;
+            }
+            let transfer = |input, output, input_width, tiled| hardware::Transfer {
+                input,
+                output,
+                input_width,
+                input_height: 32,
+                output_width: 32,
+                output_height: 32,
+                copy: (32, 32),
+                scale: (input_width / 32, 1),
+                flip: false,
+                input_linear: false,
+                output_tiled: tiled,
+                input_format: ColorFormat::Rgba8,
+                output_format: ColorFormat::Rgba8,
+                keep_alpha: false,
+            };
+            for _ in 0..4 {
+                for (addr, size) in [(COLOR, width * 32 * 4), (0x8000, width * 32 * 3)] {
+                    let size = if by_rectangle { size / 2 } else { size };
+                    let fill = vec![0u8; size as usize];
+                    memory.write(addr, &fill);
+                    resources.hardware.as_mut().unwrap().filled(addr, &fill).unwrap();
+                }
+                if by_rectangle {
+                    let corners = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]];
+                    let of = |[x, y]: [f32; 2]| Vertex { clip: [x, y, 0.0, 1.0], ..cover(0.0, [0.0; 4]).remove(0) };
+                    rasterize_shaded(&rectangle, &mut memory, &mut resources, &corners.map(of));
+                }
+                rasterize_shaded(&scene, &mut memory, &mut resources, &model);
+                match way {
+                    Way::Transferred { .. } => {
+                        let down = transfer(COLOR, SCREEN, width, true);
+                        assert!(resources.hardware.as_mut().unwrap().display_transfer(&mut memory, &down).unwrap());
+                    }
+                    Way::Drawn | Way::ReadByModels => {
+                        rasterize_shaded(&picture, &mut memory, &mut resources, &over);
+                    }
+                }
+                let shown = transfer(SCREEN, LINEAR, 32, false);
+                assert!(resources.hardware.as_mut().unwrap().display_transfer(&mut memory, &shown).unwrap());
+            }
+            resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+            let mut drawn = vec![0u8; (width * 32 * 4) as usize];
+            memory.read(COLOR, &mut drawn);
+            let between = drawn.as_chunks::<4>().0.iter().filter(|&p| !matches!(ColorFormat::Rgba8.decode(p)[0], 0 | 255)).count();
+            assert_eq!(between > 10, way != Way::ReadByModels, "{way:?}, by a rectangle {by_rectangle}, reuse {reuse}: {between} pixels between the model's color and none");
+        }
+    }
+
+    /// the bottom screen's picture drawn into the first rows of the top one's buffer, which a fill of those alone clears,
+    /// has smooth edges too, and the rows past them keep what the top one's drew.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn models_are_smoothed_in_the_rows_a_fill_cleared_and_the_rest_is_kept() {
+        const LINEAR: u32 = 0x20_0000;
+        const DEPTHS: u32 = 0x8000;
+        let mut results = Vec::new();
+        for samples in [1, 4] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            hardware.samples = samples;
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            let mut model = cover(-0.5, RED);
+            for (vertex, [x, y, z]) in model.iter_mut().zip([[-0.9, -0.8, -0.3], [0.9, -0.5, -0.5], [-0.2, 1.0, -0.7]]) {
+                vertex.clip = [x, y, z, 1.0];
+            }
+            for picture in 0..8 {
+                let height = if picture % 2 == 0 { 32 } else { 24 };
+                let mut scene = target_registers();
+                sized(&mut scene, 32, height);
+                scene[REG_DEPTH_COLOR_MASK] |= 1 << 12;
+                scene[REG_DEPTH_BUFFER_ADDRESS] = DEPTHS >> 3;
+                let hardware = resources.hardware.as_mut().unwrap();
+                // in two halves, as titles give both of the console's fill units one
+                let half = 32 * height * 4 / 2;
+                for addr in [COLOR, COLOR + half, DEPTHS, DEPTHS + half] {
+                    let fill = vec![0u8; half as usize];
+                    memory.write(addr, &fill);
+                    hardware.filled(addr, &fill).unwrap();
+                }
+                rasterize_shaded(&scene, &mut memory, &mut resources, &model);
+                let transfer = hardware::Transfer {
+                    input: COLOR,
+                    output: LINEAR,
+                    input_width: 32,
+                    input_height: height,
+                    output_width: 32,
+                    output_height: height,
+                    copy: (32, height),
+                    scale: (1, 1),
+                    flip: false,
+                    input_linear: false,
+                    output_tiled: false,
+                    input_format: ColorFormat::Rgba8,
+                    output_format: ColorFormat::Rgba8,
+                    keep_alpha: false,
+                };
+                assert!(resources.hardware.as_mut().unwrap().display_transfer(&mut memory, &transfer).unwrap());
+            }
+            resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+            let mut drawn = vec![0u8; 32 * 32 * 4];
+            memory.read(COLOR, &mut drawn);
+            results.push(drawn.as_chunks::<4>().0.iter().map(|p| ColorFormat::Rgba8.decode(p)[0]).collect::<Vec<_>>());
+        }
+        let between = |rows: &[u8]| rows.iter().filter(|&&red| red != 0 && red != 255).count();
+        let (bottom, top) = results[1].split_at(32 * 24);
+        assert_eq!(between(&results[0]), 0);
+        assert!(between(bottom) > 10, "{} pixels between the model's color and none", between(bottom));
+        // the top's own edges are there still, and all else is as without
+        assert!(between(top) > 2, "{} pixels between left of the top's", between(top));
+        assert!(results[0].iter().zip(&results[1]).all(|(off, on)| off == on || (*on != 0 && *on != 255)));
+    }
+
     /// a texture that is the whole of a color buffer the GPU just drew is
     /// sampled straight from the buffer's image, unflipped by the shader, the
     /// same as from a copy of it, clamped, repeated and mirrored.

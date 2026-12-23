@@ -459,13 +459,32 @@ struct TransferView {
 /// what the samples of a buffer hold of it. what else writes the buffer makes that nothing (transition_image).
 #[derive(Clone, Copy)]
 enum SamplesHold {
-    Nothing,
+    /// and what took them, for Timing::smoothed
+    Nothing(&'static str),
     /// what was drawn last, but it wasn't stored
     Dropped,
-    /// the clear the buffer had since
-    Clear(PendingClear),
+    /// the clear the buffer had since, over so much of it
+    Clear(PendingClear, vk::Rect2D),
     /// what was drawn, over so much of it
-    Drawn(vk::Extent2D),
+    Drawn(vk::Rect2D),
+}
+
+/// whether a rectangle holds all of another.
+fn holds(whole: vk::Rect2D, part: vk::Rect2D) -> bool {
+    let ends = |r: vk::Rect2D| (r.offset.x + r.extent.width as i32, r.offset.y + r.extent.height as i32);
+    let ((x, y), (px, py)) = (ends(whole), ends(part));
+    whole.offset.x <= part.offset.x && whole.offset.y <= part.offset.y && px <= x && py <= y
+}
+
+/// what two rectangles share, nothing of a size where they are apart.
+fn shared(a: vk::Rect2D, b: vk::Rect2D) -> vk::Rect2D {
+    let span = |a: i32, a_len: u32, b: i32, b_len: u32| {
+        let start = a.max(b);
+        (start, (a + a_len as i32).min(b + b_len as i32).max(start) - start)
+    };
+    let (x, width) = span(a.offset.x, a.extent.width, b.offset.x, b.extent.width);
+    let (y, height) = span(a.offset.y, a.extent.height, b.offset.y, b.extent.height);
+    vk::Rect2D { offset: vk::Offset2D { x, y }, extent: vk::Extent2D { width: width as u32, height: height as u32 } }
 }
 
 impl Image {
@@ -592,11 +611,11 @@ fn transition_image(
     img: &mut Image,
     new_layout: vk::ImageLayout,
 ) {
+    if matches!(new_layout, vk::ImageLayout::TRANSFER_DST_OPTIMAL | vk::ImageLayout::GENERAL) {
+        img.samples_hold = SamplesHold::Nothing("written");
+    }
     if img.layout == new_layout {
         return;
-    }
-    if matches!(new_layout, vk::ImageLayout::TRANSFER_DST_OPTIMAL | vk::ImageLayout::GENERAL) {
-        img.samples_hold = SamplesHold::Nothing;
     }
     let stage_access = |layout: vk::ImageLayout| {
         let (mut stage, mut access) = layout_stage_access(layout);
@@ -663,6 +682,15 @@ impl PendingClear {
                 };
                 Self::Depth(vk::ClearDepthStencilValue { depth: float_depth(depth), stencil })
             }
+        }
+    }
+
+    fn same(self, other: Self) -> bool {
+        match (self, other) {
+            // SAFETY: any bytes are a u32
+            (Self::Color(a), Self::Color(b)) => unsafe { a.uint32 == b.uint32 },
+            (Self::Depth(a), Self::Depth(b)) => a.depth == b.depth && a.stencil == b.stencil,
+            _ => false,
         }
     }
 
@@ -746,7 +774,7 @@ struct Surface {
     transferred: u64,
     /// of a depth buffer, the color buffer last drawn with it since it was cleared, 0 for none.
     depth_drawn: u32,
-    /// the batch that last went on drawing multisampled into what it held, see Hardware::goes_on.
+    /// the batch that last went on drawing multisampled into what it held, see Hardware::lost.
     samples_asked: u64,
     /// the batch being recorded when a screen last asked for the surface's picture, or
     /// when it was made, see UNSHOWN_BATCHES.
@@ -1671,6 +1699,10 @@ struct Timing {
     /// the render pass target each mark's segment drew into, by command buffer, and the
     /// one being recorded: (address, width, height, depth attached).
     targets: HashMap<vk::CommandBuffer, Vec<Option<PassTarget>>>,
+    /// with anti-aliasing of models, their draws by buffer and what kept their edges from being smoothed, "smoothed"
+    /// for nothing; and the draws reading a buffer by the one they go into, flat pictures apart
+    smoothed: HashMap<(u32, u32, u32, &'static str), u32>,
+    reads: HashMap<(u32, u32, bool), u32>,
     current_target: Option<PassTarget>,
     /// milliseconds, render passes and draws per target, see add_times.
     per_target: HashMap<PassTarget, (f64, u32, u32)>,
@@ -1787,6 +1819,14 @@ fn draws_model(draw: &Draw) -> bool {
     let Geometry::Placed { vertices, .. } = draw.geometry else { return true };
     let Some(first) = vertices.first() else { return false };
     vertices.iter().take(12).any(|v| v.z != first.z || v.inv_w != first.inv_w)
+}
+
+/// whether a draw is of one rectangle at most, as a picture laid over a buffer is.
+fn draws_picture(draw: &Draw) -> bool {
+    match draw.geometry {
+        Geometry::Placed { indices, .. } => indices.len() <= 6,
+        Geometry::Shaded(shading) => shading.primitives.triangles() <= 2,
+    }
 }
 
 /// a display transfer's registers, taken apart
@@ -2709,13 +2749,13 @@ pub struct Hardware {
     /// push all active graphics bindings whenever descriptors are pushed (workaround for Qualcomm Adreno VK_KHR_push_descriptor)
     push_all: bool,
     /// skip readback/upload of overlapping surfaces when a full-surface opaque quad provably overwrites every pixel
-    overwrite_discard: bool,
+    pub(super) overwrite_discard: bool,
     /// keep tiled render targets on the GPU when read/transferred as the trailing rows of a taller power-of-two texture
     leading_surface: bool,
     /// keep tiled surface row copies, in-surface tile copies, in-place tiled downscales, and undrawn margin copies on the GPU
     gpu_tile_ops: bool,
     /// what the GPU drew moves between surfaces over the same memory without a trip through it, off with ZAKURO_SURFACE_REUSE=0
-    surface_reuse: bool,
+    pub(super) surface_reuse: bool,
     /// draws sample a whole RGBA8 surface where it was drawn, see direct_source, off with ZAKURO_DIRECT_TEXTURES=0
     direct_textures: bool,
     /// the presenter draws screens straight from their surfaces, see samples_screens, off with ZAKURO_DIRECT_SCREENS=0
@@ -2782,8 +2822,13 @@ pub struct Hardware {
     rendering: Option<(usize, Option<usize>)>,
     /// the samples a pixel of that has.
     rendering_samples: u32,
+    /// what of its buffers one with more than one covers, and the next draw's would, see samples_into.
+    rendering_area: vk::Rect2D,
+    draw_area: vk::Rect2D,
+    /// what kept that from having more than one, for Timing::smoothed
+    rendering_why: &'static str,
     /// the samples a pixel of a screen's models gets, 1 with anti-aliasing off, see samples_into.
-    samples: u32,
+    pub(super) samples: u32,
     /// which images the driver makes w/ MULTISAMPLED, those a compute shader writes second
     samples_of_one: [bool; 2],
     /// the samples asked for when it was made
@@ -3009,7 +3054,7 @@ impl Hardware {
                     multisampled: false,
                     samples_of_one: false,
                     samples: None,
-                    samples_hold: SamplesHold::Nothing,
+                    samples_hold: SamplesHold::Nothing("new"),
                     usage: vk::ImageUsageFlags::empty(),
                     aspect_views: None,
                     pooled: None,
@@ -3129,6 +3174,9 @@ impl Hardware {
                 uploads: false,
                 rendering: None,
                 rendering_samples: 1,
+                rendering_area: vk::Rect2D::default(),
+                draw_area: vk::Rect2D::default(),
+                rendering_why: "",
                 samples,
                 samples_of_one,
                 samples_asked: multisampling_asked,
@@ -3161,6 +3209,8 @@ impl Hardware {
                         current: Work::Other,
                         deferred: None,
                         targets: HashMap::new(),
+                        smoothed: HashMap::new(),
+                        reads: HashMap::new(),
                         current_target: None,
                         per_target: HashMap::new(),
                         vertices: HashMap::new(),
@@ -3259,12 +3309,18 @@ impl Hardware {
     /// whether a draw would replace rows that another buffer over the same
     /// memory drew and memory lacks, were its triangles placed on the CPU,
     /// where replaces can see them cover its scissor. a draw the GPU shades
-    /// has that buffer brought down first, a wait for the GPU.
+    /// has that buffer brought down first, a wait for the GPU. or whether it would replace what a buffer multisampled
+    /// for a screen holds, so its samples can start anew, see samples_into.
     pub(super) fn replaces_if_placed(&self, draw: &Draw) -> bool {
-        if !self.surface_reuse && !self.overwrite_discard {
+        let multisampled = self.samples > 1
+            && self.surfaces.iter().any(|s| !s.retired && s.addr == draw.target && s.width == draw.width && self.lately(s.modelled) && self.lately(s.transferred));
+        if !self.surface_reuse && !self.overwrite_discard && !multisampled {
             return false;
         }
         let may = may_replace(draw);
+        if multisampled && (may.color || may.depth) {
+            return true;
+        }
         let drawn_over = |addr: u32, kind: Kind| {
             let len = draw.width * draw.height * kind.bytes();
             self.surfaces.iter().any(|s| {
@@ -3563,7 +3619,7 @@ impl Hardware {
                 multisampled,
                 samples_of_one,
                 samples: None,
-                samples_hold: SamplesHold::Nothing,
+                samples_hold: SamplesHold::Nothing("new"),
                 usage,
                 aspect_views,
                 pooled,
@@ -3854,6 +3910,18 @@ impl Hardware {
                     &sample[..6], &sample[6..12], &sample[12..18]
                 );
             }
+            if !timing.smoothed.is_empty() {
+                let mut smoothed: Vec<_> = timing.smoothed.drain().collect();
+                smoothed.sort_unstable();
+                let mut reads: Vec<_> = timing.reads.drain().collect();
+                reads.sort_unstable_by_key(|&(_, draws)| std::cmp::Reverse(draws));
+                log::info!(
+                    target: "zakuro_gpu::times",
+                    "model draws: {}; buffers read: {}",
+                    smoothed.iter().map(|((addr, width, height, why), draws)| format!("0x{addr:08X} {width}x{height} {why} {draws}")).collect::<Vec<_>>().join(", "),
+                    reads.iter().take(16).map(|((from, into, flat), draws)| format!("0x{from:08X} into 0x{into:08X}{} {draws}", if *flat { " flat" } else { "" })).collect::<Vec<_>>().join(", ")
+                );
+            }
             log::info!(target: "zakuro_gpu::times", "GPU draw time by target over {TIMED_BATCHES} batches: {}", top.join("; "));
             timing.totals = [0.0; WORK_NAMES.len()];
             timing.batches = 0;
@@ -4083,7 +4151,6 @@ impl Hardware {
                 _ => &mut surface.image,
             };
             transition_image(&self.device, self.commands, &mut self.barriers, img, target_layout);
-            img.samples_hold = SamplesHold::Nothing;
             img.view
         };
         let scale = self.scale;
@@ -4113,6 +4180,20 @@ impl Hardware {
                     .layer_count(1)
             })
             .collect();
+        // the samples can start with the rows cleared, titles draw the bottom screen's picture into part of the top one's
+        // buffer. a fill in two halves is one clear
+        let before = self.drawn_image_ref(index, twin).samples_hold;
+        self.drawn_image_mut(index, twin).samples_hold = match (rect.as_slice(), before) {
+            ([cleared], SamplesHold::Clear(clear, held)) if cleared.rect.extent.width == area.extent.width && clear.same(PendingClear::new(kind, pixel)) => {
+                let (a, b) = (cleared.rect, held);
+                let (start, end) = (a.offset.y.min(b.offset.y), (a.offset.y + a.extent.height as i32).max(b.offset.y + b.extent.height as i32));
+                let apart = (end - start) as u32 > a.extent.height + b.extent.height || b.extent.width != a.extent.width;
+                let both = vk::Rect2D { offset: vk::Offset2D { x: 0, y: start }, extent: vk::Extent2D { width: area.extent.width, height: (end - start) as u32 } };
+                SamplesHold::Clear(clear, if apart { a } else { both })
+            }
+            ([cleared], _) => SamplesHold::Clear(PendingClear::new(kind, pixel), cleared.rect),
+            _ => SamplesHold::Nothing("cleared in part"),
+        };
         // safe bc we're recording, outside rendering, on an image in the attachment layout, made to be rendered into, the rectangles inside it
         unsafe {
             self.unfenced = true;
@@ -6703,7 +6784,7 @@ impl Hardware {
             }
             _ => depth,
         };
-        let samples = if self.samples == 1 { 1 } else { self.samples_into(color, render_depth, draw, depth_write) };
+        let samples = if self.samples == 1 { 1 } else { self.samples_into(color, render_depth, draw, depth_write, replaces, (left, bottom, right, top)) };
         // what stands in for a translated program's pipeline (the interpreter) has the program staged and bound anyway
         // what's dynamic gets set below instead of held by the pipeline
         let dynamic = self.dynamic;
@@ -6731,7 +6812,8 @@ impl Hardware {
         if real {
             let needs_clear = self.surfaces[color].pending_clear[0].is_some()
                 || render_depth.is_some_and(|d| self.surfaces[d].pending_clear[0].is_some());
-            if self.rendering != Some((color, render_depth)) || self.rendering_samples != samples || needs_clear {
+            let elsewhere = samples > 1 && self.draw_area != self.rendering_area;
+            if self.rendering != Some((color, render_depth)) || self.rendering_samples != samples || elsewhere || needs_clear {
                 self.end_rendering();
                 self.barrier();
                 self.begin_rendering(color, render_depth, samples);
@@ -7078,7 +7160,7 @@ impl Hardware {
                 PendingClear::Depth(value) => self.device.cmd_clear_depth_stencil_image(self.commands, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &value, &range),
             }
         }
-        self.drawn_image_mut(index, twin).samples_hold = SamplesHold::Clear(clear);
+        self.drawn_image_mut(index, twin).samples_hold = SamplesHold::Clear(clear, self.drawn_size(index, twin).into());
         self.unfenced = true;
         self.uploads = true;
     }
@@ -7135,31 +7217,111 @@ impl Hardware {
     }
 
     /// the samples a pixel of the rendering a draw goes into has. more than one only for a buffer that a screen is
-    /// transferred from and models are drawn into, so what titles draw to read again (shadow maps, reflections,
-    /// buffers of numbers) stays as exact as with anti-aliasing off. both are known from the pictures before, as
-    /// a rendering can't change its samples: the first picture of a scene has the edges it would have without.
-    fn samples_into(&mut self, color: usize, depth: Option<usize>, draw: &Draw, depth_write: bool) -> u32 {
+    /// transferred from, itself or by way of another, and models are drawn into, so what titles draw to read again
+    /// (shadow maps, reflections, buffers of numbers) stays as exact as with anti-aliasing off. both are known from
+    /// the pictures before, as a rendering can't change its samples: the first picture of a scene has the edges it
+    /// would have without.
+    /// it covers what of the buffers the samples can start with, and has to hold the rectangle of the window drawn into.
+    fn samples_into(
+        &mut self,
+        color: usize,
+        depth: Option<usize>,
+        draw: &Draw,
+        depth_write: bool,
+        replaces: Replaces,
+        (left, bottom, right, top): (i32, i32, i32, i32),
+    ) -> u32 {
         if draw.depth.is_some() && depth_write && draws_model(draw) {
             self.surfaces[color].modelled = self.batch;
         }
-        let samples = if self.rendering == Some((color, depth)) { self.rendering_samples } else { self.samples_from(color, depth) };
+        // or as a picture over all of it, drawn with two triangles. a shadow map is read by models
+        if !depth_write && draws_picture(draw) && self.lately(self.surfaces[color].transferred) {
+            for drawn in draw.textures.iter().flatten().filter_map(|bound| bound.drawn) {
+                if let Some((source, _)) = self.texture_source(&drawn) {
+                    let (from, into) = (&self.surfaces[source], &self.surfaces[color]);
+                    if source != color && from.width >= into.width && from.height >= into.height {
+                        self.surfaces[source].transferred = self.batch;
+                    }
+                }
+            }
+        }
+        let whole = vk::Rect2D::from(self.drawn_size(color, false));
+        let scale = self.surface_scale(color);
+        let sx = self.surfaces[color].scale_x(scale, self.gpu_tile_ops);
+        let drawn = vk::Rect2D {
+            offset: vk::Offset2D { x: left * sx as i32, y: bottom * scale as i32 },
+            extent: vk::Extent2D { width: (right - left) as u32 * sx, height: (top - bottom) as u32 * scale },
+        };
+        let clearing = [Some(color), depth].into_iter().flatten().any(|index| self.surfaces[index].pending_clear[0].is_some());
+        let goes_on = self.rendering == Some((color, depth)) && !clearing && (self.rendering_samples == 1 || holds(self.rendering_area, drawn));
+        let samples = if goes_on {
+            self.draw_area = self.rendering_area;
+            self.rendering_samples
+        } else {
+            // samples can start anew where the draw leaves nothing of what a buffer held. Echoes fills half of its scene's
+            // buffer, then draws a rectangle over all of it
+            for (index, replaced) in [(Some(color), replaces.color), (depth, replaces.depth)] {
+                if let Some(index) = index.filter(|&index| replaced && self.surfaces[index].pending_clear[0].is_none()) {
+                    let clear = PendingClear::new(self.surfaces[index].kind, &[0; 4]);
+                    self.drawn_image_mut(index, false).samples_hold = SamplesHold::Clear(clear, whole);
+                }
+            }
+            self.draw_area = whole;
+            self.rendering_why = self.unsmoothed(color, depth, drawn).unwrap_or("smoothed");
+            if self.rendering_why == "smoothed" { self.samples } else { 1 }
+        };
+        if let Some(timing) = &mut self.timing {
+            let s = &self.surfaces[color];
+            if draw.depth.is_some() && draws_model(draw) {
+                *timing.smoothed.entry((s.addr, s.width, s.height, self.rendering_why)).or_default() += 1;
+            }
+            for drawn in draw.textures.iter().flatten().filter_map(|bound| bound.drawn) {
+                *timing.reads.entry((drawn.addr, s.addr, !draws_model(draw))).or_default() += 1;
+            }
+        }
         if let Some(depth) = depth.filter(|_| draw.depth.is_some() && depth_write) {
             self.surfaces[depth].depth_drawn = self.surfaces[color].addr;
         }
         samples
     }
 
-    /// samples_into for a rendering about to begin
-    fn samples_from(&mut self, color: usize, depth: Option<usize>) -> u32 {
+    /// notes the buffers a copy brings to a screen, for samples_into: out of the tiled rows it reads, into tiled ones a
+    /// screen's picture comes from, or none for the screen's own. the scene can be drawn in a buffer apart, Echoes draws
+    /// its twice as wide and has it made smaller over the start of itself. noted whether the GPU or the CPU copies it.
+    /// takes the address and length of both, and their widths where the copy has them.
+    pub(crate) fn copied(&mut self, input: (u32, u32), output: Option<(u32, u32)>, widths: Option<(u32, u32)>) {
+        if self.samples == 1 {
+            return;
+        }
+        let within = |s: &Surface, (addr, len): (u32, u32), width: Option<u32>| {
+            !s.retired && s.tiled && matches!(s.kind, Kind::Color(_)) && s.overlaps(addr, len) && width.is_none_or(|width| width == s.width)
+        };
+        if output.is_none_or(|output| self.surfaces.iter().any(|s| self.lately(s.transferred) && within(s, output, widths.map(|w| w.1)))) {
+            let batch = self.batch;
+            self.surfaces.iter_mut().filter(|s| within(s, input, widths.map(|w| w.0))).for_each(|s| s.transferred = batch);
+        }
+    }
+
+    /// what keeps a rendering about to begin from more than one sample a pixel, see samples_into
+    /// draw_area comes down to what the samples can start with
+    fn unsmoothed(&mut self, color: usize, depth: Option<usize>, drawn: vk::Rect2D) -> Option<&'static str> {
         let lately = |batch: u64| self.lately(batch);
         let s = &self.surfaces[color];
         // the driver starts and ends the samples as the buffer's one pixel, else they are kept beside it
         let own = s.image.samples_of_one;
-        if !(lately(s.modelled) && lately(s.transferred) && s.image.multisampled) || (own && depth.is_none()) || (!own && self.twins) {
-            return 1;
+        let never = [
+            (!lately(s.modelled), "no models"),
+            (!lately(s.transferred), "not shown"),
+            (!s.image.multisampled, "too large"),
+            (own && depth.is_none(), "no depth"),
+            (!own && self.twins, "in between"),
+        ];
+        if let Some((_, why)) = never.into_iter().find(|(is, _)| *is) {
+            return Some(why);
         }
-        let (addr, area) = (s.addr, self.drawn_size(color, false));
-        let mut goes = own || self.goes_on(color, area);
+        let addr = s.addr;
+        let color_lost = if own { None } else { self.lost(color, drawn) };
+        let mut depth_lost = None;
         if let Some(depth) = depth {
             // a model drawn again over itself passes the test only where the depth is the same, for each sample. Pokemon
             // draws its normals into another buffer first, for the outlines, so that one counts as a screen's too. from
@@ -7171,29 +7333,32 @@ impl Hardware {
                     first.transferred = batch;
                 }
             }
-            goes &= self.goes_on(depth, area);
+            depth_lost = self.lost(depth, drawn);
         }
-        if goes { self.samples } else { 1 }
+        color_lost.or(depth_lost)
     }
 
-    /// whether a multisampled rendering of an area can go on with what a buffer holds: a clear, or the samples of one
-    /// before. those are stored from now on, which they are only where a title lately went on with them
-    fn goes_on(&mut self, index: usize, area: vk::Extent2D) -> bool {
+    /// what keeps a multisampled rendering of a rectangle from going on with what a buffer holds, which it can with a clear or
+    /// with the samples of one before. those are stored from now on, which they are only where a title lately went on with them
+    fn lost(&mut self, index: usize, drawn: vk::Rect2D) -> Option<&'static str> {
         if self.surfaces[index].pending_clear[0].is_none() {
-            let (holds, asks) = match self.drawn_image_ref(index, false).samples_hold {
-                SamplesHold::Nothing => (false, false),
-                SamplesHold::Dropped => (false, true),
-                SamplesHold::Clear(_) => (true, false),
-                SamplesHold::Drawn(held) => (held.width >= area.width && held.height >= area.height, true),
-            };
-            if asks {
+            let hold = self.drawn_image_ref(index, false).samples_hold;
+            if matches!(hold, SamplesHold::Dropped | SamplesHold::Drawn(_)) {
                 self.surfaces[index].samples_asked = self.batch;
             }
-            if !holds {
-                return false;
+            let why = match hold {
+                SamplesHold::Nothing(why) => Some(why),
+                SamplesHold::Dropped => Some("not stored"),
+                SamplesHold::Clear(_, held) | SamplesHold::Drawn(held) => {
+                    self.draw_area = shared(self.draw_area, held);
+                    (!holds(held, drawn)).then_some("smaller")
+                }
+            };
+            if why.is_some() {
+                return why;
             }
         }
-        self.made_samples(index, false)
+        (!self.made_samples(index, false)).then_some("no memory")
     }
 
     /// whether a batch is one of the last few pictures'
@@ -7234,10 +7399,11 @@ impl Hardware {
 
     /// the image a rendering into a buffer keeps its samples in, the clear it starts them with, none for what they held,
     /// and whether they are stored. none at all for the driver to start and end them as the buffer's one pixel
-    fn samples_for(&mut self, index: usize, twin: bool, clear: Option<PendingClear>, area: vk::Extent2D) -> Option<(vk::ImageView, Option<PendingClear>, bool)> {
-        let (clear, held) = match (clear, std::mem::replace(&mut self.drawn_image_mut(index, twin).samples_hold, SamplesHold::Nothing)) {
-            (Some(clear), _) | (None, SamplesHold::Clear(clear)) => (Some(clear), area),
-            (None, SamplesHold::Drawn(held)) if held.width >= area.width && held.height >= area.height => (None, held),
+    fn samples_for(&mut self, index: usize, twin: bool, clear: Option<PendingClear>, area: vk::Rect2D) -> Option<(vk::ImageView, Option<PendingClear>, bool)> {
+        let clear = match (clear, std::mem::replace(&mut self.drawn_image_mut(index, twin).samples_hold, SamplesHold::Nothing("drawn without"))) {
+            (Some(clear), _) => Some(clear),
+            (None, SamplesHold::Clear(clear, held)) if holds(held, area) => Some(clear),
+            (None, SamplesHold::Drawn(held)) if holds(held, area) => None,
             _ => return None,
         };
         if !self.made_samples(index, twin) {
@@ -7250,7 +7416,7 @@ impl Hardware {
         };
         let (device, commands, mut barriers) = (self.device.clone(), self.commands, 0);
         let image = self.drawn_image_mut(index, twin);
-        image.samples_hold = if store { SamplesHold::Drawn(held) } else { SamplesHold::Dropped };
+        image.samples_hold = if store { SamplesHold::Drawn(area) } else { SamplesHold::Dropped };
         let samples = image.samples.as_mut()?;
         transition_image(&device, commands, &mut barriers, samples, layout);
         let view = samples.view;
@@ -7260,6 +7426,7 @@ impl Hardware {
 
     fn begin_rendering(&mut self, color: usize, depth: Option<usize>, samples: u32) {
         self.mark_pass(color, depth.is_some());
+        self.rendering_area = self.draw_area;
         self.begin_rendering_into(color, depth, false, self.surface_scale(color), samples);
         self.rendering = Some((color, depth));
         self.rendering_samples = samples;
@@ -7303,7 +7470,7 @@ impl Hardware {
             .find(|kept| kept.image == image);
         let Some(kept) = found else { return false };
         if layout == vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL {
-            kept.samples_hold = SamplesHold::Nothing;
+            kept.samples_hold = SamplesHold::Nothing("drawn without");
         }
         transition_image(&self.device, self.commands, &mut self.barriers, kept, layout);
         true
@@ -7318,17 +7485,24 @@ impl Hardware {
         self.renderings += 1;
         let surface = &self.surfaces[color];
         let sx = surface.scale_x(scale, self.gpu_tile_ops);
-        let area = vk::Rect2D {
+        let whole = vk::Rect2D {
             offset: vk::Offset2D { x: 0, y: 0 },
             extent: vk::Extent2D { width: surface.width * sx, height: surface.height * scale },
         };
+        let area = if samples > 1 && !twin { self.rendering_area } else { whole };
+        if area != whole {
+            // a clear of all of it still waiting is more than the rendering's
+            self.materialize_clear(color, twin);
+            depth.into_iter().for_each(|depth| self.materialize_clear(depth, twin));
+            self.barrier();
+        }
         let color_image = self.drawn_image(color, twin);
         let depth_image = depth.map(|d| self.drawn_image(d, twin));
         // b4 the layouts, a clear the rendering can't start with gets recorded on its own, in another
-        let color_clear = self.attachment_clear(color_image.view, area.extent);
-        let depth_clear = depth_image.and_then(|image| self.attachment_clear(image.view, area.extent));
+        let color_clear = self.attachment_clear(color_image.view, whole.extent);
+        let depth_clear = depth_image.and_then(|image| self.attachment_clear(image.view, whole.extent));
         let color_samples = match samples > 1 && !self.surfaces[color].image.samples_of_one {
-            true => self.samples_for(color, twin, color_clear, area.extent),
+            true => self.samples_for(color, twin, color_clear, area),
             false => None,
         };
         let color_hold = self.drawn_image_ref(color, twin).samples_hold;
@@ -7365,9 +7539,9 @@ impl Hardware {
             None => attachment(color_image.view, layout, color_clear),
         }];
         let depth_samples = match depth {
-            Some(depth) if samples > 1 => self.samples_for(depth, twin, depth_clear, area.extent),
+            Some(depth) if samples > 1 => self.samples_for(depth, twin, depth_clear, area),
             Some(depth) => {
-                self.drawn_image_mut(depth, twin).samples_hold = SamplesHold::Nothing;
+                self.drawn_image_mut(depth, twin).samples_hold = SamplesHold::Nothing("drawn without");
                 None
             }
             None => None,
@@ -8198,6 +8372,10 @@ impl Hardware {
         }
         let tiled = !t.input_linear;
         let rows = t.copy.1 * t.scale.1;
+        if tiled {
+            let output = (t.output, t.output_width * t.output_height * output_kind.bytes());
+            self.copied((t.input, t.input_width * rows * input_kind.bytes()), t.output_tiled.then_some(output), Some((t.input_width, t.output_width)));
+        }
         // into or out of a buffer the GPU keeps whole, see set_held
         let held_input = if tiled { self.held_at(t.input, t.input_width * rows * input_kind.bytes()) } else { None };
         let held_output = if t.output_tiled { self.held_at(t.output, t.output_width * t.output_height * output_kind.bytes()) } else { None };
@@ -8267,9 +8445,6 @@ impl Hardware {
                 break (source, target);
             }
         };
-        if tiled && !t.output_tiled {
-            self.surfaces[source].transferred = self.batch;
-        }
         // the transfer shader works in whole scaled pixels; a squeezed buffer on either side
         // goes through memory, its blits taking care of the columns
         if self.squeezed(source) || self.squeezed(target) {
@@ -11596,7 +11771,7 @@ mod tests {
                 multisampled: false,
                 samples_of_one: false,
                 samples: None,
-                samples_hold: SamplesHold::Nothing,
+                samples_hold: SamplesHold::Nothing("new"),
                 usage: vk::ImageUsageFlags::empty(),
                 aspect_views: None,
                 pooled: None,

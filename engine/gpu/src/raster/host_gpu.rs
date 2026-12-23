@@ -289,6 +289,15 @@ impl HostGpu {
         }
     }
 
+    /// see Hardware::copied, only Vulkan draws multisampled
+    pub(crate) fn copied(&mut self, input: (u32, u32), output: (u32, u32)) {
+        match self {
+            HostGpu::Vulkan(hardware) => hardware.copied(input, Some(output), None),
+            #[cfg(feature = "gles")]
+            HostGpu::Gles(_) => {}
+        }
+    }
+
     pub(crate) fn texture_copy<M: GpuMemory>(&mut self, memory: &mut M, input: u32, output: u32, size: u32) -> Result<bool, String> {
         match self {
             HostGpu::Vulkan(hardware) => hardware.texture_copy(memory, input, output, size),
