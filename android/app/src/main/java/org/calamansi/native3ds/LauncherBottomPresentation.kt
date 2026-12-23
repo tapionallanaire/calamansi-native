@@ -21,7 +21,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import org.calamansi.native3ds.home.GameStart
 import org.calamansi.native3ds.settings.Control
 import org.calamansi.native3ds.settings.Row
 import org.calamansi.native3ds.settings.Scope
@@ -79,6 +78,9 @@ class LauncherBottomPresentation(
         val hasDump: Boolean,
         /** There is a way to play it, now or after a build. */
         val playable: Boolean,
+        /** It has a file emulation can start. */
+        val emulates: Boolean,
+        val encrypted: Boolean,
         val icon: Bitmap?,
         val activeBuildName: String?,
         val activeBuildTid: String?,
@@ -295,13 +297,14 @@ class LauncherBottomPresentation(
             else -> Ui.button(context, if (first.hasDump) "Build for native play" else "Choose the game file", Ui.Kind.PRIMARY) { host.onBottomBuild(first.tid) }
         }
         Ui.add(card, if (main == null) details else Ui.pair(context, main, details), 16)
-        if (main != null && !first.plays && first.hasDump && GameStart.emulationWorks) {
+        if (main != null && !first.plays && first.emulates) {
             Ui.add(card, Ui.button(context, "Play now with emulation", Ui.Kind.TONAL) { host.onBottomEmulate(first.tid) }, 8)
         }
         update = {
             latest?.let { now ->
                 Ui.status(state, when {
                     now.plays -> "Ready to play"
+                    now.encrypted -> "The game file is encrypted"
                     !now.playable -> "Not supported yet"
                     now.outdated -> "Needs to be built again"
                     now.hasDump -> "Not built yet"

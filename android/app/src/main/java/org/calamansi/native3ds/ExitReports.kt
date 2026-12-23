@@ -10,6 +10,8 @@ import android.util.Log
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import org.calamansi.native3ds.emulation.Emulation
+import org.calamansi.native3ds.home.GameStart
+import org.calamansi.native3ds.home.Library
 import org.calamansi.native3ds.settings.Way
 import java.io.File
 import java.text.SimpleDateFormat
@@ -103,7 +105,11 @@ object ExitReports {
                 return null
             }
             val how = exit?.let(::describe) ?: "ended without closing, and Android kept no record of how"
-            if ((kind == "crash" || kind == "hang") && Emulation.routeFor(ended.titleId).way == Way.NATIVE) Emulation.nativeCrashed(app, ended.titleId)
+            if ((kind == "crash" || kind == "hang") && GameStart.lastWay(app, ended.titleId) == Way.NATIVE) {
+                Emulation.nativeCrashed(app, ended.titleId)
+                // its tile says how it runs now
+                if (GameStart.emulationWorks) app.mainExecutor.execute { Library.refresh(app) }
+            }
             val saved = report(app, kind, "${ended.name} $how", flight(app), exit, exits)
             return if ((kind == "crash" || kind == "hang") && ended.state == GameSession.State.STARTING) FailedStart(ended, saved) else null
         }

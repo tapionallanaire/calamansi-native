@@ -52,7 +52,8 @@ class EmulationSettingsTest {
         val waits = SettingsTable.rows.flatMap { it.emulation.orEmpty() }.toSet()
         assertEquals(setOf("play_coins"), waits - of().keys - byCall)
         val listed = root("crates/ctr-android/src/emulation_features.tsv").lines().filter { it.isNotEmpty() && !it.startsWith("#") }.map { it.substringBefore('\t') }
-        assertEquals("a row the backend's list can never show", setOf("play_coins"), waits - listed.toSet())
+        val unused = setOf("play_coins", "web_api_url", "network_token", "use_artic_base_controller")
+        assertEquals("a row the backend's list can never show", unused, waits - listed.toSet())
         assertEquals("a name no row has", emptySet<String>(), listed.toSet() - waits)
     }
 

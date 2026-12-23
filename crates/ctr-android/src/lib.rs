@@ -11,6 +11,7 @@ mod awakening;
 mod content;
 mod emulation;
 mod input;
+mod library;
 mod performance;
 mod screens;
 mod session;

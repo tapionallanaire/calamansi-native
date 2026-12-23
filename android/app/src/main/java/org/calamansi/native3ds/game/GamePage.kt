@@ -244,7 +244,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
     }
 
     private fun stepArea(by: Int) {
-        val shown = GameAreas.shown(tid, probe()::has)
+        val shown = GameAreas.shown(tid, builds(), probe()::has)
         val now = area
         val next = if (now == null) (if (by > 0) shown.first() else shown.last()).name else GameAreas.step(shown, now, by)
         if (next != now || inside != null) goTo(next)
@@ -255,7 +255,10 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     // ---- the big button ----
 
-    private fun main() = GameAreas.main(route.way, building == Building.RUNS || building == Building.WAITS, facts.built, facts.outdated.isNotEmpty(), facts.dump.isNotEmpty())
+    /** Without a profile there is nothing to build; while emulation is not here the area is shown as ever. */
+    private fun builds() = !GameStart.emulationWorks || Emulation.canPlayNatively(tid)
+
+    private fun main() = GameAreas.main(route.way, building == Building.RUNS || building == Building.WAITS, facts.built, facts.outdated.isNotEmpty(), facts.dump.isNotEmpty(), facts.locked)
 
     private fun primary() {
         when (main()) {
@@ -286,13 +289,13 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     /** What else can be done with the game as it is: the other way to play it, or the way back to native play. */
     private fun secondButton(): View? {
-        if (!GameStart.emulationWorks) return null
+        if (!GameStart.emulationWorks || facts.locked) return null
         val reason = Emulation.look(tid).reason
         val ready = facts.dump.isNotEmpty() && building == Building.NO
         return when {
             reason == Reason.CRASHED -> Ui.button(act, "Try native again", Ui.Kind.TONAL) { Emulation.tryNativeAgain(act, tid); reload() }
-            route.way == Way.EMULATION && ready && (reason == Reason.OUTDATED || reason == Reason.NOT_BUILT) ->
-                Ui.button(act, if (reason == Reason.OUTDATED) "Build again" else "Build for native play", Ui.Kind.TONAL) {
+            route.way == Way.EMULATION && ready && (reason == Reason.OUTDATED || reason == Reason.MOD || reason == Reason.NOT_BUILT) ->
+                Ui.button(act, if (reason == Reason.NOT_BUILT) "Build for native play" else "Build again", Ui.Kind.TONAL) {
                     Seams.home.build(act, tid)
                     building = buildState()
                     goTo(SettingsTable.AREA_BUILD)
@@ -354,7 +357,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     /** Where the focus starts: on the first tile, or on an area's first row and not on Back over it. */
     private fun first(column: ViewGroup): View? {
-        if (area == null) return column.findViewWithTag(GameAreas.shown(tid, probe()::has).first().name)
+        if (area == null) return column.findViewWithTag(GameAreas.shown(tid, builds(), probe()::has).first().name)
         val all = PadFocus.focusables(column)
         if (!wide && all.size > 1) all.removeAt(0)
         return PadFocus.first(all)
@@ -400,12 +403,12 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     private fun way(): View = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
-        Ui.add(this, Ui.statusChip(act, if (route.way == Way.EMULATION) "Runs in emulation" else "Native play"), 0, Ui.wrap())
-        val line = GameAreas.line(main(), route.way, route.why)
+        Ui.add(this, Ui.statusChip(act, if (facts.locked) "Encrypted" else if (route.way == Way.EMULATION) "Runs in emulation" else "Native play"), 0, Ui.wrap())
+        val line = GameAreas.line(main(), route.way, route.why, facts.locked)
         // the chip has said it already
         if (line != "Runs natively.") Ui.add(this, Ui.small(act, line), 4)
         holds?.problem?.let { Ui.add(this, Ui.status(act, it, R.color.pn_danger), 4) }
-        if (holds?.rebuild == true && holds?.problem == null) Ui.add(this, Ui.status(act, "Its update or mods changed. It is built again before it starts.", R.color.pn_accent), 4)
+        if (holds?.rebuild == true && holds?.problem == null && route.way == Way.NATIVE) Ui.add(this, Ui.status(act, "Its update or mods changed. It is built again before it starts.", R.color.pn_accent), 4)
     }
 
     /** The game at the left of a wide page. */
@@ -447,7 +450,7 @@ internal class GamePageWindow(val act: Activity, val tid: String, private var ar
 
     private fun tiles(column: LinearLayout) {
         val probe = probe()
-        val shown = GameAreas.shown(tid, probe::has)
+        val shown = GameAreas.shown(tid, builds(), probe::has)
         val room = act.resources.configuration.screenWidthDp.coerceAtMost(MAX_DP) - if (wide) PANEL_DP + GAP_DP + 40 else 40
         val across = if (room >= 700) 3 else 2
         if (wide) column.addView(View(act), LinearLayout.LayoutParams(1, dp(4)))

@@ -3,6 +3,8 @@ package org.calamansi.native3ds.home
 import android.content.Context
 import org.calamansi.native3ds.DumpHeader
 import org.calamansi.native3ds.appPrefs
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.Optional
@@ -14,8 +16,21 @@ object GameFolders {
     const val PREF = "game_folders"
     private const val DEPTH = 3
 
-    /** A 3DS game file. [titleId] is null when its header doesn't say. */
-    class Found(val path: String, val bytes: Long, val changed: Long, val titleId: String?, val encrypted: Boolean)
+    /** A 3DS game file. [titleId] is null when its header doesn't say. The rest only the emulation's reader tells. */
+    class Found(
+        val path: String, val bytes: Long, val changed: Long, val titleId: String?, val encrypted: Boolean,
+        /** As the game calls itself, "" when it doesn't. */
+        val name: String = "",
+        /** It was read whole: it is a game, and the one its title ID says. */
+        val told: Boolean = false,
+        /** A .cia, which emulation starts only once it is installed. */
+        val packed: Boolean = false,
+        /** Not one of the player's files: the copy installed for emulation. */
+        val installed: Boolean = false,
+    ) {
+        /** Whether a build for native play can be made from it. */
+        val builds: Boolean get() = !installed && isGameFile(File(path).name)
+    }
 
     /** A game with a profile, and the words its file's name has when the header doesn't help. */
     class Known(val tid: String, val words: List<String>)
@@ -64,16 +79,46 @@ object GameFolders {
     private val read = ConcurrentHashMap<String, Optional<Found>>()
 
     /** The games' files in [folders] and the folders in them. Reads their headers: not on the main thread. */
-    fun scan(folders: List<File>): List<Found> = folders.asSequence()
+    fun scan(folders: List<File>): List<Found> = files(folders, NATIVE).mapNotNull(::found)
+
+    /** The files with one of these [endings] in [folders]. */
+    fun files(folders: List<File>, endings: Set<String>): List<File> = folders.asSequence()
         .flatMap { root ->
             root.walkTopDown().maxDepth(DEPTH).onEnter { it == root || !it.name.startsWith(".") && it.name != "Android" }
         }
-        .filter { it.isFile && isGameFile(it.name) }
+        .filter { isGameFile(it.name, endings) && it.isFile }
         .distinctBy(::real)
-        .mapNotNull(::found)
         .toList()
 
-    fun isGameFile(name: String) = !name.startsWith(".") && name.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf("3ds", "cci", "cxi", "cia")
+    /** What native play is built from. */
+    val NATIVE = setOf("3ds", "cci", "cxi", "cia")
+
+    /** What emulation reads: also homebrew, and the compressed and bundled files of other emulators. */
+    val EMULATED = NATIVE + setOf("app", "3dsx", "elf", "axf", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia")
+
+    fun isGameFile(name: String, endings: Set<String> = NATIVE) = !name.startsWith(".") && name.substringAfterLast('.', "").lowercase(Locale.ROOT) in endings
+
+    internal fun merge(files: List<File>, rows: JSONArray): List<Found> {
+        val told = (0 until rows.length()).map(rows::getJSONObject).associateBy { it.getString("path") }
+        val asked = files.mapTo(HashSet()) { it.path }
+        return files.mapNotNull { file -> told[file.path]?.let(::found) ?: if (file.path in told || !isGameFile(file.name)) null else found(file) } +
+            told.values.filter { it.getString("path") !in asked }.mapNotNull(::found)
+    }
+
+    private fun found(row: JSONObject): Found? {
+        if (!row.optBoolean("game", true)) return null
+        val file = File(row.getString("path"))
+        val id = row.getString("title_id")
+        return Found(
+            file.path, file.length(), file.lastModified(), if (id == NO_ID) homebrewId(file.name) else id, row.getBoolean("encrypted"),
+            name = row.getString("name"), told = true, packed = row.getBoolean("package"), installed = row.getBoolean("installed"),
+        )
+    }
+
+    private const val NO_ID = "0000000000000000"
+
+    /** Homebrew has no title ID, and the app files what it keeps of a game under one: made from the file's name, so it moves with it. */
+    internal fun homebrewId(name: String) = "00000000%08X".format(Locale.ROOT, name.lowercase(Locale.ROOT).hashCode())
 
     /** What [file] is; null for an update or DLC. */
     fun found(file: File): Found? = read.getOrPut("${file.path}|${file.length()}|${file.lastModified()}") {
@@ -88,7 +133,8 @@ object GameFolders {
 
     /**
      * Which file is which game. The header decides; the name only for a file whose header names no game with a profile, as
-     * another region's copy does. A file that names another game with a profile is never taken by its name.
+     * another region's copy does. A file that names another game with a profile is never taken by its name, and neither is
+     * one that emulation can play as the game it is.
      */
     fun match(files: List<Found>, known: List<Known>): Matched {
         val ids = known.mapTo(HashSet()) { it.tid }
@@ -96,14 +142,18 @@ object GameFolders {
         val games = known.associate { game ->
             val own = files.filter { it.titleId == game.tid }
             val named = files.filter { f ->
-                f.titleId !in ids && game.words.isNotEmpty() && File(f.path).name.lowercase(Locale.ROOT).let { n -> game.words.all(n::contains) }
+                !f.told && f.titleId !in ids && game.words.isNotEmpty() && File(f.path).name.lowercase(Locale.ROOT).let { n -> game.words.all(n::contains) }
             }
             named.mapTo(taken) { it.path }
             game.tid to own.sortedByDescending { it.changed } + named.sortedByDescending { it.changed }
         }
-        val others = files.filter { f -> f.titleId != null && f.titleId !in ids && f.path !in taken && f.titleId.startsWith("00040000") }
+        val others = files.filter { f -> f.titleId != null && f.titleId !in ids && f.path !in taken && (f.told || f.titleId.startsWith("00040000")) }
         return Matched(games.filterValues { it.isNotEmpty() }, others.sortedByDescending { it.changed }.groupBy { it.titleId!! })
     }
+
+    /** The copies of a game, those of most use first: an encrypted one last, before it one that must be installed or can't be built. */
+    fun likeliest(copies: List<Found>, builds: Boolean): List<Found> =
+        copies.sortedBy { if (it.encrypted) 2 else if (if (builds) !it.builds else it.packed) 1 else 0 }
 
     /** A game's name from its file's: without its ending, numbers in front and what stands in brackets. */
     fun nameOf(path: String): String {
