@@ -150,7 +150,39 @@ public class Sheet extends AlertDialog.Builder {
         }
         View f = d.getCurrentFocus();
         if (f != null && !f.isInTouchMode()) f.requestFocus();   // the frame shows on what the dialog focused first
+        if (w != null && game(getContext()) != null) startForPad(d, w.getDecorView());
         return d;
+    }
+
+    /**
+     * Over a game the pad's confirm works at once. After a touch nothing has the focus, and a confirm button, unlike the D-pad, doesn't bring it back. The
+     * window has to have the focus first, or the touch mode comes back with it
+     */
+    private static void startForPad(AlertDialog d, View decor) {
+        decor.getViewTreeObserver().addOnWindowFocusChangeListener(new android.view.ViewTreeObserver.OnWindowFocusChangeListener() {
+            @Override public void onWindowFocusChanged(boolean has) {
+                if (!has) return;
+                decor.getViewTreeObserver().removeOnWindowFocusChangeListener(this);
+                decor.post(() -> {
+                    View start = decor.isInTouchMode() && d.getCurrentFocus() == null ? start(d, decor) : null;
+                    if (start == null) return;
+                    start.requestFocusFromTouch();
+                    if (start instanceof ListView && ((ListView) start).getCheckedItemPosition() >= 0) ((ListView) start).setSelection(((ListView) start).getCheckedItemPosition());
+                });
+            }
+        });
+    }
+
+    /** What a pad starts on: a list with something to choose, then what is in the dialog, then the button that confirms */
+    private static View start(AlertDialog d, View decor) {
+        Button yes = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        boolean confirms = yes != null && yes.getVisibility() == View.VISIBLE;
+        ListView l = d.getListView();
+        if (l != null && (l.getCount() > 1 || !confirms)) return l;
+        java.util.ArrayList<View> all = new java.util.ArrayList<>();
+        decor.addFocusables(all, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+        for (View v : all) if (v != l && !(v instanceof Button) && !(v instanceof ScrollView)) return v;
+        return confirms ? yes : all.isEmpty() ? null : all.get(0);
     }
 
     /** Held sideways, the keyboard leaves room for the field or for the title: then the title, which TalkBack has said, makes room */
