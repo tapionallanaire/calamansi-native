@@ -93,7 +93,7 @@ ZAKURO_GLES_TIMES	diagnostic			`1` logs what the OpenGL ES renderer spends its t
 ZAKURO_GLSL_DUMP	test			Folder a test writes translated vertex programs to (`zakuro_gpu::shader::glsl` tests)
 ZAKURO_GPU_SHADERS	switch			`1` forces PICA200 vertex shading on the GPU even on mobile/integrated GPUs, except on Qualcomm's own driver (see `CALAMANSI_SAFE_GPU_SHADERS`) (`zakuro_gpu::raster::hardware`; default off on mobile/integrated where CPU NEON batch shading avoids geometry-shader stalls)
 ZAKURO_GPU_TILE_OPS	switch	5	0	`1` keeps same-layout surface row copies, in-surface tiled texture copies, in-place tiled display transfers, and undrawn depth-margin copies on the GPU (`zakuro_gpu::raster::hardware`, e.g. Fire Emblem Echoes bloom mip chain and shadow/depth surfaces); eliminates per-frame synchronous GPU readback stalls; games with `baseline < 5` stay on `0`
-ZAKURO_GPU_TIMES	diagnostic			`1` enables Vulkan pipeline statistics queries when supported (`zakuro_gpu::raster::hardware`)
+ZAKURO_GPU_TIMES	diagnostic			`1` enables Vulkan pipeline statistics queries when supported, and with `ZAKURO_MSAA` logs for each buffer how many model draws were smoothed or what kept them from it (`zakuro_gpu::raster::hardware`)
 ZAKURO_HANDLES	diagnostic			Headless runner `1` prints open kernel handle summary at exit
 ZAKURO_HOT	diagnostic			Headless runner number of top interpreter hot spots to print at exit (default `15`)
 ZAKURO_IDLE	switch			Headless runner `0` disables skipping idle CPU spin loops (default `1`)
