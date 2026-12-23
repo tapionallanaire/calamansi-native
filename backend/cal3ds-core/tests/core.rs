@@ -8,7 +8,7 @@
 //! | C++ | here |
 //! |---|---|
 //! | `core/core_timing.cpp` | `cal3ds-kernel` `timing.rs`, `perf.rs` (clock governor), `cal3ds-common` `host/queue.rs` |
-//! | `core/run_ahead_policy.cpp` | `cal3ds-core` `run_ahead_policy/tests.rs`, `cal3ds-mem` `run_ahead_ram/tests.rs`, `cal3ds-api` `state.rs`, `cal3ds-hle` `fs/tests.rs` (reads at once) |
+//! | `core/run_ahead_policy.cpp` | `cal3ds-core` `run_ahead_policy/tests.rs`, `cal3ds-mem` `run_ahead_ram/tests.rs`, [`a_checkpoint_is_read_to_its_last_byte_and_not_beyond`], `cal3ds-hle` `fs/tests.rs` (reads at once) |
 //! | `core/file_sys/cia_install.cpp` | `cal3ds-hle` `am_install/tests.rs` |
 //! | `core/file_sys/path_parser.cpp` | `cal3ds-fs` `disk.rs` |
 //! | `core/hle/kernel/hle_ipc.cpp` | `cal3ds-kernel` `ipc/tests.rs` |
@@ -28,7 +28,7 @@ use cal3ds_api::gpu::{GpuWait, RasterizerHooks};
 use cal3ds_api::host::{Host, HostEvent, InputState};
 use cal3ds_api::regions::*;
 use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, SinkType};
-use cal3ds_api::{PAddr, Settings, VAddr};
+use cal3ds_api::{PAddr, Settings, StateError, StateMode, StateReader, StateWriter, VAddr};
 use cal3ds_common::base::{Be32, bit_fields, sign_extend};
 use cal3ds_common::logging::checked::{Role, set_role};
 use cal3ds_core::{Backend, OpenRequest, RunOutcome};
@@ -81,6 +81,24 @@ fn bit_fields_in_both_byte_orders() {
         assert_eq!(bytemuck::bytes_of(&bits), [0xC7, 0x3F, 0x54, 0x55]);
         assert_eq!(bytemuck::bytes_of(&Be32::new(bits.0)), [0x55, 0x54, 0x3F, 0xC7]);
     }
+}
+
+/// `RunAheadWriter` and `RunAheadReader`.
+#[test]
+fn a_checkpoint_is_read_to_its_last_byte_and_not_beyond() {
+    let mut data = Vec::new();
+    let mut w = StateWriter::new(&mut data, StateMode::RunAhead);
+    w.pod(&0xDEAD_BEEFu32);
+    w.pod(&-1_234_567_890_123i64);
+    w.slice(&[10u16, 20, 30, 40, 50]);
+    w.slice::<u32>(&[]);
+    w.bytes(&[1, 2, 3, 4]);
+
+    let mut r = StateReader::new(&data, StateMode::RunAhead);
+    assert_eq!((r.pod(), r.pod()), (Ok(0xDEAD_BEEFu32), Ok(-1_234_567_890_123i64)));
+    assert_eq!((r.vec(), r.vec()), (Ok(vec![10u16, 20, 30, 40, 50]), Ok(Vec::<u32>::new())));
+    assert_eq!((r.bytes(4), r.remaining()), (Ok(&[1, 2, 3, 4][..]), 0));
+    assert_eq!(r.pod::<u32>(), Err(StateError::Truncated));
 }
 
 #[test]
