@@ -1,0 +1,639 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from azahar-rf src/android/app/src/main/jni/native.cpp. Copyright Citra / Azahar Emulator Project contributors.
+//! Unit `rf-delta-jni-session`: runs titles, one at a time, and what the app can do to the one that runs.
+
+use cal3ds_api::Settings;
+use cal3ds_api::host::{Display, HostCommand, HostEvent};
+use cal3ds_common::files::{UserDirs, UserPath};
+use cal3ds_common::logging::{self, LogConfig, PROFILING, diagnostics};
+use cal3ds_common::settings::{Field, PlayTime, Value, build};
+use cal3ds_common::settings_files::{SettingsFiles, reset_native_execution_once};
+use cal3ds_common::{hitch_tracker, host};
+use cal3ds_core::host_input::GcAdapter;
+use cal3ds_core::{BackendHandle, OpenError, OpenRequest, RunOutcome, bundled_mods, loader, run_ahead_policy};
+use cal3ds_fs::LoadError;
+use cal3ds_hle::loader_api::FileType;
+use cal3ds_kernel::perf::PerfResults;
+use parking_lot::{Condvar, Mutex};
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+use super::rooms::Rooms;
+use super::{BackendSession, settings_for};
+use crate::host::AndroidHost;
+use crate::runtime::{DebugHooks, DriverChoice, Surfaces, choose_driver, open_driver_redirected};
+
+const LOG: &str = "Frontend";
+/// Android installs, and lets an app run, only what is called like a library.
+const NCE_RUNNER: &str = "libcal3ds-nce-runner.so";
+
+/// Where things are on this device.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    /// The folder of the user: saves, settings, keys, states.
+    pub user: PathBuf,
+    pub cache: PathBuf,
+    /// The app's own files, that the user does not see.
+    pub files: PathBuf,
+    pub native_libraries: PathBuf,
+    /// Name of the app.
+    pub package: String,
+    pub api_level: i32,
+}
+
+/// How a run ended. The names are those of `Core::System::ResultStatus`, which the app has texts for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum RunResult {
+    /// The app stopped it.
+    Success,
+    /// The program ended, or the user did not want to go on after an error.
+    ShutdownRequested,
+    ErrorGetLoader,
+    ErrorLoader,
+    ErrorLoader_ErrorEncrypted,
+    ErrorLoader_ErrorInvalidFormat,
+    ErrorLoader_ErrorGbaTitle,
+    ErrorLoader_ErrorPatches,
+    ErrorLoader_ErrorPatchesInvalidTitle,
+    ErrorSystemFiles,
+    ErrorArticDisconnected,
+    ErrorN3DSApplication,
+    /// No graphics, or no memory.
+    ErrorUnknown,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ending {
+    pub result: RunResult,
+    /// For the log and the curious; the app has its own words for `result`.
+    pub details: String,
+}
+impl From<RunResult> for Ending {
+    fn from(result: RunResult) -> Self {
+        Self { result, details: String::new() }
+    }
+}
+impl From<OpenError> for Ending {
+    fn from(error: OpenError) -> Self {
+        use RunResult::*;
+        let result = match &error {
+            OpenError::NoDump => ErrorGetLoader,
+            OpenError::Encrypted => ErrorLoader_ErrorEncrypted,
+            OpenError::BadFormat => ErrorLoader_ErrorInvalidFormat,
+            OpenError::GbaTitle => ErrorLoader_ErrorGbaTitle,
+            OpenError::MissingSystemFiles(_) => ErrorSystemFiles,
+            OpenError::ArticDisconnected => ErrorArticDisconnected,
+            OpenError::Load(LoadError::Patches) => ErrorLoader_ErrorPatches,
+            OpenError::Load(LoadError::PatchesInvalidTitle) => ErrorLoader_ErrorPatchesInvalidTitle,
+            OpenError::Load(LoadError::N3dsApplication) => ErrorN3DSApplication,
+            OpenError::Load(_) => ErrorLoader,
+            OpenError::Vulkan(_) | OpenError::Io(_) => ErrorUnknown,
+        };
+        Self { result, details: error.to_string() }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Touch {
+    Down([f32; 2]),
+    Move([f32; 2]),
+    Up,
+}
+
+/// The title that runs, from before it is loaded.
+#[derive(Default)]
+struct Running {
+    title_id: u64,
+    /// Of the files, with what the app changed since. Without the turbo speed.
+    settings: Arc<Settings>,
+    /// `None` while the title loads.
+    handle: Option<BackendHandle>,
+    stop: bool,
+    paused: bool,
+    /// Whether to go on after an error.
+    answer: Option<bool>,
+    stats_wanted: bool,
+    stats: Option<PerfResults>,
+}
+
+struct Live {
+    /// Of the title that runs, or ran last: what it had to say at the end is still there.
+    host: Arc<AndroidHost>,
+    running: Option<Running>,
+    /// State to start the next title with.
+    start_state: Option<u32>,
+    game_card: Option<PathBuf>,
+    turbo: Option<f64>,
+    // A new host does not know these.
+    rotation: u8,
+    battery: Option<(u8, bool)>,
+    /// A finger came down on the touch screen, and has not been lifted.
+    touching: bool,
+}
+impl Live {
+    fn given(&self, settings: &Arc<Settings>) -> Arc<Settings> {
+        match self.turbo {
+            Some(frame_limit) if frame_limit != settings.frame_limit => {
+                Arc::new(Settings { frame_limit, ..Settings::clone(settings) })
+            }
+            _ => settings.clone(),
+        }
+    }
+    fn send(&self, command: HostCommand) -> bool {
+        let handle = self.running.as_ref().and_then(|running| running.handle.as_ref());
+        handle.inspect(|handle| handle.send(command)).is_some()
+    }
+    fn send_settings(&self) {
+        if let Some(running) = &self.running {
+            self.send(HostCommand::Settings(self.given(&running.settings)));
+        }
+    }
+}
+
+/// How far a long piece of work is. One at a time.
+#[derive(Default)]
+pub(super) struct Job {
+    one: Mutex<()>,
+    pub done: AtomicU64,
+    pub total: AtomicU64,
+    pub cancel: AtomicBool,
+}
+impl Job {
+    /// `work` gets a function that it tells what is done and how much there is, and that says whether to go on.
+    pub fn run<R>(&self, work: impl FnOnce(&mut dyn FnMut(u64, u64) -> bool) -> R) -> R {
+        let _one = self.one.lock();
+        self.done.store(0, Relaxed);
+        self.total.store(0, Relaxed);
+        self.cancel.store(false, Relaxed);
+        work(&mut |done, total| {
+            self.done.store(done, Relaxed);
+            self.total.store(total, Relaxed);
+            !self.cancel.load(Relaxed)
+        })
+    }
+}
+
+pub struct Frontend {
+    pub(super) places: Places,
+    pub(super) dirs: UserDirs,
+    pub surfaces: Surfaces,
+    pub gc_adapter: Arc<GcAdapter>,
+    pub(super) rooms: Rooms,
+    pub(super) play_time: Mutex<PlayTime>,
+    pub(super) job: Job,
+    /// 48x48 in RGB565, of the games that the app was told of.
+    pub(super) icons: Mutex<HashMap<PathBuf, Vec<u16>>>,
+    /// Held while a title runs.
+    one_title: Mutex<()>,
+    live: Arc<Mutex<Live>>,
+    /// An answer came, or the title has to stop.
+    changed: Condvar,
+    /// The driver, and the folder in which it finds its files instead of the system's.
+    driver: Mutex<(DriverChoice, Option<PathBuf>)>,
+    hooks: Mutex<DebugHooks>,
+    logs: AtomicBool,
+}
+
+impl Frontend {
+    pub fn new(places: Places) -> Self {
+        let dirs = UserDirs::new(places.user.clone());
+        let live = Arc::new(Mutex::new(Live {
+            host: AndroidHost::new(),
+            running: None,
+            start_state: None,
+            game_card: None,
+            turbo: None,
+            rotation: 0,
+            battery: None,
+            touching: false,
+        }));
+        let (config, running) = (dirs.path(UserPath::Config), live.clone());
+        let hooks = DebugHooks::new(move || {
+            let title_id = running.lock().running.as_ref().map_or(0, |running| running.title_id);
+            settings_for(&config, title_id)
+        });
+        Self {
+            play_time: Mutex::new(PlayTime::open_in(&dirs)),
+            places,
+            dirs,
+            surfaces: Surfaces::new(),
+            gc_adapter: Arc::new(GcAdapter::fed()),
+            rooms: Rooms::new(),
+            job: Job::default(),
+            icons: Mutex::default(),
+            one_title: Mutex::default(),
+            live,
+            changed: Condvar::new(),
+            driver: Mutex::new((DriverChoice::System, None)),
+            hooks: Mutex::new(hooks),
+            logs: AtomicBool::new(false),
+        }
+    }
+
+    /// Once, at the start of the app, before a driver is loaded: the log, and what a profiling build needs. Makes the
+    /// file of settings if there is none.
+    ///
+    /// # Safety
+    /// No other thread may read or write the environment meanwhile.
+    pub unsafe fn start(&self) {
+        let config = self.dirs.get(UserPath::Config);
+        match reset_native_execution_once(&config, &self.places.files.join("native_execution_reset")) {
+            Ok(0) | Err(_) => {}
+            Ok(count) => log::info!(target: LOG, "Native execution was turned off for {count} titles"),
+        }
+        let settings = self.files(0).map(|files| files.settings()).unwrap_or_default();
+        self.logs.store(true, Relaxed);
+        self.set_up_log(&settings);
+        log::info!(target: LOG, "Version: {} | {}-{}", build::FULL_NAME, build::BRANCH, build::DESCRIPTION);
+        log::info!(target: LOG, "Host CPU: {}", host::cpu_name());
+        // There is no decent way to get the OS version, so this is the API level instead.
+        log::info!(target: LOG, "Host OS: Android API level {}", self.places.api_level);
+        log::info!(target: LOG, "User directory path: {}", self.places.user.display());
+        if PROFILING {
+            // The driver reads its environment as it comes in. What the last run left is put with the logs, as the
+            // driver starts its log anew. Then `diag.txt` counts, and the driver is told where to write.
+            diagnostics::load_control_file(&self.places.user);
+            diagnostics::collect_files(&self.dirs.get(UserPath::Log));
+            // SAFETY: the caller's promise.
+            unsafe { diagnostics::prepare_driver_environment() };
+            logging::trace_markers::refresh_settings();
+            diagnostics::log_device_report();
+        }
+    }
+    fn set_up_log(&self, settings: &Settings) {
+        if self.logs.load(Relaxed) {
+            logging::init(LogConfig {
+                file: Some(self.dirs.get(UserPath::Log).join("azahar_log.txt")),
+                filter: settings.log_filter.clone(),
+                regex: settings.log_regex_filter.clone(),
+                instant: settings.instant_debug_log,
+            });
+        }
+    }
+
+    fn files(&self, title_id: u64) -> Option<SettingsFiles> {
+        SettingsFiles::open(&self.dirs.path(UserPath::Config), Some(title_id))
+            .inspect_err(
+                |error| log::error!(target: LOG, "The settings cannot be read, so the defaults count: {error}"),
+            )
+            .ok()
+    }
+    /// The settings of a title from the files, after telling them to all who are not the backend.
+    fn read_settings(&self, title_id: u64, host: &AndroidHost) -> Arc<Settings> {
+        let files = self.files(title_id);
+        let settings = files.as_ref().map(SettingsFiles::settings).unwrap_or_default();
+        let is_on = |name| files.as_ref().and_then(|files| files.app_value(name)) == Some(Value::Bool(true));
+        let lines = files.as_ref().map(SettingsFiles::input_lines).unwrap_or_default();
+        host.configure(&settings, &lines, Some(self.gc_adapter.clone()));
+        host.set_stick_dpad_swap(is_on("swap_left_stick_dpad"));
+        hitch_tracker::set_enabled(is_on("hitch_overlay_enable"));
+        self.set_up_log(&settings);
+        Arc::new(settings)
+    }
+    /// Of the running title, or those of the app.
+    pub(super) fn settings(&self) -> Arc<Settings> {
+        let running = self.live.lock().running.as_ref().map(|running| running.settings.clone());
+        running.unwrap_or_else(|| Arc::new(self.files(0).map(|files| files.settings()).unwrap_or_default()))
+    }
+
+    /// Runs a title until it ends or the app stops it, on a thread that the app has for it. `expects_second` if the app
+    /// brings a second window, which may come a moment later. A title that runs is stopped first.
+    pub fn run(&self, path: &Path, expects_second: bool) -> Ending {
+        self.stop();
+        let _one = self.one_title.lock();
+        log::info!(target: LOG, "Starting {}", path.display());
+        let ending = if path.as_os_str().is_empty() {
+            log::error!(target: LOG, "Failed to load ROM: No ROM specified");
+            RunResult::ErrorLoader.into()
+        } else {
+            let host = AndroidHost::new();
+            {
+                let mut live = self.live.lock();
+                host.set_rotation(live.rotation);
+                if let Some((percent, charging)) = live.battery {
+                    host.set_battery(percent, charging);
+                }
+                live.host = host.clone();
+                live.touching = false;
+                live.running = Some(Running::default());
+            }
+            self.open_and_play(path, expects_second, host).unwrap_or_else(Ending::from)
+        };
+        let mut live = self.live.lock();
+        live.running = None;
+        // It is for one start, also for one that failed.
+        live.start_state = None;
+        drop(live);
+        if ending.result != RunResult::Success {
+            log::info!(target: LOG, "The title ended: {:?} {}", ending.result, ending.details);
+        }
+        if PROFILING {
+            // The driver's log and what else was written for this game, to where the user finds it.
+            diagnostics::collect_files(&self.dirs.get(UserPath::Log));
+        }
+        ending
+    }
+
+    fn open_and_play(&self, path: &Path, expects_second: bool, host: Arc<AndroidHost>) -> Result<Ending, OpenError> {
+        // An Artic server would take the question for its number for the session, and is gone after it.
+        let mut title = loader::open(path, &self.dirs).ok();
+        let is_artic = title.as_ref().is_some_and(|title| title.file_type() == FileType::Artic);
+        let title_id = title.as_mut().filter(|_| !is_artic).and_then(|title| title.program_id().ok()).unwrap_or(0);
+        drop(title);
+        let settings = self.read_settings(title_id, &host);
+        let (start_state, game_card, opened_with) = {
+            let mut live = self.live.lock();
+            let given = live.given(&settings);
+            let running = live.running.as_mut().expect("put there by `run`");
+            (running.title_id, running.settings) = (title_id, settings.clone());
+            (live.start_state.take(), live.game_card.clone(), given)
+        };
+        if let Some(slot) = start_state {
+            log::info!(target: LOG, "Loading startup save state slot {slot}");
+        }
+
+        let windows = self.surfaces.for_open(expects_second);
+        let driver = {
+            let (choice, redirect) = &*self.driver.lock();
+            let redirect = redirect.as_deref().filter(|folder| settings.renderer_debug && folder.is_dir());
+            open_driver_redirected(choice, &self.places.native_libraries, redirect)
+        };
+        let request = OpenRequest {
+            dump: path.into(),
+            game_card,
+            user_dir: self.places.user.clone(),
+            cache_dir: self.places.cache.clone(),
+            bundled_mods: Some(bundled_mods::install(&self.places.files)),
+            settings: opened_with.clone(),
+            driver,
+            start_state,
+            nce_runner: Some(self.places.native_libraries.join(NCE_RUNNER)).filter(|file| file.is_file()),
+            room: Some(self.rooms.member.clone()),
+            movie: None,
+        };
+        let mut session = BackendSession::open(request, host.clone(), windows)?;
+        self.surfaces.attach(session.handle().gpu().clone());
+
+        let title_id = session.title_id();
+        let of_artic = is_artic.then(|| self.read_settings(title_id, &host));
+        {
+            let mut live = self.live.lock();
+            let running = live.running.as_mut().expect("put there by `run`");
+            (running.title_id, running.handle) = (title_id, Some(session.handle()));
+            if let Some(settings) = of_artic {
+                running.settings = settings;
+            }
+            // What the app did meanwhile.
+            let paused = running.paused;
+            if !paused {
+                host.enable_sensors(&self.places.package);
+            }
+            live.send(HostCommand::Pause(paused));
+            let given = live.given(&live.running.as_ref().expect("as above").settings);
+            if *given != *opened_with {
+                live.send(HostCommand::Settings(given));
+            }
+        }
+        self.play_time.lock().start(title_id);
+        let result = self.play(&mut session, &host);
+        self.play_time.lock().stop();
+        self.hooks.lock().end_session();
+        self.surfaces.detach();
+        // Before the session, so that nobody has a handle to one that is not there.
+        self.live.lock().running = None;
+        Ok(result.into())
+    }
+
+    fn play(&self, session: &mut BackendSession, host: &AndroidHost) -> RunResult {
+        loop {
+            let title_id = session.title_id();
+            {
+                let mut live = self.live.lock();
+                let running = live.running.as_mut().expect("there until this returns");
+                if running.stop {
+                    return RunResult::Success;
+                }
+                running.title_id = title_id;
+                // One that nobody asked for. The next question comes from `step_frame`.
+                running.answer = None;
+                if std::mem::take(&mut running.stats_wanted) {
+                    running.stats = Some(session.stats());
+                }
+            }
+            match session.step_frame() {
+                RunOutcome::Frame | RunOutcome::Paused => self.poll_hooks(session),
+                RunOutcome::Exited => return RunResult::ShutdownRequested,
+                RunOutcome::Fault => {
+                    host.disable_sensors();
+                    let mut live = self.live.lock();
+                    let wait = |live: &mut Live| {
+                        live.running.as_ref().is_some_and(|running| running.answer.is_none() && !running.stop)
+                    };
+                    self.changed.wait_while(&mut live, wait);
+                    let running = live.running.as_ref().expect("there until this returns");
+                    if !running.stop && running.answer != Some(true) {
+                        return RunResult::ShutdownRequested;
+                    }
+                    if !running.paused {
+                        host.enable_sensors(&self.places.package);
+                    }
+                }
+            }
+        }
+    }
+    fn poll_hooks(&self, session: &mut BackendSession) {
+        if !PROFILING {
+            return;
+        }
+        let Some(before) = self.live.lock().running.as_ref().map(|running| running.settings.clone()) else { return };
+        let mut settings = before.clone();
+        // ponytail: these come without the turbo speed, which ends when somebody changes a setting over adb.
+        self.hooks.lock().poll(&mut session.backend, &mut settings);
+        if !Arc::ptr_eq(&before, &settings)
+            && let Some(running) = &mut self.live.lock().running
+        {
+            running.settings = settings;
+        }
+    }
+
+    // From any thread of the app.
+
+    /// The one of the running title, for input and the answers of the user.
+    pub fn host(&self) -> Arc<AndroidHost> {
+        self.live.lock().host.clone()
+    }
+    /// A finger on a window, in its pixels. `false` if that is not the touch screen.
+    pub fn touch(&self, display: Display, touch: Touch) -> bool {
+        // The windows are asked without the lock, as they may be waiting for the renderer.
+        let (settings, host, touching) = {
+            let live = self.live.lock();
+            let Some(running) = &live.running else { return false };
+            (running.settings.clone(), live.host.clone(), live.touching)
+        };
+        let position = match touch {
+            Touch::Down([x, y]) => self.surfaces.touch(display, [(x + 0.5) as i32, (y + 0.5) as i32], false, &settings),
+            // Off the screen it stays at its edge.
+            Touch::Move([x, y]) if touching => self.surfaces.touch(display, [x as i32, y as i32], true, &settings),
+            Touch::Move(_) => return false,
+            Touch::Up => {
+                self.live.lock().touching = false;
+                host.touch(None);
+                return true;
+            }
+        };
+        if position.is_some() {
+            self.live.lock().touching = true;
+            host.touch(position);
+        }
+        position.is_some()
+    }
+    pub fn next_event(&self) -> Option<HostEvent> {
+        self.host().next_event()
+    }
+    /// Also counts for a title that still loads.
+    pub fn stop(&self) {
+        if let Some(running) = &mut self.live.lock().running {
+            running.stop = true;
+        }
+        self.changed.notify_all();
+    }
+    pub fn pause(&self, on: bool) {
+        let mut live = self.live.lock();
+        let Some(running) = &mut live.running else { return };
+        running.paused = on;
+        // While the title loads, it hears of this when it is there.
+        if live.send(HostCommand::Pause(on)) {
+            match on {
+                true => live.host.disable_sensors(),
+                false => live.host.enable_sensors(&self.places.package),
+            }
+        }
+    }
+    /// After [`HostEvent::GuestError`] or `ShaderCacheCrash`. The title stands still until then.
+    pub fn answer_error(&self, go_on: bool) {
+        if let Some(running) = &mut self.live.lock().running {
+            running.answer = Some(go_on);
+        }
+        self.changed.notify_all();
+    }
+    /// The number of the title that runs, 0 for homebrew, and whether it is loaded and paused.
+    pub fn running(&self) -> Option<(u64, bool, bool)> {
+        self.live.lock().running.as_ref().map(|running| (running.title_id, running.handle.is_some(), running.paused))
+    }
+    /// `false` if no title is there that could do it.
+    pub fn send(&self, command: HostCommand) -> bool {
+        self.live.lock().send(command)
+    }
+    /// Of the time between the last two frames in which somebody asked. The answer is the last one there is, so the user
+    /// interface does not wait for a frame.
+    pub fn stats(&self) -> Option<PerfResults> {
+        let mut live = self.live.lock();
+        let running = live.running.as_mut()?;
+        running.stats_wanted = true;
+        running.stats
+    }
+    pub fn set_start_state(&self, slot: Option<u32>) {
+        self.live.lock().start_state = slot;
+    }
+    pub fn set_game_card(&self, card: Option<PathBuf>) {
+        self.live.lock().game_card = card;
+    }
+
+    /// The files were changed.
+    pub fn reload_settings(&self) {
+        let (title_id, host) = {
+            let live = self.live.lock();
+            (live.running.as_ref().map(|running| running.title_id), live.host.clone())
+        };
+        let settings = self.read_settings(title_id.unwrap_or(0), &host);
+        let mut live = self.live.lock();
+        if let Some(running) = &mut live.running {
+            running.settings = settings;
+            live.send_settings();
+        }
+    }
+    /// For the running title, without a look at the files.
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let mut live = self.live.lock();
+        if let Some(running) = &mut live.running {
+            let before = running.settings.clone();
+            change(Arc::make_mut(&mut running.settings));
+            if before != running.settings {
+                live.send_settings();
+            }
+        }
+    }
+    /// Instead of `frame_limit`, in percent, until it is taken back; 0 is without a limit. Outlives a title.
+    pub fn set_turbo(&self, limit: Option<f64>) {
+        let mut live = self.live.lock();
+        live.turbo = limit;
+        live.send_settings();
+    }
+    pub fn set_upscaling(&self, upscaling: i32, sharpness: u32, bottom: bool, output: u32, supersampling: bool) {
+        self.change_settings(|settings| {
+            set_number(settings, "screen_upscaling", upscaling);
+            settings.screen_upscaling_sharpness = sharpness;
+            settings.screen_upscaling_bottom = bottom;
+            settings.output_resolution = output;
+            settings.screen_supersampling = supersampling;
+        });
+        log::info!(
+            target: LOG,
+            "Screen upscaling set to {upscaling} at {sharpness}%{}, output resolution to {output}%, supersampling {}",
+            if bottom { ", the bottom screen too" } else { "" }, if supersampling { "on" } else { "off" }
+        );
+    }
+    pub fn set_latency(&self, mode: i32, run_ahead_frames: i32) {
+        let (mode, frames) = (mode.clamp(0, 2), run_ahead_frames.clamp(0, run_ahead_policy::MAX_FRAMES as i32));
+        self.change_settings(|settings| {
+            set_number(settings, "latency_mode", mode);
+            settings.run_ahead_frames = frames;
+        });
+        log::info!(target: LOG, "Latency mode set to {mode}, run-ahead frames set to {frames}");
+    }
+    pub fn swap_screens(&self, swap: bool) {
+        self.change_settings(|settings| settings.swap_screen = swap);
+    }
+    pub fn set_layout(&self, layout: i32) {
+        self.change_settings(|settings| set_number(settings, "layout_option", layout));
+    }
+    /// `Display.getRotation`: quarter turns, for the sensors and the cameras.
+    pub fn set_rotation(&self, rotation: u8) {
+        let mut live = self.live.lock();
+        live.rotation = rotation;
+        live.host.set_rotation(rotation);
+    }
+    pub fn set_battery(&self, percent: u8, charging: bool) {
+        let mut live = self.live.lock();
+        live.battery = Some((percent, charging));
+        live.host.set_battery(percent, charging);
+    }
+
+    /// For the titles that start from now on. See [`choose_driver`]; `redirect` counts with `renderer_debug`.
+    pub fn use_driver(
+        &self,
+        custom: Option<PathBuf>,
+        built_in: Option<PathBuf>,
+        redirect: Option<PathBuf>,
+        build: &str,
+    ) -> io::Result<DriverChoice> {
+        // The driver of a title that runs must not go.
+        let Some(_one) = self.one_title.try_lock() else {
+            return Err(io::Error::other("a title runs"));
+        };
+        let choice = choose_driver(custom, built_in, &self.places.files, build);
+        *self.driver.lock() = (choice.clone(), redirect);
+        Ok(choice)
+    }
+}
+
+/// For the enums that the app knows by their numbers.
+fn set_number(settings: &mut Settings, key: &str, value: i32) {
+    let is_set = Field::by_key(key).is_some_and(|field| field.set(settings, Value::Int(value.into())));
+    if !is_set {
+        log::error!(target: LOG, "The setting {key} cannot be {value}");
+    }
+}
