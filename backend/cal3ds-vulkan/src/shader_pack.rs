@@ -70,21 +70,44 @@ fn go_on(wanted: bool) -> io::Result<()> {
 }
 
 /// Unpacks a downloaded pack into `folder`, and returns its presets as [`presets`] does. The pack that was there is
-/// replaced as a whole, and stays as it was if the new one cannot be unpacked. `progress` gets the files so far and all of
+/// replaced as a whole, and stays as it was if the new one cannot be put in its place. `progress` gets the files so far and all of
 /// them, and returns false to cancel, as for [`download`]. The zip stays where it is.
 pub fn install(zip: &Path, folder: &Path, progress: &dyn Fn(u64, u64) -> bool) -> io::Result<Vec<String>> {
-    let mut name = folder.file_name().ok_or(ErrorKind::InvalidInput)?.to_owned();
-    name.push(".new");
+    let name = folder.file_name().ok_or(ErrorKind::InvalidInput)?;
+    let beside = |ending: &str| {
+        let mut name = name.to_owned();
+        name.push(ending);
+        folder.with_file_name(name)
+    };
     // Unpacked beside the pack there is, then put in its place.
-    let staging = folder.with_file_name(name);
+    let (staging, old) = (beside(".new"), beside(".old"));
     remove_folder(&staging)?;
-    let presets = unpack(zip, &staging, progress).inspect_err(|_| {
-        let _ = fs::remove_dir_all(&staging);
-    })?;
-    remove_folder(folder)
-        .and_then(|()| fs::rename(&staging, folder))
-        .map_err(|error| io::Error::new(error.kind(), format!("the pack could not be put in place: {error}")))?;
+    remove_folder(&old)?;
+    let presets = unpack(zip, &staging, progress)
+        .and_then(|presets| {
+            replace(folder, &staging, &old).map_err(|error| {
+                io::Error::new(error.kind(), format!("the pack could not be put in place: {error}"))
+            })?;
+            Ok(presets)
+        })
+        .inspect_err(|_| {
+            let _ = fs::remove_dir_all(&staging);
+        })?;
+    // What cannot be deleted now is deleted before the next pack is unpacked.
+    let _ = fs::remove_dir_all(&old);
     Ok(presets)
+}
+
+/// The pack there is moves aside instead of being deleted first: deleting thousands of files takes long, and an app that
+/// is killed meanwhile would be left with half a pack.
+fn replace(folder: &Path, staging: &Path, old: &Path) -> io::Result<()> {
+    match fs::rename(folder, old) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    fs::rename(staging, folder).inspect_err(|_| {
+        let _ = fs::rename(old, folder);
+    })
 }
 
 fn remove_folder(folder: &Path) -> io::Result<()> {
@@ -240,6 +263,7 @@ mod tests {
         assert!(is_downloaded(&folder.pack()));
         // What an app that was killed left behind.
         fs::create_dir_all(folder.0.join("slang.new/left")).unwrap();
+        fs::create_dir_all(folder.0.join("slang.old/left")).unwrap();
 
         let steps = RefCell::new(Vec::new());
         let installed = install(&zip, &folder.pack(), &|done, total| {
@@ -315,6 +339,34 @@ mod tests {
         // The page of a hotspot in place of the pack.
         fs::write(&zip, "<html>").unwrap();
         untouched(&zip, ErrorKind::InvalidData, u64::MAX);
+    }
+
+    /// Windows does not move a folder while a file in it is open, which makes each of the two moves fail here.
+    #[cfg(windows)]
+    #[test]
+    fn a_pack_that_cannot_be_put_in_place_leaves_the_one_before() {
+        let folder = Folder::new("place");
+        let zip = folder.zip(&PACK);
+        fs::create_dir_all(folder.pack()).unwrap();
+        let mine = folder.pack().join("mine.slangp");
+        fs::write(&mine, "").unwrap();
+        for open in [mine.clone(), folder.0.join("slang.new/handheld/lcd-grid-v2.slangp")] {
+            let held = RefCell::new(None);
+            let error = install(&zip, &folder.pack(), &|done, _| {
+                if done == 6 {
+                    *held.borrow_mut() = Some(File::open(&open).unwrap());
+                }
+                true
+            });
+            let error = error.unwrap_err().to_string();
+            assert!(error.starts_with("the pack could not be put in place"), "{error}");
+            drop(held);
+            assert_eq!(folder.names(), ["pack.zip", "slang"]);
+            assert_eq!(fs::read_dir(folder.pack()).unwrap().count(), 1);
+            assert!(mine.exists());
+        }
+        assert_eq!(install(&zip, &folder.pack(), &|_, _| true).unwrap(), PRESETS);
+        assert!(!mine.exists());
     }
 
     /// Gives a few bytes at a time, and an interruption before each, as a socket may.
