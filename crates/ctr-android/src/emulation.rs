@@ -16,7 +16,7 @@ include!(concat!(env!("OUT_DIR"), "/emulation_features.rs"));
 /// Rooms and Download Play: the app's room is one of native play (`ctr_runtime::wireless`), and the emulation has a seat of
 /// its own (`Frontend`'s calls for rooms). Movies: a recording of buttons is a file for native play. Mii: an imported one is
 /// in native play's folder of Miis.
-const NOT_HANDED_OVER: [&str; 6] = ["rooms", "download_play", "network_token", "web_api_url", "movies", "mii"];
+const NOT_HANDED_OVER: [&str; 4] = ["rooms", "download_play", "movies", "mii"];
 
 fn features() -> Vec<&'static str> {
     READY.iter().copied().filter(|name| !NOT_HANDED_OVER.contains(name)).collect()

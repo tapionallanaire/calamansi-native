@@ -15,6 +15,8 @@ cal3ds-api.workspace = true
 cal3ds-audio.workspace = true
 cal3ds-common.workspace = true
 cal3ds-core.workspace = true
+cal3ds-fs.workspace = true
+cal3ds-hle.workspace = true
 ctr-runtime = { path = "../ctr-runtime" }
 jni = "0.21"
 libloading.workspace = true
@@ -30,3 +32,7 @@ zakuro-gpu.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 hd-movies = { path = "../hd-movies" }
 ndk = { version = "0.9", default-features = false, features = ["media", "api-level-28"] }
+
+[dev-dependencies]
+sha2.workspace = true
+zakuro-fs = { workspace = true, features = ["testing"] }

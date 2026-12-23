@@ -12,6 +12,7 @@ mod content;
 mod emulated;
 mod emulation;
 mod input;
+mod library;
 mod performance;
 mod screens;
 mod session;

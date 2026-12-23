@@ -154,14 +154,14 @@ internal object DumpSheet {
             fun use(path: String): String? = GameStart.use(act, tid, File(path)) { draw(); changed() }
             val now = GameFacts.dump(act, tid)
             val all = (listOf(now).filter { it.isNotEmpty() } + Library.find(tid)?.dumps.orEmpty()).distinctBy { GameFolders.real(File(it)) }
-            if (all.isEmpty()) note("The game's file was not found. Choose it on your storage: .3ds, .cci, .cxi or .cia.")
+            if (all.isEmpty()) note("The game's file was not found. Choose it on your storage: ${GameStart.formats}.")
             for (path in all) {
                 val file = File(path)
                 row("cartridge", file.name, file.parent, tag = "Used".takeIf { path == now }) { use(path)?.let { toast(act, it) } }
             }
             section("Another file")
             if (Picks.fits(act)) {
-                row("folder", "Choose a file", ".3ds, .cci, .cxi or .cia.") { GameStart.chooseFile(act, tid) { draw(); changed() } }
+                row("folder", "Choose a file", "${GameStart.formats}.") { GameStart.chooseFile(act, tid) { draw(); changed() } }
             }
             row("terminal", "Type where it is", "For a file the picker can't reach.") {
                 ask(act, "Type where it is", null, "Use", listOf(Field("Path", now, "/storage/…/Game.3ds", most = 4096))) { (path) -> use(path) }

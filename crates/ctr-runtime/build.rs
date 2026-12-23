@@ -142,7 +142,7 @@ fn parse_game_tsv(
     let mut default_swap_screen = false;
     let mut default_texture_packs = true;
     let mut new_3ds = None;
-    let mut route = String::new();
+    let mut route = "native".to_owned();
     let mut env_overrides = Vec::new();
     let mut overrides = Vec::new();
     let mut search_tokens = Vec::new();
@@ -210,7 +210,7 @@ fn parse_game_tsv(
                 new_3ds = Some(val == "1");
             }
             "route" => {
-                assert!(val == "emulation", "{}:{}: route can only be emulation, got {:?}", path.display(), lineno, val);
+                assert!(val == "native" || val == "emulation", "{}:{}: route must be native or emulation, got {:?}", path.display(), lineno, val);
                 route = val.to_owned();
             }
             "env" => {

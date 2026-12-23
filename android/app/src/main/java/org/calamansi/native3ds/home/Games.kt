@@ -18,6 +18,16 @@ data class Game(
     val dumpPath: String = "",
     /** Every copy found in the game folders. */
     val dumps: List<String> = emptyList(),
+    /** The file emulation starts, "" for none. */
+    val playPath: String = "",
+    /** [playPath] is a .cia, which has to be installed first. */
+    val packed: Boolean = false,
+    /** There are only encrypted copies, which emulation can't play. */
+    val encrypted: Boolean = false,
+    /** Its update or its mods are not those the build was made with, or [codeMod] is. */
+    val changed: Boolean = false,
+    /** The mod that changes the game's code since the build was made, "" for none. */
+    val codeMod: String = "",
     val isBuilt: Boolean = false,
     /** Why a game that was built has to be built again before it starts, "" when it doesn't. */
     val outdated: String = "",
@@ -30,6 +40,9 @@ data class Game(
 ) {
     val hasDump: Boolean get() = dumpPath.isNotBlank() && File(dumpPath).isFile
 
+    /** There is no way to play it as it is. An encrypted .cia can still be built with the player's keys. */
+    val locked: Boolean get() = encrypted && !isBuilt && !(profile && dumpPath.endsWith(".cia", ignoreCase = true))
+
     /** What it takes on this device: its file and its build. */
     val bytes: Long get() = dumpBytes + libBytes
 }
@@ -37,10 +50,14 @@ data class Game(
 /** The tabs over the list. One shows when it holds a game. */
 enum class Tab { ALL, BUILDING, READY, NOT_BUILT, EMULATION }
 
-/** Which games show, and in which order. [building] holds the games being built or waiting for it, [now] the one being built. */
-class Shelf(private val games: List<Game>, private val building: Set<String>, private val now: String?) {
+/**
+ * Which games show, and in which order. [building] holds the games being built or waiting for it, [now] the one being
+ * built, [emulated] those that start in emulation.
+ */
+class Shelf(private val games: List<Game>, private val building: Set<String>, private val now: String?, private val emulated: Set<String> = emptySet()) {
     fun tabOf(game: Game): Tab = when {
         game.tid in building -> Tab.BUILDING
+        game.tid in emulated -> Tab.EMULATION
         game.isBuilt -> Tab.READY
         game.profile -> Tab.NOT_BUILT
         else -> Tab.EMULATION
@@ -66,7 +83,7 @@ class Shelf(private val games: List<Game>, private val building: Set<String>, pr
         "size" -> compareByDescending<Game> { it.bytes }.thenBy { plain(it.name) }
         // the game being built, those that can be played, those to build, those that can't be; the last played first
         else -> compareBy<Game>(
-            { if (it.tid == now) 0 else if (it.isBuilt) 1 else if (it.profile) 2 else 3 },
+            { if (it.tid == now) 0 else if (it.isBuilt || it.tid in emulated) 1 else if (it.profile) 2 else 3 },
             { -it.lastPlayedMs },
             { plain(it.name) },
         )

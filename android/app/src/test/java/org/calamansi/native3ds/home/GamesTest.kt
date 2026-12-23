@@ -24,6 +24,8 @@ class GamesTest {
         val done = Shelf(games.map { if (it.tid == "C") it.copy(isBuilt = true) else it }, emptySet(), null)
         assertEquals(Tab.ALL, done.tab(Tab.BUILDING))
         assertEquals(5, done.shown(Tab.BUILDING, "played", "").size)
+        val emulated = Shelf(games, emptySet(), null, setOf("A", "C", "E"))
+        assertEquals(listOf(Tab.ALL to 5, Tab.READY to 1, Tab.NOT_BUILT to 1, Tab.EMULATION to 3), emulated.tabs)
         assertTrue("one state needs no tabs", Shelf(games.take(2), emptySet(), null).tabs.isEmpty())
     }
 
@@ -49,5 +51,13 @@ class GamesTest {
         val shelf = Shelf(games, emptySet(), null)
         assertEquals("B", names(shelf, Tab.ALL, find = "y pokemon "))
         assertEquals("", names(shelf, Tab.READY, find = "mario"))
+    }
+
+    @Test
+    fun onlyTheKeysOpenAnEncryptedGame() {
+        assertTrue(Game("A", "x", dumpPath = "/a.3ds", encrypted = true).locked)
+        assertTrue(!Game("A", "x", dumpPath = "/a.CIA", encrypted = true).locked)
+        assertTrue("nothing builds it", Game("A", "x", dumpPath = "/a.cia", encrypted = true, profile = false).locked)
+        assertTrue(!Game("A", "x", dumpPath = "/a.3ds", encrypted = true, isBuilt = true).locked)
     }
 }

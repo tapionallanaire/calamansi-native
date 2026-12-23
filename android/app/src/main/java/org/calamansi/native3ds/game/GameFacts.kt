@@ -13,6 +13,7 @@ import org.calamansi.native3ds.content.ContentSheet
 import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.content.ModManager
 import org.calamansi.native3ds.content.RomHacks
+import org.calamansi.native3ds.home.Library
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.calamansi.native3ds.ui.Seams
 import org.json.JSONArray
@@ -34,6 +35,8 @@ internal data class GameFacts(
     val lastPlayed: Long,
     /** In milliseconds, null while nobody counts. */
     val playTime: Long?,
+    /** Its file is encrypted and nothing here can open it. */
+    val locked: Boolean = false,
 ) {
     companion object {
         private val titles: Map<String, JSONObject> by lazy {
@@ -45,7 +48,7 @@ internal data class GameFacts(
 
         /** The game's name; its ID when the app knows no game by it. */
         fun name(context: Context, tid: String): String =
-            if (GameKey.isHack(tid)) RomHacks.name(context, tid) else titles[tid]?.optString("name")?.ifEmpty { null } ?: tid
+            if (GameKey.isHack(tid)) RomHacks.name(context, tid) else known(tid)?.ifEmpty { null } ?: Library.find(tid)?.name ?: tid
 
         /** The name of a game the app has a profile for. */
         fun known(tid: String): String? = titles[tid]?.optString("name")
@@ -61,7 +64,7 @@ internal data class GameFacts(
             val prefs = appPrefs(context)
             // a ROM hack is made from its original's file
             return sequenceOf(prefs.getString("dump_$tid", null), prefs.getString("dump_${GameKey.programId(tid)}", null), manifest?.optString("dump_path"))
-                .firstOrNull { !it.isNullOrBlank() && File(it).isFile }.orEmpty()
+                .firstOrNull { !it.isNullOrBlank() && File(it).isFile } ?: Library.find(tid)?.playPath.orEmpty()
         }
 
         fun of(context: Context, tid: String): GameFacts {
@@ -76,6 +79,7 @@ internal data class GameFacts(
                 buildSeconds = manifest?.optDouble("build_secs", 0.0)?.toInt() ?: 0,
                 lastPlayed = appPrefs(context).getLong("last_played_$tid", 0L),
                 playTime = Seams.inGame.playTime(context, tid),
+                locked = Library.find(tid)?.locked == true,
             )
         }
 

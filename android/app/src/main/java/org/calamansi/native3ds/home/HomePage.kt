@@ -250,7 +250,7 @@ class HomePage(
     private fun shelf(): Shelf {
         val now = build?.takeIf { !it.failed }?.tid
         val waiting = if (queue.running) queue.items().map { it.titleId } else emptyList()
-        return Shelf(Library.games, (waiting + listOfNotNull(now)).toSet(), now)
+        return Shelf(Library.games, (waiting + listOfNotNull(now)).toSet(), now, Library.games.filter(GameStart::emulated).mapTo(HashSet()) { it.tid })
     }
 
     private fun shown(): List<Game> = shelf().shown(tab, store.value("home_sort") as String, if (finding) find else "")
@@ -340,6 +340,7 @@ class HomePage(
         return when {
             now != null -> "Building, ${now.pct}%"
             queue.running && queue.items().any { it.titleId == game.tid } -> "Waits to be built"
+            game.locked -> "Encrypted"
             GameStart.emulated(game) -> "Emulation"
             !GameStart.playable(game) -> "Not supported yet"
             game.isBuilt -> "Ready"
@@ -532,7 +533,7 @@ class HomePage(
         !Picks.canRead(act) -> Ui.small(act, "Your games show here once the app may read files.")
         else -> card(
             "No games yet",
-            "Put your own 3DS games in one of the game folders. The app reads .3ds, .cci, .cxi and .cia files.",
+            "Put your own 3DS games in one of the game folders. ${if (GameStart.emulationWorks) "The app reads .3ds, .cci, .cxi, .app, .cia, .3dsx and .elf files, and the compressed ones." else "The app reads .3ds, .cci, .cxi and .cia files."}",
             Ui.button(act, "Game folders", Ui.Kind.PRIMARY) { Folders.show(act) {} },
             Ui.button(act, "Look again", Ui.Kind.TONAL) { Home.rescan(act) },
             Ui.button(act, "Supported games", Ui.Kind.QUIET) { Folders.showSupported(act) },

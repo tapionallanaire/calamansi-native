@@ -679,6 +679,10 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
                 )
                 finish()
             },
+            onEmulate = {
+                acknowledged()
+                leaveFor(Intent().putExtra("title_id", titleId).putExtra("title_name", titleName).putExtra("way", Way.EMULATION.name))
+            }.takeIf { way == Way.NATIVE && Seams.emulation.features().isNotEmpty() },
             onLeave = { acknowledged(); finish() },
         ).also { it.getButton(DialogInterface.BUTTON_POSITIVE)?.requestFocus() }
     }
