@@ -638,10 +638,14 @@ impl Machine {
             core.code_loaded(&self.memory.space, VAddr(area.start), area.end - area.start, read_only);
         }
     }
-    /// A [`JitCore`] is told that there are other data now, before what it made of those of the last program is taken.
+    /// There are other data now, and what an engine made of those of the last program is not to be taken. The interpreters
+    /// forget all: stepped through, they keep a block for each address, which with a game's code would never end.
     fn forget_data(&mut self) {
-        if let Engine::Core(core) = &mut self.engine {
-            core.invalidate_code(VAddr(DATA.start), DATA.end - DATA.start);
+        match &mut self.engine {
+            Engine::Reference(_) | Engine::Fast(_) => self.clear_code(),
+            Engine::Core(core) => core.invalidate_code(VAddr(DATA.start), DATA.end - DATA.start),
+            // It takes no code from data.
+            Engine::Jit(_) => {}
         }
     }
     /// Whether a [`JitCore`] has run data as code since its code was cleared, which the recompilers here do not.
