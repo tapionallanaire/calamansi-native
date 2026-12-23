@@ -29,8 +29,7 @@ impl Console {
         News::create(&mut self.start().m)
     }
     fn file(&self, name: &str) -> PathBuf {
-        let folder = format!("nand/data/{}/sysdata/00010035/00000000", "0".repeat(32));
-        self.0.join(folder).join(name)
+        self.0.join("user/nand/system-save/0000000000010035").join(name)
     }
     fn has(&self, name: &str) -> bool {
         self.file(name).exists()
@@ -127,7 +126,8 @@ fn a_damaged_database_is_read_as_far_as_it_goes() {
 #[test]
 fn without_a_folder_there_are_errors() {
     let console = Console::new("folder");
-    std::fs::write(console.0.join("nand"), []).unwrap();
+    std::fs::create_dir_all(console.0.join("user")).unwrap();
+    std::fs::write(console.0.join("user/nand"), []).unwrap();
     let mut news = console.news();
     assert!(news.archive.is_none());
     assert_eq!(news.add(&notification(1), WHOLE, b"1", b""), Err(errors::NOT_FOUND));

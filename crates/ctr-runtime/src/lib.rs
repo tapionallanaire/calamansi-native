@@ -291,7 +291,7 @@ impl NativeTitleSession {
                 || "the system's Vulkan driver".to_owned(),
                 |name| format!("the Vulkan driver {}", name.to_string_lossy()),
             );
-            return Err(anyhow!("The GPU renderer could not start on {driver}. Calamansi Native needs a driver for Vulkan 1.3; choose another one in the launcher."));
+            return Err(anyhow!("The GPU renderer could not start on {driver}. Pomelo Native needs a driver for Vulkan 1.3; choose another one in the launcher."));
         }
         capture::attach(&mut system);
         let seat = wireless::Seat::take(&mut system, &manifest.info.app_title);

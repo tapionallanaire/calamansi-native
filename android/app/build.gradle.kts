@@ -74,7 +74,7 @@ android {
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test"
         }
-        val appName = if (testBuild) "Calamansi Native Test" else "Calamansi Native"
+        val appName = if (testBuild) "Pomelo Native Test" else "Pomelo Native"
         val linkScheme = if (testBuild) "calamansi3ds-test" else "calamansi3ds"
         manifestPlaceholders += mapOf("appName" to appName, "linkScheme" to linkScheme)
         buildConfigField("boolean", "TEST_BUILD", "$testBuild")

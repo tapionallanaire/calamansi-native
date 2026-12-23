@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The Calamansi theme at night: the app's own dark greens (CalamansiTheme), lime buttons and accent, gold for progress -->
-    <color name="pn_calamansi_bg">#FF0A120D</color>
-    <color name="pn_calamansi_card">#FF121E17</color>
-    <color name="pn_calamansi_card_stroke">#FF263B2F</color>
-    <color name="pn_calamansi_tint">#FF1D3024</color>
-    <color name="pn_calamansi_primary">#FFA3E635</color>
-    <color name="pn_calamansi_primary_deep">#FFFBBF24</color>
-    <color name="pn_calamansi_on_primary">#FF0F1A08</color>
-    <color name="pn_calamansi_text">#FFF3F7F0</color>
-    <color name="pn_calamansi_text_2">#FFBACDC1</color>
-    <color name="pn_calamansi_accent">#FFA3E635</color>
-    <color name="pn_calamansi_leaf">#FF10B981</color>
+    <!-- The Pomelo theme at night: deep leaf greens, pale pomelo-green buttons, the pulp's coral as accent, honey for progress. The quiet text keeps 4.5 : 1 on the grove's pictures (tools/pomelo_art.py) -->
+    <color name="pn_calamansi_bg">#FF0A130E</color>
+    <color name="pn_calamansi_card">#FF122019</color>
+    <color name="pn_calamansi_card_stroke">#FF294034</color>
+    <color name="pn_calamansi_tint">#FF1D3126</color>
+    <color name="pn_calamansi_primary">#FFC3E57A</color>
+    <color name="pn_calamansi_primary_deep">#FFF4C35A</color>
+    <color name="pn_calamansi_on_primary">#FF13200A</color>
+    <color name="pn_calamansi_text">#FFF5F8F1</color>
+    <color name="pn_calamansi_text_2">#FFD2DFD5</color>
+    <color name="pn_calamansi_accent">#FFFFA5A8</color>
+    <color name="pn_calamansi_leaf">#FF22C08A</color>
     <color name="pn_calamansi_on_leaf">#FF032319</color>
-    <color name="pn_calamansi_danger">#FFFF8A65</color>
-    <color name="pn_calamansi_danger_tint">#FF341812</color>
+    <color name="pn_calamansi_danger">#FFFF7A3D</color>
+    <color name="pn_calamansi_danger_tint">#FF38190C</color>
     <color name="pn_calamansi_warn_tint">#FF332609</color>
 </resources>

@@ -333,15 +333,16 @@ fn deleted_programs() {
     }
     assert_eq!(game.code(4, &[&[2][..], &title(GAME)].concat()), codes::INVALID_MEDIA_TYPE.0);
     assert_eq!(game.code(4, &[&[SD][..], &title(DLC)].concat()), codes::NOT_FOUND.0);
-    let save = content_folder(&game.dirs(), MediaType::Sdmc, GAME).parent().unwrap().join("data");
+    let save = cal3ds_fs::save::save_data_path(&game.dirs(), GAME);
     std::fs::create_dir_all(&save).unwrap();
     // First without the save data.
     assert_eq!(game.code(0x410, &[&[SD][..], &title(GAME)].concat()), OK);
     assert_eq!((game.number(1, &[SD]), save.exists()), (0, true));
     assert_eq!(game.code(0x410, &[&[SD][..], &title(GAME)].concat()), codes::NOT_FOUND.0);
     assert_eq!(game.code(0x410, &[&[2][..], &title(GAME)].concat()), codes::INVALID_MEDIA_TYPE.0);
+    // Then as a console does with it. The player's save stays: native play has it too.
     assert_eq!(game.code(4, &[&[SD][..], &title(GAME)].concat()), OK);
-    assert!(!save.exists());
+    assert!(save.exists());
 }
 
 #[test]

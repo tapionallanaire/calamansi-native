@@ -9,7 +9,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-pub use config::{Config, console_id_hash, mac_text};
+pub use config::{Config, DEFAULT_CONSOLE_ID, console_id_hash, mac_text};
 pub use tables::{access, block, is_valid_country, model};
 
 use cal3ds_api::settings::REGION_AUTO;
@@ -35,6 +35,10 @@ const NO_CONSOLE_FILES: ResultCode = ResultCode::new(
     ErrorSummary::InvalidState,
     ErrorLevel::Permanent,
 );
+
+/// `CONSOLE_HASH` of `engine/core`: what native play answers to `GetTransferableId`, whatever the salt and the console
+/// number. Games tie their saves to it, and players have such saves, so it can be nothing else.
+pub const CONSOLE_HASH: u64 = 0x0000_5255_3341_5A55;
 
 /// `AppLoader::preferred_regions` of the running title. Who starts a title puts it into `Machine::ext` once the loader is
 /// chosen; without it the title counts as not running yet, and the region is still open.
@@ -258,6 +262,8 @@ fn check_size(buffer: &MappedBuffer, size: u32) -> KResult {
 
 // Handlers of the tables above.
 impl Cfg {
+    /// A program that asks `cfg:u` for the second console id gets 0, as in native play and for the same reason as with
+    /// [`CONSOLE_HASH`]. What the system does with the id has it from [`Config::console_id`].
     fn reply_block(&mut self, r: &mut Request, access: u16) -> KResult {
         let mut args = r.args();
         let [size, id] = args.raw::<[u32; 2]>()?;
@@ -265,8 +271,9 @@ impl Cfg {
         check_size(&buffer, size)?;
         let result = self.config.get_block(id, size as usize, access);
         let code = code_of(&result);
+        let hidden = id == block::CONSOLE_ID_2 && access == access::USER_READ && self.config.artic.is_none();
         // After an error the program gets zeroes.
-        buffer.write(0, &result.unwrap_or_else(|_| vec![0; size as usize]))?;
+        buffer.write(0, &result.ok().filter(|_| !hidden).unwrap_or_else(|| vec![0; size as usize]))?;
         r.reply(code, 1, 2).mapped(&buffer);
         Ok(())
     }
@@ -310,9 +317,14 @@ impl Cfg {
         r.reply(ResultCode::SUCCESS, 2, 0).flag(region == 1);
         Ok(())
     }
-    /// A hash of console and application, which knows the console again without telling which it is.
+    /// A hash of console and application, which knows the console again without telling which it is. Only with Artic, whose
+    /// saves are those of a real console, is it made as the console does.
     fn get_transferable_id(&mut self, _: &mut Machine, r: &mut Request) -> KResult {
         let salt = r.args().raw::<u32>()? & 0x000F_FFFF;
+        if self.config.artic.is_none() {
+            r.reply(ResultCode::SUCCESS, 3, 0).raw(CONSOLE_HASH);
+            return Ok(());
+        }
         let id = self.config.get_block(block::CONSOLE_ID_2, 8, access::GLOBAL);
         let hash = id.as_ref().map_or([0; 8], |id| {
             let hash = Sha256::new().chain_update(id).chain_update(salt.to_le_bytes()).finalize();

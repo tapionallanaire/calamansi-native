@@ -44,9 +44,9 @@ WORDS = [
     (r"peanuts-", "calamansi-"),
     (r"Banana's", "upstream's"),
     (r"\bBanana\b", "upstream"),
-    (r"Peanuts(?=[A-Z. '\"’,›)])", "Calamansi"),
-    (r"\bPeanuts\b", "Calamansi"),
-    (r"\bClassic\b", "Calamansi"),
+    (r"Peanuts(?=[A-Z.])", "Calamansi"),   # names in code
+    (r"\bPeanuts\b", "Pomelo"),            # words on screen
+    (r"\bClassic\b", "Pomelo"),
 ]
 
 

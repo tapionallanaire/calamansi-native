@@ -165,14 +165,13 @@ impl Console {
         ids
     }
     fn spotpass_folder(&self) -> PathBuf {
-        let zeroes = "0".repeat(32);
-        let folder = format!("sdmc/Nintendo 3DS/{zeroes}/{zeroes}/extdata/00000001/00000ABC/boss");
-        let folder = self.folder.join(folder);
+        let folder = self.folder.join("user/extdata/0000000100000ABC.boss");
+        std::fs::create_dir_all(folder.with_extension("")).unwrap();
         std::fs::create_dir_all(&folder).unwrap();
         folder
     }
     fn save_data(&self) -> PathBuf {
-        self.folder.join(format!("nand/data/{}/sysdata/00010034/00000000", "0".repeat(32)))
+        self.folder.join("user/nand/system-save/0000000000010034")
     }
     fn write_databases(&self, values: &[u8], strings: &[u8]) {
         std::fs::create_dir_all(self.save_data()).unwrap();
@@ -470,7 +469,7 @@ fn the_folder_of_the_save_data_is_made() {
 
     // It cannot be made where a file is. The session is there all the same.
     let mut console = Console::new("no-folder");
-    let nand = console.folder.join("nand");
+    let nand = console.folder.join("user/nand");
     let _ = std::fs::remove_dir_all(&nand);
     std::fs::write(nand, []).unwrap();
     assert_eq!(console.initialize(0), UNKNOWN);

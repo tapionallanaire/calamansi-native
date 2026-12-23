@@ -10,3 +10,4 @@
 *.log
 /dist/
 __pycache__/
+/calamansi-ffmpeg/

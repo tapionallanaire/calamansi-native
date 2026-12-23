@@ -19,11 +19,11 @@ object FrontendFiles {
     private const val ICON_PX = 192
     private const val COMPONENT = BuildConfig.APPLICATION_ID + "/org.calamansi.native3ds.MainActivity"
     private const val ARGUMENTS = "-n $COMPONENT\n-a android.intent.action.VIEW\n-d {file.uri}\n--grant-read-uri-permission\n"
-    private const val HELP_HEAD = "Calamansi Native launch files\n\n"
+    private const val HELP_HEAD = "Pomelo Native launch files\n\n"
     const val HELP = HELP_HEAD +
-        "Point your frontend at the Games folder. Each .c3ds file starts a game that is already built in Calamansi " +
+        "Point your frontend at the Games folder. Each .c3ds file starts a game that is already built in Pomelo " +
         "Native, with its settings and saves. They hold a title ID, no game data. Export again to add new games.\n\n" +
-        "Cocoon: add the custom player in Cocoon-Calamansi-Native.json. It also accepts your own .3ds, .cci and .cxi files.\n\n" +
+        "Cocoon: add the custom player in Cocoon-Pomelo-Native.json. It also accepts your own .3ds, .cci and .cxi files.\n\n" +
         "Other frontends (iiSU: use %ROM_URI% for the address):\n" +
         "am start -n $COMPONENT -a android.intent.action.VIEW -d <content:// address of the file> --grant-read-uri-permission\n" +
         "or, without a file: am start -a android.intent.action.VIEW -d ${LaunchLink.SCHEME}://game/<title ID>\n"
@@ -59,7 +59,7 @@ object FrontendFiles {
     fun cocoonConfig(): String {
         val platform = JSONObject()
             .put("name", "${BuildConfig.APP_NAME} (Nintendo 3DS)").put("uniqueId", if (BuildConfig.TEST_BUILD) "calamansi-native-test.n3ds" else "calamansi-native.n3ds").put("shortname", "n3ds")
-            .put("description", "Starts games built in Calamansi Native")
+            .put("description", "Starts games built in Pomelo Native")
             .put("acceptedFilenameRegex", "^(?!(?:\\._|\\.).*).*\\.(?:c3ds|3ds|cci|cxi)$")
             .put("scraperSourceList", JSONArray().put("LIBRETRO:Nintendo - Nintendo 3DS"))
             .put("boxArtAspectRatioId", 0).put("useCustomBoxArtAspectRatio", true).put("customBoxArtAspectRatio", "8:7")
@@ -67,7 +67,7 @@ object FrontendFiles {
             .put("retroAchievementsConsoleIdList", JSONArray()).put("extra", "")
         val player = JSONObject()
             .put("name", BuildConfig.APP_NAME).put("uniqueId", "3ds." + BuildConfig.APPLICATION_ID)
-            .put("description", "Starts a game built in Calamansi Native from its .c3ds launch file or your own dump.")
+            .put("description", "Starts a game built in Pomelo Native from its .c3ds launch file or your own dump.")
             .put("acceptedFilenameRegex", "(?i)^.*\\.(?:c3ds|3ds|cci|cxi)$").put("amStartArguments", ARGUMENTS)
             .put("killPackageProcesses", false).put("killPackageProcessesWarning", true).put("extra", "")
         return JSONObject().put("databaseVersion", 14).put("revisionNumber", 1).put("platform", platform)
@@ -78,10 +78,10 @@ object FrontendFiles {
     @Throws(IOException::class)
     fun export(context: Context, tree: Uri, titles: Map<String, String>) {
         val picked = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val root = child(context, picked, "Calamansi Native", Document.MIME_TYPE_DIR)
+        val root = child(context, picked, "Pomelo Native", Document.MIME_TYPE_DIR)
         val games = child(context, root, "Games", Document.MIME_TYPE_DIR)
         for ((id, name) in titles) write(context, games, fileName(name, id), LaunchLink.fileFor(id), LaunchLink.FILE_MAGIC)
-        write(context, root, "Cocoon-Calamansi-Native.json", cocoonConfig().toByteArray(), "{\n  \"databaseVersion\"")
+        write(context, root, "Cocoon-Pomelo-Native.json", cocoonConfig().toByteArray(), "{\n  \"databaseVersion\"")
         write(context, root, "README.txt", HELP.toByteArray(), HELP_HEAD)
     }
 

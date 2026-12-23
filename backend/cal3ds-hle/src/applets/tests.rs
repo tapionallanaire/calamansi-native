@@ -400,7 +400,7 @@ fn write_miis(dirs: &UserDirs, len: usize, miis: &[(usize, MiiData)]) {
     for (place, mii) in miis {
         file[8 + place * 0x5C..][..0x5C].copy_from_slice(&mii.0);
     }
-    std::fs::write(ext_save::path(dirs, MediaType::Nand, id).join("user/CFL_DB.dat"), file).unwrap();
+    std::fs::write(ext_save::path(dirs, MediaType::Nand, id).join("CFL_DB.dat"), file).unwrap();
 }
 
 #[test]

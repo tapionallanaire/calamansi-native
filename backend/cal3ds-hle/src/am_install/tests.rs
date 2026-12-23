@@ -459,7 +459,7 @@ fn installs_updates_and_uninstalls() {
     assert_eq!(title_infos(&dirs, &bundle, MediaType::Nand, &[GAME]), Err(codes::NOT_FOUND));
 
     // An update: of the old version nothing is left that the new one does not have, also behind a content of both.
-    let save = title_paths::title_path(&dirs, MediaType::Sdmc, GAME).join("data").join("save");
+    let save = cal3ds_fs::save::save_data_path(&dirs, GAME).join("save");
     std::fs::create_dir_all(save.parent().unwrap()).unwrap();
     std::fs::write(&save, b"mine").unwrap();
     let path = folder.file("2.cia", &cia(GAME, 0x20, &[part(6, third.clone()), part(8, first)]));

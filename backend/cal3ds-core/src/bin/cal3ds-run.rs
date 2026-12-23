@@ -262,7 +262,7 @@ fn run() -> Fallible<bool> {
     logging::init(LogConfig { file: None, filter: settings.log_filter.clone(), regex: String::new(), instant: false });
     logging::set_console_enabled(true);
     let steps = input.map(std::fs::read_to_string).transpose()?.map_or(Ok(Vec::new()), |text| parse_script(&text))?;
-    let host = Arc::new(Script { steps, username: "Calamansi".into(), ..Script::default() });
+    let host = Arc::new(Script { steps, username: "Pomelo".into(), ..Script::default() });
     let request = OpenRequest {
         dump,
         game_card: None,

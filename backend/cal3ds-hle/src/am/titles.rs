@@ -252,7 +252,7 @@ impl Am {
         })
     }
 
-    /// With its save data.
+    /// On a console with its save data too. That is not in the folder of the title here, and stays.
     pub(super) fn delete_user_program(&mut self, m: &mut Machine, r: &mut Request) -> KResult {
         const CATEGORY_SYSTEM: u32 = 0x10;
         const CATEGORY_DLP: u32 = 0x01;

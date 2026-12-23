@@ -40,7 +40,7 @@ impl Folder {
         UserDirs::new(self.0.clone())
     }
     fn coins(&self) -> PathBuf {
-        self.0.join(format!("nand/data/{}/extdata/00048000/F000000B/user/gamecoin.dat", "0".repeat(32)))
+        self.0.join("user/extdata/shared/00000000F000000B/gamecoin.dat")
     }
     fn start(&self, battery: Option<(u8, bool)>) -> (Rig, Arc<Phone>) {
         let mut rig = Rig::new();

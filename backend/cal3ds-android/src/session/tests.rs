@@ -413,6 +413,8 @@ fn the_console_of_the_user() {
         "playCoins": 42,
     });
     assert_eq!(after, expected);
+    let id = 0x5A4B_0000_0000_0002i64;
+    assert_eq!(app.call(json!({ "call": "changeSystemSave", "consoleId": id }))["consoleId"], id);
     let new = app.call(json!({ "call": "changeSystemSave", "newConsoleId": true, "newMac": true }));
     assert!(new["consoleId"] != before["consoleId"] && new["mac"] != before["mac"], "{new}");
     assert_eq!((&new["username"], new["mac"].as_str().unwrap().len()), (&json!("Ünï"), 17));

@@ -3,7 +3,7 @@ name = "cal3ds-api"
 version.workspace = true
 edition = "2024"
 license.workspace = true
-description = "Contracts of the Calamansi 3DS backend"
+description = "Contracts of the Pomelo Native 3DS backend"
 
 [dependencies]
 bytemuck = { workspace = true, features = ["extern_crate_alloc", "min_const_generics"] }

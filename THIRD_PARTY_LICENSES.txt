@@ -1,7 +1,7 @@
 Third-Party Licenses
 ====================
 
-Calamansi Native is GPL-3.0-or-later (see LICENSE). It contains the work of others
+Pomelo Native is GPL-3.0-or-later (see LICENSE). It contains the work of others
 listed here. Code taken under the MIT License keeps its copyright lines and the
 permission notice below, as that license requires.
 
