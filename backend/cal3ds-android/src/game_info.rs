@@ -107,6 +107,15 @@ pub fn read(path: &Path, dirs: &UserDirs) -> io::Result<GameInfo> {
     })
 }
 
+/// Whether a game goes into the list, for one after the other: a title once and a file once, but each installed one.
+pub fn shown_once(dirs: &UserDirs) -> impl FnMut(&GameInfo) -> bool {
+    let (mut titles, mut paths) = (HashSet::new(), HashSet::new());
+    move |game| {
+        paths.insert(game.path.clone())
+            && (installed_on(dirs, &game.path).is_some() || game.title_id == 0 || titles.insert(game.title_id))
+    }
+}
+
 /// When the answer was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp {
@@ -151,11 +160,8 @@ impl MetadataCache {
 
     /// What the last scan found. A title that is there twice is shown once, unless it is an installed one or homebrew.
     pub fn games(&self, dirs: &UserDirs) -> Vec<GameInfo> {
-        let mut seen = HashSet::new();
-        let is_shown = |game: &&GameInfo| {
-            installed_on(dirs, &game.path).is_some() || game.title_id == 0 || seen.insert(game.title_id)
-        };
-        self.known.iter().map(|entry| &entry.game).filter(is_shown).cloned().collect()
+        let mut is_shown = shown_once(dirs);
+        self.known.iter().map(|entry| &entry.game).filter(|game| is_shown(game)).cloned().collect()
     }
 
     pub fn get(&mut self, path: &Path, dirs: &UserDirs) -> io::Result<GameInfo> {

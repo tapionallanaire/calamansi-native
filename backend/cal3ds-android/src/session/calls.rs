@@ -688,7 +688,8 @@ impl Frontend {
             log::error!(target: LOG, "The list of games cannot be written: {error}");
         }
         let (Ok(games) | Err(games)) = games;
-        games.into_iter().map(|game| self.game_data(game)).collect()
+        let is_shown = game_info::shown_once(&self.dirs);
+        games.into_iter().filter(is_shown).map(|game| self.game_data(game)).collect()
     }
     /// Titles that the user can start, of the SD card and then of the console's own memory.
     fn installed_games(&self) -> Value {

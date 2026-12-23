@@ -131,6 +131,60 @@ fn a_stop_counts_while_the_title_loads() {
 }
 
 #[test]
+fn the_last_of_several_starts_counts() {
+    let app = App::new("several");
+    let game = app.folder.put("game.3dsx", &homebrew());
+    std::thread::scope(|scope| {
+        // As if a title were still on its way out.
+        let old = app.frontend.one_title.lock();
+        let start = |slot: u32| {
+            let before = app.frontend.live.lock().stops;
+            app.call(json!({ "call": "startWithState", "slot": slot }));
+            let run = scope.spawn(|| app.frontend.run(&game, false));
+            app.wait("start", || (app.frontend.live.lock().stops > before).then_some(()));
+            run
+        };
+        let (first, second) = (start(7), start(8));
+        drop(old);
+        // It gave its place to the second, and its state did not.
+        assert_eq!(first.join().unwrap(), RunResult::Success.into());
+        let message = app.wait_for_event("message");
+        assert!(message["text"].as_str().unwrap().contains("slot 8"), "{message}");
+        app.simple("stop");
+        second.join().unwrap();
+
+        // A stop also counts for one that waits.
+        let old = app.frontend.one_title.lock();
+        let run = start(9);
+        app.simple("stop");
+        // The state for a later start is still there when this one is over.
+        app.call(json!({ "call": "startWithState", "slot": 5 }));
+        drop(old);
+        assert_eq!(run.join().unwrap(), RunResult::Success.into());
+        assert_eq!(app.frontend.live.lock().start_state, Some(5));
+    });
+}
+
+#[test]
+fn a_pause_is_no_play_time() {
+    let app = App::new("play-time");
+    let game = app.folder.put("game.3dsx", &homebrew());
+    let seconds = || app.call(json!({ "call": "playTime", "title": 0 })).as_u64().unwrap();
+    std::thread::scope(|scope| {
+        for (paused, enough) in [(true, 0), (false, 2)] {
+            let run = scope.spawn(|| app.frontend.run(&game, false));
+            app.wait("start", || (!app.simple("running").is_null()).then_some(()));
+            app.call(json!({ "call": "pause", "on": paused }));
+            app.wait_until_loaded();
+            sleep(Duration::from_millis(2200));
+            app.simple("stop");
+            run.join().unwrap();
+            assert!(if paused { seconds() == 0 } else { seconds() >= enough }, "{paused}: {}", seconds());
+        }
+    });
+}
+
+#[test]
 fn a_program_that_ends_or_fails() {
     let app = App::new("ends");
     let run = |code: &[u32]| app.frontend.run(&app.folder.put("game.3dsx", &program(code)), false).result;
@@ -205,6 +259,13 @@ fn settings_of_the_running_title() {
         app.folder.put("user/config/config.ini", format!("{CONFIG}[Audio]\nvolume = 0.5\n").as_bytes());
         app.simple("reloadSettings");
         assert_eq!((now().swap_screen, now().frame_limit), (false, 0.0));
+        assert_eq!(app.frontend.live.lock().turbo, Some(250.0));
+        app.simple("stop");
+        run.join().unwrap();
+        // The next title has its own speed, as `System::Load` has it.
+        let run = scope.spawn(|| app.frontend.run(&game, false));
+        app.wait_until_loaded();
+        assert_eq!(app.frontend.live.lock().turbo, None);
         app.simple("stop");
         run.join().unwrap();
     });
@@ -229,21 +290,24 @@ fn games_of_the_library() {
     let app = App::new("games");
     let image = ncsd(&ncch(TITLE, &smdh("Name", 0x7F, 1), true, false));
     let game = app.folder.put("game.cci", &image);
+    let copy = app.folder.put("copy.cci", &image);
     let other = app.folder.put("other.txt", b"no game");
     assert_eq!(app.simple("knownGames"), json!([]));
-    let files = json!([{ "path": game }, { "path": other }, { "path": game, "size": 5, "modified": 7 }]);
+    let files =
+        json!([{ "path": game }, { "path": other }, { "path": copy }, { "path": game, "size": 5, "modified": 7 }]);
     let games = app.call(json!({ "call": "scanGames", "files": files }));
     let expected = json!({
         "path": game, "title": TITLE, "name": "Name", "company": "Maker é", "regions": "Region free", "kind": "NCSD",
         "hasIcon": true, "new3dsOnly": false, "encrypted": false, "executable": true, "isSystem": false, "visible": true,
         "insertable": true, "installed": false,
     });
-    assert_eq!(games, json!([expected, expected]));
+    // A copy of a title and the same file again are shown once, as in the list from the last scan.
+    assert_eq!(games, json!([expected]));
     assert_eq!(app.simple("knownGames"), json!([expected]));
     assert_eq!(app.call(json!({ "call": "gameInfo", "path": game })), expected);
     assert_eq!(app.frontend.icons.lock()[&game].len(), 48 * 48);
     assert!(app.call(json!({ "call": "gameInfo", "path": other }))["error"].is_string());
-    assert_eq!(app.simple("progress"), json!({ "done": 3, "total": 3 }));
+    assert_eq!(app.simple("progress"), json!({ "done": 4, "total": 4 }));
     let title = |path| app.call(json!({ "call": "titleId", "path": path }));
     assert_eq!(title(&game), json!({ "title": TITLE, "isSystem": false }));
     assert_eq!(title(&other), json!({ "title": 0, "isSystem": false }));

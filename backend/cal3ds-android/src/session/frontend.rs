@@ -119,14 +119,16 @@ struct Running {
     stats: Option<PerfResults>,
 }
 
-struct Live {
+pub(super) struct Live {
     /// Of the title that runs, or ran last: what it had to say at the end is still there.
     host: Arc<AndroidHost>,
     running: Option<Running>,
+    /// How often a stop was asked for. It counts for all runs before it, also for one that still waits for its turn.
+    pub(super) stops: u64,
     /// State to start the next title with.
-    start_state: Option<u32>,
+    pub(super) start_state: Option<u32>,
     game_card: Option<PathBuf>,
-    turbo: Option<f64>,
+    pub(super) turbo: Option<f64>,
     // A new host does not know these.
     rotation: u8,
     battery: Option<(u8, bool)>,
@@ -140,6 +142,12 @@ impl Live {
                 Arc::new(Settings { frame_limit, ..Settings::clone(settings) })
             }
             _ => settings.clone(),
+        }
+    }
+    fn stop(&mut self) {
+        self.stops += 1;
+        if let Some(running) = &mut self.running {
+            running.stop = true;
         }
     }
     fn send(&self, command: HostCommand) -> bool {
@@ -187,8 +195,8 @@ pub struct Frontend {
     /// 48x48 in RGB565, of the games that the app was told of.
     pub(super) icons: Mutex<HashMap<PathBuf, Vec<u16>>>,
     /// Held while a title runs.
-    one_title: Mutex<()>,
-    live: Arc<Mutex<Live>>,
+    pub(super) one_title: Mutex<()>,
+    pub(super) live: Arc<Mutex<Live>>,
     /// An answer came, or the title has to stop.
     changed: Condvar,
     /// The driver, and the folder in which it finds its files instead of the system's.
@@ -203,6 +211,7 @@ impl Frontend {
         let live = Arc::new(Mutex::new(Live {
             host: AndroidHost::new(),
             running: None,
+            stops: 0,
             start_state: None,
             game_card: None,
             turbo: None,
@@ -302,7 +311,13 @@ impl Frontend {
     /// Runs a title until it ends or the app stops it, on a thread that the app has for it. `expects_second` if the app
     /// brings a second window, which may come a moment later. A title that runs is stopped first.
     pub fn run(&self, path: &Path, expects_second: bool) -> Ending {
-        self.stop();
+        // The state is for this start alone, also if it fails. The app may have one for the next before this ends.
+        let (stops, start_state) = {
+            let mut live = self.live.lock();
+            live.stop();
+            (live.stops, live.start_state.take())
+        };
+        self.changed.notify_all();
         let _one = self.one_title.lock();
         log::info!(target: LOG, "Starting {}", path.display());
         let ending = if path.as_os_str().is_empty() {
@@ -312,21 +327,21 @@ impl Frontend {
             let host = AndroidHost::new();
             {
                 let mut live = self.live.lock();
+                if live.stops != stops {
+                    return RunResult::Success.into();
+                }
                 host.set_rotation(live.rotation);
                 if let Some((percent, charging)) = live.battery {
                     host.set_battery(percent, charging);
                 }
                 live.host = host.clone();
                 live.touching = false;
+                live.turbo = None;
                 live.running = Some(Running::default());
             }
-            self.open_and_play(path, expects_second, host).unwrap_or_else(Ending::from)
+            self.open_and_play(path, expects_second, start_state, host).unwrap_or_else(Ending::from)
         };
-        let mut live = self.live.lock();
-        live.running = None;
-        // It is for one start, also for one that failed.
-        live.start_state = None;
-        drop(live);
+        self.live.lock().running = None;
         if ending.result != RunResult::Success {
             log::info!(target: LOG, "The title ended: {:?} {}", ending.result, ending.details);
         }
@@ -337,19 +352,25 @@ impl Frontend {
         ending
     }
 
-    fn open_and_play(&self, path: &Path, expects_second: bool, host: Arc<AndroidHost>) -> Result<Ending, OpenError> {
+    fn open_and_play(
+        &self,
+        path: &Path,
+        expects_second: bool,
+        start_state: Option<u32>,
+        host: Arc<AndroidHost>,
+    ) -> Result<Ending, OpenError> {
         // An Artic server would take the question for its number for the session, and is gone after it.
         let mut title = loader::open(path, &self.dirs).ok();
         let is_artic = title.as_ref().is_some_and(|title| title.file_type() == FileType::Artic);
         let title_id = title.as_mut().filter(|_| !is_artic).and_then(|title| title.program_id().ok()).unwrap_or(0);
         drop(title);
         let settings = self.read_settings(title_id, &host);
-        let (start_state, game_card, opened_with) = {
+        let (game_card, opened_with) = {
             let mut live = self.live.lock();
             let given = live.given(&settings);
             let running = live.running.as_mut().expect("put there by `run`");
             (running.title_id, running.settings) = (title_id, settings.clone());
-            (live.start_state.take(), live.game_card.clone(), given)
+            (live.game_card.clone(), given)
         };
         if let Some(slot) = start_state {
             log::info!(target: LOG, "Loading startup save state slot {slot}");
@@ -397,7 +418,6 @@ impl Frontend {
                 live.send(HostCommand::Settings(given));
             }
         }
-        self.play_time.lock().start(title_id);
         let result = self.play(&mut session, &host);
         self.play_time.lock().stop();
         self.hooks.lock().end_session();
@@ -408,9 +428,11 @@ impl Frontend {
     }
 
     fn play(&self, session: &mut BackendSession, host: &AndroidHost) -> RunResult {
+        // The time counts for the title that the user chose, and stands still in a pause.
+        let (chosen, mut counts) = (session.title_id(), false);
         loop {
             let title_id = session.title_id();
-            {
+            let paused = {
                 let mut live = self.live.lock();
                 let running = live.running.as_mut().expect("there until this returns");
                 if running.stop {
@@ -421,6 +443,14 @@ impl Frontend {
                 running.answer = None;
                 if std::mem::take(&mut running.stats_wanted) {
                     running.stats = Some(session.stats());
+                }
+                running.paused
+            };
+            if counts == paused {
+                counts = !paused;
+                match counts {
+                    true => self.play_time.lock().start(chosen),
+                    false => self.play_time.lock().stop(),
                 }
             }
             match session.step_frame() {
@@ -493,11 +523,9 @@ impl Frontend {
     pub fn next_event(&self) -> Option<HostEvent> {
         self.host().next_event()
     }
-    /// Also counts for a title that still loads.
+    /// Also counts for a title that still loads, or waits for the one before it to end.
     pub fn stop(&self) {
-        if let Some(running) = &mut self.live.lock().running {
-            running.stop = true;
-        }
+        self.live.lock().stop();
         self.changed.notify_all();
     }
     pub fn pause(&self, on: bool) {
@@ -544,15 +572,21 @@ impl Frontend {
 
     /// The files were changed.
     pub fn reload_settings(&self) {
-        let (title_id, host) = {
-            let live = self.live.lock();
-            (live.running.as_ref().map(|running| running.title_id), live.host.clone())
-        };
-        let settings = self.read_settings(title_id.unwrap_or(0), &host);
-        let mut live = self.live.lock();
-        if let Some(running) = &mut live.running {
-            running.settings = settings;
-            live.send_settings();
+        let title = |live: &Live| (live.running.as_ref().map(|running| running.title_id), live.host.clone());
+        let mut now = title(&self.live.lock());
+        loop {
+            let settings = self.read_settings(now.0.unwrap_or(0), &now.1);
+            let mut live = self.live.lock();
+            let before = std::mem::replace(&mut now, title(&live));
+            // The title became known meanwhile, or is another one. It has settings of its own.
+            if before.0 != now.0 || !Arc::ptr_eq(&before.1, &now.1) {
+                continue;
+            }
+            if let Some(running) = &mut live.running {
+                running.settings = settings;
+                live.send_settings();
+            }
+            return;
         }
     }
     /// For the running title, without a look at the files.
@@ -566,7 +600,7 @@ impl Frontend {
             }
         }
     }
-    /// Instead of `frame_limit`, in percent, until it is taken back; 0 is without a limit. Outlives a title.
+    /// Instead of `frame_limit`, in percent, until it is taken back or the next title starts; 0 is without a limit.
     pub fn set_turbo(&self, limit: Option<f64>) {
         let mut live = self.live.lock();
         live.turbo = limit;
