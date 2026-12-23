@@ -151,7 +151,7 @@ object EmulationFiles {
         val to = loadDir(context, key, "mods")
         // never what a link leads to: delete() takes away the link alone, and leaves a folder that holds something
         for (old in to.listFiles().orEmpty()) if (!old.delete()) throw IOException("Cannot change ${old.path}")
-        to.mkdirs()
+        to.delete()   // without mods there is no folder, and nothing to do at the next start
         for (part in listOf("romfs", "romfs_ext", "code.bin", "code.bps", "exheader.bin")) File(mods, part).let { if (it.exists()) link(File(to, part), it) }
         val patches = listOf(File(mods, "code.ips")).filter { it.isFile } +
             File(mods, "ips").listFiles { f -> f.name.endsWith(".ips", ignoreCase = true) }.orEmpty().sortedBy { it.name.lowercase() }

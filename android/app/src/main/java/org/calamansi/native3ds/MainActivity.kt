@@ -391,7 +391,8 @@ class MainActivity : ComponentActivity() {
                     prefs.edit().putString("custom_driver_path", "").apply()
                 }
         } else {
-            sheet.setMessage("Another GPU driver may help, or building the game again.$report")
+            val again = if (GameStart.lastWay(this, failed.note.titleId) == Way.NATIVE) ", or building the game again" else ""
+            sheet.setMessage("Another GPU driver may help$again.$report")
                 .setPositiveButton("GPU drivers") { _, _ -> Seams.settings.openDriver(this) }
         }
         sheet.show()
