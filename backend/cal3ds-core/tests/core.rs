@@ -8,11 +8,11 @@
 //! | C++ | here |
 //! |---|---|
 //! | `core/core_timing.cpp` | `cal3ds-kernel` `timing.rs`, `perf.rs` (clock governor), `cal3ds-common` `host/queue.rs` |
-//! | `core/run_ahead_policy.cpp` | `cal3ds-core` `run_ahead_policy/tests.rs`, `cal3ds-mem` `run_ahead_ram/tests.rs`, [`a_checkpoint_is_read_to_its_last_byte_and_not_beyond`], `cal3ds-hle` `fs/tests.rs` (reads at once) |
+//! | `core/run_ahead_policy.cpp` | `cal3ds-core` `run_ahead_policy/tests.rs`, `cal3ds-mem` `run_ahead_ram/tests.rs`, [`a_checkpoint_is_read_to_its_last_byte_and_not_beyond`], [`run_ahead_reads_at_once_what_is_cached_or_small`] |
 //! | `core/file_sys/cia_install.cpp` | `cal3ds-hle` `am_install/tests.rs` |
 //! | `core/file_sys/path_parser.cpp` | `cal3ds-fs` `disk.rs` |
 //! | `core/hle/kernel/hle_ipc.cpp` | `cal3ds-kernel` `ipc/tests.rs` |
-//! | `core/memory/gpu_guard.cpp` | `cal3ds-mem` `gpu_guard/tests.rs` and its submodules, `memory/tests.rs` |
+//! | `core/memory/gpu_guard.cpp` | `cal3ds-mem` `gpu_guard/tests.rs` and its submodules, `memory/tests.rs`, `cal3ds-common` `container/tests.rs` (zstd) |
 //! | `core/memory/vm_manager.cpp` | `cal3ds-kernel` `process/tests.rs` |
 //! | `core/memory/memory.cpp` | [`addresses_of_a_process_are_valid_once_mapped`] |
 //! | `common/bit_field.cpp` | [`bit_fields_in_both_byte_orders`] |
@@ -28,16 +28,20 @@ use cal3ds_api::gpu::{GpuWait, RasterizerHooks};
 use cal3ds_api::host::{Host, HostEvent, InputState};
 use cal3ds_api::regions::*;
 use cal3ds_api::settings::{GraphicsApi, InitClock, InitTicks, SinkType};
-use cal3ds_api::{PAddr, Settings, StateError, StateMode, StateReader, StateWriter, VAddr};
+use cal3ds_api::{CpuState, KResult, PAddr, Settings, StateError, StateMode, StateReader, StateWriter, VAddr};
 use cal3ds_common::base::{Be32, bit_fields, sign_extend};
 use cal3ds_common::logging::checked::{Role, set_role};
 use cal3ds_core::{Backend, OpenRequest, RunOutcome};
-use cal3ds_fs::archive::MediaType;
+use cal3ds_fs::archive::{ArchiveFile, MediaType};
+use cal3ds_fs::errors::UNSUPPORTED_OPEN_FLAGS;
 use cal3ds_fs::title_paths::{content_path, title_path};
 use cal3ds_hle::am_install::{InstallStatus, install_cia};
+use cal3ds_hle::fs::Fs;
 use cal3ds_hle::gsp::HiddenFrames;
 use cal3ds_kernel::Machine;
-use cal3ds_kernel::process::{AddressMapping, CodeSet, Process, Segment};
+use cal3ds_kernel::ipc::{header, mapped_buffer};
+use cal3ds_kernel::objects::{LimitCategory, Thread};
+use cal3ds_kernel::process::{AddressMapping, CodeSet, Process, Segment, VmaState, perm};
 use cal3ds_kernel::timing::{CLOCK_HZ, MAX_SLICE};
 use cal3ds_mem::memory::PageTable;
 use cal3ds_mem::{ArmRequest, GpuUse, GuestMemory};
@@ -61,7 +65,7 @@ bit_fields! {
     }
 }
 
-/// `b` and `d` are signed in the C++; `d` is positive in all of these.
+/// `b` is signed in the C++.
 #[test]
 fn bit_fields_in_both_byte_orders() {
     let bytes = [0b0110_1100u8, 0b1111_0110, 0b1011_1010, 0b1110_1100];
@@ -101,22 +105,73 @@ fn a_checkpoint_is_read_to_its_last_byte_and_not_beyond() {
     assert_eq!(r.pod::<u32>(), Err(StateError::Truncated));
 }
 
+/// The policy's `ShouldCompleteReadSynchronously`, by what a program gets: the reply at once, or a wait for the file.
+#[test]
+fn run_ahead_reads_at_once_what_is_cached_or_small() {
+    struct Slow {
+        cached: bool,
+    }
+    #[rustfmt::skip]
+    impl ArchiveFile for Slow {
+        fn read(&self, _: u64, out: &mut [u8]) -> KResult<usize> { out.fill(7); Ok(out.len()) }
+        fn write(&self, _: u64, _: &[u8], _: bool, _: bool) -> KResult<usize> { Err(UNSUPPORTED_OPEN_FLAGS) }
+        fn size(&self) -> u64 { 1 << 20 }
+        fn set_size(&self, _: u64) -> bool { false }
+        fn is_slow(&self) -> bool { true }
+        fn is_cached(&self, _: u64, _: usize) -> bool { self.cached }
+    }
+    const MOST: u32 = 64 * 1024;
+    const ROOM: u32 = 4 * MOST + PAGE_SIZE;
+    const TARGET: VAddr = VAddr(HEAP_VADDR);
+    for (run_ahead, cached, len, at_once) in [
+        (false, true, 1024, false),
+        (false, false, 1024, false),
+        (true, true, 4 * MOST, true),
+        (true, false, MOST, true),
+        (true, false, MOST + 1, false),
+    ] {
+        let folder = Folder::new("reads");
+        let mut m = testing::machine(&folder, Settings::default());
+        let process = m.kernel.create_process(&m.timing, one_page()).id();
+        let limit = m.kernel.limit(LimitCategory::Application).and_then(|limit| m.kernel.strong(limit));
+        m.kernel.get_mut::<Process>(process).unwrap().resource_limit = limit;
+        let thread = m.run_process(process, 0x30, PAGE_SIZE).unwrap().id();
+        m.kernel.heap_allocate(process, TARGET, ROOM, perm::READ | perm::WRITE, VmaState::Private, false).unwrap();
+        let open = |fs: &mut Fs, m: &mut Machine| {
+            fs.set_run_ahead(run_ahead);
+            fs.open_file_session(m, Box::new(Slow { cached }))
+        };
+        let file = m.with(open).unwrap().unwrap();
+        m.kernel.reschedule(&mut m.timing, 0, &mut CpuState::default());
+
+        let space = m.kernel.get::<Process>(process).unwrap().vm.space.clone();
+        let command = m.kernel.get::<Thread>(thread).unwrap().command_buffer();
+        space.write(command, [header(0x0802, 3, 2), 0, 0, len, mapped_buffer(ROOM, perm::WRITE), TARGET.0]);
+        m.send_sync_request(file.id(), thread).unwrap();
+        let case = format!("run_ahead {run_ahead}, cached {cached}, {len} bytes");
+        assert_eq!(m.kernel.async_pending, u32::from(!at_once), "{case}");
+        if at_once {
+            assert_eq!(space.read::<[u32; 3]>(command), [header(0x0802, 2, 2), 0, len], "{case}");
+            assert_eq!(space.read::<[u8; 2]>(TARGET.offset(len - 1)), [7, 0], "{case}");
+        }
+    }
+}
+
+fn one_page() -> CodeSet {
+    let entry = VAddr(PROCESS_IMAGE_VADDR);
+    CodeSet {
+        segments: [Segment { offset: 0, addr: entry, size: PAGE_SIZE }, Segment::default(), Segment::default()],
+        entry,
+        memory: vec![0; PAGE_SIZE as usize],
+        ..CodeSet::default()
+    }
+}
+
 #[test]
 fn addresses_of_a_process_are_valid_once_mapped() {
     let folder = Folder::new("addresses");
     let mut m = testing::machine(&folder, Settings::default());
-    let code = CodeSet {
-        name: String::new(),
-        program_id: 0,
-        segments: [
-            Segment { offset: 0, addr: VAddr(PROCESS_IMAGE_VADDR), size: PAGE_SIZE },
-            Segment::default(),
-            Segment::default(),
-        ],
-        entry: VAddr(PROCESS_IMAGE_VADDR),
-        memory: vec![0; PAGE_SIZE as usize],
-    };
-    let process = m.kernel.create_process(&m.timing, code);
+    let process = m.kernel.create_process(&m.timing, one_page());
     let id = process.id();
     let valid = |m: &Machine, at| m.kernel.get::<Process>(id).unwrap().vm.space.is_mapped(VAddr(at), 1);
     let all = [
@@ -434,7 +489,7 @@ impl Console {
         *self.player.0.lock() = InputState { buttons: input % 4, ..InputState::default() };
         // The host's clock is no part of the test.
         self.backend.machine().pacing.stable_frame_time_scale.set(1.0);
-        assert_eq!(self.backend.run_frame(), RunOutcome::Frame, "frame {input}");
+        assert_eq!(self.backend.run_frame(), RunOutcome::Frame, "input {input}");
     }
     fn saved(&self) -> Vec<u32> {
         let data = std::fs::read(&self.save).unwrap();
@@ -478,8 +533,11 @@ fn a_fault_in_a_frame_that_is_thrown_away_is_not_reported() {
     let mut program = SAVER;
     // `bne fail`.
     program[mismatch] = 0x1A00_0000 | (fail - mismatch as u32 - 2);
-    let mut console = Console::new("fault", &program, 1);
-    (0..120).for_each(|frame| console.frame(frame / 7));
+    // Without Run-Ahead it never stops.
+    for depth in 0..=1 {
+        let mut console = Console::new(&format!("fault-{depth}"), &program, depth);
+        (0..120).for_each(|frame| console.frame(frame / 7));
+    }
 }
 
 /// `core_timing.cpp` has one thread only, but what the host does ends on others: each such event runs once, on the
