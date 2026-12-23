@@ -61,4 +61,6 @@ pub trait DspPort: State + Send {
     fn set_recording(&mut self, record: Option<Record>);
     /// Sink, stretching and volume may have changed.
     fn apply_settings(&mut self, settings: &Settings);
+    /// Lets go of the device while the emulation stands still. What waits to be heard goes on after it.
+    fn pause(&mut self, _on: bool) {}
 }

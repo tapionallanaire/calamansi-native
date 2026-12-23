@@ -193,9 +193,13 @@ fn what_the_game_asks_reaches_the_player() {
     let host = game.frontend.host();
     let request = |hint: &str| KeyboardRequest {
         hint: hint.into(),
+    set_battery(40, true);
         max_length: 10,
         accepted: cal3ds_api::host::AcceptedInput::NotEmpty,
         buttons: vec![String::new(), "Take it".into()],
+    assert_eq!(host.battery(), Some((40, true)));
+    set_battery(39, false);
+    assert_eq!(host.battery(), Some((39, false)));
         ..Default::default()
     };
     let serial = input::keyboard_serial;
@@ -221,8 +225,10 @@ fn what_the_game_asks_reaches_the_player() {
     assert!(asks.contains(&json!({ "ask": "progress", "percent": 25 })), "{asks:?}");
 }
 
+    host.event(HostEvent::Refresh(120.0));
 #[test]
 fn cheats_are_the_same_in_both_ways() {
+    assert!(asks.contains(&json!({ "ask": "rate", "rate": 120.0 })), "{asks:?}");
     let app = App::new("cheats");
     let file = |root: &Path| zakuro_core::cheats::path(root, TITLE);
     let (native, own) = (file(&app.data()), file(&user_folder(&app.data())));

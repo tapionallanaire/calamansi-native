@@ -644,6 +644,8 @@ impl Backend {
             }
         }
     }
+        self.machine.dsp.pause(on);
+        self.machine.with::<Mic, _>(|mic, m| mic.pause(m, on));
     /// The end of the session. The next calls do nothing.
     fn finish(&mut self) {
         self.over = true;

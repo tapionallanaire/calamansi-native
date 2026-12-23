@@ -2,7 +2,7 @@
 
 use crate::{android_log, emulated, jstr, ret_jstr, session};
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jint, jstring};
+use jni::sys::{jboolean, jfloat, jint, jstring};
 use jni::JNIEnv;
 
 #[cfg(test)]
@@ -75,6 +75,20 @@ pub extern "system" fn Java_org_calamansi_native3ds_emulation_EmulatedGame_nativ
     if let Some(game) = emulated::playing() {
         game.answer(&ask, answer);
     }
+/// What the console says of its battery.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_emulation_EmulatedGame_nativeSetBattery(_env: JNIEnv, _cls: JClass, percent: jint, charging: jboolean) {
+    emulated::set_battery(percent.clamp(0, 100) as u8, charging != 0);
+}
+
+/// Pictures a second that a display shows and the most it can, both 0 for a second one that is gone.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_emulation_EmulatedGame_nativeSetDisplay(_env: JNIEnv, _cls: JClass, second: jboolean, active: jfloat, highest: jfloat) {
+    use cal3ds_api::host::Display::{Primary, Secondary};
+    let (display, active) = (if second != 0 { Secondary } else { Primary }, (active > 0.0).then_some(active));
+    cal3ds_android::runtime::report_display(display, active, &[highest]);
+}
+
 }
 
 /// Holds an amiibo to the console, from the file with its data.

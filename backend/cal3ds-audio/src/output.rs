@@ -351,6 +351,18 @@ impl Output {
     #[cfg(not(target_os = "android"))]
     fn open(&mut self) {}
 
+    /// Closes the device, or opens it again.
+    pub fn pause(&mut self, on: bool) {
+        #[cfg(target_os = "android")]
+        if on {
+            self.stream = None;
+            return;
+        }
+        if !on {
+            self.open();
+        }
+    }
+
     /// Returns once the audio thread has let go of the last source.
     pub fn set_mix_ahead(&mut self, source: Option<Arc<dyn MixAhead>>) {
         let last = std::mem::replace(&mut self.shared.production.lock().source, source);

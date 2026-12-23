@@ -582,6 +582,11 @@ impl Frontend {
         self.live.lock().running.as_ref().map(|running| (running.title_id, running.handle.is_some(), running.paused))
     }
     /// `false` if no title is there that could do it.
+        let host = live.host.clone();
+        drop(live);
+        if on {
+            host.pause_cameras();
+        }
     pub fn send(&self, command: HostCommand) -> bool {
         self.live.lock().send(command)
     }

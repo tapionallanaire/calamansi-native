@@ -1,14 +1,19 @@
 package org.calamansi.native3ds.emulation
 
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import org.calamansi.native3ds.content.GameKey
@@ -44,8 +49,17 @@ internal object EmulatedGame {
     external fun nativeAnswerPicture(rgba: ByteArray?, width: Int, height: Int)
     external fun nativeAmiibo(path: String)
 
-    /** Where the moments of this way are, for `StateFiles`. The same folder as in crates/ctr-android/src/emulated.rs. */
-    fun momentsRoot(saveRoot: String) = File(saveRoot, "emulation")
+    external fun nativeSetBattery(percent: Int, charging: Boolean)
+    external fun nativeSetDisplay(second: Boolean, active: Float, highest: Float)
+
+    /** How often the game's displays show a picture, and how often they could. [second] is null while there is none. */
+    fun tellRates(main: Display?, second: Display?) {
+        for ((display, isSecond) in listOf(main to false, second to true)) {
+            val mode = display?.mode
+            val same = display?.supportedModes?.filter { it.physicalWidth == mode?.physicalWidth && it.physicalHeight == mode.physicalHeight }.orEmpty()
+            nativeSetDisplay(isSecond, mode?.refreshRate ?: 0f, same.maxOfOrNull { it.refreshRate } ?: 0f)
+        }
+    }
 
     /** For [nativeStart]. [scale] is another resolution than the settings have, null for theirs. */
     fun start(context: Context, tid: String, name: String, dump: String, saveRoot: String, driver: String, docked: Boolean, scale: Int?, swap: Boolean): String {
@@ -101,8 +115,19 @@ internal object EmulatedGame {
     private const val AMIIBO_BYTES = 540
 }
 
-/** Shows what a game in emulation says and asks, beside its keyboard. On the main thread. [starting] gets a line while it loads. */
-internal class EmulationAsks(private val act: ComponentActivity, private val starting: (String) -> Unit) {
+/** Shows what a game in emulation says and asks, beside its keyboard, and tells it of the battery. On the main thread. */
+internal class EmulationAsks(private val act: ComponentActivity, private val host: Host) {
+    interface Host {
+        /** A line while the game loads. */
+        fun starting(says: String)
+
+        /** The pictures a second that the game wants from the display. */
+        fun rate(rate: Float)
+
+        /** The recording that was made or played is over. */
+        fun recorded()
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private var dialog: AlertDialog? = null
     private val look = object : Runnable {
@@ -114,11 +139,20 @@ internal class EmulationAsks(private val act: ComponentActivity, private val sta
 
     fun follow() {
         handler.post(look)
+    private val battery = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, status: Intent) {
+            val (level, scale) = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) to status.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) EmulatedGame.nativeSetBattery(level * 100 / scale, status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+        }
     }
 
+    }
+
+        act.registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) // the last one comes at once
     fun stop() {
         handler.removeCallbacks(look)
         dialog?.dismiss()
+        act.unregisterReceiver(battery)
         dialog = null
     }
 
@@ -132,7 +166,9 @@ internal class EmulationAsks(private val act: ComponentActivity, private val sta
                 return
             }
             "say" -> return Toasts.makeText(act, ask.getString("text"), 1).show()
-            "progress" -> return starting(startingText(if (ask.isNull("percent")) null else ask.getInt("percent")))
+            "progress" -> return host.starting(startingText(if (ask.isNull("percent")) null else ask.getInt("percent")))
+            "rate" -> return host.rate(ask.getDouble("rate").toFloat())
+            "recorded" -> return host.recorded()
             "picture" -> return pickPicture()
             "mii" -> {
                 val names = ask.getJSONArray("names").let { list -> List(list.length(), list::getString) }

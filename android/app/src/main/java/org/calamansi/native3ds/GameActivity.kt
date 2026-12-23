@@ -287,6 +287,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         titleId = intent.getStringExtra("title_id") ?: ""
         Seams.displays.attach(this) // before the first look at a setting: it says whether the docked ones count
         FrameGeneration.configure(this, titleId)
+        if (way == Way.EMULATION) FrameGeneration.emulationRate = 60f
         FrameGeneration.preferPanel(this, titleId, window, BottomDisplayHelper.displayOf(this), null)
         titleName = intent.getStringExtra("title_name") ?: titleId.ifBlank { "Game" }
         buildDir = intent.getStringExtra("build_dir") ?: ""
@@ -376,6 +377,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
         setupSecondaryDisplay()
+        tellRates()
         // the game that stopped before Android made this activity again is not started behind its message
         savedInstanceState?.getString(STOPPED_MESSAGE)?.let {
             sessionStarted.set(true)
@@ -383,13 +385,28 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         }
         running.set(true)
         uiHandler.postDelayed(hudUpdater, HUD_MS)
-        if (way == Way.EMULATION) asks = EmulationAsks(this) { if (!gameLive) hud.starting(stoppedMessage == null, it) }.also { it.follow() }
+        if (way == Way.EMULATION) {
+            asks = EmulationAsks(this, object : EmulationAsks.Host {
+                override fun starting(says: String) {
+                    if (!gameLive) hud.starting(stoppedMessage == null, says)
+                }
+
+                override fun rate(rate: Float) {
+                    FrameGeneration.emulationRate = rate
+                    preferPanel()
+                }
+
+                override fun recorded() {
+                    if (recording.mode == ButtonRecording.Mode.RECORDING) sayRecorded() else recording.finish()
+                    menus.refresh()
+                }
+            }).also { it.follow() }
+        }
     }
 
-    private fun moments() = when (way) {
-        Way.NATIVE -> StateFiles(File(saveRoot), titleId)
-        Way.EMULATION -> StateFiles(EmulatedGame.momentsRoot(saveRoot), GameKey.programId(titleId))
-    }
+    private fun preferPanel() = FrameGeneration.preferPanel(this, titleId, window, BottomDisplayHelper.displayOf(this), topView?.holder?.surface)
+
+    private fun moments() = StateFiles.of(File(saveRoot), titleId, way)
 
     override fun onStart() {
         super.onStart()
@@ -487,11 +504,17 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         displaysChanged()
     }
 
+    /** The emulation times its pictures by what the displays do. */
+    private fun tellRates() {
+        if (way == Way.EMULATION) EmulatedGame.tellRates(BottomDisplayHelper.displayOf(this), bottomPresentation?.display)
+    }
+
     /** What the menus' colours and sizes depend on. */
     private fun look(config: Configuration) = Triple(config.uiMode and Configuration.UI_MODE_NIGHT_MASK, config.densityDpi, config.fontScale)
 
     /** A display came or went, or the device was turned: other settings are of use. */
     private fun displaysChanged() {
+        tellRates()
         showChips()
         menus.refresh()
     }
@@ -816,7 +839,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
         if (row == null || row.group == "Speed") {
             pace.reload()
             showFastForward()
-            FrameGeneration.preferPanel(this, titleId, window, BottomDisplayHelper.displayOf(this), topView?.holder?.surface)
+            preferPanel()
         }
         if (row == null || row.section == SettingsTable.CONTROLS) {
             applyControls()
@@ -860,11 +883,13 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
     }
 
     /** Both begin at the game's start, so both ask for one. */
+    private fun sayRecorded() = Toasts.makeText(this, if (recording.finish()) "Recording saved" else "The recording could not be saved", 0).show()
+
     override fun openRecording() {
         val sheet = Sheet(this).setTitle("Record buttons").setNegativeButton("Cancel", null)
         when (recordingState()) {
             "Recording" -> sheet.setMessage("Everything you press is recorded since the game started.").setPositiveButton("Stop recording") { _, _ ->
-                Toasts.makeText(this, if (recording.finish()) "Recording saved" else "The recording could not be saved", 0).show()
+                sayRecorded()
                 menus.refresh()
             }
             "Playing" -> sheet.setMessage("The recording plays, and your own buttons do nothing until it ends. Stopping it starts the game again.")
@@ -1104,6 +1129,7 @@ class GameActivity : ComponentActivity(), SensorEventListener, GameHost {
             override fun onDisplayChanged(displayId: Int) {
                 runOnUiThread {
                     applyMotion() // a half turn changes nothing else than the rotation the sensors are read with
+                    tellRates()
                     // changes come often, only the failed display turning on or off is worth new tries
                     val state = dm.getDisplay(displayId)?.state
                     if (displayId == failedDisplay && state != null && state != failedDisplayState) {

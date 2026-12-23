@@ -4,6 +4,7 @@
 //! Unit `core-root-system`: the VBlank and the clock of the DSP.
 
 use cal3ds_api::gpu::FRAME_TICKS;
+use cal3ds_api::host::HostEvent;
 use cal3ds_common::hitch_tracker::{GpuCall, note_gpu_calls};
 use cal3ds_hle::bundled_mods::BundledMods;
 use cal3ds_hle::gsp::Gsp;
@@ -68,9 +69,11 @@ fn run_vblank(m: &mut Machine, _: u64, late: i64) {
 
     // The screen of a title with a 60 fps mod may run at a multiple of 60 Hz. The loader decides that, also for a title
     // that another one starts.
-    let multiplier = m.ext.get::<BundledMods>().map_or(1, BundledMods::refresh_multiplier);
+    let multiplier = m.ext.get::<BundledMods>().map_or(1, BundledMods::refresh_multiplier).max(1);
     let period = m.ext.get::<Arc<Gpu>>().map_or(FRAME_TICKS as i64, |gpu| {
-        gpu.set_refresh_multiplier(multiplier);
+        if gpu.set_refresh_multiplier(multiplier) != multiplier {
+            m.host.event(HostEvent::Refresh(60.0 * multiplier as f32));
+        }
         gpu.vblank_period()
     });
     if let Some(&Events { vblank, .. }) = m.ext.get() {

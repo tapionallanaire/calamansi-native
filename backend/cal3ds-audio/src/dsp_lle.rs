@@ -356,6 +356,9 @@ impl DspPort for DspLle {
     fn apply_settings(&mut self, settings: &Settings) {
         self.output.apply_settings(settings);
     }
+    fn pause(&mut self, on: bool) {
+        self.output.pause(on);
+    }
 }
 
 /// The C++ refuses to save with LLE. DSP memory is saved with guest memory.

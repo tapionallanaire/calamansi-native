@@ -798,8 +798,9 @@ impl Gpu {
         });
     }
     /// VBlanks per frame of the console that a frame rate patch in use asks for (`BundledMods::RefreshMultiplier`).
-    pub fn set_refresh_multiplier(&self, multiplier: u32) {
-        self.front.emulation.lock().asked_multiplier = multiplier;
+    /// The one before it.
+    pub fn set_refresh_multiplier(&self, multiplier: u32) -> u32 {
+        std::mem::replace(&mut self.front.emulation.lock().asked_multiplier, multiplier)
     }
     /// Guest cycles from the last VBlank to the next.
     pub fn vblank_period(&self) -> i64 {

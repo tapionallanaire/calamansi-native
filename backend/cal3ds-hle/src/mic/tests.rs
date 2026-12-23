@@ -124,6 +124,23 @@ fn halves(bytes: &[u8]) -> Vec<i16> {
 }
 
 #[test]
+fn a_pause_lets_go_of_the_microphone() {
+    let mut console = Console::new(7, 0x800);
+    let listens = |console: &mut Console| {
+        console.mic(|mic, _| mic.device.as_ref().is_some_and(|(device, _)| device.is_sampling()))
+    };
+    let pause = |console: &mut Console, on| console.mic(|mic, m| mic.pause(m, on));
+    pause(&mut console, true); // nobody listens
+    pause(&mut console, false);
+    assert!(!listens(&mut console));
+    console.start(3, 1, 16, 20, true);
+    pause(&mut console, true);
+    assert!(!listens(&mut console));
+    pause(&mut console, false);
+    assert!(listens(&mut console));
+}
+
+#[test]
 fn the_buffer_goes_round() {
     // Seven samples a time in a buffer of ten, 16 bytes from the start.
     let mut console = Console::new(7, 0x800);

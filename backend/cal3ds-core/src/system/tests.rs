@@ -95,6 +95,7 @@ impl Host for Listener {
             HostEvent::StateDone { error: Some(text) } => format!("state: {text}"),
             HostEvent::GuestError { text, .. } => format!("error: {text}"),
             HostEvent::Exited => "exited".into(),
+            HostEvent::Refresh(rate) => format!("rate: {rate}"),
             HostEvent::ShaderCacheCrash { title_id } => format!("shaders: {title_id:X}"),
             _ => return,
         });
@@ -667,6 +668,17 @@ fn faults_are_reported() {
         ("break", &BREAKER[..], "Reason: USER", 0),
         ("stray", &STRAY[..], "Unmapped Read", 0),
     ];
+/// The mod that asked for more is not there any more.
+#[test]
+fn the_display_goes_back_to_60() {
+    let mut console = Console::new("rate", &SLEEPER);
+    console.frames(2);
+    assert!(console.heard().is_empty());
+    console.backend.machine.ext.get::<Arc<cal3ds_video::gpu::Gpu>>().unwrap().set_refresh_multiplier(2);
+    console.frames(3);
+    assert_eq!(console.heard(), ["rate: 60"]);
+}
+
     for (name, program, text, count) in cases {
         let enable_exception_handler = true;
         let mut console = Console::with(name, program, Settings { enable_exception_handler, ..settings() });

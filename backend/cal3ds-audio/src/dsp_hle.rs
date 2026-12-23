@@ -502,6 +502,9 @@ impl DspPort for DspHle {
         self.realtime = settings.enable_realtime_audio;
         self.output.apply_settings(settings);
     }
+    fn pause(&mut self, on: bool) {
+        self.output.pause(on);
+    }
 }
 
 /// The stream to the device stays open while a state is loaded. The AAC decoder is not part of a state. After a save

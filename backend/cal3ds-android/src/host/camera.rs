@@ -220,6 +220,12 @@ impl Cameras {
         }
     }
 
+    /// The emulation stands still: lets go of the devices. The next frame opens the one it needs.
+    pub fn pause(&self) {
+        let devices = std::mem::take(&mut self.state.lock().devices);
+        drop(devices); // without the lock, as closing takes its time
+    }
+
     /// Ends all waiting, now and later.
     pub fn close(&self) {
         let state = self.state.lock();
@@ -584,6 +590,11 @@ mod tests {
         cameras.captures(0, true);
         assert!(cameras.frame(0, 2, 1, Rgb565, 0).is_some());
         assert_eq!(*phone.log.lock(), ["open 0", "close 0", "open 0"]);
+        // Nor while the emulation stands still.
+        cameras.pause();
+        assert_eq!(phone.log.lock().last().unwrap(), "close 0");
+        assert!(cameras.frame(0, 2, 1, Rgb565, 0).is_some());
+        assert_eq!(phone.log.lock().drain(3..).collect::<Vec<_>>(), ["close 0", "open 0"]);
         // A frame that comes after the end does not turn it on.
         cameras.in_use(0, false);
         assert_eq!(cameras.frame(0, 2, 1, Rgb565, 0), None);
