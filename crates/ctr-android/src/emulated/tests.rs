@@ -4,6 +4,7 @@ use super::*;
 use crate::{screens, session, states};
 use cal3ds_api::host::{button, Host};
 use ctr_runtime::screens::ScreenSettings;
+use ctr_runtime::states::LoadError;
 
 /// The process plays one game.
 static ONE: Mutex<()> = Mutex::new(());
@@ -43,12 +44,16 @@ impl App {
     }
     /// What `nativeStart` answers.
     fn start(&self, game: &[u8]) -> Result<Value> {
+        self.start_with(game, None)
+    }
+    fn start_with(&self, game: &[u8], recording: Option<(&Path, bool)>) -> Result<Value> {
         let dump = self.folder.join("game.3dsx");
         std::fs::write(&dump, game).unwrap();
         let at = |part: &str| self.folder.join(part);
         let start = json!({
             "dump": dump, "saveRoot": self.data(), "titleId": format!("{TITLE:016X}"), "titleName": "Made up", "driver": "",
             "files": at("files"), "cache": at("cache"), "libraries": at("lib"), "apiLevel": 34, "settings": settings(100), "swap": false,
+            "recording": recording.map(|(path, records)| json!({ "path": path, "records": records })),
         });
         session::caught(|| start_text(&start)).map(|stats| serde_json::from_str(&stats).unwrap())
     }
@@ -143,8 +148,8 @@ fn a_game_is_played_paused_kept_and_stopped() {
     assert_eq!(session::idle(), 0);
     states::save(0).unwrap();
     states::save(0).unwrap();
-    states::load(0, true, false).unwrap_or_else(|_| panic!("the older quick state"));
-    states::load(3, false, false).unwrap_or_else(|_| panic!("slot 3"));
+    states::load(0, true, false).unwrap_or_else(|error| panic!("the older quick state: {}", said(error)));
+    states::load(3, false, false).unwrap_or_else(|error| panic!("slot 3: {}", said(error)));
     assert!(kept.is_file() && states::load(4, false, false).is_err());
     assert_eq!(game.frontend.running().map(|(.., paused)| paused), Some(true));
     let left = std::fs::read_dir(app.data().join("emulation/states")).unwrap().flatten().filter(|entry| entry.path().is_file()).count();
@@ -188,9 +193,13 @@ fn a_game_that_ends_says_why_and_starts_again() {
 #[test]
 fn what_the_game_asks_reaches_the_player() {
     let app = App::new("asks");
+    set_battery(40, true);
     app.start(&program(&SLEEPER)).unwrap();
     let game = playing().unwrap();
     let host = game.frontend.host();
+    assert_eq!(host.battery(), Some((40, true)));
+    set_battery(39, false);
+    assert_eq!(host.battery(), Some((39, false)));
     let request = |hint: &str| KeyboardRequest {
         hint: hint.into(),
         max_length: 10,
@@ -216,9 +225,114 @@ fn what_the_game_asks_reaches_the_player() {
 
     host.event(HostEvent::MiiSelector { title: "Who?".into(), cancel: true, names: vec!["A".into()], initial: 0 });
     host.event(HostEvent::ShaderProgress { stage: 1, done: 1, total: 4 });
+    host.event(HostEvent::Refresh(120.0));
     let asks: Vec<_> = std::iter::from_fn(|| game.next_ask()).collect();
     assert!(asks.contains(&json!({ "ask": "mii", "title": "Who?", "cancel": true, "names": ["A"], "initial": 0 })), "{asks:?}");
+    assert!(asks.contains(&json!({ "ask": "rate", "rate": 120.0 })), "{asks:?}");
     assert!(asks.contains(&json!({ "ask": "progress", "percent": 25 })), "{asks:?}");
+}
+
+/// As in a `.ffsd` file.
+fn mii(name: &str) -> Vec<u8> {
+    let mut mii = vec![0u8; 0x60];
+    mii[0] = 3;
+    for (at, unit) in name.encode_utf16().enumerate() {
+        mii[0x1A + at * 2..][..2].copy_from_slice(&unit.to_le_bytes());
+    }
+    let crc = mii[..0x5E].iter().fold(0u16, |crc, &byte| (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| if crc & 0x8000 != 0 { crc << 1 ^ 0x1021 } else { crc << 1 }));
+    mii[0x5E..].copy_from_slice(&crc.to_be_bytes());
+    mii
+}
+
+#[test]
+fn imported_miis_can_be_chosen() {
+    let app = App::new("miis");
+    let miis = app.data().join("miis");
+    std::fs::create_dir_all(&miis).unwrap();
+    std::fs::write(miis.join("a.ffsd"), mii("Marth")).unwrap();
+    let names = || {
+        app.start(&program(&SLEEPER)).unwrap();
+        cal3ds_hle::applets::load_miis(&playing().unwrap().dirs).iter().map(|mii| mii.name()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(), ["Cal", "Marth"]);
+    std::fs::remove_file(miis.join("a.ffsd")).unwrap();
+    assert_eq!(names(), ["Cal"]);
+    assert_eq!(cal3ds_hle::ptm::play_coins(&playing().unwrap().dirs), 42);
+}
+
+#[test]
+fn a_game_meets_the_others_of_the_room() {
+    use cal3ds_net::room_member::{JoinOptions, RoomMember};
+    use ctr_runtime::wireless::{self, Who};
+    let app = App::new("room");
+    wireless::set_player(Who { nickname: "Me".into(), console_id: 0xABC, files: app.folder.clone(), folders: Vec::new() });
+    let port = wireless::host("Den", 0, "secret").unwrap();
+    crate::air::follow_server();
+    let other = RoomMember::new();
+    let join = || JoinOptions { nickname: "other".into(), console_id_hash: "other".into(), server: "127.0.0.1".into(), port, password: "secret".into(), ..Default::default() };
+    other.join(join());
+    wait("room", || other.is_connected().then_some(()));
+
+    app.start(&program(&SLEEPER)).unwrap();
+    wait("game in the room", || (other.members().len() == 2).then_some(()));
+    wait("name of the game", || wireless::status().members.iter().any(|member| member.nickname == "Me" && member.game == "Made up").then_some(()));
+    let console: Value = serde_json::from_str(&playing().unwrap().frontend.call(r#"{"call":"systemSave"}"#)).unwrap();
+    assert_eq!(console["consoleId"], 0xABC);
+    // it leaves with the player, and the room is closed for all
+    wireless::leave();
+    crate::air::follow_server();
+    wait("end of the room", || (!other.is_connected()).then_some(()));
+    let member = playing().unwrap().frontend.room_member().clone();
+    wait("end of the seat", || (!member.is_connected()).then_some(()));
+
+    // and into one that opens while it runs, until the game ends
+    let port = wireless::host("Den", 0, "secret").unwrap();
+    crate::air::follow_server();
+    other.join(JoinOptions { port, ..join() });
+    wait("game in the new room", || (other.members().len() == 2).then_some(()));
+    session::stop();
+    wait("end of the game", || (other.members().len() == 1).then_some(()));
+    wait("nothing played", || wireless::status().members[0].game.is_empty().then_some(()));
+    wireless::leave();
+    crate::air::follow_server();
+}
+
+#[test]
+fn the_numbers_of_the_graph_are_those_of_the_last_frames() {
+    let times: Vec<u32> = (1..=100).rev().map(|ms| ms * 1000).collect();
+    let numbers = perf(&times, &PerfResults { emulation_speed: 0.5, game_fps: 30.0, ..Default::default() });
+    assert_eq!(numbers, json!({ "speed_pct": 50.0, "game_fps": 30.0, "worst_ms": 100.0, "frame_ms": [51.0, 96.0, 100.0] }));
+    assert_eq!(perf(&[], &PerfResults::default())["frame_ms"], json!([0.0, 0.0, 0.0]));
+}
+
+fn said(error: LoadError) -> String {
+    match error {
+        LoadError::Refused(why) => why,
+        _ => "of another build".into(),
+    }
+}
+
+#[test]
+fn buttons_are_recorded_and_played_back() {
+    let app = App::new("recording");
+    let file = app.folder.join("a.ctm");
+    let held = |mask| CtrInputState { buttons_mask: mask, ..Default::default() };
+    app.start_with(&program(&SLEEPER), Some((&file, true))).unwrap();
+    let game = playing().unwrap();
+    session::step(held(1));
+    wait("frames", || (stats()["speed_pct"].as_f64() > Some(0.0)).then_some(()));
+    assert!(!file.exists());
+    session::idle();
+    states::save(1).unwrap(); // a moment ends it, also one of a paused game
+    assert!(Movie::metadata(&file).unwrap().inputs > 0);
+    states::load(1, false, false).unwrap_or_else(|error| panic!("the moment is one of the recording: {}", said(error)));
+    let over = |game: &Game| std::iter::from_fn(|| game.next_ask()).any(|ask| ask["ask"] == "recorded");
+    assert!(over(&game) && game.end_recording());
+
+    app.start_with(&program(&SLEEPER), Some((&file, false))).unwrap();
+    wait("end of the recording", || over(&game).then_some(()));
+    std::fs::write(&file, "no recording").unwrap();
+    assert!(app.start_with(&program(&SLEEPER), Some((&file, false))).unwrap_err().to_string().contains("can't be played"));
 }
 
 #[test]

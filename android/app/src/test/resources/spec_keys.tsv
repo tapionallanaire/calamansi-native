@@ -129,6 +129,7 @@ Emulation > Faster response	Don't work ahead	use_limit_frames_ahead_of_gpu
 Emulation > Mods for emulation	Included mods	fps_mod
 Emulation > Mods for emulation	Your mods	external_mods
 Emulation > Mods for emulation	Plugins	plugin_loader
+Emulation > Mods for emulation	Plugin and texture folders	
 Emulation > Mods for emulation	Let homebrew turn plugins on	allow_plugin_loader
 Emulation > Playing online	Public room list	web_api_url
 Emulation > Playing online	Room token	network_token

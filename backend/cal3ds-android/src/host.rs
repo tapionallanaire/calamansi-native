@@ -194,6 +194,10 @@ impl AndroidHost {
         self.cameras.reload();
     }
 
+    pub fn pause_cameras(&self) {
+        self.cameras.pause();
+    }
+
     /// What the app has to show, one at a time.
     pub fn next_event(&self) -> Option<HostEvent> {
         self.events.lock().waiting.pop_front()

@@ -47,8 +47,11 @@ object FrameGeneration {
     fun nearestMode(modes: List<Triple<Int, Long, Float>>, size: Long, rate: Float): Int? =
         modes.filter { it.second == size }.minByOrNull { abs(it.third - rate) }?.first
 
+    /** What a game in emulation asks for in its place. A mod can make it more than 60. */
+    var emulationRate: Float? = null
+
     fun preferPanel(ctx: Context, titleId: String, window: Window, display: Display?, surface: Surface?) {
-        val rate = panelRate(if (NativeBridge.nativeFrameGenerationReady(dir(ctx).path)) multiplier(ctx, titleId) else 0)
+        val rate = emulationRate ?: panelRate(if (NativeBridge.nativeFrameGenerationReady(dir(ctx).path)) multiplier(ctx, titleId) else 0)
         val current = display?.mode
         if (current != null) {
             val size = { mode: Display.Mode -> mode.physicalWidth.toLong() shl 32 or mode.physicalHeight.toLong() }
@@ -59,7 +62,7 @@ object FrameGeneration {
         if (rate == 60f) {
             surface?.let(BottomDisplayHelper::voteThreeDsFrameRate)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface?.isValid == true) {
-            surface.setFrameRate(2 * 59.8312f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            surface.setFrameRate(rate / 60f * 59.8312f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
         }
     }
 

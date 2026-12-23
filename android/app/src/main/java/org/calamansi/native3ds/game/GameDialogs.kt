@@ -14,6 +14,7 @@ import org.calamansi.native3ds.home.GameStart
 import org.calamansi.native3ds.home.Library
 import org.calamansi.native3ds.home.Picks
 import org.calamansi.native3ds.nativeAnswer
+import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.ui.Sheet
 import org.calamansi.native3ds.ui.Ui
 import org.json.JSONObject
@@ -173,17 +174,20 @@ internal object DumpSheet {
 /** The exact moments saved in a game. They are loaded from the game's own menu. */
 internal object MomentsSheet {
     fun show(act: Activity, tid: String, changed: () -> Unit) {
-        val files = StateFiles(GameKey.dataDir(act, tid), tid)
         RowSheet(act, "Saved moments") {
-            val slots = GameHolds.moments(act, tid)
-            note(if (slots.isEmpty()) "There are none." else "Load one from the menu of the running game. Each works only in the way of playing it was made in.")
-            for (slot in slots) {
-                val entry = files.slot(slot)
+            val moments = GameHolds.moments(act, tid)
+            note(if (moments.isEmpty()) "There are none." else "Load one from the menu of the running game. Each works only in the way of playing it was made in.")
+            var way: Way? = null
+            for (moment in moments) {
+                if (moment.way != way) section(if (moment.way == Way.EMULATION) "Made in emulation" else "Made in native play")
+                way = moment.way
+                val slot = moment.slot
+                val entry = moment.files.slot(slot)
                 val name = if (slot == StateFiles.QUICK) "Quick save" else "Moment $slot"
                 val at = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.state.lastModified()))
                 val row = row("history", name, at, "Select to delete it") {
                     Ui.confirmDanger(act, "Delete this moment?", "$name from $at is gone for good. The game's own save stays.", "Delete") {
-                        if (!files.delete(slot)) toast(act, "It could not be deleted.")
+                        if (!moment.files.delete(slot)) toast(act, "It could not be deleted.")
                         draw()
                         changed()
                     }

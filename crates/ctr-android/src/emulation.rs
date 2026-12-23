@@ -2,7 +2,7 @@
 
 use crate::{android_log, emulated, jstr, ret_jstr, session};
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jint, jstring};
+use jni::sys::{jboolean, jfloat, jint, jstring};
 use jni::JNIEnv;
 
 #[cfg(test)]
@@ -13,10 +13,8 @@ mod ready;
 include!(concat!(env!("OUT_DIR"), "/emulation_features.rs"));
 
 /// What the emulation can do and the app does not hand over yet, so the app must not offer it.
-/// Rooms and Download Play: the app's room is one of native play (`ctr_runtime::wireless`), and the emulation has a seat of
-/// its own (`Frontend`'s calls for rooms). Movies: a recording of buttons is a file for native play. Mii: an imported one is
-/// in native play's folder of Miis.
-const NOT_HANDED_OVER: [&str; 4] = ["rooms", "download_play", "movies", "mii"];
+/// Download Play: the guest's part is a program of the console's own there.
+const NOT_HANDED_OVER: [&str; 1] = ["download_play"];
 
 fn features() -> Vec<&'static str> {
     READY.iter().copied().filter(|name| !NOT_HANDED_OVER.contains(name)).collect()
@@ -75,6 +73,26 @@ pub extern "system" fn Java_org_calamansi_native3ds_emulation_EmulatedGame_nativ
     if let Some(game) = emulated::playing() {
         game.answer(&ask, answer);
     }
+}
+
+/// Ends the recording that is made or played. False when it could not be written.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_emulation_EmulatedGame_nativeEndRecording(_env: JNIEnv, _cls: JClass) -> jboolean {
+    emulated::playing().is_none_or(|game| game.end_recording()).into()
+}
+
+/// What the console says of its battery.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_emulation_EmulatedGame_nativeSetBattery(_env: JNIEnv, _cls: JClass, percent: jint, charging: jboolean) {
+    emulated::set_battery(percent.clamp(0, 100) as u8, charging != 0);
+}
+
+/// Pictures a second that a display shows and the most it can, both 0 for a second one that is gone.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_calamansi_native3ds_emulation_EmulatedGame_nativeSetDisplay(_env: JNIEnv, _cls: JClass, second: jboolean, active: jfloat, highest: jfloat) {
+    use cal3ds_api::host::Display::{Primary, Secondary};
+    let (display, active) = (if second != 0 { Secondary } else { Primary }, (active > 0.0).then_some(active));
+    cal3ds_android::runtime::report_display(display, active, &[highest]);
 }
 
 /// Holds an amiibo to the console, from the file with its data.

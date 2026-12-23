@@ -32,7 +32,7 @@ use counters::Reader;
 use host::Reading;
 use std::cell::RefCell;
 use std::marker::PhantomData;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
 use tracker::{Open, ThreadState, Tracker};
 
@@ -164,6 +164,49 @@ pub fn note_command_list_done(thread: u32) {
 /// Emulation thread: the game submitted a frame (it swapped the buffers of the top screen).
 pub fn note_game_frame() {
     TRACKER.game_frame.fetch_add(1, Relaxed);
+    FRAME_TIMES.note(now_ns());
+}
+
+/// The times between the last frames of the game, for a graph. Kept while tracking is off, too.
+struct FrameTimes {
+    /// Microseconds, a ring.
+    times: [AtomicU32; FrameTimes::MOST],
+    count: AtomicU32,
+    /// When the last frame was, 0 if the next one has nothing to be measured from.
+    last: AtomicI64,
+}
+static FRAME_TIMES: FrameTimes = FrameTimes::new();
+
+impl FrameTimes {
+    const MOST: usize = 256;
+
+    const fn new() -> Self {
+        Self { times: [const { AtomicU32::new(0) }; Self::MOST], count: AtomicU32::new(0), last: AtomicI64::new(0) }
+    }
+    fn note(&self, now: i64) {
+        let last = self.last.swap(now, Relaxed);
+        if last != 0 {
+            let count = self.count.load(Relaxed);
+            self.times[count as usize % Self::MOST]
+                .store(((now - last) / 1000).clamp(0, u32::MAX.into()) as u32, Relaxed);
+            self.count.store(count.wrapping_add(1), Relaxed);
+        }
+    }
+    fn last(&self, count: usize) -> Vec<u32> {
+        let end = self.count.load(Relaxed);
+        let start = end - (count.min(Self::MOST) as u32).min(end);
+        (start..end).map(|at| self.times[at as usize % Self::MOST].load(Relaxed)).collect()
+    }
+}
+
+/// Microseconds between the last `count` frames of the game, 256 at most, the newest last.
+pub fn game_frame_times(count: usize) -> Vec<u32> {
+    FRAME_TIMES.last(count)
+}
+/// For another title.
+pub fn forget_game_frame_times() {
+    FRAME_TIMES.count.store(0, Relaxed);
+    FRAME_TIMES.last.store(0, Relaxed);
 }
 /// Number of the last frame the game submitted. Counts while tracking is off, too.
 pub fn current_game_frame() -> u32 {
@@ -198,6 +241,7 @@ pub fn end_period() {
 /// for it.
 pub fn note_paused(paused: bool) {
     TRACKER.note_paused(paused);
+    FRAME_TIMES.last.store(0, Relaxed);
 }
 /// Lines for the overlay about recent hitches, their causes, and what the counters say of the time since the last call.
 /// `None` while tracking is off.

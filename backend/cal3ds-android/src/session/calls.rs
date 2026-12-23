@@ -8,7 +8,7 @@
 
 use cal3ds_api::host::{HostCommand, HostEvent, KeyboardRequest};
 use cal3ds_common::container::{Z3dsMetadata, compress_z3ds_with, decompress_z3ds};
-use cal3ds_common::files::{self, UserPath};
+use cal3ds_common::files::{self, UserDirs, UserPath};
 use cal3ds_common::{hitch_tracker, host, logging};
 use cal3ds_core::cheats::{Cheat, Cheats};
 use cal3ds_core::{loader, save_state};
@@ -462,10 +462,8 @@ impl Frontend {
                 "adreno": is_adreno(),
             }),
             Call::Shaders {} => {
-                static PRESETS: OnceLock<bool> = OnceLock::new();
-                // It runs the presets, and is in the app only where that was built with it.
-                let presets = *PRESETS.get_or_init(|| host::open_library(&["librashader.so"]).is_some());
-                json!({ "shaders": post_shader_list(&dirs.path(UserPath::Shader), false), "presets": presets })
+                let shaders = post_shader_list(&dirs.path(UserPath::Shader), false);
+                json!({ "shaders": shaders, "presets": runs_shader_presets() })
             }
             Call::ShaderPresetFolder { path } => done(set_shader_preset_folder(path)),
             Call::ShaderPresets {} => {
@@ -473,7 +471,7 @@ impl Frontend {
                 if shader_pack::is_downloaded(&folder) { shader_pack::presets(&folder).into() } else { Value::Null }
             }
             Call::DownloadShaderPresets {} => self.download_shader_presets(shader_pack::URL).map_err(text_of)?,
-            Call::DeleteShaderCache { title } => done(self.delete_shader_cache(title)),
+            Call::DeleteShaderCache { title } => done(delete_shader_cache(&self.dirs, title)),
             Call::Log { level, text } => {
                 match level {
                     LogLevel::Debug => log::debug!(target: LOG, "{text}"),
@@ -639,43 +637,9 @@ impl Frontend {
 
     pub(super) fn download_shader_presets(&self, url: &str) -> std::io::Result<Value> {
         let folder = shader_preset_folder(&self.dirs.path(UserPath::Shader));
-        // No limit for the whole, which may take minutes: only for a server that says nothing.
-        let config = cal3ds_net::http_config()
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_per_read(Some(Duration::from_secs(30)));
-        let result = self.job.run(|progress| {
-            let mut answer = config.build().new_agent().get(url).call().map_err(std::io::Error::other)?;
-            if answer.status() != 200 {
-                return Err(std::io::Error::other(answer.status().to_string()));
-            }
-            let total = answer.body().content_length();
-            let progress = RefCell::new(progress);
-            let note = |step| match step {
-                Step::Downloading { done, total } => progress.borrow_mut()(done, total.unwrap_or(0)),
-                Step::Unpacking { done, total } => progress.borrow_mut()(done, total),
-            };
-            let zip = self.places.cache.join("shaders_slang.zip");
-            shader_pack::download(&mut answer.body_mut().as_reader(), total, &zip, &folder, &note)
-        });
-        match result {
+        match self.job.run(|progress| download_shader_pack(url, &folder, &self.places.cache, progress)) {
             Err(error) if error.kind() == ErrorKind::Interrupted => Ok(Value::Null),
             result => result.map(Value::from),
-        }
-    }
-
-    fn delete_shader_cache(&self, title: u64) {
-        let folder = self.dirs.path(UserPath::Shader).join("vulkan");
-        let title = format!("{title:016X}");
-        for folder in [folder.join("transferable"), folder.join("pipeline")] {
-            for name in files::list(&folder).unwrap_or_default() {
-                if name.starts_with(&title) {
-                    let path = folder.join(name);
-                    log::info!(target: LOG, "Deleting shader file: {}", path.display());
-                    if let Err(error) = files::delete(&path) {
-                        log::error!(target: LOG, "{} is still there: {error}", path.display());
-                    }
-                }
-            }
         }
     }
 
@@ -891,6 +855,7 @@ fn event_data(event: HostEvent) -> Value {
         HostEvent::InfoLed(color) => json!({ "event": "led", "color": color }),
         HostEvent::Refresh(rate) => json!({ "event": "refresh", "rate": rate }),
         HostEvent::ShaderCacheCrash { title_id } => json!({ "event": "shaderCacheCrash", "title": title_id }),
+        HostEvent::MovieOver => json!({ "event": "message", "text": "The movie is over" }),
         HostEvent::Message(text) => json!({ "event": "message", "text": text }),
         HostEvent::StateDone { error } => json!({ "event": "stateDone", "error": error }),
         HostEvent::ShaderProgress { stage, done, total } => {
@@ -918,4 +883,56 @@ fn keyboard_data(request: KeyboardRequest) -> Value {
         "preventProfanity": request.prevent_profanity,
         "error": request.error,
     })
+}
+
+/// Whether the app has the library that runs shader presets, which is not in every build of it.
+pub fn runs_shader_presets() -> bool {
+    static PRESETS: OnceLock<bool> = OnceLock::new();
+    *PRESETS.get_or_init(|| host::open_library(&["librashader.so"]).is_some())
+}
+
+/// Puts libretro's shader pack at `folder` and returns its presets. `progress` counts bytes and then files, and says
+/// whether to go on: [`ErrorKind::Interrupted`] if not.
+pub fn download_shader_pack(
+    url: &str,
+    folder: &Path,
+    cache: &Path,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> std::io::Result<Vec<String>> {
+    // No limit for the whole, which may take minutes: only for a server that says nothing.
+    let config = cal3ds_net::http_config()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_per_read(Some(Duration::from_secs(30)));
+    let mut answer = config.build().new_agent().get(url).call().map_err(std::io::Error::other)?;
+    if answer.status() != 200 {
+        return Err(std::io::Error::other(answer.status().to_string()));
+    }
+    let total = answer.body().content_length();
+    let progress = RefCell::new(progress);
+    let note = |step| match step {
+        Step::Downloading { done, total } => progress.borrow_mut()(done, total.unwrap_or(0)),
+        Step::Unpacking { done, total } => progress.borrow_mut()(done, total),
+    };
+    shader_pack::download(&mut answer.body_mut().as_reader(), total, &cache.join("shaders_slang.zip"), folder, &note)
+}
+
+/// The files with the shaders that a title was seen to use.
+pub fn shader_cache(dirs: &UserDirs, title: u64) -> Vec<PathBuf> {
+    let folder = dirs.path(UserPath::Shader).join("vulkan");
+    let title = format!("{title:016X}");
+    let of_title = |folder: PathBuf| {
+        let names = files::list(&folder).unwrap_or_default().into_iter().filter(|name| name.starts_with(&title));
+        names.map(|name| folder.join(name)).collect::<Vec<_>>()
+    };
+    [folder.join("transferable"), folder.join("pipeline")].into_iter().flat_map(of_title).collect()
+}
+
+/// The title must not run.
+pub fn delete_shader_cache(dirs: &UserDirs, title: u64) {
+    for path in shader_cache(dirs, title) {
+        log::info!(target: LOG, "Deleting shader file: {}", path.display());
+        if let Err(error) = files::delete(&path) {
+            log::error!(target: LOG, "{} is still there: {error}", path.display());
+        }
+    }
 }

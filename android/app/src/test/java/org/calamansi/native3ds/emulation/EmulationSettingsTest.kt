@@ -42,8 +42,10 @@ class EmulationSettingsTest {
             // with PlayerOptions.launchJson
             "username", "birthday", "mii", "language", "country", "sound_output_mode", "console_id",
             // things to do or to add
-            "setup_system_files", "mac_address", "content", "external_mods", "fps_mod", "cheats", "rooms", "download_play", "save_states", "movies",
-            "menu_emulation_amiibo_load", "pp_shader_name",
+            "setup_system_files", "mac_address", "content", "external_mods", "cheats", "rooms", "download_play", "save_states", "movies",
+            "menu_emulation_amiibo_load",
+            // as shader_preset
+            "pp_shader_name",
             // the app's own numbers over the game
             "performance_overlay_enable", "hitch_overlay_enable",
             // frame_limit is 0 instead
@@ -78,6 +80,9 @@ class EmulationSettingsTest {
             "bg_red" to 0x10 / 255.0, "bg_green" to 0x20 / 255.0, "bg_blue" to 0x4A / 255.0, "input_type" to 1, "camera_inner_name" to "blank", "camera_outer_right_flip" to 3,
             "render_3d" to 2, "factor_3d" to 75, "render_3d_which_display" to 3, "disable_right_eye_render" to false,
         )
+        of().has("shader_preset" to "", "fps_mod" to "", "wide_top_screen" to false)
+        of("emu_pp_shader_name" to "crt/a.slangp", "emu_fps_mod_$TID" to "fps60+freecam", "screens" to """{"top_width":426.67}""")
+            .has("shader_preset" to "crt/a.slangp", "fps_mod" to "fps60+freecam", "wide_top_screen" to true)
         of("upscaler" to 2).has("screen_upscaling" to 0, "filter_mode" to false)
         of("scale" to 0, "half_bottom" to true).has("resolution_factor" to 0, "bottom_resolution_factor" to 1.0)
     }

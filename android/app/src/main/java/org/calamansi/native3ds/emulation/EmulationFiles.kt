@@ -102,23 +102,7 @@ object EmulationFiles {
     private fun install(act: Activity, user: File, file: File, says: String, state: Working) {
         user.mkdirs()
         state.unlessStopped(Unit)
-        val watch = Thread({
-            try {
-                while (true) {
-                    Thread.sleep(200)
-                    state.progress(LibraryBridge.installed(stop = state.cancelled) / 10, "$says…")
-                }
-            } catch (_: InterruptedException) {
-                // it is through
-            }
-        }, "install progress")
-        watch.start()
-        val problem = try {
-            LibraryBridge.install(user, file, compress(act))
-        } finally {
-            watch.interrupt()
-            watch.join()
-        }
+        val problem = LibraryBridge.following({ state.progress(it / 10, "$says…") }, { state.cancelled }) { LibraryBridge.install(user, file, compress(act)) }
         state.unlessStopped(Unit)
         if (problem != null) throw IOException("${file.name} was not installed. $problem")
     }

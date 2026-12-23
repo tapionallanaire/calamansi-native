@@ -58,8 +58,7 @@ class PhoneCapture(private val act: ComponentActivity, private val way: Way) {
     private fun granted(permission: String) = act.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     /** Follows what the game uses. Called each second while it runs in front. */
-    fun poll() {
-        val wanted = NativeBridge.nativeCapturesWanted()
+    fun poll(wanted: Int = NativeBridge.nativeCapturesWanted()) {
         // in emulation the game waits for a camera only where one of the device's is chosen
         val looks = way == Way.EMULATION || camera(act) != NONE
         val chosen = (if (microphone(act)) MICROPHONE else 0) or (if (looks) CAMERA else 0)

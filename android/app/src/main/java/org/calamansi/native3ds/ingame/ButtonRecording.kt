@@ -1,6 +1,8 @@
 package org.calamansi.native3ds.ingame
 
+import org.calamansi.native3ds.emulation.EmulatedGame
 import org.calamansi.native3ds.replaceFile
+import org.calamansi.native3ds.settings.Way
 import java.io.File
 import java.io.IOException
 
@@ -8,8 +10,11 @@ import java.io.IOException
  * A recording of the buttons of one game. The runtime records and plays back from a game's start (`run_inputs.rs`), when
  * the game's switch file asks for it, so both begin with a restart: [start] writes the line before it and takes it out
  * after it. A press is on disk at once, so a recording is over as soon as what it has so far is put aside.
+ *
+ * Emulation has recordings of its own kind, which the other can't play. It gets [underWay] or [saved] with its start, and
+ * writes the first when it is told to end it.
  */
-class ButtonRecording(private val dataDir: File, private val tid: String) {
+class ButtonRecording(private val dataDir: File, private val tid: String, private val way: Way = Way.NATIVE) {
     enum class Mode { OFF, RECORDING, PLAYING }
 
     /** What the running game was started to do. */
@@ -20,13 +25,17 @@ class ButtonRecording(private val dataDir: File, private val tid: String) {
     private var lastFrame = 0L
 
     private val switches = File(dataDir, "env/$tid.txt")
-    private val underWay = File(dataDir, "$FOLDER/$tid.part")
-    val saved = File(dataDir, "$FOLDER/$tid.replay")
+    private val underWay = File(dataDir, "$FOLDER/$tid.${if (way == Way.EMULATION) "ctm.part" else "part"}")
+    val saved = File(dataDir, "$FOLDER/$tid.${if (way == Way.EMULATION) "ctm" else "replay"}")
+
+    /** For the start of a game in emulation: the file, and whether it is to be made. */
+    var forStart: Pair<File, Boolean>? = null
+        private set
 
     /** Starts the game with [launch], which says whether it did, so that it does what is [wanted]. */
     fun start(wanted: Mode, launch: () -> Boolean): Boolean {
         finish()
-        lastFrame = if (wanted == Mode.PLAYING) saved.readLines().mapNotNull { it.substringBefore(' ').toLongOrNull() }.maxOrNull() ?: 0L else 0L
+        lastFrame = if (way == Way.EMULATION) Long.MAX_VALUE else if (wanted == Mode.PLAYING) saved.readLines().mapNotNull { it.substringBefore(' ').toLongOrNull() }.maxOrNull() ?: 0L else 0L
         ask(wanted)
         val started = try {
             launch()
@@ -49,6 +58,7 @@ class ButtonRecording(private val dataDir: File, private val tid: String) {
         val recorded = mode == Mode.RECORDING
         mode = Mode.OFF
         if (!recorded) return true
+        if (way == Way.EMULATION) return EmulatedGame.nativeEndRecording() && underWay.isFile && underWay.renameTo(saved)
         return try {
             // only whole lines: the runtime may be writing one
             replaceFile(saved, underWay.readText().let { it.substring(0, it.lastIndexOf('\n') + 1) }.toByteArray())
@@ -60,6 +70,11 @@ class ButtonRecording(private val dataDir: File, private val tid: String) {
 
     /** The lines of the switch file that are not ours stay as they are. */
     private fun ask(wanted: Mode) {
+        if (way == Way.EMULATION) {
+            if (wanted == Mode.RECORDING) underWay.run { parentFile?.mkdirs(); delete() }
+            forStart = if (wanted == Mode.OFF) null else (if (wanted == Mode.RECORDING) underWay else saved) to (wanted == Mode.RECORDING)
+            return
+        }
         val now = if (switches.isFile) switches.readLines() else emptyList()
         val others = now.filterNot { it.startsWith("$RECORD=$FOLDER/") || it.startsWith("$PLAY=$FOLDER/") }
         val next = others + when (wanted) {

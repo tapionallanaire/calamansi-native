@@ -14,6 +14,7 @@ import org.calamansi.native3ds.content.GameKey
 import org.calamansi.native3ds.content.ModManager
 import org.calamansi.native3ds.content.RomHacks
 import org.calamansi.native3ds.home.Library
+import org.calamansi.native3ds.settings.Way
 import org.calamansi.native3ds.textures.TexturePackManager
 import org.calamansi.native3ds.ui.Seams
 import org.json.JSONArray
@@ -88,6 +89,9 @@ internal data class GameFacts(
     }
 }
 
+/** A saved moment, which only [way] can load. */
+internal class Moment(val way: Way, val files: StateFiles, val slot: Int)
+
 /** What takes reading many files, so the page shows it a moment later. */
 internal data class GameHolds(
     val publisher: String?,
@@ -139,8 +143,10 @@ internal data class GameHolds(
             ).filter { it.second > 0 }
         }
 
-        fun moments(context: Context, tid: String): List<Int> = StateFiles(GameKey.dataDir(context, tid), tid).let { files ->
-            (listOf(StateFiles.QUICK) + StateFiles.NUMBERED).filter { files.slot(it).exists }
+        /** Of both ways of playing. */
+        fun moments(context: Context, tid: String): List<Moment> = Way.entries.flatMap { way ->
+            val files = StateFiles.of(GameKey.dataDir(context, tid), tid, way)
+            (listOf(StateFiles.QUICK) + StateFiles.NUMBERED).filter { files.slot(it).exists }.map { Moment(way, files, it) }
         }
     }
 }

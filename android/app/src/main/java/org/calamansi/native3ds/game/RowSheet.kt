@@ -184,6 +184,7 @@ internal fun ask(act: Activity, title: String, message: String?, yes: String, fi
                 field.code -> InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 else -> InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             }
+            if (field.secret) typeface = Typeface.DEFAULT // the hint too was in a password's letters
             if (field.code) {
                 typeface = Typeface.MONOSPACE
                 minLines = 4

@@ -17,6 +17,10 @@ cal3ds-common.workspace = true
 cal3ds-core.workspace = true
 cal3ds-fs.workspace = true
 cal3ds-hle.workspace = true
+cal3ds-kernel.workspace = true
+cal3ds-net.workspace = true
+cal3ds-video.workspace = true
+cal3ds-vulkan.workspace = true
 ctr-runtime = { path = "../ctr-runtime" }
 jni = "0.21"
 libloading.workspace = true

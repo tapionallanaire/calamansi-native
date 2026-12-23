@@ -327,7 +327,7 @@ impl Backend {
         let (host, title_id) = (m.host.clone(), m.title_id);
         m.dsp.allow_mix_ahead(false);
         let movie = m.ext.get_mut::<Movie>().expect("put there by `start`");
-        movie.on_finished(move || host.event(HostEvent::Message("The movie is over".into())));
+        movie.on_finished(move || host.event(HostEvent::MovieOver));
         match request.record_as {
             Some(author) => {
                 movie.record(&request.path, &author);
@@ -583,6 +583,14 @@ impl Backend {
                 }
             }
             HostCommand::Record(None) => self.stop_dumping(),
+            HostCommand::StopMovie => {
+                if let Some(movie) = self.machine.ext.get_mut::<Movie>().filter(|movie| movie.mode() != PlayMode::None)
+                {
+                    movie.stop();
+                    self.machine.dsp.allow_mix_ahead(true);
+                    self.machine.host.event(HostEvent::MovieOver);
+                }
+            }
             HostCommand::Home => {
                 self.home_vblanks = HOME_VBLANKS;
                 self.hold_home(true);
@@ -636,6 +644,8 @@ impl Backend {
             settings.volume = 0.0;
         }
         self.machine.dsp.apply_settings(&settings);
+        self.machine.dsp.pause(on);
+        self.machine.with::<Mic, _>(|mic, m| mic.pause(m, on));
         if !on {
             self.machine.perf.begin_system_frame();
             // Nothing came to an end meanwhile, so what it waits for has all of its time.

@@ -90,7 +90,8 @@ class TouchControls(
     }
 
     companion object {
-        private fun controllerConnected(): Boolean = InputDevice.getDeviceIds().any { id ->
+        @JvmStatic
+        fun controllerConnected(): Boolean = InputDevice.getDeviceIds().any { id ->
             val device = InputDevice.getDevice(id)
             device != null && !device.isVirtual &&
                 (device.supportsSource(InputDevice.SOURCE_GAMEPAD) || device.supportsSource(InputDevice.SOURCE_JOYSTICK)) &&

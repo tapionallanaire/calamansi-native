@@ -173,6 +173,15 @@ impl Mic {
         *old = format;
     }
 
+    /// While the emulation stands still nobody listens.
+    pub fn pause(&mut self, m: &Machine, on: bool) {
+        match (on, &mut self.device) {
+            (true, Some((device, _))) => device.stop(),
+            (false, Some(_)) => self.fit_device(m),
+            (_, None) => {}
+        }
+    }
+
     fn update(&mut self, m: &mut Machine, late: i64) {
         if !self.sampling {
             return;

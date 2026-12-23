@@ -1,14 +1,20 @@
 package org.calamansi.native3ds.emulation
 
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
+import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import org.calamansi.native3ds.content.GameKey
@@ -44,11 +50,21 @@ internal object EmulatedGame {
     external fun nativeAnswerPicture(rgba: ByteArray?, width: Int, height: Int)
     external fun nativeAmiibo(path: String)
 
-    /** Where the moments of this way are, for `StateFiles`. The same folder as in crates/ctr-android/src/emulated.rs. */
-    fun momentsRoot(saveRoot: String) = File(saveRoot, "emulation")
+    external fun nativeEndRecording(): Boolean
+    external fun nativeSetBattery(percent: Int, charging: Boolean)
+    external fun nativeSetDisplay(second: Boolean, active: Float, highest: Float)
+
+    /** How often the game's displays show a picture, and how often they could. [second] is null while there is none. */
+    fun tellRates(main: Display?, second: Display?) {
+        for ((display, isSecond) in listOf(main to false, second to true)) {
+            val mode = display?.mode
+            val same = display?.supportedModes?.filter { it.physicalWidth == mode?.physicalWidth && it.physicalHeight == mode.physicalHeight }.orEmpty()
+            nativeSetDisplay(isSecond, mode?.refreshRate ?: 0f, same.maxOfOrNull { it.refreshRate } ?: 0f)
+        }
+    }
 
     /** For [nativeStart]. [scale] is another resolution than the settings have, null for theirs. */
-    fun start(context: Context, tid: String, name: String, dump: String, saveRoot: String, driver: String, docked: Boolean, scale: Int?, swap: Boolean): String {
+    fun start(context: Context, tid: String, name: String, dump: String, saveRoot: String, driver: String, docked: Boolean, scale: Int?, swap: Boolean, recording: Pair<File, Boolean>?): String {
         val settings = JSONObject(EmulationSettings.of(SettingsStore.of(context), tid, docked))
         if (scale != null) settings.put("resolution_factor", scale)
         return nativeStart(
@@ -64,6 +80,7 @@ internal object EmulatedGame {
                 .put("apiLevel", Build.VERSION.SDK_INT)
                 .put("settings", settings)
                 .put("swap", swap)
+                .put("recording", recording?.let { (file, records) -> JSONObject(mapOf("path" to file.path, "records" to records)) })
                 .toString(),
         )
     }
@@ -76,7 +93,9 @@ internal object EmulatedGame {
                 val own = Picks.path(act, uri)?.takeIf { it.canRead() && it.canWrite() }
                 val bytes = act.contentResolver.openInputStream(uri)?.use { it.readNBytesUpTo(AMIIBO_BYTES + 1) } ?: throw IOException("it can't be opened")
                 if (bytes.size > AMIIBO_BYTES) throw IOException("it is too big")
-                nativeAmiibo((own ?: File(act.filesDir, "amiibo.bin").apply { writeBytes(bytes) }).path)
+                giveBack?.stopWatching()
+                giveBack = null
+                nativeAmiibo((own ?: copyOf(act, uri, bytes)).path)
                 null
             } catch (e: IOException) {
                 e.message
@@ -85,6 +104,27 @@ internal object EmulatedGame {
             }
             if (error != null) act.runOnUiThread { Toasts.makeText(act, "This is not an amiibo file: $error", 1).show() }
         }
+    }
+
+    /** While a copy of an amiibo is used. Android stops one that nobody holds. */
+    @Volatile
+    private var giveBack: FileObserver? = null
+
+    /** A file in place of one that has no path. What the game writes to it goes to the player's own. */
+    private fun copyOf(act: ComponentActivity, uri: Uri, bytes: ByteArray): File {
+        val copy = File(act.filesDir, "amiibo/amiibo.bin").apply { parentFile!!.mkdirs(); writeBytes(bytes) }
+        giveBack = object : FileObserver(copy.parentFile!!, CLOSE_WRITE or MOVED_TO) {
+            override fun onEvent(event: Int, name: String?) {
+                if (name != copy.name) return
+                try {
+                    (act.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("it can't be opened")).use { it.write(copy.readBytes()) }
+                } catch (e: Exception) { // whatever the app that has the file thinks of it
+                    Log.w("CalamansiNative", "The amiibo was not written back", e)
+                    act.runOnUiThread { Toasts.makeText(act, "What the game wrote to the amiibo could not be saved in your file: ${e.message}", 1).show() }
+                }
+            }
+        }.apply { startWatching() }
+        return copy
     }
 
     private fun java.io.InputStream.readNBytesUpTo(most: Int): ByteArray {
@@ -101,8 +141,19 @@ internal object EmulatedGame {
     private const val AMIIBO_BYTES = 540
 }
 
-/** Shows what a game in emulation says and asks, beside its keyboard. On the main thread. [starting] gets a line while it loads. */
-internal class EmulationAsks(private val act: ComponentActivity, private val starting: (String) -> Unit) {
+/** Shows what a game in emulation says and asks, beside its keyboard, and tells it of the battery. On the main thread. */
+internal class EmulationAsks(private val act: ComponentActivity, private val host: Host) {
+    interface Host {
+        /** A line while the game loads. */
+        fun starting(says: String)
+
+        /** The pictures a second that the game wants from the display. */
+        fun rate(rate: Float)
+
+        /** The recording that was made or played is over. */
+        fun recorded()
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private var dialog: AlertDialog? = null
     private val look = object : Runnable {
@@ -112,17 +163,26 @@ internal class EmulationAsks(private val act: ComponentActivity, private val sta
         }
     }
 
+    private val battery = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, status: Intent) {
+            val (level, scale) = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) to status.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) EmulatedGame.nativeSetBattery(level * 100 / scale, status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+        }
+    }
+
     fun follow() {
         handler.post(look)
+        act.registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) // the last one comes at once
     }
 
     fun stop() {
+        act.unregisterReceiver(battery)
         handler.removeCallbacks(look)
         dialog?.dismiss()
         dialog = null
     }
 
-    private fun show(ask: JSONObject) {
+    internal fun show(ask: JSONObject) {
         fun answer(answer: Int) = EmulatedGame.nativeAnswer(ask.getString("ask"), answer)
         val sheet = Sheet(act)
         when (ask.getString("ask")) {
@@ -131,14 +191,21 @@ internal class EmulationAsks(private val act: ComponentActivity, private val sta
                 dialog = null
                 return
             }
+            "rate" -> return host.rate(ask.getDouble("rate").toFloat())
+            "recorded" -> return host.recorded()
             "say" -> return Toasts.makeText(act, ask.getString("text"), 1).show()
-            "progress" -> return starting(startingText(if (ask.isNull("percent")) null else ask.getInt("percent")))
+            "progress" -> return host.starting(startingText(if (ask.isNull("percent")) null else ask.getInt("percent")))
             "picture" -> return pickPicture()
             "mii" -> {
                 val names = ask.getJSONArray("names").let { list -> List(list.length(), list::getString) }
                 var chosen = ask.optInt("initial").coerceIn(0, maxOf(names.lastIndex, 0))
                 sheet.setTitle(ask.optString("title").ifBlank { "Choose a Mii" })
-                    .setSingleChoiceItems(names.toTypedArray(), chosen) { _, which -> chosen = which }
+                    .setSingleChoiceItems(names.toTypedArray(), chosen) { list, which ->
+                        // a pad's confirm on the chosen one is the OK, as in the console's own selector
+                        val ok = (list as AlertDialog).takeIf { which == chosen && !it.listView.isInTouchMode }?.getButton(AlertDialog.BUTTON_POSITIVE)
+                        chosen = which
+                        ok?.performClick()
+                    }
                     .setPositiveButton("OK") { _, _ -> answer(if (names.isEmpty()) -1 else chosen) }
                 if (ask.getBoolean("cancel")) sheet.setNegativeButton("Cancel") { _, _ -> answer(-1) }
             }
@@ -155,7 +222,7 @@ internal class EmulationAsks(private val act: ComponentActivity, private val sta
                 .setNegativeButton("Stop game") { _, _ -> answer(0) }
         }
         dialog?.dismiss()
-        dialog = sheet.setCancelable(false).show().also { it.window?.let(PadFocus::watch) }
+        dialog = sheet.startOnConfirm().setCancelable(false).show().also { it.window?.let(PadFocus::watch) }
     }
 
     private fun pickPicture() = Picks.pick(act, ActivityResultContracts.GetContent(), "image/*") { uri ->

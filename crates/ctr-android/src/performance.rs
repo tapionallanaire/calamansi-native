@@ -2,6 +2,7 @@
 //! (`PaceControls.kt`, `PerformanceHints.kt`, `PerfGraphView.kt`).
 
 use super::{emulated, state};
+use cal3ds_common::hitch_tracker;
 use ctr_runtime::performance::{picture_times, work_threads, PaceSettings};
 use jni::objects::JClass;
 use jni::sys::{jboolean, jint, jintArray, jlong};
@@ -68,7 +69,9 @@ pub extern "system" fn Java_org_calamansi_native3ds_NativeBridge_nativePictureTi
     _cls: JClass,
     count: jint,
 ) -> jintArray {
-    let times: Vec<i32> = picture_times(count.max(0) as usize).into_iter().map(|t| t.min(i32::MAX as u32) as i32).collect();
+    let count = count.max(0) as usize;
+    let times = if crate::emulated::playing().is_some() { hitch_tracker::game_frame_times(count) } else { picture_times(count) };
+    let times: Vec<i32> = times.into_iter().map(|t| t.min(i32::MAX as u32) as i32).collect();
     int_array(&env, &times)
 }
 

@@ -682,7 +682,11 @@ object SettingsTable {
                 "your_mods", "Your mods", "The mods you installed. The same list as in native play.", "mods", GAME, Control.Opens(), applies = NEXT_START,
                 native = Use.No, emulation = setOf("external_mods"),
             )
-            emu("plugin_loader", "Plugins", "Runs 3GX plugins that you put on the SD card.", "addons", APP, Control.Toggle, false, NEXT_START)
+            emu("plugin_loader", "Plugins", "Runs 3GX plugins that you put in the folder for plugins.", "addons", APP, Control.Toggle, false, NEXT_START)
+            row(
+                "emulation_folders", "Plugin and texture folders", "Where plugins go, and where textures are that a game saved.", "folder", APP, Control.Opens(), applies = AT_ONCE,
+                native = Use.No, emulation = setOf("plugin_loader", "dump_textures"),
+            )
             emu("allow_plugin_loader", "Let homebrew turn plugins on", "Homebrew may start plugins even when Plugins is off.", "addons", APP, Control.Toggle, true, NEXT_START)
         }
         group(EMULATION, "Playing online") {
@@ -716,7 +720,7 @@ object SettingsTable {
             emu("enable_required_online_lle_modules", "Online system modules", "Needed for online play with installed system files.", "globe", BOTH, Control.Toggle, false, NEXT_START)
             emu("delay_start_for_lle_modules", "Wait for system modules", "Gives installed system files time to start before the game.", "hourglass", APP, Control.Toggle, true, NEXT_START)
             emu("toggle_unique_data_console_type", "Act as the other console type", "Lets System Settings download files for the other console type.", "handheld", APP, Control.Toggle, false, NEXT_START)
-            emu("dump_textures", "Save the game's textures", "Writes textures to your storage, for making packs.", "save_down", BOTH, Control.Toggle, false)
+            emu("dump_textures", "Save the game's textures", "Writes textures to the folder for saved textures, for making packs.", "save_down", BOTH, Control.Toggle, false)
             emu("deterministic_async_operations", "Repeatable timing", "For finding faults. Games can freeze.", "self_test", BOTH, Control.Toggle, false, NEXT_START)
             emu("renderer_debug", "Graphics fault log", "Writes much more about drawing to the log. Very slow.", "log", APP, Control.Toggle, false, NEXT_START)
             emu("instant_debug_log", "Write the log at once", "Keeps the last lines of the log when the app closes by itself.", "log_run", APP, Control.Toggle, false)
@@ -805,7 +809,11 @@ object SettingsTable {
                 "tu_sysmem", "Older Qualcomm fix", "Can remove wrong blocks in the picture with a downloaded driver.", "driver", GAME, Control.Toggle, false,
                 Place.Pref("tu_sysmem"), NEXT_APP_START, switch = "CALAMANSI_TU_SYSMEM", onlyWith = mapOf("driver" to emptySet()),
             )
-            row("precompile", "Prepare shaders now", "Makes the game's shaders ahead, so play stutters less.", "pipeline", GAME, Control.Opens(), applies = AT_ONCE, emulation = setOf("use_disk_shader_cache"))
+            row("precompile", "Prepare shaders now", "Makes the game's shaders ahead, so play stutters less.", "pipeline", GAME, Control.Opens(), applies = AT_ONCE, emulation = null)
+            row(
+                "clear_shaders", "Clear shader cache", "Makes all shaders again at the next start. For wrong graphics only.", "trash", GAME,
+                Control.Opens("The game may stutter until its shaders are made again."), applies = NEXT_START, emulation = setOf("use_disk_shader_cache"),
+            )
         }
         group(GAME_PAGE, "Mods, content and cheats", AREA_MODS) {
             row("content", "Updates and DLC", "Adds the game's update and extra content from your files.", "dlc", GAME, Control.Opens(), applies = NEXT_START, emulation = setOf("content"))
@@ -822,10 +830,6 @@ object SettingsTable {
             row("build", "Build for native play", "Turns the game into a program made for this device.", "build", GAME, Control.Opens(), applies = AT_ONCE, emulation = null)
             row("remove_build", "Remove build", "Frees space. Your save, textures and game file stay.", "trash", GAME, Control.Opens(), applies = AT_ONCE, emulation = null)
             row("home_screen", "Add to home screen", "Starts this game from the Android home screen.", "add", GAME, Control.Opens(), applies = AT_ONCE, area = AREA_FILES)
-            row(
-                "clear_shaders", "Clear shader cache", "Makes all shaders again at the next start. For wrong graphics only.", "trash", GAME,
-                Control.Opens("The game may stutter until its shaders are made again."), applies = NEXT_START, emulation = setOf("use_disk_shader_cache"),
-            )
         }
         group(GAME_PAGE, "Local play", AREA_LOCAL) {
             row(

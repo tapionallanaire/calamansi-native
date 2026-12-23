@@ -24,6 +24,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import org.calamansi.native3ds.R;
+import org.calamansi.native3ds.TouchControls;
 import org.calamansi.native3ds.ingame.MenuKeys;
 
 import java.util.Map;
@@ -57,7 +58,7 @@ public class Sheet extends AlertDialog.Builder {
     private CharSequence title, message;
     private View view, content;
     private TextView[] laid;   // the title and the message as laid out, once create() ran
-    private boolean list, buttons;
+    private boolean list, buttons, goesOn;
     private DialogInterface.OnKeyListener keys;
 
     public Sheet(Context c) { super(c); }
@@ -91,6 +92,9 @@ public class Sheet extends AlertDialog.Builder {
     @Override public Sheet setMultiChoiceItems(CharSequence[] items, boolean[] checked, DialogInterface.OnMultiChoiceClickListener l) { list = true; super.setMultiChoiceItems(items, checked, l); return this; }
     @Override public Sheet setMultiChoiceItems(int res, boolean[] checked, DialogInterface.OnMultiChoiceClickListener l) { list = true; super.setMultiChoiceItems(res, checked, l); return this; }
     @Override public Sheet setMultiChoiceItems(Cursor c, String checked, String label, DialogInterface.OnMultiChoiceClickListener l) { list = true; super.setMultiChoiceItems(c, checked, label, l); return this; }
+
+    /** With a pad the dialog starts on the button that confirms, where Android takes the first one: for a question whose other answer ends the game */
+    public Sheet startOnConfirm() { goesOn = true; return this; }
 
     // the rest returns this builder too, so a chain keeps going as a Sheet
     @Override public Sheet setCancelable(boolean on) { super.setCancelable(on); return this; }
@@ -139,18 +143,56 @@ public class Sheet extends AlertDialog.Builder {
 
     @Override public AlertDialog show() {
         AlertDialog d = create();
+        ListView only = d.getListView();
+        if (only != null && only.getCount() == 1 && confirms(d)) only.setFocusable(false);   // nothing to choose: a pad starts on the button
         d.show();
         Window w = d.getWindow();
         if (w != null) PadFocus.watch(w);
         ListView l = d.getListView();
         if (l != null) {
-            l.setSelector(PadFocus.frame(d.getContext()));
+            l.setSelector(l.isFocusable() ? PadFocus.frame(d.getContext()) : new android.graphics.drawable.ColorDrawable(0));
             int chosen = l.getCheckedItemPosition();   // a pad starts on what is chosen: getting the focus put it on the first item
-            if (chosen >= 0) l.post(() -> { if (!l.isInTouchMode()) l.setSelection(chosen); });
+            if (chosen >= 0 && l.isFocusable()) l.post(() -> { if (!l.isInTouchMode()) l.setSelection(chosen); });
         }
         View f = d.getCurrentFocus();
         if (f != null && !f.isInTouchMode()) f.requestFocus();   // the frame shows on what the dialog focused first
+        if (w != null && game(getContext()) != null && TouchControls.controllerConnected()) startForPad(d, w.getDecorView(), goesOn);
         return d;
+    }
+
+    /**
+     * Over a game the pad's confirm works at once. After a touch nothing has the focus, and a confirm button, unlike the D-pad, doesn't bring it back. The
+     * window has to have the focus first, or the touch mode comes back with it
+     */
+    private static void startForPad(AlertDialog d, View decor, boolean goesOn) {
+        decor.getViewTreeObserver().addOnWindowFocusChangeListener(new android.view.ViewTreeObserver.OnWindowFocusChangeListener() {
+            @Override public void onWindowFocusChanged(boolean has) {
+                if (!has) return;
+                decor.getViewTreeObserver().removeOnWindowFocusChangeListener(this);
+                decor.post(() -> {
+                    View now = d.getCurrentFocus();
+                    View start = now == null || goesOn && now instanceof Button ? start(d, decor) : null;
+                    if (start == null) return;
+                    start.requestFocusFromTouch();
+                    if (start instanceof ListView && ((ListView) start).getCheckedItemPosition() >= 0) ((ListView) start).setSelection(((ListView) start).getCheckedItemPosition());
+                });
+            }
+        });
+    }
+
+    /** What a pad starts on: a list with something to choose, then what is in the dialog, then the button that confirms */
+    private static View start(AlertDialog d, View decor) {
+        ListView l = d.getListView();
+        if (l != null && l.isFocusable()) return l;
+        java.util.ArrayList<View> all = new java.util.ArrayList<>();
+        decor.addFocusables(all, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+        for (View v : all) if (v != l && !(v instanceof Button) && !(v instanceof ScrollView)) return v;
+        return confirms(d) ? d.getButton(AlertDialog.BUTTON_POSITIVE) : all.isEmpty() ? null : all.get(0);
+    }
+
+    private static boolean confirms(AlertDialog d) {
+        Button yes = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        return yes != null && yes.getVisibility() == View.VISIBLE;
     }
 
     /** Held sideways, the keyboard leaves room for the field or for the title: then the title, which TalkBack has said, makes room */

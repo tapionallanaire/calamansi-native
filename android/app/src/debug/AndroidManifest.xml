@@ -7,5 +7,11 @@
             android:exported="true"
             android:label="Interface parts"
             android:theme="@style/Theme.Calamansi" />
+        <!-- Shows in a running game what games rarely ask for: AskAGame says how -->
+        <provider
+            android:name="org.calamansi.native3ds.emulation.AskAGame"
+            android:authorities="${applicationId}.ask"
+            android:exported="false"
+            android:process=":game" />
     </application>
 </manifest>
