@@ -4291,7 +4291,7 @@ impl Hardware {
         // anything else brings it back first
         keeps_half: bool,
     ) -> Result<usize, String> {
-        self.surface_rows_ex(memory, addr, (width, height), kind, tiled, rows, overwrite, &[], replaced, keeps_half)
+        self.surface_rows_ex(memory, addr, (width, height), kind, tiled, rows, overwrite, &[], replaced, keeps_half, false)
     }
 
     /// the surface for a guest buffer, matching guest memory over the rows of memory given, or all of them
@@ -4312,6 +4312,9 @@ impl Hardware {
         // a draw or transfer that takes a halved surface as it is, see halve_for_draw;
         // anything else brings it back first
         keeps_half: bool,
+        // a draw goes into the rows. anything else reads them, or writes a part of them, and
+        // needs what the others drew there
+        drawn_into: bool,
     ) -> Result<usize, String> {
         let index = match self
             .surfaces
@@ -4334,7 +4337,7 @@ impl Hardware {
         let mut others: Vec<usize> = (0..self.surfaces.len())
             .filter(|&i| i != index && !skip_others.contains(&i) && self.surfaces[i].dirty_overlaps(from, to))
             .collect();
-        if overwrite || (self.overwrite_discard && tiled) {
+        if overwrite || (self.overwrite_discard && tiled && drawn_into) {
             let span_end = from as u64 + to as u64;
             let mut deferred_fail = Vec::new();
             for i in others {
@@ -6550,9 +6553,9 @@ impl Hardware {
         // a flush looking one of them up drops what the other had checked
         let (color, depth) = loop {
             let size = (draw.width, height);
-            let color = self.surface_rows_ex(memory, draw.target, size, Kind::Color(draw.format), true, Some(rows), overwrite_color, &sampled_surfaces, replaces.color, true)?;
+            let color = self.surface_rows_ex(memory, draw.target, size, Kind::Color(draw.format), true, Some(rows), overwrite_color, &sampled_surfaces, replaces.color, true, true)?;
             let depth = match draw.depth {
-                Some((addr, bytes)) => Some(self.surface_rows_ex(memory, addr, size, Kind::Depth(bytes), true, Some(rows), overwrite_depth, &sampled_surfaces, replaces.depth, true)?),
+                Some((addr, bytes)) => Some(self.surface_rows_ex(memory, addr, size, Kind::Depth(bytes), true, Some(rows), overwrite_depth, &sampled_surfaces, replaces.depth, true, true)?),
                 None => None,
             };
             if self.surfaces[color].checked && depth.is_none_or(|d| self.surfaces[d].checked) {
@@ -8438,6 +8441,7 @@ impl Hardware {
                 if target_height > t.output_height { Some((0, t.output_height)) } else { None },
                 target_overwrite,
                 skip,
+                false,
                 false,
                 false,
             )?;

@@ -8,7 +8,7 @@ region	USA
 status	Supported
 
 # ---- Baseline & Gates ----
-baseline	0
+baseline	6
 
 # ---- Tested Defaults ----
 res_scale	2
@@ -18,4 +18,4 @@ texture_packs	1
 
 # ---- Build & Discovery ----
 search_tokens	kid icarus
-notes	Not run on a device yet
+notes	Chapter 1 checked on the PC with the native library: flight, tutorial and ground level. Not run on a device yet

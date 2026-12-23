@@ -8,7 +8,7 @@ region	USA
 status	Supported
 
 # ---- Baseline & Gates ----
-baseline	0
+baseline	6
 
 # ---- Tested Defaults ----
 res_scale	2

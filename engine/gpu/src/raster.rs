@@ -8039,6 +8039,55 @@ mod tests {
         assert!(colors.len() > 8, "only {} colors", colors.len());
     }
 
+    /// a texture read out of a buffer whose rows of tiles never line up with its own has what was drawn there:
+    /// the GPU can't move those tiles, and only a draw into the rows may throw them away.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn a_texture_of_another_width_keeps_what_was_drawn_with_overwrite_discard() {
+        const TARGET: u32 = 0x10_0000;
+        let mut results = Vec::new();
+        for (discard, back_first) in [(true, false), (false, false), (true, true)] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            (hardware.surface_reuse, hardware.overwrite_discard) = (true, discard);
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            let mut drawing = target_registers();
+            sized(&mut drawing, 24, 32);
+            let mut model = cover(-0.5, RED);
+            for (vertex, [x, y]) in model.iter_mut().zip([[-1.0, -1.0], [1.0, -1.0], [-1.0, -0.6]]) {
+                vertex.clip = [x, y, -0.5, 1.0];
+            }
+            rasterize_shaded(&drawing, &mut memory, &mut resources, &model);
+            if back_first {
+                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+            }
+            let mut sampling = target_registers();
+            sized(&mut sampling, 64, 16);
+            sampling[REG_COLOR_BUFFER_ADDRESS] = TARGET >> 3;
+            sampling[REG_TEXTURE_CONFIG] = 1;
+            sampling[REG_TEXTURE0_DIMENSIONS] = 16 | (64 << 16);
+            sampling[REG_TEXTURE0_ADDRESS] = COLOR >> 3;
+            sampling[0x0C0] = 0x3 | (0x3 << 16);
+            for stage in [0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8] {
+                sampling[stage] = 0xF | (0xF << 16);
+            }
+            let mut quad = cover(-0.5, RED);
+            for (vertex, [x, y, u, v]) in quad.iter_mut().zip([[-1.0, -1.0, 0.0, 0.0], [3.0, -1.0, 2.0, 0.0], [-1.0, 3.0, 0.0, 2.0]]) {
+                vertex.clip = [x, y, -0.5, 1.0];
+                vertex.texcoords[0] = [u, v];
+            }
+            rasterize_shaded(&sampling, &mut memory, &mut resources, &quad);
+            resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+            let mut sampled = vec![0u8; 64 * 16 * 4];
+            memory.read(TARGET, &mut sampled);
+            results.push(sampled);
+        }
+        let first = results[2].clone();
+        assert!(first.chunks(4).any(|p| p != &first[first.len() - 4..]), "nothing was drawn");
+        assert!(results[1] == first, "without the switch");
+        assert!(results[0] == first, "with the switch");
+    }
+
     /// models get smooth edges in the buffer they are drawn into also where that isn't the one a screen is transferred
     /// from: made smaller or copied into it, or drawn over it as a picture. one models read, a shadow map, stays exact.
     /// the scene's buffer is cleared by a fill, or by one of half of it and a rectangle drawn over it all.
