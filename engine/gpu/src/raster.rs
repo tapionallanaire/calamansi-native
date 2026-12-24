@@ -8356,6 +8356,75 @@ mod tests {
         assert!(results[0].iter().zip(&results[1]).all(|(off, on)| off == on || (*on != 0 && *on != 255)));
     }
 
+    /// a title that never clears its buffers, and blends each picture's background over the one before, has smooth edges
+    /// from the first picture on, the model's own and those an alpha test cuts out of it. Kirby: Triple Deluxe does so.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn models_are_smoothed_in_buffers_never_cleared_and_where_the_alpha_test_cuts() {
+        const LINEAR: u32 = 0x20_0000;
+        for (cut_out, samples) in [(false, 1), (false, 4), (true, 1), (true, 4)] {
+            let Ok(mut hardware) = hardware::Hardware::new() else { return };
+            hardware.samples = samples;
+            let mut resources = Resources { hardware: Some(hardware.into()), ..Default::default() };
+            let mut memory = ConsoleMemory::default();
+            let mut scene = target_registers();
+            sized(&mut scene, 32, 32);
+            scene[REG_DEPTH_BUFFER_ADDRESS] = 0x8000 >> 3;
+            let mut background = scene.clone();
+            // source alpha, one minus it
+            background[REG_COLOR_OPERATION] = 0x100;
+            background[REG_BLEND_FUNC] = 0x7676_0000;
+            // depth as titles map it, near is 1. the leftmost tiles hold something nearer than the model, from b4
+            scene[REG_VIEWPORT_DEPTH_RANGE] = float24(-1.0);
+            scene[REG_DEPTHMAP_ENABLE] = 1;
+            scene[REG_DEPTH_COLOR_MASK] |= 1 | (6 << 4) | (1 << 12);
+            (0..1024).filter(|i| i / 64 % 4 == 0).for_each(|i| memory.write(0x8000 + i * 4, &[0xFF, 0xFF, 0xFF, 0]));
+            let mut model = cover(-0.5, RED);
+            if cut_out {
+                // all of the buffer, of which the test leaves the part right of a slanted line
+                scene[REG_ALPHA_TEST] = 1 | 6 << 4 | 128 << 8;
+                for (vertex, (z, alpha)) in model.iter_mut().zip([(-0.3, 0.2), (-0.5, 1.7), (-0.7, 0.7)]) {
+                    (vertex.clip[2], vertex.color[3]) = (z, alpha);
+                }
+            } else {
+                for (vertex, [x, y, z]) in model.iter_mut().zip([[-0.9, -0.8, -0.3], [0.9, -0.5, -0.5], [-0.2, 0.9, -0.7]]) {
+                    vertex.clip = [x, y, z, 1.0];
+                }
+            }
+            for _ in 0..3 {
+                rasterize_shaded(&background, &mut memory, &mut resources, &cover(-0.2, [0.0, 0.0, 0.0, 1.0]));
+                // nearer than in the picture b4, whose depth is there still
+                model.iter_mut().for_each(|vertex| vertex.clip[2] -= 0.05);
+                rasterize_shaded(&scene, &mut memory, &mut resources, &model);
+                let shown = hardware::Transfer {
+                    input: COLOR,
+                    output: LINEAR,
+                    input_width: 32,
+                    input_height: 32,
+                    output_width: 32,
+                    output_height: 32,
+                    copy: (32, 32),
+                    scale: (1, 1),
+                    flip: false,
+                    input_linear: false,
+                    output_tiled: false,
+                    input_format: ColorFormat::Rgba8,
+                    output_format: ColorFormat::Rgba8,
+                    keep_alpha: false,
+                };
+                assert!(resources.hardware.as_mut().unwrap().display_transfer(&mut memory, &shown).unwrap());
+            }
+            resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+            let mut drawn = vec![0u8; 32 * 32 * 4];
+            memory.read(COLOR, &mut drawn);
+            let reds: Vec<u8> = drawn.as_chunks::<4>().0.iter().map(|p| ColorFormat::Rgba8.decode(p)[0]).collect();
+            let between = reds.iter().filter(|&&red| red != 0 && red != 255).count();
+            assert!(reds.contains(&0) && reds.contains(&255));
+            assert!(reds.chunks(64).step_by(4).flatten().all(|&red| red == 0), "cut out {cut_out}, {samples} samples: drawn over what is nearer");
+            assert_eq!(between > 5, samples > 1, "cut out {cut_out}, {samples} samples: {between} pixels between the model's color and none");
+        }
+    }
+
     /// a texture that is the whole of a color buffer the GPU just drew is
     /// sampled straight from the buffer's image, unflipped by the shader, the
     /// same as from a copy of it, clamped, repeated and mirrored.

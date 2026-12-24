@@ -472,6 +472,8 @@ enum SamplesHold {
     Clear(PendingClear, vk::Rect2D),
     /// what was drawn, over so much of it
     Drawn(vk::Rect2D),
+    /// nothing yet, but they may start as the buffer's pixels, see Hardware::spread
+    Pixels,
 }
 
 /// whether a rectangle holds all of another.
@@ -779,6 +781,9 @@ struct Surface {
     transferred: u64,
     /// of a depth buffer, the color buffer last drawn with it since it was cleared, 0 for none.
     depth_drawn: u32,
+    /// drawn into since its picture was last shown, a depth buffer's with the color buffer's. only noted with
+    /// anti-aliasing of models.
+    begun: bool,
     /// the batch that last went on drawing multisampled into what it held, see Hardware::lost.
     samples_asked: u64,
     /// the batch being recorded when a screen last asked for the surface's picture, or
@@ -2060,6 +2065,8 @@ pub(crate) struct Dynamic {
     pub(crate) blend: bool,
     /// the logic op on or off, and which
     pub(crate) logic_op: bool,
+    /// not dynamic, but whether the GPU can shade each sample, which smooths what an alpha test cuts out
+    pub(crate) each_sample: bool,
 }
 
 /// every generic pipeline a draw can need when the blend state is dynamic, w/ the vertex stages draws have
@@ -2601,8 +2608,13 @@ fn compile_pipeline(
         .cull_mode(vk::CullModeFlags::NONE)
         .front_face(vk::FrontFace::CLOCKWISE)
         .line_width(1.0);
-    let multisample =
-        vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::from_raw(key.samples));
+    // what an alpha test cuts out of a texture has edges inside triangles, which more samples alone leave as they are.
+    // the generic pipelines, drawn with until a draw's own is compiled, don't know of the test
+    let cut_out = key.fragment[27] & 1 != 0;
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::from_raw(key.samples))
+        .sample_shading_enable(key.samples > 1 && cut_out && dynamic.each_sample)
+        .min_sample_shading(1.0);
     let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default();
     let mut attachment = vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(vk::ColorComponentFlags::from_raw(key.mask));
@@ -2751,6 +2763,8 @@ pub struct Hardware {
     /// made the first time a display transfer runs here
     transfer: Option<Compute>,
     fragment_transfer: Option<Compute>,
+    /// what gives a color and a depth buffer's samples its pixels, made the first time, see spread
+    spread: [Option<Compute>; 2],
     /// made the first time a texture gets read out of a depth buffer
     depth: Option<Compute>,
     /// made the first time a scaled screen is captured
@@ -3143,6 +3157,7 @@ impl Hardware {
                 last_pipeline: None,
                 transfer: None,
                 fragment_transfer: None,
+                spread: [None, None],
                 depth: None,
                 upright: None,
                 upright_image: None,
@@ -4301,6 +4316,7 @@ impl Hardware {
             depth_drawn: 0,
             samples_asked: 0,
             transferred: 0,
+            begun: false,
         });
         Ok(self.surfaces.len() - 1)
     }
@@ -7322,8 +7338,31 @@ impl Hardware {
                     self.drawn_image_mut(index, false).samples_hold = SamplesHold::Clear(clear, whole);
                 }
             }
+            // or at the start of a picture as what the buffers' pixels hold. Kirby: Triple Deluxe never clears its
+            // buffers, it draws each picture's background over the one before. within a picture a depth of one sample
+            // would keep a model drawn again over itself from its edges
+            for index in [Some(color), depth].into_iter().flatten() {
+                let s = &self.surfaces[index];
+                let hold = self.drawn_image_ref(index, false).samples_hold;
+                let own = index == color && s.image.samples_of_one;
+                if !own && !s.begun && s.pending_clear[0].is_none() && matches!(hold, SamplesHold::Nothing(_) | SamplesHold::Dropped) {
+                    self.surfaces[index].samples_asked = self.batch;
+                    self.drawn_image_mut(index, false).samples_hold = SamplesHold::Pixels;
+                }
+            }
             self.draw_area = whole;
-            self.rendering_why = self.unsmoothed(color, depth, drawn).unwrap_or("smoothed");
+            let mut why = self.unsmoothed(color, depth, drawn);
+            for index in [Some(color), depth].into_iter().flatten() {
+                if matches!(self.drawn_image_ref(index, false).samples_hold, SamplesHold::Pixels) {
+                    if why.is_none() {
+                        why = self.spread(index).inspect_err(|error| log::warn!("a buffer is drawn without its edges smoothed, {error}")).err().map(|_| "not spread");
+                    }
+                    if why.is_some() {
+                        self.drawn_image_mut(index, false).samples_hold = SamplesHold::Nothing("drawn without");
+                    }
+                }
+            }
+            self.rendering_why = why.unwrap_or("smoothed");
             if self.rendering_why == "smoothed" { self.samples } else { 1 }
         };
         if let Some(timing) = &mut self.timing {
@@ -7338,7 +7377,61 @@ impl Hardware {
         if let Some(depth) = depth.filter(|_| draw.depth.is_some() && depth_write) {
             self.surfaces[depth].depth_drawn = self.surfaces[color].addr;
         }
+        [Some(color), depth].into_iter().flatten().for_each(|index| self.surfaces[index].begun = true);
         samples
+    }
+
+    /// starts the samples of a buffer as what its pixels hold, in a rendering of their own.
+    // ponytail: the stencils start as 0, a title that goes on with the picture before's would need stencil export
+    fn spread(&mut self, index: usize) -> Result<(), String> {
+        let depth = matches!(self.surfaces[index].kind, Kind::Depth(_));
+        if self.spread[usize::from(depth)].is_none() {
+            let (spirv, format): (&[u8], _) = match depth {
+                false => (include_bytes!("../../shaders/spread.frag.spv"), COLOR_FORMAT),
+                true => (include_bytes!("../../shaders/spread_depth.frag.spv"), self.depth_format),
+            };
+            self.spread[usize::from(depth)] = Some(self.full_screen(spirv, 0, format, self.samples)?);
+        }
+        let Some(&Compute { layout, pipeline, .. }) = self.spread[usize::from(depth)].as_ref() else { unreachable!("made above") };
+        let sampler = self.sampler(Filtering::OFF)?;
+        self.end_rendering();
+        self.barrier();
+        let extent = self.drawn_size(index, false);
+        let attached = if depth { vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL } else { vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL };
+        let (device, commands, mut barriers) = (self.device.clone(), self.commands, 0);
+        let image = self.drawn_image_mut(index, false);
+        transition_image(&device, commands, &mut barriers, image, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let pixels = image.aspect_views.map_or(image.view, |[depth, _]| depth);
+        let samples = image.samples.as_mut().ok_or("a buffer without its samples")?;
+        transition_image(&device, commands, &mut barriers, samples, attached);
+        let into = samples.view;
+        self.barriers += barriers;
+        let infos = [vk::DescriptorImageInfo::default().sampler(sampler).image_view(pixels).image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let writes = [vk::WriteDescriptorSet::default().dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&infos)];
+        self.bind_descriptors(self.commands, vk::PipelineBindPoint::GRAPHICS, layout, &writes)?;
+        let area = vk::Rect2D::from(extent);
+        let attachment = [vk::RenderingAttachmentInfo::default().image_view(into).image_layout(attached).load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::STORE)];
+        let mut rendering = vk::RenderingInfo::default().render_area(area).layer_count(1);
+        rendering = match depth {
+            false => rendering.color_attachments(&attachment),
+            true => rendering.depth_attachment(&attachment[0]).stencil_attachment(&attachment[0]),
+        };
+        let viewport = vk::Viewport { x: 0.0, y: 0.0, width: extent.width as f32, height: extent.height as f32, min_depth: 0.0, max_depth: 1.0 };
+        // SAFETY: recording, outside rendering, with the image in the layout to sample it and its samples in theirs
+        unsafe {
+            self.device.cmd_begin_rendering(self.commands, &rendering);
+            self.device.cmd_bind_pipeline(self.commands, vk::PipelineBindPoint::GRAPHICS, pipeline);
+            self.device.cmd_set_viewport(self.commands, 0, &[viewport]);
+            self.device.cmd_set_scissor(self.commands, 0, &[area]);
+            self.device.cmd_draw(self.commands, 3, 1, 0, 0);
+            self.device.cmd_end_rendering(self.commands);
+        }
+        self.unfenced = true;
+        self.renderings += 1;
+        self.set = Set::default();
+        compute_pushed(&mut self.pushed);
+        self.drawn_image_mut(index, false).samples_hold = SamplesHold::Drawn(area);
+        Ok(())
     }
 
     /// notes the buffers a copy brings to a screen, for samples_into: out of the tiled rows it reads, into tiled ones a
@@ -7354,7 +7447,12 @@ impl Hardware {
         };
         if output.is_none_or(|output| self.surfaces.iter().any(|s| self.lately(s.transferred) && within(s, output, widths.map(|w| w.1)))) {
             let batch = self.batch;
-            self.surfaces.iter_mut().filter(|s| within(s, input, widths.map(|w| w.0))).for_each(|s| s.transferred = batch);
+            let mut shown = Vec::new();
+            for s in self.surfaces.iter_mut().filter(|s| within(s, input, widths.map(|w| w.0))) {
+                (s.transferred, s.begun) = (batch, false);
+                shown.push(s.addr);
+            }
+            self.surfaces.iter_mut().filter(|s| matches!(s.kind, Kind::Depth(_)) && shown.contains(&s.depth_drawn)).for_each(|s| s.begun = false);
         }
     }
 
@@ -7405,6 +7503,7 @@ impl Hardware {
             let why = match hold {
                 SamplesHold::Nothing(why) => Some(why),
                 SamplesHold::Dropped => Some("not stored"),
+                SamplesHold::Pixels => None,
                 SamplesHold::Clear(_, held) | SamplesHold::Drawn(held) => {
                     self.draw_area = shared(self.draw_area, held);
                     (!holds(held, drawn)).then_some("smaller")
@@ -10238,9 +10337,17 @@ impl Hardware {
 
     /// Dynamic-rendering transfer pipeline, created only when a fragment transfer is used.
     fn fragment_transfer_pipeline(&mut self) -> Result<(vk::PipelineLayout, vk::Pipeline), String> {
-        if let Some(pass) = &self.fragment_transfer {
-            return Ok((pass.layout, pass.pipeline));
+        if self.fragment_transfer.is_none() {
+            let spirv = include_bytes!("../../shaders/transfer.frag.spv");
+            self.fragment_transfer = Some(self.full_screen(spirv, TRANSFER_CONSTANTS as u32 * 4, COLOR_FORMAT, 1)?);
         }
+        let pass = self.fragment_transfer.as_ref().expect("made above");
+        Ok((pass.layout, pass.pipeline))
+    }
+
+    /// a pipeline that draws one triangle over all of an image of the format, reading one other, with so many bytes of
+    /// push constants.
+    fn full_screen(&self, spirv: &[u8], constants: u32, format: vk::Format, samples: u32) -> Result<Compute, String> {
         // SAFETY: device object creation with create infos alive for each call. On
         // failure all objects created here are released; modules are no longer needed
         // once the pipeline is compiled (the fragment module follows Compute's lifetime).
@@ -10255,16 +10362,17 @@ impl Hardware {
             let mut set_layout = vk::DescriptorSetLayout::null();
             let mut layout = vk::PipelineLayout::null();
             let result = (|| -> Result<vk::Pipeline, String> {
-                shader = module(include_bytes!("../../shaders/transfer.frag.spv"))?;
+                shader = module(spirv)?;
                 let bindings = [vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_count(1)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).stage_flags(vk::ShaderStageFlags::FRAGMENT)];
                 set_layout = self.device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default()
                     .flags(set_layout_flags(self.pushes)).bindings(&bindings), None)
                     .map_err(vk_error("create transfer descriptors"))?;
                 let sets = [set_layout];
-                let ranges = [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::FRAGMENT).size(TRANSFER_CONSTANTS as u32 * 4)];
+                let ranges = [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::FRAGMENT).size(constants)];
+                let ranges = if constants == 0 { &[][..] } else { &ranges[..] };
                 layout = self.device.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default()
-                    .set_layouts(&sets).push_constant_ranges(&ranges), None).map_err(vk_error("create transfer layout"))?;
+                    .set_layouts(&sets).push_constant_ranges(ranges), None).map_err(vk_error("create transfer layout"))?;
                 let stages = [
                     vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vertex).name(c"main"),
                     vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(shader).name(c"main"),
@@ -10274,16 +10382,22 @@ impl Hardware {
                 let viewport = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
                 let raster = vk::PipelineRasterizationStateCreateInfo::default().polygon_mode(vk::PolygonMode::FILL)
                     .cull_mode(vk::CullModeFlags::NONE).line_width(1.0);
-                let samples = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
+                let samples = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::from_raw(samples));
                 let attachments = [vk::PipelineColorBlendAttachmentState::default().color_write_mask(vk::ColorComponentFlags::RGBA)];
                 let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments);
                 let dynamic = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
                 let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic);
-                let formats = [COLOR_FORMAT];
-                let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
+                let formats = [format];
+                let mut rendering = vk::PipelineRenderingCreateInfo::default();
+                let tests = vk::PipelineDepthStencilStateCreateInfo::default().depth_test_enable(true).depth_write_enable(true).depth_compare_op(vk::CompareOp::ALWAYS);
+                rendering = match format == COLOR_FORMAT {
+                    true => rendering.color_attachment_formats(&formats),
+                    false => rendering.depth_attachment_format(format).stencil_attachment_format(format),
+                };
+                let blend = if format == COLOR_FORMAT { blend } else { vk::PipelineColorBlendStateCreateInfo::default() };
                 let info = vk::GraphicsPipelineCreateInfo::default().stages(&stages).vertex_input_state(&input)
                     .input_assembly_state(&assembly).viewport_state(&viewport).rasterization_state(&raster)
-                    .multisample_state(&samples).color_blend_state(&blend).dynamic_state(&dynamic)
+                    .multisample_state(&samples).depth_stencil_state(&tests).color_blend_state(&blend).dynamic_state(&dynamic)
                     .layout(layout).push_next(&mut rendering);
                 self.device.create_graphics_pipelines(self.pipeline_cache, &[info], None).map(|pipelines| pipelines[0])
                     .map_err(|(pipelines, error)| {
@@ -10293,10 +10407,7 @@ impl Hardware {
             })();
             self.device.destroy_shader_module(vertex, None);
             match result {
-                Ok(pipeline) => {
-                    self.fragment_transfer = Some(Compute { shader, set_layout, layout, pipeline });
-                    Ok((layout, pipeline))
-                }
+                Ok(pipeline) => Ok(Compute { shader, set_layout, layout, pipeline }),
                 Err(error) => {
                     self.device.destroy_pipeline_layout(layout, None);
                     self.device.destroy_descriptor_set_layout(set_layout, None);
@@ -10648,7 +10759,7 @@ impl Hardware {
         let set_layout = if layout == self.layout {
             self.set_layout
         } else {
-            [&self.transfer, &self.fragment_transfer, &self.depth, &self.upright, &self.upright_image, &self.tone]
+            [&self.transfer, &self.fragment_transfer, &self.spread[0], &self.spread[1], &self.depth, &self.upright, &self.upright_image, &self.tone]
                 .into_iter()
                 .flatten()
                 .find(|compute| compute.layout == layout)
@@ -11074,7 +11185,7 @@ impl Drop for Hardware {
                 self.device.destroy_buffer(buffer.buffer, None);
                 self.device.free_memory(buffer.memory, None);
             }
-            for compute in [&self.transfer, &self.fragment_transfer, &self.depth, &self.upright, &self.upright_image, &self.tone].into_iter().flatten() {
+            for compute in [&self.transfer, &self.fragment_transfer, &self.spread[0], &self.spread[1], &self.depth, &self.upright, &self.upright_image, &self.tone].into_iter().flatten() {
                 self.device.destroy_pipeline(compute.pipeline, None);
                 self.device.destroy_pipeline_layout(compute.layout, None);
                 self.device.destroy_descriptor_set_layout(compute.set_layout, None);
@@ -11274,7 +11385,7 @@ pub(crate) fn render_device(
     // safe bc the physical device came from this instance
     let supported = unsafe { instance.get_physical_device_features(physical) };
     let logic_ops = supported.logic_op == vk::TRUE;
-    let dynamic = dynamic_state(instance, physical, logic_ops);
+    let dynamic = Dynamic { each_sample: supported.sample_rate_shading == vk::TRUE, ..dynamic_state(instance, physical, logic_ops) };
     if dynamic.blend {
         extensions.push(ash::ext::extended_dynamic_state3::NAME.as_ptr());
     }
@@ -11306,6 +11417,7 @@ pub(crate) fn render_device(
         .robust_buffer_access(robust)
         .depth_clamp(true)
         .logic_op(logic_ops)
+        .sample_rate_shading(dynamic.each_sample)
         .pipeline_statistics_query(statistics)
         // what frame generation writes its images with, which a player can turn on while a game runs
         .shader_storage_image_extended_formats(supported.shader_storage_image_extended_formats == vk::TRUE);
@@ -11413,7 +11525,7 @@ fn dynamic_state(instance: &ash::Instance, physical: vk::PhysicalDevice, logic_o
         && two
         && supported2.extended_dynamic_state2_logic_op == vk::TRUE
         && supported3.extended_dynamic_state3_logic_op_enable == vk::TRUE;
-    Dynamic { blend, logic_op }
+    Dynamic { blend, logic_op, each_sample: false }
 }
 
 /// a device of the renderer's own, on the GPU pick chooses
@@ -11715,14 +11827,14 @@ mod tests {
             assert_eq!(centroid_inputs(&words).len(), words.len() + 3 * inputs);
         }
         // the file of keys has no samples in it, so it is the same with the setting on
-        let dynamic = Dynamic { blend: true, logic_op: true };
+        let dynamic = Dynamic { blend: true, logic_op: true, each_sample: false };
         let single: Vec<_> = both.iter().map(|&key| PipelineKey { samples: 1, ..key }).collect();
         assert_eq!(encode_keys(&both, dynamic), encode_keys(&single, dynamic));
     }
 
     #[test]
     fn pipeline_keys_round_trip_and_bad_files_are_ignored() {
-        let dynamic = Dynamic { blend: true, logic_op: false };
+        let dynamic = Dynamic { blend: true, logic_op: false, each_sample: false };
         let keys = sample_keys();
         let bytes = encode_keys(&keys, dynamic);
         assert_eq!(decode_keys(&bytes, dynamic), keys);
@@ -11887,6 +11999,7 @@ mod tests {
                 depth_drawn: 0,
                 samples_asked: 0,
                 transferred: 0,
+            begun: false,
             };
             let (size, bpp, row) = (surface.size() as usize, kind.bytes() as usize, surface.row_bytes() as usize);
             // the bytes the shadow stands for, none before the first upload

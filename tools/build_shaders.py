@@ -31,6 +31,8 @@ BUILDS = {
     "raster.vert.spv": ("raster.vert",),
     "raster_depth.frag.spv": ("raster.frag", "WRITES_DEPTH"),
     "shade.vert.spv": ("shade.vert",),
+    "spread.frag.spv": ("spread.frag",),
+    "spread_depth.frag.spv": ("spread.frag", "OF_DEPTH"),
     "tone.comp.spv": ("tone.comp",),
     "transfer.comp.spv": ("transfer.comp",),
     "transfer.frag.spv": ("transfer.frag",),
