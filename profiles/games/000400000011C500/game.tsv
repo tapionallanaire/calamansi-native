@@ -15,8 +15,9 @@ res_scale	2
 anti_aliasing	0
 swap_screens	0
 texture_packs	1
+env	ORAS_NATIVE60=0x3D87
 
 # ---- Build & Discovery ----
 overrides	native60.c
 search_tokens	alpha sapphire
-notes	AOT + CRO + bundled hints + 81 GARC/BCH vertex shaders pre-warmed; 10.5m verified on AYN Thor; native 60 fps (rev3 and 1.4) off until verified on hardware
+notes	AOT + CRO + bundled hints + 81 GARC/BCH vertex shaders pre-warmed; 10.5m verified on AYN Thor; native 60 fps on (rev3: about 10 min in Littleroot Town and its houses on an AYN Thor, no battle, 59.8 fps, speed 98 % at least; 1.4 not run yet)
