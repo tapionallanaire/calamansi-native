@@ -70,7 +70,7 @@ class DebugReceiver : BroadcastReceiver() {
 
     /** Every switch name in the registry, whatever shape its JSON has around them. */
     private fun switches(): Set<String> =
-        Regex("\"((?:CALAMANSI|ZAKURO)_[A-Z0-9_]+)\"").findAll(NativeBridge.nativeGetEnvSwitchesJson()).map { it.groupValues[1] }.toSet()
+        Regex("\"((?:CALAMANSI|ZAKURO|ORAS|GEN7)_[A-Z0-9_]+)\"").findAll(NativeBridge.nativeGetEnvSwitchesJson()).map { it.groupValues[1] }.toSet()
 
     companion object {
         /** [SettingsStore.pictureMode]'s. */

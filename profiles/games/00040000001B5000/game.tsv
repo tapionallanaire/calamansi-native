@@ -15,8 +15,9 @@ res_scale	2
 anti_aliasing	0
 swap_screens	0
 texture_packs	1
+env	GEN7_NATIVE60=0x3
 
 # ---- Build & Discovery ----
 overrides	native60.c start_skip.c
 search_tokens	ultra sun
-notes	AOT + CRO + offline SSL save init + 32 GARC/BCH vertex shaders pre-warmed; 10.6m verified on AYN Thor (59.6 Hz avg, 0 hitches > 50ms, 99.9% AOT, 0 audio xruns); native 60 fps (rev0 and 1.2) off until verified on hardware
+notes	AOT + CRO + offline SSL save init + 32 GARC/BCH vertex shaders pre-warmed; 10.6m verified on AYN Thor (59.6 Hz avg, 0 hitches > 50ms, 99.9% AOT, 0 audio xruns); native 60 fps on (rev0: 7 min on Route 1 and indoors with battles on an AYN Thor, 59.8 fps, speed 98 % at least; 1.2 not run yet)

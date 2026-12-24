@@ -546,8 +546,8 @@ mod tests {
         assert!(reg.switches.iter().any(|s| s.name == "CALAMANSI_FRAME_PACE"));
     }
 
-    /// Native 60 stays off for a game not verified with it, the player's choice wins over that and outlives a
-    /// launch, and taking the choice back leaves nothing to the next game.
+    /// Native 60 is on where the profile says so and off for a game not verified with it, the player's choice wins
+    /// over that and outlives a launch, and taking the choice back leaves nothing to the next game.
     #[test]
     fn the_players_native60_choice_wins_over_the_gate() {
         let _env = ENV_TESTS.lock();
@@ -561,8 +561,10 @@ mod tests {
         let is = |key: &str, value: &str, source: &str| Some((key.to_owned(), value.to_owned(), source.to_owned()));
         let (ruby, moon, kart) = (0x0004_0000_0011_C400, 0x0004_0000_0017_5E00, 0x0004_0000_0003_0800);
         crate::pokemon60::choose(None, false);
-        assert_eq!(start(ruby), is("ORAS_NATIVE60", "0", "gate"));
-        assert_eq!(std::env::var("ORAS_NATIVE60").unwrap(), "0");
+        assert_eq!(start(ruby), is("ORAS_NATIVE60", "0x3D87", "profile"));
+        assert_eq!(start(moon), is("GEN7_NATIVE60", "0", "gate"));
+        crate::pokemon60::choose(Some(false), false);
+        assert_eq!(start(ruby), is("ORAS_NATIVE60", "0", "explicit"));
         crate::pokemon60::choose(Some(true), true);
         for _ in 0..2 {
             assert_eq!(start(ruby), is("ORAS_NATIVE60", "0x3D87", "explicit"));
