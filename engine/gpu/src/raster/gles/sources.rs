@@ -436,7 +436,7 @@ pub(super) fn vertex_es(source: &str) -> Result<String, String> {
         }
         out = out.replace(from, to);
     }
-    let start = out.find("layout(std430, binding = 6) readonly buffer Shading {").ok_or("the translation has no Shading block")?;
+    let start = out.find("layout(std140, binding = 6) uniform Shading {").ok_or("the translation has no Shading block")?;
     let end = start + out[start..].find("};\n").ok_or("the Shading block does not end")? + 3;
     out.replace_range(start..end, SHADING_BLOCK);
     let lines: Vec<String> = out.lines().filter(|line| !line.trim_start().starts_with("uint base = uint(gl_VertexIndex)")).map(str::to_owned).collect();

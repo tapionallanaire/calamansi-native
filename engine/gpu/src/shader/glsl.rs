@@ -60,7 +60,7 @@ impl ShaderUnit {
     #[cfg(test)]
     pub(crate) fn translate(&self, semantics: &[u32; SEMANTICS]) -> Result<String, String> {
         let program = self.prepared().ok_or("the program was not prepared")?;
-        translate(&program, self.entry_point, semantics)
+        translate(&program, self.entry_point, semantics, &ANY_LAYOUT)
     }
 
     /// the program as prepare decoded it, to translate it elsewhere
@@ -69,19 +69,66 @@ impl ShaderUnit {
     }
 }
 
+/// how each input register's attribute lies in memory, see layout_of
+pub(crate) type Layout = [u8; 16];
+
+/// any way at all, the shader asking the draw's attributes at each vertex
+pub(crate) const ANY_LAYOUT: Layout = [0xFF; 16];
+
+/// a register's part of a Layout: its attribute's components and their type, as RawField has them,
+/// and whether every vertex has it at the start of a word
+pub(crate) fn layout_of(count: u32, ty: u32, start: u32, stride: u32) -> u8 {
+    (count << 4 | ty << 1) as u8 | (start | stride).is_multiple_of(4) as u8
+}
+
+/// an input register read from its attribute: known to lie some way, a few whole words, otherwise by input_register,
+/// whose branches and byte reads cost a phone's GPU more than the rest of most programs
+fn input(out: &mut String, register: usize, layout: u8) {
+    let (count, ty, aligned) = (layout >> 4, layout >> 1 & 7, layout & 1 == 1);
+    if layout == 0xFF {
+        let _ = writeln!(out, "    v{register} = input_register({register}u);");
+        return;
+    }
+    let _ = writeln!(out, "    v{register} = defaults[{register}];");
+    if count == 0 {
+        return;
+    }
+    let field = format!("attributes[{register}]");
+    let _ = writeln!(out, "    uint a{register} = {field}.x + uint(gl_VertexIndex) * {field}.y + ({field}.z & 0xFFu);");
+    let size = [1, 1, 2, 4][ty as usize & 3];
+    if aligned {
+        let _ = writeln!(out, "    a{register} >>= 2u;");
+        for word in 0..(count * size).div_ceil(4) {
+            let _ = writeln!(out, "    uint a{register}w{word} = vertex_bytes[a{register} + {word}u];");
+        }
+    }
+    for component in 0..count {
+        let at = component * size;
+        let word = format!("a{register}w{}", at / 4);
+        let value = match (aligned, ty) {
+            (false, _) => format!("component(a{register} + {at}u, {ty}u)"),
+            (true, 0) => format!("float(bitfieldExtract(int({word}), {}, 8))", at % 4 * 8),
+            (true, 1) => format!("float(({word} >> {}u) & 0xFFu)", at % 4 * 8),
+            (true, 2) => format!("float(bitfieldExtract(int({word}), {}, 16))", at % 4 * 8),
+            (true, _) => format!("uintBitsToFloat({word})"),
+        };
+        let _ = writeln!(out, "    v{register}.{} = {value};", ['x', 'y', 'z', 'w'][component as usize]);
+    }
+}
+
 /// a program from an entry point as a GLSL vertex shader w/ shade.vert's interface,
 /// its outputs going where semantics says, the output register times four plus the component for each,
 /// or MISSING or ZERO like hardware.rs has them
-pub(crate) fn translate(program: &Program, entry_point: u32, semantics: &[u32; SEMANTICS]) -> Result<String, String> {
+pub(crate) fn translate(program: &Program, entry_point: u32, semantics: &[u32; SEMANTICS], layout: &Layout) -> Result<String, String> {
     let source = match structure(&program.ops, entry_point) {
-        Ok(structure) => Translator::structured(program, entry_point).shader(semantics, Some(&structure)),
+        Ok(structure) => Translator::structured(program, entry_point).shader(semantics, layout, Some(&structure)),
         Err(_) => {
             let translator = Translator::new(program, entry_point)?;
             let length: usize = translator.runs.values().map(|run| run.length() as usize).sum();
             if length > LONGEST {
                 return Err(format!("{length} reachable instructions, more than {LONGEST}"));
             }
-            translator.shader(semantics, None)
+            translator.shader(semantics, layout, None)
         }
     };
     if source.len() > LARGEST {
@@ -187,7 +234,7 @@ impl<'a> Translator<'a> {
 
     /// the shader, printing the structure given, or else the runs, through
     /// the dispatch where they have flow.
-    fn shader(mut self, semantics: &[u32; SEMANTICS], structure: Option<&Structure>) -> String {
+    fn shader(mut self, semantics: &[u32; SEMANTICS], layout: &Layout, structure: Option<&Structure>) -> String {
         let dispatches = structure.is_none() && self.flows();
         let (mut run, mut functions) = (String::new(), String::new());
         let mut finishes = false;
@@ -247,7 +294,7 @@ impl<'a> Translator<'a> {
         // the inputs the code reads, each worked out once from the arrays
         // the way the draw's attributes say
         for register in (0..16).filter(|register| self.read & (1 << register) != 0) {
-            let _ = writeln!(out, "    v{register} = input_register({register}u);");
+            input(&mut out, register, layout[register]);
         }
         for register in (0..16).filter(|register| self.temps & (1 << register) != 0) {
             let _ = writeln!(out, "    t{register} = vec4(0.0, 0.0, 0.0, 1.0);");
@@ -1252,13 +1299,13 @@ layout(location = 3) noperspective out float out_depth;
 layout(location = 4) out vec4 out_quaternion;
 layout(location = 5) out vec4 out_view;
 
-layout(std430, set = 0, binding = 6) readonly buffer Shading {
+layout(std140, set = 0, binding = 6) uniform Shading {
     vec4 floats[96];
     ivec4 integers[4];
     uint bools;
     uint entry;
-    uint pad[2];
-    uint semantics[24];
+    uvec2 pad;
+    uvec4 semantics[6];
     vec4 depth_map;
     vec4 viewport;
     uvec4 attributes[16];
@@ -1611,7 +1658,7 @@ mod tests {
             if let Err(error) = structure(&program.ops, entry) {
                 println!("{fingerprint:016X} from {entry:4}: dispatched, {error}");
             }
-            match translate(&program, entry, &semantics) {
+            match translate(&program, entry, &semantics, &ANY_LAYOUT) {
                 Ok(glsl) => {
                     let compiled = compile(&glsl).map(|spirv| spirv.len() * 4);
                     println!(

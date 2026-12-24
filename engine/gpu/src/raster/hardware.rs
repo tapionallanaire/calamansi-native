@@ -82,6 +82,7 @@ use hasher::{QuickMap, QuickSet};
 
 mod hasher;
 pub mod precompile;
+mod trials;
 
 const SHADE_SPIRV: &[u8] = include_bytes!("../../shaders/shade.vert.spv");
 const VERTEX_SPIRV: &[u8] = include_bytes!("../../shaders/raster.vert.spv");
@@ -237,6 +238,8 @@ struct ShadingStaged {
     index_type: Option<vk::IndexType>,
     /// are the inputs the heap's instead of the ring's
     kept: bool,
+    /// how the inputs lie
+    layout: glsl::Layout,
 }
 
 /// what the command buffer was last set to draw w/, draws in a row mostly share it,
@@ -1055,8 +1058,8 @@ impl SetPools {
             if fresh {
                 let sizes = [
                     (vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 3),
-                    (vk::DescriptorType::UNIFORM_BUFFER, 1),
-                    (vk::DescriptorType::STORAGE_BUFFER, 4),
+                    (vk::DescriptorType::UNIFORM_BUFFER, 2),
+                    (vk::DescriptorType::STORAGE_BUFFER, 3),
                     (vk::DescriptorType::STORAGE_IMAGE, 3),
                     (vk::DescriptorType::SAMPLED_IMAGE, 2),
                 ]
@@ -1298,7 +1301,7 @@ fn driver_id(instance: &ash::Instance, physical: vk::PhysicalDevice) -> vk::Driv
 fn shades_on(asked: Option<bool>, device: vk::PhysicalDeviceType, driver: vk::DriverId, guarded: bool) -> bool {
     let shades = asked.unwrap_or(device != vk::PhysicalDeviceType::INTEGRATED_GPU);
     if shades && guarded && driver == vk::DriverId::QUALCOMM_PROPRIETARY {
-        log::warn!("vertices are shaded on the CPU: Qualcomm's driver crashes making GPU vertex shaders (CALAMANSI_SAFE_GPU_SHADERS=0 tries anyway)");
+        log::warn!("vertices are shaded on the CPU: Qualcomm's driver may crash making GPU vertex shaders (CALAMANSI_SAFE_GPU_SHADERS=0 tries anyway)");
         return false;
     }
     shades
@@ -2176,7 +2179,8 @@ enum VertexStage {
 }
 
 /// a program translated, by its fingerprint, its entry point and where its outputs go, what the translation's made from
-type ProgramKey = (u64, u32, [u32; SEMANTICS]);
+/// and the layout of what it reads, any until a draw says
+type ProgramKey = (u64, u32, [u32; SEMANTICS], glsl::Layout);
 
 /// why a draw of a translated program is shaded on the CPU while its
 /// pipeline is made, where the driver turns down the interpreter's.
@@ -2500,9 +2504,12 @@ fn work(
     match job {
         Job::Translate(key, program) => {
             // a panic is a bug in the translation, which the CPU covers for
-            let source = std::panic::catch_unwind(|| glsl::translate(&program, key.1, &key.2))
+            let source = std::panic::catch_unwind(|| glsl::translate(&program, key.1, &key.2, &key.3))
                 .unwrap_or_else(|_| Err("the translation panicked".to_owned()));
-            let made = source.and_then(|source| Ok((glsl::compile(&source)?, source)));
+            let made = source.and_then(|source| match trials::refused(&source) {
+                true => Err("the driver died on it before".to_owned()),
+                false => Ok((glsl::compile(&source)?, source)),
+            });
             match &made {
                 Ok((_, source)) => log::debug!(
                     target: "zakuro_gpu::programs",
@@ -2660,6 +2667,10 @@ fn compile_pipeline(
         .dynamic_state(&dynamic)
         .layout(layout)
         .push_next(&mut rendering);
+    let _trial = match key.vertex {
+        VertexStage::Translated(module) => trials::trying(module),
+        _ => None,
+    };
     // safe bc every state the create info points at lives till it returns
     unsafe { device.create_graphics_pipelines(cache, &[info], None) }
         .map(|pipelines| pipelines[0])
@@ -2706,7 +2717,8 @@ pub struct Hardware {
     /// the programs seen and how far their translation got
     translated: QuickMap<ProgramKey, Translation>,
     /// the last draw's program and how far its translation got, the next draw mostly shares it till the compiler brings anything in
-    last_translation: Option<(ProgramKey, Translation)>,
+    /// for any layout, and for a draw's own
+    last_translation: [Option<(ProgramKey, Translation)>; 2],
     /// the translated modules some pipeline is made with, to say when the
     /// driver first takes one.
     built: HashSet<vk::ShaderModule>,
@@ -2979,7 +2991,7 @@ impl Hardware {
                         .binding(binding)
                         .descriptor_type(match binding {
                             0..=2 => vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                            3 => vk::DescriptorType::UNIFORM_BUFFER,
+                            3 | 6 => vk::DescriptorType::UNIFORM_BUFFER,
                             _ => vk::DescriptorType::STORAGE_BUFFER,
                         })
                         .descriptor_count(1)
@@ -3049,6 +3061,10 @@ impl Hardware {
                 None => (None, true),
             };
             let saving = kept_pipelines.clone().filter(|_| saves_pipelines);
+            let deadly = driver_id(&instance, physical) == vk::DriverId::QUALCOMM_PROPRIETARY;
+            if !cfg!(test) {
+                trials::start(saving.as_deref().filter(|_| deadly));
+            }
             let compiler = Compiler::start(device.clone(), pipeline_cache, saving, layout, [fragment_shader, depth_fragment_shader], dynamic, depth_format);
             let blend_state = dynamic.blend.then(|| ash::ext::extended_dynamic_state3::Device::new(&instance, &device));
             let logic_op_state = dynamic.logic_op.then(|| ash::ext::extended_dynamic_state2::Device::new(&instance, &device));
@@ -3107,7 +3123,7 @@ impl Hardware {
                 translates: crate::backend::renderer_options().map_or_else(|| std::env::var_os("ZAKURO_INTERPRET_SHADERS").is_none(), |options| options.translate_shaders),
                 scratch: Vec::new(),
                 translated: QuickMap::default(),
-                last_translation: None,
+                last_translation: [None; 2],
                 built: HashSet::new(),
                 settled: 0,
                 modules: HashMap::new(),
@@ -5970,7 +5986,7 @@ impl Hardware {
             }
             regs[REG_VS_OUTPUT_MASK] = mask;
             let semantics = super::output_semantics(&regs);
-            let key: ProgramKey = (fingerprint, entry_point, semantics);
+            let key: ProgramKey = (fingerprint, entry_point, semantics, glsl::ANY_LAYOUT);
             if self.translated.contains_key(&key) {
                 continue;
             }
@@ -6009,7 +6025,7 @@ impl Hardware {
             return true;
         }
         self.collect();
-        let key = (unit.fingerprint(), unit.entry_point, semantics);
+        let key = (unit.fingerprint(), unit.entry_point, semantics, glsl::ANY_LAYOUT);
         // development switch: ZAKURO_CPU_PROGRAMS (debug.zakuro.cpu_programs on Android), fingerprints'
         // leading hex digits, comma separated, whose programs the CPU shades
         static CPU_PROGRAMS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -6019,11 +6035,7 @@ impl Hardware {
         if !cpu.is_empty() && cpu.iter().any(|prefix| format!("{:016X}", key.0).starts_with(prefix.as_str())) {
             return false;
         }
-        let translation = match self.last_translation {
-            Some((last, translation)) if last == key => translation,
-            _ => self.translation(unit, key),
-        };
-        self.last_translation = Some((key, translation));
+        let translation = self.translation_of(unit, key);
         // until the translation's own pipeline for a draw is made, the draw
         // gives NOT_MADE_YET back and is shaded on the CPU
         matches!(translation, Translation::Done(_))
@@ -6031,21 +6043,35 @@ impl Hardware {
 
     /// the stage a draw's program runs in, and if it's still being translated
     /// the first time it's seen the compiler starts translating it, and it's interpreted till that's done, and for good if it can't be
-    fn vertex_stage(&mut self, shading: &Shading) -> (VertexStage, bool) {
+    /// the program's translation for the draw's own layout once there is one, till then the draw waits for it, see pipeline_path
+    fn vertex_stage(&mut self, shading: &Shading, layout: &glsl::Layout) -> (VertexStage, bool) {
         if !self.translates {
             return (VertexStage::Interpreted, false);
         }
         let unit = shading.unit;
-        let key = (unit.fingerprint(), unit.entry_point, shading.semantics);
-        let translation = match self.last_translation {
-            Some((last, translation)) if last == key => translation,
-            _ => self.translation(unit, key),
-        };
-        self.last_translation = Some((key, translation));
-        match translation {
+        let any = (unit.fingerprint(), unit.entry_point, shading.semantics, glsl::ANY_LAYOUT);
+        let own = self.translation_of(unit, (any.0, any.1, any.2, *layout));
+        if let Translation::Done(module) = own {
+            return (VertexStage::Translated(module), false);
+        }
+        let pending = own == Translation::Pending;
+        match self.translation_of(unit, any) {
             Translation::Pending => (VertexStage::Interpreted, true),
             Translation::Failed => (VertexStage::Interpreted, false),
-            Translation::Done(module) => (VertexStage::Translated(module), false),
+            Translation::Done(module) => (VertexStage::Translated(module), pending),
+        }
+    }
+
+    /// translation's, or what it said of the last draw
+    fn translation_of(&mut self, unit: &ShaderUnit, key: ProgramKey) -> Translation {
+        let last = (key.3 != glsl::ANY_LAYOUT) as usize;
+        match self.last_translation[last] {
+            Some((of, translation)) if of == key => translation,
+            _ => {
+                let translation = self.translation(unit, key);
+                self.last_translation[last] = Some((key, translation));
+                translation
+            }
         }
     }
 
@@ -6116,7 +6142,7 @@ impl Hardware {
 
     fn take(&mut self, made: Made) {
         // a translation may have come in or gone back to the interpreter
-        self.last_translation = None;
+        self.last_translation = [None; 2];
         if let Made::Compiled(key, _) = &made {
             self.compiler.compiled(key);
         }
@@ -6129,6 +6155,7 @@ impl Hardware {
                         // safe bc the words are SPIR-V naga made and validated
                         match unsafe { self.device.create_shader_module(&info, None) } {
                             Ok(module) => {
+                                trials::made(module, &source);
                                 self.modules.insert(source, module);
                                 module
                             }
@@ -6253,6 +6280,7 @@ impl Hardware {
                 bytes
             }
         };
+        let layout = attributes.map(|[start, stride, format, _]| glsl::layout_of(format >> 16, format >> 8 & 0xFF, start + (format & 0xFF), stride));
         // the arrays go in as slices, a flattened iterator has no length to reserve by and pushes a word at a time
         let mut block = std::mem::take(&mut self.shading);
         let words = &mut block.words;
@@ -6268,7 +6296,7 @@ impl Hardware {
         words.extend([x, y, width, height].map(f32::to_bits));
         words.extend_from_slice(attributes.as_flattened());
         words.extend(defaults.as_flattened().iter().map(|value| value.to_bits()));
-        let uniforms = self.stage_block(&mut block, SHADING_SIZE, self.storage_alignment);
+        let uniforms = self.stage_block(&mut block, SHADING_SIZE, self.uniform_alignment);
         self.shading = block;
         let uniforms = uniforms?;
 
@@ -6293,7 +6321,7 @@ impl Hardware {
         if let Some((batch, inputs, indices, were_kept)) = self.twinned_inputs.filter(|_| self.pass == Pass::Twin) {
             if batch == self.batch && inputs.1 == input_bytes && indices.1 == index_bytes && were_kept == kept {
                 let ranges = [(program, PROGRAM_BYTES), (uniforms, SHADING_SIZE), inputs, indices];
-                return Ok(ShadingStaged { ranges, index_type, kept });
+                return Ok(ShadingStaged { ranges, index_type, kept, layout });
             }
         }
 
@@ -6353,7 +6381,7 @@ impl Hardware {
             self.twinned_inputs = Some((self.batch, (inputs, input_bytes), (indices, index_bytes), kept));
         }
         let ranges = [(program, PROGRAM_BYTES), (uniforms, SHADING_SIZE), (inputs, input_bytes), (indices, index_bytes)];
-        Ok(ShadingStaged { ranges, index_type, kept })
+        Ok(ShadingStaged { ranges, index_type, kept, layout })
     }
 
     /// where the heap has each of a draw's arrays,
@@ -6692,7 +6720,7 @@ impl Hardware {
             }
             Geometry::Shaded(shading) => {
                 let staged = self.stage_shading(memory, shading, depth_map)?;
-                (shading.primitives.count(), (0, 0), Some(staged), self.vertex_stage(shading))
+                (shading.primitives.count(), (0, 0), Some(staged), self.vertex_stage(shading, &staged.layout))
             }
         };
         let topology = match draw.geometry {
@@ -7036,6 +7064,7 @@ impl Hardware {
                 (0..=2, _) => write.descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&image_infos[binding]),
                 (3, _) => write.descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&uniform_info),
                 (4, _) => write.descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&tables_info),
+                (6, Some(infos)) => write.descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&infos[1]),
                 (_, Some(infos)) => write.descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&infos[binding - 5]),
                 (_, None) => unreachable!("bound only for a draw the GPU shades"),
             };

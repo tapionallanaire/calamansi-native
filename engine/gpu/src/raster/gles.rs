@@ -5000,7 +5000,7 @@ impl Gles {
             .prepared()
             .ok_or_else(|| "the program was not prepared".to_owned())
             .and_then(|program| {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| glsl::translate(&program, key.1, &key.2)))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| glsl::translate(&program, key.1, &key.2, &glsl::ANY_LAYOUT)))
                     .unwrap_or_else(|_| Err("the translation panicked".to_owned()))
             })
             .and_then(|source| vertex_es(&source));

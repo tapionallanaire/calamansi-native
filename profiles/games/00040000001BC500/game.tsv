@@ -9,6 +9,9 @@ status	Supported
 
 # ---- Baseline & Gates ----
 baseline	6
+# the village is 24 fps with vertices shaded on the CPU, 60 with the GPU doing it (Adreno 740)
+env	ZAKURO_GPU_SHADERS=1
+env	CALAMANSI_SAFE_GPU_SHADERS=0
 
 # ---- Tested Defaults ----
 res_scale	2

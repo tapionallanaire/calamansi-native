@@ -18,16 +18,17 @@ layout(std430, set = 0, binding = 5) readonly buffer Program {
     uint descriptors[128];
 };
 
-layout(std430, set = 0, binding = 6) readonly buffer Shading {
+// a uniform buffer, GPUs keep those in registers where each vertex would load a storage buffer's from memory
+layout(std140, set = 0, binding = 6) uniform Shading {
     vec4 floats[96];
     // per integer uniform, the count, start and step of a loop
     ivec4 integers[4];
     uint bools;
     uint entry;
-    uint pad[2];
+    uvec2 pad;
     // per semantic component, the output register times four plus the component, or none
     // position xyzw, color rgba, texture coords 0, 1 and 2 uv, quaternion xyzw and view xyz
-    uint semantics[24];
+    uvec4 semantics[6];
     // x, the depth map's scale, y, its offset
     vec4 depth_map;
     // left, bottom, width and height
@@ -388,7 +389,7 @@ void run() {
 
 // a semantic component's value, the default for one no register carries, zero for one past the registers the output mask turns on
 float semantic(uint which, float missing) {
-    uint slot = semantics[which];
+    uint slot = semantics[which >> 2u][which & 3u];
     if (slot == NONE) {
         return missing;
     }

@@ -6952,6 +6952,9 @@ mod tests {
             Case { loaders: vec![(0x4001, 13, vec![0]), (0x5002, 6, vec![1])], position: (3, 2), color: (3, 1), indices: Some(true), first: 5 },
             // byte indices from well into the arrays, as a strip
             Case { loaders: vec![(0x1001, 9, vec![0, 1, 12])], position: (2, 2), color: (0, 3), indices: Some(false), first: 6 },
+            // shorts and signed bytes on whole words
+            Case { loaders: vec![(0x1000, 8, vec![0, 1])], position: (2, 2), color: (0, 4), indices: Some(true), first: 2 },
+            Case { loaders: vec![(0x2000, 4, vec![0]), (0x3000, 8, vec![1])], position: (0, 2), color: (2, 4), indices: None, first: 0 },
         ];
         let mut seed = 11u32;
         let mut random = move || {
