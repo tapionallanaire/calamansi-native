@@ -38,7 +38,7 @@ import java.util.concurrent.Executors
  */
 object AppUpdater {
     private const val TAG = "CalamansiNative"
-    private const val REPO = "tapionallanaire/calamansi-native"
+    private const val REPO = "tapionallanaire/pomelo-native"
     private const val DOWNLOADS = "https://github.com/$REPO/releases/download/"
     private const val MAX_APK = 1L shl 30
     private const val DAY_MS = 24 * 60 * 60 * 1000L

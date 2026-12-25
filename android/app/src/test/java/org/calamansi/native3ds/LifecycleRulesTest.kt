@@ -115,7 +115,7 @@ class BuildQueueTest {
 
 class UpdaterRulesTest {
     private val hash = "ab".repeat(32)
-    private val base = "https://github.com/tapionallanaire/calamansi-native/releases/download/"
+    private val base = "https://github.com/tapionallanaire/pomelo-native/releases/download/"
 
     @Test fun `versions compare by number`() {
         assertTrue(AppUpdater.newer("v0.10.0", "0.2.0-pokemon-native"))
